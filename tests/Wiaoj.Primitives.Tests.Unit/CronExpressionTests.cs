@@ -104,16 +104,158 @@ public sealed class CronExpressionTests {
 
     [Theory]
     [Trait("Category", "Validation")]
-    [InlineData("")]
-    [InlineData("   ")]
-    [InlineData("\t")]
-    public void TryParse_EmptyOrWhiteSpace_ShouldReturnEmptyExpression(string emptyCron) {
-        bool isValid = CronExpression.TryParse(emptyCron, out var cron);
+    [MemberData(nameof(EmptyParsingCases))]
+    public void TryParse_EmptyOrWhiteSpace_ShouldReturnFalse(string emptyCron, ParsingApi api) {
+        bool isValid = TryParseUsing(api, emptyCron, out var cron);
 
-        Assert.True(isValid);
+        Assert.False(isValid);
         Assert.Equal(string.Empty, cron.Value);
         Assert.Equal(CronExpression.Empty, cron);
     }
+
+    [Theory]
+    [Trait("Category", "Validation")]
+    [MemberData(nameof(EmptyParsingCases))]
+    public void Parse_EmptyOrWhiteSpace_ShouldThrowFormatException(string emptyCron, ParsingApi api) {
+        Assert.Throws<FormatException>(() => ParseUsing(api, emptyCron));
+    }
+
+    [Fact]
+    [Trait("Category", "Core")]
+    public void Empty_ShouldRemainAnUninitializedSentinel() {
+        CronExpression uninitialized = default;
+
+        Assert.Equal(string.Empty, uninitialized.Value);
+        Assert.Equal(string.Empty, CronExpression.Empty.Value);
+        Assert.True(uninitialized.IsEmpty);
+        Assert.True(CronExpression.Empty.IsEmpty);
+        Assert.False(CronExpression.Daily.IsEmpty);
+        Assert.Equal(CronExpression.Empty, uninitialized);
+        Assert.Equal(uninitialized.GetHashCode(), CronExpression.Empty.GetHashCode());
+    }
+
+    [Theory]
+    [Trait("Category", "Validation")]
+    [MemberData(nameof(InvalidSegmentParsingCases))]
+    public void TryParse_InvalidSegment_ShouldReturnFalseAndResetResult(string invalidCron, ParsingApi api) {
+        bool isValid = TryParseUsing(api, invalidCron, out var cron);
+
+        Assert.False(isValid);
+        Assert.Equal(CronExpression.Empty, cron);
+        Assert.Equal(string.Empty, cron.Value);
+    }
+
+    [Theory]
+    [Trait("Category", "Validation")]
+    [MemberData(nameof(InvalidSegmentParsingCases))]
+    public void Parse_InvalidSegment_ShouldThrowFormatException(string invalidCron, ParsingApi api) {
+        Assert.Throws<FormatException>(() => ParseUsing(api, invalidCron));
+    }
+
+    [Theory]
+    [Trait("Category", "Parsing")]
+    [MemberData(nameof(ValidSegmentParsingCases))]
+    public void ParseAndTryParse_ValidCompositeSegments_ShouldPreserveValue(string validCron, ParsingApi api) {
+        Assert.True(TryParseUsing(api, validCron, out var cron));
+        Assert.Equal(validCron, cron.Value);
+        Assert.Equal(validCron, ParseUsing(api, validCron).Value);
+    }
+
+    // Every case exercises the direct overloads and the explicit static parsing interfaces.
+    public enum ParsingApi { String, CharSpan, Utf8Span, Parsable, SpanParsable, Utf8SpanParsable }
+
+    public static TheoryData<string, ParsingApi> EmptyParsingCases => ForEveryParsingApi([
+        "", "   ", "\t", "\r\n", " \t\r\n "
+    ]);
+
+    public static TheoryData<string, ParsingApi> InvalidSegmentParsingCases => ForEveryParsingApi([
+        // Alphabetic garbage following formerly unchecked prefixes.
+        "*abc * * * *", "?abc * * * *", "/abc * * * *", "-abc * * * *",
+        "Labc * * * *", "Wabc * * * *", "#abc * * * *", "Cabc * * * *",
+        "1abc * * * *",
+        // Steps must have a positive numeric operand and a valid base.
+        "*/0 * * * *", "*/abc * * * *", "*/ * * * *", "60/5 * * * *",
+        // Every list item and range endpoint must respect its field's bounds.
+        "0,60 * * * *", "99-100 * * * *", "0 0-24 * * *",
+        "0 0 1-32 * *", "0 0 1 1-13 *", "0 0 * * 0-8",
+        "0-60 0 12 * * ?", "0 0 12 * * ? 1970-2100",
+        // Missing operands and unknown aliases inside composite segments.
+        "1,,2 * * * *", "1- * * * *", "1-5/0 * * * *", "0 0 * * MON-XYZ",
+        // Control: a weekday range in the minute field is invalid.
+        "MON-FRI * * * *",
+        // Aliases must belong to the field, even inside a range or list.
+        "0 0 * * JAN", "0 0 * MON *", "0 0 1 JAN-MON *", "0 0 * * MON,JAN",
+        // Repeated separators, empty operands and overflowing integers.
+        ",1 * * * *", "1, * * * *", "1--5 * * * *", "1-2-3 * * * *",
+        "*/1/2 * * * *", "1-/2 * * * *", "2147483648 * * * *",
+        "*/2147483648 * * * *", "1,2147483648 * * * *",
+        // Special tokens must be complete, in the correct day field, and in bounds.
+        "? * * * *", "L * * * *", "0 0 W * *", "0 0 0W * *", "0 0 32W * *",
+        "0 0 L-31 * *", "0 0 L- * *", "0 0 1W,2W * *", "0 0 L/2 * *",
+        "0 0 * * 8L", "0 0 * * 5#0", "0 0 * * 5#6", "0 0 * * 5#",
+        "0 0 * * 5#2#3", "0 0 * * 5#2,6#3", "0 0 * * JANL", "0 0 * * JAN#2",
+        "0 0 C * *", "0 0 5C * *",
+        // UTF-8 trimming must not silently remove non-whitespace control bytes.
+        "\0* * * * *", "* * * * *\0"
+    ]);
+
+    public static TheoryData<string, ParsingApi> ValidSegmentParsingCases => ForEveryParsingApi([
+        // Boundary values, lists, ranges, steps and their combinations.
+        "0,59 0,23 1,31 1,12 0,7", "0-59 * * * *", "*/1 * * * *",
+        "1-59/2 * * * *", "0,15-45/15 * * * *",
+        // Alias ranges/lists in their actual month and weekday fields.
+        "0 0 * * MON-FRI", "0 0 * * mon-fri", "0 0 * * MON,WED,FRI",
+        "0 0 1 JAN-MAR *", "0 0 1 JAN,JUN,DEC *",
+        // Six/seven fields use a different index mapping for numeric bounds.
+        "0-59 0-59 0-23 1-31 1-12 ?", "0 0 12 * * ? 1970-2099",
+        // Numeric starts and alias ranges can also carry a positive step.
+        "0/15 * * * *", "0 0 1 JAN-MAR/2 *", "0 0 * * MON-FRI/2",
+        "0 0 1 NOV-FEB *", "0 0 * * FRI-MON",
+        // Supported day modifiers remain valid through every entry point.
+        "0 0 L * *", "0 0 LW * *", "0 0 L-3 * *", "0 0 1W * *", "0 0 31W * *",
+        "0 0 * * L", "0 0 * * 5L", "0 0 * * FRIL", "0 0 * * 5#1", "0 0 * * FRI#5",
+        "0 0 lw * *", "0 0 * * fri#3", "0 0 12 ? * MON"
+    ]);
+
+    private static TheoryData<string, ParsingApi> ForEveryParsingApi(string[] expressions) {
+        TheoryData<string, ParsingApi> cases = new();
+        foreach(string expression in expressions) {
+            foreach(ParsingApi api in Enum.GetValues<ParsingApi>()) {
+                cases.Add(expression, api);
+            }
+        }
+        return cases;
+    }
+
+    private static bool TryParseUsing(ParsingApi api, string text, out CronExpression result) {
+        // Seed a nonempty value to verify failures overwrite the out parameter.
+        result = CronExpression.Daily;
+        return api switch {
+            ParsingApi.String => CronExpression.TryParse(text, out result),
+            ParsingApi.CharSpan => CronExpression.TryParse(text.AsSpan(), out result),
+            ParsingApi.Utf8Span => CronExpression.TryParse(Encoding.UTF8.GetBytes(text), out result),
+            ParsingApi.Parsable => TryParseViaParsable<CronExpression>(text, out result),
+            ParsingApi.SpanParsable => TryParseViaSpanParsable<CronExpression>(text.AsSpan(), out result),
+            ParsingApi.Utf8SpanParsable => TestHelpers.TryParseUtf8Helper(Encoding.UTF8.GetBytes(text), out result),
+            _ => throw new ArgumentOutOfRangeException(nameof(api))
+        };
+    }
+
+    private static CronExpression ParseUsing(ParsingApi api, string text) => api switch {
+        ParsingApi.String => CronExpression.Parse(text),
+        ParsingApi.CharSpan => CronExpression.Parse(text.AsSpan()),
+        ParsingApi.Utf8Span => CronExpression.Parse(Encoding.UTF8.GetBytes(text)),
+        ParsingApi.Parsable => TestHelpers.ParseHelper<CronExpression>(text),
+        ParsingApi.SpanParsable => TestHelpers.ParseSpanHelper<CronExpression>(text),
+        ParsingApi.Utf8SpanParsable => TestHelpers.ParseUtf8Helper<CronExpression>(text),
+        _ => throw new ArgumentOutOfRangeException(nameof(api))
+    };
+
+    private static bool TryParseViaParsable<T>(string text, out T result) where T : IParsable<T>
+        => T.TryParse(text, System.Globalization.CultureInfo.InvariantCulture, out result!);
+
+    private static bool TryParseViaSpanParsable<T>(ReadOnlySpan<char> text, out T result) where T : ISpanParsable<T>
+        => T.TryParse(text, System.Globalization.CultureInfo.InvariantCulture, out result!);
 
     [Fact]
     [Trait("Category", "Validation")]
@@ -210,6 +352,34 @@ public sealed class CronExpressionTests {
         var ex = Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<CronExpression>(json));
 
         Assert.Contains("not a valid CronExpression", ex.Message);
+    }
+
+    [Theory]
+    [Trait("Category", "Serialization")]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("*abc * * * *")]
+    [InlineData("*/0 * * * *")]
+    [InlineData("99-100 * * * *")]
+    public void JsonDeserialize_InvalidExpression_ShouldRejectValuesAndDictionaryKeys(string invalidCron) {
+        string jsonString = JsonSerializer.Serialize(invalidCron);
+
+        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<CronExpression>(jsonString));
+        Assert.Throws<JsonException>(() =>
+            JsonSerializer.Deserialize<Dictionary<CronExpression, int>>("{" + jsonString + ":1}"));
+    }
+
+    [Theory]
+    [Trait("Category", "Serialization")]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("*abc * * * *")]
+    [InlineData("*/0 * * * *")]
+    [InlineData("99-100 * * * *")]
+    public void TypeConverter_InvalidExpression_ShouldThrowFormatException(string invalidCron) {
+        var converter = TypeDescriptor.GetConverter(typeof(CronExpression));
+
+        Assert.Throws<FormatException>(() => converter.ConvertFrom(invalidCron));
     }
 
     [Fact]

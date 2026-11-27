@@ -11,11 +11,17 @@ using Wiaoj.Primitives.JsonConverters;
 
 namespace Wiaoj.Primitives;
 /// <summary>
-/// Represents a structurally valid Cron expression (supporting 5 to 7 fields: Linux or Quartz standards).
+/// Represents a validated Cron expression with five fields, or six/seven fields including seconds and an optional year.
 /// </summary>
 /// <remarks>
-/// This value object prevents "primitive obsession" by ensuring the given string matches the basic 
-/// structural rules of a cron expression (valid characters and correct field count) before it reaches the scheduler.
+/// Validates field counts, numeric bounds, month/weekday aliases, lists, ranges and positive integer steps.
+/// Five-field expressions omit seconds; years are limited to 1970-2099 and numeric weekdays to 0-7.
+/// Aliases are case-insensitive and restricted to their month or weekday field. Range endpoints are validated
+/// independently, allowing wrapping ranges. Day fields also support ?, L, LW, L-n, nW, dL and d#n
+/// (where d is a weekday number or alias and n in d#n is 1-5). Special day tokens must occupy the entire field.
+/// Scheduler-specific extensions such as C, H and macros are not supported. Calendar feasibility,
+/// weekday numbering conventions, wrapping-range interpretation and relationships between day fields
+/// remain the scheduler's responsibility. Empty input is invalid; <see cref="Empty"/> is an uninitialized sentinel.
 /// </remarks>
 [DebuggerDisplay("{ToString(),nq}")]
 [JsonConverter(typeof(CronExpressionJsonConverter))]
@@ -41,6 +47,9 @@ public readonly record struct CronExpression :
     /// Gets the underlying Cron expression string.
     /// </summary>
     public string Value => this._value ?? string.Empty;
+
+    /// <summary>Gets whether this value is the empty (uninitialized) sentinel.</summary>
+    public bool IsEmpty => string.IsNullOrEmpty(this._value);
 
     /// <summary>
     /// Represents an empty (uninitialized) Cron expression.
@@ -140,8 +149,8 @@ public readonly record struct CronExpression :
     private static bool TryParseInternal(ReadOnlySpan<char> s, out CronExpression result) {
         ReadOnlySpan<char> trimmed = s.Trim();
         if(trimmed.IsEmpty) {
-            result = Empty;
-            return true;
+            result = default;
+            return false;
         }
 
         // 1. SIMD Karakter Kontrolü
@@ -181,23 +190,9 @@ public readonly record struct CronExpression :
             ReadOnlySpan<char> segment = trimmed[start..pos];
             currentFieldIndex++;
 
-            // Mantıksal Kontrol
-            if(int.TryParse(segment, out int val)) {
-                // Artık totalFields biliniyor, IsValidFieldValue doğru çalışacak
-                if(!IsValidFieldValue(currentFieldIndex, totalFields, val)) {
-                    result = default;
-                    return false;
-                }
-            }
-            else {
-                char firstChar = segment[0];
-                if(!char.IsDigit(firstChar) &&
-                    firstChar is not '*' and not '?' and not '/' and not '-' and not 'L' and not 'W' and not '#' and not 'C') {
-                    if(!IsValidAlias(segment)) {
-                        result = default;
-                        return false;
-                    }
-                }
+            if(!IsValidSegment(segment, currentFieldIndex, totalFields)) {
+                result = default;
+                return false;
             }
         }
 
@@ -210,12 +205,12 @@ public readonly record struct CronExpression :
     [SkipLocalsInit]
     private static bool TryParseInternal(ReadOnlySpan<byte> utf8Text, out CronExpression result) {
         // Trim standard ASCII whitespace bytes
-        while(utf8Text.Length > 0 && utf8Text[0] <= 32) utf8Text = utf8Text[1..];
-        while(utf8Text.Length > 0 && utf8Text[^1] <= 32) utf8Text = utf8Text[..^1];
+        while(utf8Text.Length > 0 && IsAsciiWhiteSpace(utf8Text[0])) utf8Text = utf8Text[1..];
+        while(utf8Text.Length > 0 && IsAsciiWhiteSpace(utf8Text[^1])) utf8Text = utf8Text[..^1];
 
         if(utf8Text.IsEmpty) {
-            result = Empty;
-            return true;
+            result = default;
+            return false;
         }
 
         // SIMD validation
@@ -230,6 +225,69 @@ public readonly record struct CronExpression :
         int written = Encoding.UTF8.GetChars(utf8Text, charBuffer);
 
         return TryParseInternal(charBuffer[..written], out result);
+    }
+
+    private static bool IsAsciiWhiteSpace(byte value) => value is 32 or >= 9 and <= 13;
+
+    private static bool IsValidSegment(ReadOnlySpan<char> segment, int fieldIndex, int totalFields) {
+        int logicalIndex = totalFields == 5 ? fieldIndex + 1 : fieldIndex;
+        if(IsValidDayToken(segment, fieldIndex, totalFields, logicalIndex)) return true;
+
+        // Validate every list item; empty items (including a trailing comma) are invalid.
+        while(true) {
+            int comma = segment.IndexOf(',');
+            ReadOnlySpan<char> item = comma < 0 ? segment : segment[..comma];
+            if(!IsValidRangeOrStep(item, fieldIndex, totalFields)) return false;
+            if(comma < 0) return true;
+            segment = segment[(comma + 1)..];
+        }
+    }
+
+    private static bool IsValidRangeOrStep(ReadOnlySpan<char> item, int fieldIndex, int totalFields) {
+        int slash = item.IndexOf('/');
+        if(slash >= 0) {
+            // None rejects signs, additional slashes, whitespace and integer overflow.
+            if(!TryParseNumber(item[(slash + 1)..], out int step) || step <= 0) return false;
+            item = item[..slash];
+        }
+
+        if(item.SequenceEqual("*")) return true;
+        int dash = item.IndexOf('-');
+        if(dash < 0) return IsValidValue(item, fieldIndex, totalFields);
+        return IsValidValue(item[..dash], fieldIndex, totalFields)
+            && IsValidValue(item[(dash + 1)..], fieldIndex, totalFields);
+    }
+
+    private static bool IsValidDayToken(ReadOnlySpan<char> token, int fieldIndex, int totalFields, int logicalIndex) {
+        if(logicalIndex is not (4 or 6)) return false;
+        if(token.SequenceEqual("?")) return true;
+
+        if(logicalIndex == 4) {
+            if(token.Equals("L", StringComparison.OrdinalIgnoreCase)
+                || token.Equals("LW", StringComparison.OrdinalIgnoreCase)) return true;
+            if(token.StartsWith("L-", StringComparison.OrdinalIgnoreCase)) {
+                return TryParseNumber(token[2..], out int offset) && offset is >= 0 and <= 30;
+            }
+            return token.Length > 1 && (token[^1] is 'W' or 'w')
+                && TryParseNumber(token[..^1], out int day) && day is >= 1 and <= 31;
+        }
+
+        if(token.Equals("L", StringComparison.OrdinalIgnoreCase)) return true;
+        if(token.Length > 1 && (token[^1] is 'L' or 'l')) {
+            return IsValidValue(token[..^1], fieldIndex, totalFields);
+        }
+        int hash = token.IndexOf('#');
+        return hash > 0 && IsValidValue(token[..hash], fieldIndex, totalFields)
+            && TryParseNumber(token[(hash + 1)..], out int occurrence) && occurrence is >= 1 and <= 5;
+    }
+
+    private static bool TryParseNumber(ReadOnlySpan<char> token, out int value)
+        => int.TryParse(token, NumberStyles.None, CultureInfo.InvariantCulture, out value);
+
+    private static bool IsValidValue(ReadOnlySpan<char> token, int fieldIndex, int totalFields) {
+        if(TryParseNumber(token, out int value)) return IsValidFieldValue(fieldIndex, totalFields, value);
+        int logicalIndex = totalFields == 5 ? fieldIndex + 1 : fieldIndex;
+        return IsValidAlias(token, logicalIndex);
     }
 
     private static string NormalizeSpaces(ReadOnlySpan<char> s) {
@@ -272,8 +330,9 @@ public readonly record struct CronExpression :
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool IsValidAlias(ReadOnlySpan<char> segment) {
+    private static bool IsValidAlias(ReadOnlySpan<char> segment, int logicalIndex) {
         if(segment.Length != 3) return false;
+        if(logicalIndex is not (5 or 6)) return false;
 
         // SWAR (SIMD Within A Register) Tekniği
         // & 0xDF maskesi ASCII harflerini bitwise seviyesinde anında büyük harfe (A-Z) çevirir.
@@ -286,7 +345,7 @@ public readonly record struct CronExpression :
         uint packed = (c0 << 16) | (c1 << 8) | c2;
 
         // Artık 3 harfli string kontrolü değil, inanılmaz hızlı bir tam sayı (integer) lookup yapıyoruz.
-        return packed switch {
+        return logicalIndex == 6 ? packed switch {
             // --- GÜNLER ---
             0x53554E => true, // SUN (S=0x53, U=0x55, N=0x4E)
             0x4D4F4E => true, // MON
@@ -296,6 +355,8 @@ public readonly record struct CronExpression :
             0x465249 => true, // FRI
             0x534154 => true, // SAT
 
+            _ => false
+        } : packed switch {
             // --- AYLAR ---
             0x4A414E => true, // JAN
             0x464542 => true, // FEB
