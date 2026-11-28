@@ -12,7 +12,8 @@ namespace Wiaoj.Primitives.Tests.Unit;
 public sealed class MonotonicTimestampOverflowTests {
 
     private sealed class FixedTimeProvider(long timestamp, long frequency) : TimeProvider {
-        public override long GetTimestamp() => timestamp;
+        public long Timestamp { get; set; } = timestamp;
+        public override long GetTimestamp() => Timestamp;
         public override long TimestampFrequency => frequency;
     }
 
@@ -27,22 +28,29 @@ public sealed class MonotonicTimestampOverflowTests {
     [InlineData(123_456_789, 1_000)]
     [InlineData(987_654_321_987, 3)]
     public void From_TimeProvider_ShouldScaleExactly(long rawTicks, long frequency) {
-        MonotonicTimestamp timestamp = MonotonicTimestamp.From(new FixedTimeProvider(rawTicks, frequency));
+        FixedTimeProvider provider = new(0, frequency);
+        MonotonicTimestamp.From(provider);
+        provider.Timestamp = rawTicks;
+        MonotonicTimestamp timestamp = MonotonicTimestamp.From(provider);
 
         Assert.Equal(Expected(rawTicks, Stopwatch.Frequency, frequency), timestamp.RawTicks);
     }
 
     [Fact]
-    public void From_TimeProvider_ShouldKeepTicks_WhenTheFrequencyMatches() {
+    public void From_TimeProvider_ShouldStartAtZero_WhenTheFrequencyMatches() {
         MonotonicTimestamp timestamp = MonotonicTimestamp.From(new FixedTimeProvider(long.MaxValue, Stopwatch.Frequency));
 
-        Assert.Equal(long.MaxValue, timestamp.RawTicks);
+        Assert.Equal(0, timestamp.RawTicks);
     }
 
     [Fact]
     public void From_TimeProvider_ShouldThrow_WhenScalingOverflows() {
-        Assert.Throws<OverflowException>(() => MonotonicTimestamp.From(new FixedTimeProvider(long.MaxValue, 1)));
-        Assert.Throws<OverflowException>(() => MonotonicTimestamp.From(new FixedTimeProvider(long.MinValue, 1)));
+        FixedTimeProvider provider = new(0, 1);
+        MonotonicTimestamp.From(provider);
+        provider.Timestamp = long.MaxValue;
+        Assert.Throws<OverflowException>(() => MonotonicTimestamp.From(provider));
+        provider.Timestamp = long.MinValue;
+        Assert.Throws<OverflowException>(() => MonotonicTimestamp.From(provider));
     }
 
     [Theory]

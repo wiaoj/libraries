@@ -45,6 +45,11 @@ public readonly record struct MonotonicTimestamp :
     // -------------------------------------------------------------------------
 
     private readonly long _ticks;
+    private static readonly ConditionalWeakTable<TimeProvider, ProviderOrigin> ProviderOrigins = new();
+
+    private sealed class ProviderOrigin(long ticks) {
+        public long Ticks { get; } = ticks;
+    }
 
     /// <summary>
     /// Represents an empty or uninitialized monotonic timestamp (0 ticks).
@@ -113,20 +118,27 @@ public readonly record struct MonotonicTimestamp :
     /// </summary>
     /// <param name="timeProvider">The time provider instance.</param>
     /// <returns>A new <see cref="MonotonicTimestamp"/> instance.</returns>
+    /// <remarks>
+    /// Custom providers use an origin captured on their first use, even when their frequency matches
+    /// the system counter. Only timestamps from the same provider instance can be compared.
+    /// Use provider-taking elapsed-time helpers for custom providers. <see cref="TimeProvider.System"/>
+    /// retains the system counter origin and is compatible with <see cref="Now"/>.
+    /// </remarks>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="timeProvider"/> is null.</exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static MonotonicTimestamp From(TimeProvider timeProvider) {
         Preca.ThrowIfNull(timeProvider);
 
-        long rawTicks = timeProvider.GetTimestamp();
-        long providerFreq = timeProvider.TimestampFrequency;
-
-        if(providerFreq == Stopwatch.Frequency) {
-            return new MonotonicTimestamp(rawTicks);
+        if(ReferenceEquals(timeProvider, TimeProvider.System)) {
+            return new MonotonicTimestamp(timeProvider.GetTimestamp());
         }
 
-        // Integer math: a double loses precision once the product passes 2^53 (months of uptime at 1 ns resolution).
-        return new MonotonicTimestamp(Scale(rawTicks, Stopwatch.Frequency, providerFreq));
+        // Resolve the shared origin before reading "now", including on concurrent first use.
+        ProviderOrigin origin = ProviderOrigins.GetValue(timeProvider, static provider => new(provider.GetTimestamp()));
+        // Absolute provider counters (e.g. FakeTimeProvider's date ticks) may overflow when scaled.
+        // Widen before subtraction as well: the difference of two long counters may exceed long.
+        Int128 elapsed = (Int128)timeProvider.GetTimestamp() - origin.Ticks;
+        return new MonotonicTimestamp(checked((long)(elapsed * Stopwatch.Frequency / timeProvider.TimestampFrequency)));
     }
 
     // -------------------------------------------------------------------------
@@ -194,7 +206,7 @@ public readonly record struct MonotonicTimestamp :
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public TimeSpan ElapsedSince(TimeProvider timeProvider) {
         Preca.ThrowIfNull(timeProvider);
-        return timeProvider.GetElapsedTime(this._ticks);
+        return From(timeProvider) - this;
     }
 
     /// <summary>
