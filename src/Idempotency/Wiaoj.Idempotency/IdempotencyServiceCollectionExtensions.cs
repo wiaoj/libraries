@@ -9,6 +9,27 @@ namespace Microsoft.Extensions.DependencyInjection;
 /// Registration for idempotency stores.
 /// </summary>
 public static class IdempotencyServiceCollectionExtensions {
+    /// <summary>Creates a builder without selecting a store.</summary>
+    /// <param name="services">The service collection backing the builder.</param>
+    /// <returns>The builder for configuring idempotency integrations.</returns>
+    public static IIdempotencyBuilder AddWiaojIdempotency(this IServiceCollection services) {
+        Preca.ThrowIfNull(services);
+        return new Wiaoj.Idempotency.DependencyInjection.IdempotencyBuilder(services);
+    }
+
+    /// <summary>Configures idempotency integrations and returns the original collection.</summary>
+    /// <param name="services">The service collection backing the builder.</param>
+    /// <param name="configure">The callback used to configure the builder.</param>
+    /// <returns>The same service collection, for chaining.</returns>
+    public static IServiceCollection AddWiaojIdempotency(
+        this IServiceCollection services, Action<IIdempotencyBuilder> configure) {
+        Preca.ThrowIfNull(services);
+        Preca.ThrowIfNull(configure);
+
+        configure(services.AddWiaojIdempotency());
+        return services;
+    }
+
     /// <summary>
     /// Registers the in-process <see cref="InMemoryIdempotencyStore"/> as the <see cref="IIdempotencyStore"/>.
     /// </summary>

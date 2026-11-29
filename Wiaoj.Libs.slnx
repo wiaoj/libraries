@@ -184,6 +184,7 @@
     <Project Path="tests/DistributedCounter/Wiaoj.DistributedCounter.Tests.Unit/Wiaoj.DistributedCounter.Tests.Unit.csproj" Id="3b49f798-09fc-4e18-899b-5011603b215f" />
   </Folder>
   <Folder Name="/tests/Idempotency/">
+    <Project Path="tests/Idempotency/Wiaoj.Idempotency.Tests.Unit/Wiaoj.Idempotency.Tests.Unit.csproj" />
     <Project Path="tests/Idempotency/Wiaoj.Idempotency.Redis.Tests.Integration/Wiaoj.Idempotency.Redis.Tests.Integration.csproj" />
   </Folder>
   <Folder Name="/tests/Identifiers/">
