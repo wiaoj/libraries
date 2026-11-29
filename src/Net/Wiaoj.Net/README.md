@@ -30,6 +30,17 @@ HttpClient client = new(new SocketsHttpHandler().UseOutboundNetworkPolicy(Outbou
 
 A refused connection throws `HttpRequestException`, with an `OutboundNetworkPolicyException` as its inner exception. The message names the host and port but not the addresses it resolved to, so it gives no map of the internal network.
 
+### A connection that is not HTTP
+
+SMTP, a database driver or any raw TCP client cannot take a `SocketsHttpHandler`. Open the socket through the policy instead, and hand it to the client:
+
+```csharp
+using Socket socket = await OutboundNetworkPolicy.PublicOnly.ConnectAsync(host, port, ct);
+await smtp.ConnectAsync(socket, host, port, SecureSocketOptions.Auto, ct); // MailKit: connect over the socket given
+```
+
+The check is the handler's, made at the same moment: the host is resolved once, only an allowed address is connected to, and several are raced as Happy Eyeballs. A refusal throws `OutboundNetworkPolicyException`. A client that resolves the host again by itself bypasses the policy, so give it the socket, never the host alone.
+
 ### Checking a URL when it is registered
 
 To validate a URL someone supplied before any request is made, for example when a webhook endpoint is registered, check its host. The check returns a result, not an exception:
