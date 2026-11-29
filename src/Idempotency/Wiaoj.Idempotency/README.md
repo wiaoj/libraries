@@ -12,6 +12,16 @@ dotnet add package Wiaoj.Idempotency
 builder.Services.AddInMemoryIdempotencyStore();
 ```
 
+For integrations that configure several registrations together, use the same builder in fluent or callback form:
+
+```csharp
+builder.Services.AddWiaojIdempotency().UseInMemory();
+// Or:
+builder.Services.AddWiaojIdempotency(idempotency => idempotency.UseInMemory());
+```
+
+`AddWiaojIdempotency` alone does not register or replace an `IIdempotencyStore`. Integration packages can extend the public builder via its `Services` property; they do not depend on its concrete implementation. Existing direct in-memory and Redis registrations continue to work unchanged.
+
 ```csharp
 public sealed class OrderHandler(IIdempotencyStore claims) {
     public async Task HandleAsync(OrderPlaced message, CancellationToken ct) {
