@@ -82,6 +82,11 @@ public static class OutboundNetworkPolicyHandlerExtensions {
     }
 
     internal static async ValueTask<Stream> ConnectAsync(DnsEndPoint endpoint, OutboundNetworkPolicy policy, DnsResolver resolver, HappyEyeballsConnector connector, CancellationToken cancellationToken) {
+        Socket socket = await ConnectSocketAsync(endpoint, policy, resolver, connector, cancellationToken).ConfigureAwait(false);
+        return new NetworkStream(socket, ownsSocket: true);
+    }
+
+    internal static async ValueTask<Socket> ConnectSocketAsync(DnsEndPoint endpoint, OutboundNetworkPolicy policy, DnsResolver resolver, HappyEyeballsConnector connector, CancellationToken cancellationToken) {
         // A refused port needs no lookup: nothing the host resolves to could make it allowed.
         if(!policy.IsPortAllowed(endpoint.Port)) {
             OutboundNetworkMeter.RecordRefused(OutboundNetworkMeter.ConnectStage, OutboundRefusalReason.Port, scope: null);
@@ -97,7 +102,6 @@ public static class OutboundNetworkPolicyHandlerExtensions {
             throw new OutboundNetworkPolicyException(endpoint.Host, endpoint.Port, refusal);
         }
 
-        Socket socket = await connector.ConnectAsync(HappyEyeballsConnector.Interleave(allowed), endpoint.Port, cancellationToken).ConfigureAwait(false);
-        return new NetworkStream(socket, ownsSocket: true);
+        return await connector.ConnectAsync(HappyEyeballsConnector.Interleave(allowed), endpoint.Port, cancellationToken).ConfigureAwait(false);
     }
 }

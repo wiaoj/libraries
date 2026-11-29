@@ -294,4 +294,43 @@ public sealed record OutboundNetworkPolicy {
         // IdnHost is the punycode form DNS resolves; an IPv6 literal keeps its brackets, which IPAddress.TryParse accepts.
         return await this.CheckHostAsync(url.IdnHost, resolver, cancellationToken).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// Opens a TCP connection to <paramref name="host"/> on <paramref name="port"/> through an address this policy allows,
+    /// resolving with the system resolver; see <see cref="ConnectAsync(string, int, DnsResolver, CancellationToken)"/>.
+    /// </summary>
+    /// <param name="host">A host name or IP literal (with or without IPv6 brackets).</param>
+    /// <param name="port">The port to connect to.</param>
+    /// <param name="cancellationToken">Cancels the resolution and the connection.</param>
+    /// <returns>The connected socket, owned by the caller.</returns>
+    /// <exception cref="OutboundNetworkPolicyException">The port, or every address the host resolves to, is refused.</exception>
+    public ValueTask<System.Net.Sockets.Socket> ConnectAsync(string host, int port, CancellationToken cancellationToken = default) {
+        return this.ConnectAsync(host, port, DnsResolver.System, cancellationToken);
+    }
+
+    /// <summary>
+    /// Opens a TCP connection to <paramref name="host"/> on <paramref name="port"/> through an address this policy allows —
+    /// for a protocol that is not HTTP (SMTP, a database, a raw socket), where
+    /// <see cref="OutboundNetworkPolicyHandlerExtensions.UseOutboundNetworkPolicy(SocketsHttpHandler, OutboundNetworkPolicy)"/>
+    /// cannot be used.
+    /// </summary>
+    /// <param name="host">A host name or IP literal (with or without IPv6 brackets).</param>
+    /// <param name="port">The port to connect to.</param>
+    /// <param name="resolver">Resolves host names; an IP literal is decided without it.</param>
+    /// <param name="cancellationToken">Cancels the resolution and the connection.</param>
+    /// <returns>The connected socket, owned by the caller.</returns>
+    /// <exception cref="OutboundNetworkPolicyException">The port, or every address the host resolves to, is refused.</exception>
+    /// <remarks>
+    /// The check is the one the HTTP handler makes, at the same moment: the host is resolved once and only an allowed
+    /// address is connected to, so DNS cannot answer differently between the check and the connection. Several allowed
+    /// addresses are raced as Happy Eyeballs (RFC 8305). Hand the socket to the protocol's client (for example a
+    /// <see cref="System.Net.Sockets.NetworkStream"/>, or a client library's connect-with-socket overload); a client that
+    /// resolves the host again on its own bypasses the policy.
+    /// </remarks>
+    public ValueTask<System.Net.Sockets.Socket> ConnectAsync(string host, int port, DnsResolver resolver, CancellationToken cancellationToken = default) {
+        Preca.ThrowIfNullOrWhiteSpace(host);
+        Preca.ThrowIfOutOfRange(port, IPEndPoint.MinPort + 1, IPEndPoint.MaxPort);
+        Preca.ThrowIfNull(resolver);
+        return OutboundNetworkPolicyHandlerExtensions.ConnectSocketAsync(new DnsEndPoint(host, port), this, resolver, HappyEyeballsConnector.Default, cancellationToken);
+    }
 }
