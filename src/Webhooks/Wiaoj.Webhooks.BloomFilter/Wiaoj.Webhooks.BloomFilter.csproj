@@ -7,6 +7,9 @@
     <PackageId>Wiaoj.Webhooks.BloomFilter</PackageId>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <EnablePackageValidation>true</EnablePackageValidation>
+    <Description>Bloom filter integration for webhook processing.</Description>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
 
 	<ItemGroup>

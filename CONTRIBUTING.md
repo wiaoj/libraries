@@ -2,6 +2,23 @@
 
 Conventions every package in this repository follows. A pull request that changes a public API is checked against them.
 
+## NuGet packaging
+
+- Preserve each project's target frameworks, assembly name, package ID, and
+  namespace conventions. Source generators shipped inside another package stay
+  non-packable; do not add an independent NuGet package for them.
+- A packable project generates API XML and declares a real README packed at the
+  package root. Use its own README when available or the relevant package-family
+  guide. Do not add a second item that packs to the same README path.
+- Enable package validation. Set a baseline only after that package ID has a
+  published version to compare against. Do not copy a different package's
+  baseline or suppress a compatibility error just to make pack pass.
+- Treat warnings as errors for packages that build cleanly. Set AOT compatibility
+  only when appropriate to the package and supported by analyzer and dependency
+  checks. An AOT analyzer build is not a native application smoke test.
+- Wiaoj.Publish.slnf is the explicit release allowlist. A project being packable
+  does not automatically include it in public release.
+
 ## Dependency injection
 
 ### Registration shape

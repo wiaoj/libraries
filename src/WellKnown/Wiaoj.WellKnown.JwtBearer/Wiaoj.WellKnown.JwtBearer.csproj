@@ -10,6 +10,7 @@
 		<GenerateDocumentationFile>true</GenerateDocumentationFile>
 		<TreatWarningsAsErrors>true</TreatWarningsAsErrors>
 		<PackageReadmeFile>README.md</PackageReadmeFile>
+		<Description>JWT bearer integration for OAuth protected resource metadata.</Description>
 	</PropertyGroup>
 
 	<ItemGroup>

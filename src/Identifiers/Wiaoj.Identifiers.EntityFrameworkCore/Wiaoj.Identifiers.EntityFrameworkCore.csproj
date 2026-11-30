@@ -10,6 +10,7 @@
 		<GenerateDocumentationFile>true</GenerateDocumentationFile>
 		<TreatWarningsAsErrors>true</TreatWarningsAsErrors>
 		<PackageReadmeFile>README.md</PackageReadmeFile>
+		<Description>Entity Framework Core integration for typed identifiers.</Description>
 	</PropertyGroup>
 
 	<ItemGroup>

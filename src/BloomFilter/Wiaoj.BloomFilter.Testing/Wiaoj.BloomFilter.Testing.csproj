@@ -8,6 +8,8 @@
 
 		<GenerateDocumentationFile>true</GenerateDocumentationFile>
 		<PackageReadmeFile>README.md</PackageReadmeFile>
+		<EnablePackageValidation>true</EnablePackageValidation>
+		<Description>Test support for consumers of Wiaoj.BloomFilter.</Description>
 	</PropertyGroup>
 
 	<ItemGroup> 

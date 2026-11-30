@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 	<PropertyGroup>
 		<EnablePackageValidation>true</EnablePackageValidation>
 		<PackageValidationBaselineVersion>0.3.0-alpha.1</PackageValidationBaselineVersion>
@@ -10,6 +10,8 @@
 		<Description>ASP.NET Core dependency injection integration for Wiaoj Serialization.</Description>
 		<PackageTags>serialization;di;ioc;wiaoj</PackageTags>
 		<IsPackable>true</IsPackable>
+		<GenerateDocumentationFile>true</GenerateDocumentationFile>
+		<PackageReadmeFile>README.md</PackageReadmeFile>
 	</PropertyGroup>
 
 	<ItemGroup>
@@ -21,4 +23,8 @@
 		<ProjectReference Include="..\Wiaoj.Serialization.Abstractions\Wiaoj.Serialization.Abstractions.csproj" />	 
 		<ProjectReference Include="..\..\..\Extensions\DependencyInjection\Wiaoj.Extensions.DependencyInjection\Wiaoj.Extensions.DependencyInjection.csproj" />
 	</ItemGroup>
+  <ItemGroup>
+    <None Include="..\..\README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
 </Project>

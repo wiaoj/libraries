@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <EnablePackageValidation>true</EnablePackageValidation>
@@ -12,6 +12,7 @@
 	  <PackageReadmeFile>README.md</PackageReadmeFile>
 
 	  <IsAotCompatible>true</IsAotCompatible>
+    <Description>Query composition for filtering and sorting application data.</Description>
   </PropertyGroup>
 
   <ItemGroup>

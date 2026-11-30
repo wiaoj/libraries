@@ -7,6 +7,10 @@
 		<Description>Encrypts what a Wiaoj serializer writes with a Wiaoj.Security key ring: authenticated AES-GCM that follows key rotation.</Description>
 		<PackageTags>serialization;security;encryption;aes-gcm;key-rotation;wiaoj</PackageTags>
 		<IsPackable>true</IsPackable>
+		<RootNamespace>Wiaoj.Serialization.Security</RootNamespace>
+		<AssemblyName>Wiaoj.Serialization.Security</AssemblyName>
+		<GenerateDocumentationFile>true</GenerateDocumentationFile>
+		<PackageReadmeFile>README.md</PackageReadmeFile>
 	</PropertyGroup>
 
 	<ItemGroup>
@@ -16,4 +20,8 @@
 		<ProjectReference Include="..\..\Core\Wiaoj.Serialization.Abstractions\Wiaoj.Serialization.Abstractions.csproj" />
 		<ProjectReference Include="..\..\Core\Wiaoj.Serialization.DependencyInjection\Wiaoj.Serialization.DependencyInjection.csproj" />
 	</ItemGroup>
+  <ItemGroup>
+    <None Include="..\..\README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
 </Project>

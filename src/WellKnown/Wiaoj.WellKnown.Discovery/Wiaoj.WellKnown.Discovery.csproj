@@ -11,6 +11,7 @@
 		<TreatWarningsAsErrors>true</TreatWarningsAsErrors>
 		<IsAotCompatible>true</IsAotCompatible>
 		<PackageReadmeFile>README.md</PackageReadmeFile>
+		<Description>Client discovery for well-known OAuth and authorization server metadata.</Description>
 	</PropertyGroup>
 
 	<ItemGroup>

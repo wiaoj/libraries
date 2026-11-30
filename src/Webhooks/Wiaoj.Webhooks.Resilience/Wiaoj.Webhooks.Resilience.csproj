@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -7,14 +7,18 @@
 	  <PackageId>Wiaoj.Webhooks.Resilience</PackageId>
 	  <GenerateDocumentationFile>true</GenerateDocumentationFile>
 	  <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <EnablePackageValidation>true</EnablePackageValidation>
+    <Description>Circuit breaker integration for outbound webhook delivery.</Description>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
 
-	<ItemGroup>
-		<None Include="README.md" Pack="true" PackagePath="\" />
-	</ItemGroup>
 	
   <ItemGroup>
     <ProjectReference Include="..\..\Resilience\Wiaoj.Resilience\Wiaoj.Resilience.csproj" />
     <ProjectReference Include="..\Wiaoj.Webhooks\Wiaoj.Webhooks.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <None Include="..\README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
 </Project>

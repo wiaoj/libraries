@@ -46,6 +46,46 @@ public interface ICircuitBreaker {
     /// <param name="key">The identifier key of the target service or endpoint.</param>
     /// <param name="cancellationToken">A token to observe for cancellation requests.</param>
     ValueTask OnFailureAsync(string key, CancellationToken cancellationToken = default);
+
+    /// <summary>Executes an asynchronous operation under circuit breaker protection with explicit caller state.</summary>
+    /// <typeparam name="TState">The type of the state passed to the operation.</typeparam>
+    /// <typeparam name="TResult">The operation result type.</typeparam>
+    /// <param name="key">The key identifying the protected operation.</param>
+    /// <param name="state">The value passed to the operation; it may be <see langword="null"/> for a nullable state type.</param>
+    /// <param name="operation">The callback receiving the state and caller cancellation token.</param>
+    /// <param name="cancellationToken">A token that observes cancellation requested by the caller.</param>
+    /// <returns>The operation result.</returns>
+    /// <exception cref="ArgumentException">Thrown when <paramref name="key"/> is empty or whitespace.</exception>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="key"/> or <paramref name="operation"/> is null.</exception>
+    /// <exception cref="CircuitBreakerOpenException">Thrown when the circuit denies execution.</exception>
+    /// <exception cref="OperationCanceledException">Thrown when the caller cancels execution.</exception>
+    /// <remarks>A bookkeeping error does not replace the operation outcome. A static callback avoids capturing state.</remarks>
+    [System.Runtime.CompilerServices.OverloadResolutionPriority(1)]
+    ValueTask<TResult> ExecuteAsync<TState, TResult>(
+        string key,
+        TState state,
+        Func<TState, CancellationToken, ValueTask<TResult>> operation,
+        CancellationToken cancellationToken = default) =>
+        CircuitBreakerExecutionExtensions.ExecuteCoreAsync(this, key, state, operation, cancellationToken);
+
+    /// <summary>Executes an asynchronous operation under circuit breaker protection with explicit caller state.</summary>
+    /// <typeparam name="TState">The type of the state passed to the operation.</typeparam>
+    /// <param name="key">The key identifying the protected operation.</param>
+    /// <param name="state">The value passed to the operation; it may be <see langword="null"/> for a nullable state type.</param>
+    /// <param name="operation">The callback receiving the state and caller cancellation token.</param>
+    /// <param name="cancellationToken">A token that observes cancellation requested by the caller.</param>
+    /// <returns>A task representing completion of the operation.</returns>
+    /// <exception cref="ArgumentException">Thrown when <paramref name="key"/> is empty or whitespace.</exception>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="key"/> or <paramref name="operation"/> is null.</exception>
+    /// <exception cref="CircuitBreakerOpenException">Thrown when the circuit denies execution.</exception>
+    /// <exception cref="OperationCanceledException">Thrown when the caller cancels execution.</exception>
+    /// <remarks>A bookkeeping error does not replace the operation outcome. A static callback avoids capturing state.</remarks>
+    ValueTask ExecuteAsync<TState>(
+        string key,
+        TState state,
+        Func<TState, CancellationToken, ValueTask> operation,
+        CancellationToken cancellationToken = default) =>
+        CircuitBreakerExecutionExtensions.ExecuteCoreAsync(this, key, state, operation, cancellationToken);
 }
 
 /// <summary>

@@ -69,6 +69,30 @@ public sealed class CircuitBreakerExecutionExtensionsTests {
 
     public sealed class TheGenericExecution {
         [Fact]
+        public async Task StatefulOverloads_UseTheSuppliedStateAndRespectAnOpenCircuit() {
+            (ICircuitBreaker breaker, _) = CreateSut(failureThreshold: 1);
+            var ct = TestContext.Current.CancellationToken;
+            const string key = "stateful";
+            List<int> calls = [];
+
+            Assert.Equal(3, await breaker.ExecuteAsync(key, 3, static (value, _) => ValueTask.FromResult(value), ct));
+            await breaker.ExecuteAsync(key, calls, static (values, _) => {
+                values.Add(7);
+                return ValueTask.CompletedTask;
+            }, ct);
+            var failure = new HttpRequestException("downstream");
+            var actual = await Assert.ThrowsAsync<HttpRequestException>(() =>
+                breaker.ExecuteAsync(key, failure, static (error, _) => ValueTask.FromException(error), ct).AsTask());
+            Assert.Same(failure, actual);
+            await Assert.ThrowsAsync<CircuitBreakerOpenException>(() =>
+                breaker.ExecuteAsync(key, calls, static (values, _) => {
+                    values.Add(99);
+                    return ValueTask.FromResult(99);
+                }, ct).AsTask());
+            Assert.Equal([7], calls);
+        }
+
+        [Fact]
         public async Task ExecuteAsync_WhenOperationSucceeds_ReturnsValueAndReportsSuccess() {
             (ICircuitBreaker breaker, _) = CreateSut();
             const string key = "service-db-read";

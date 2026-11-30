@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 	<PropertyGroup>
 		<EnablePackageValidation>true</EnablePackageValidation>
 		<PackageValidationBaselineVersion>0.3.0-alpha.1</PackageValidationBaselineVersion>
@@ -7,6 +7,10 @@
 		<Description>Compression decorators (Gzip, Brotli) for Wiaoj Serializers.</Description>
 		<PackageTags>serialization;compression;gzip;brotli</PackageTags>
 		<IsPackable>true</IsPackable>
+		<RootNamespace>Wiaoj.Serialization.Compression</RootNamespace>
+		<AssemblyName>Wiaoj.Serialization.Compression</AssemblyName>
+		<GenerateDocumentationFile>true</GenerateDocumentationFile>
+		<PackageReadmeFile>README.md</PackageReadmeFile>
 	</PropertyGroup>
 
 	<ItemGroup>
@@ -18,4 +22,8 @@
 		<ProjectReference Include="..\..\Core\Wiaoj.Serialization.Abstractions\Wiaoj.Serialization.Abstractions.csproj" />
 		<ProjectReference Include="..\..\Core\Wiaoj.Serialization.DependencyInjection\Wiaoj.Serialization.DependencyInjection.csproj" />
 	</ItemGroup>
+  <ItemGroup>
+    <None Include="..\..\README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
 </Project>

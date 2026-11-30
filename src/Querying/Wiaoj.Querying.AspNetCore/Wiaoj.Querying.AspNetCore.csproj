@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <EnablePackageValidation>true</EnablePackageValidation>
@@ -12,6 +12,7 @@
 	  <PackageReadmeFile>README.md</PackageReadmeFile>
 
 	  <IsAotCompatible>true</IsAotCompatible>
+    <Description>ASP.NET Core integration for Wiaoj query contracts.</Description>
   </PropertyGroup>
 
   <ItemGroup>

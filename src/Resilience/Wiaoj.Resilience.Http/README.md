@@ -1,0 +1,115 @@
+# Wiaoj.Resilience.Http
+
+Add retry, timeout, and circuit breaker layers to an `HttpClient` registered with
+`IHttpClientFactory`. The transport-neutral policies live in `Wiaoj.Resilience`;
+this adapter adds HTTP status classification, `Retry-After` handling, and
+request-content replay controls.
+
+## Installation
+
+```bash
+dotnet add package Wiaoj.Resilience.Http
+```
+
+## Quick start
+
+```csharp
+using Microsoft.Extensions.DependencyInjection;
+using Wiaoj.Resilience.Http;
+
+services.AddHttpClient("catalog", client => {
+    client.BaseAddress = new Uri("https://catalog.example/");
+})
+.AddWiaojRetryHandler(options => {
+    options.MaxRetryAttempts = 2;
+    options.DisableForUnsafeHttpMethods();
+});
+```
+
+Resolve `IHttpClientFactory` and call `CreateClient("catalog")`. The same
+extensions work on `AddHttpClient<CatalogClient>()` for a typed client.
+
+## Compose a pipeline
+
+Layers wrap one another in registration order: the first is outermost. In the
+following configuration the 12-second deadline covers all attempts and retry
+delays; the 3-second deadline applies separately to each attempt.
+
+```csharp
+services.AddHttpClient("catalog")
+    .AddWiaojResilienceHandler("catalog-read", pipeline => pipeline
+        .AddTimeout(TimeSpan.FromSeconds(12))
+        .AddRetry(options => {
+            options.MaxRetryAttempts = 2;
+            options.DisableForUnsafeHttpMethods();
+        })
+        .AddTimeout(TimeSpan.FromSeconds(3)));
+```
+
+`HttpClient.Timeout` still applies to the entire call. Keep it larger than the
+pipeline deadline if you want the outer pipeline timeout to fire first. An
+explicit caller cancellation stops retries rather than counting as an attempt
+failure. Service-provider lookups happen when the factory builds the handler.
+
+## Retry rules
+
+| Setting | Default behavior |
+| --- | --- |
+| Retry count | 3 retries after the initial attempt |
+| Delay | Exponential backoff from 1 second with jitter, capped at 30 seconds |
+| HTTP response | Retry 408, 429, and 5xx |
+| Exception | Retry HTTP request errors, timeouts, and cancellation not caused by the caller; do not retry argument errors or an open circuit by default |
+| `Retry-After` | Honor the server minimum; return the response without retrying if it exceeds `MaxDelay` |
+| Request content | Do not buffer streaming request bodies unless explicitly enabled |
+
+A repeatable request body does **not** make the server operation idempotent.
+By default only GET, HEAD, and OPTIONS are eligible. Explicitly opt in to other requests with a narrowly scoped `ShouldRetryRequest` predicate. If you opt in
+to streaming-body replay with `BufferRequestContent`, use `MaxBufferSize` to
+bound memory use. For writes, only retry when the server can deduplicate requests
+or you otherwise know the operation is safe to repeat.
+
+`OnRetry` receives the failed response or exception and the chosen delay before
+the next attempt. Read the response in the callback if needed; the handler
+disposes intermediate failed responses after the callback returns. An exhausted
+HTTP response is returned as-is; it is up to the caller to decide how to handle
+the final status code.
+
+## Circuit breakers
+
+Register the policies with `AddWiaojResilience` and choose a
+`Wiaoj.DistributedCounter` backend to hold the breaker state. For example:
+
+```csharp
+using Wiaoj.DistributedCounter;
+using Wiaoj.Resilience;
+
+services.AddDistributedCounter(counter => counter.UseInMemory());
+services.AddWiaojResilience(resilience =>
+    resilience.AddConsecutiveBreaker("catalog-breaker", options => {
+        options.FailureThreshold = 5;
+        options.BreakDuration = TimeSpan.FromSeconds(30);
+    }));
+
+services.AddHttpClient("catalog")
+    .AddWiaojResilienceHandler("catalog-read", pipeline => pipeline
+        .AddRetry(options => options.DisableForUnsafeHttpMethods())
+        .AddCircuitBreaker("catalog-breaker"));
+```
+
+Here each retry attempt goes through the breaker. Put the breaker outside retry
+if it should see only the overall operation outcome. For multiple instances,
+use a shared counter backend instead of the in-memory backend shown here.
+The breaker treats 408, 429, and 5xx as failures by default. Use
+`HttpCircuitBreakerOptions.IsFailureResponse` to classify statuses differently.
+An open circuit rejects the attempt with `CircuitBreakerOpenException`; retry
+does not retry that exception by default. Use the overload with an explicit
+resilience key when different clients should not share breaker state.
+
+## Observability
+
+Enable the `Wiaoj.Resilience.Http` meter and activity source in OpenTelemetry.
+HTTP retry diagnostics include the attempt count, delay, HTTP status or exception
+type, and the final outcome. Keep credentials out of paths and resilience keys.
+
+See the [core package documentation](https://github.com/wiaoj/libraries/tree/main/src/Resilience/Wiaoj.Resilience)
+for timeout strategies, distributed circuit breakers, and non-HTTP retry pipelines.

@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Description>HttpClient factory integration for Wiaoj retry, timeout, and circuit breaker policies.</Description>
+    <PackageTags>resilience;http;retry;timeout;circuit-breaker</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <RootNamespace>Wiaoj.Resilience.Http</RootNamespace>
+    <AssemblyName>Wiaoj.Resilience.Http</AssemblyName>
+    <PackageId>Wiaoj.Resilience.Http</PackageId>
+    <EnablePackageValidation>true</EnablePackageValidation>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Update="README.md" Pack="true" PackagePath="\" />
+    <PackageReference Include="Microsoft.Extensions.Http" />
+    <ProjectReference Include="..\Wiaoj.Resilience\Wiaoj.Resilience.csproj" />
+    <ProjectReference Include="..\..\Preconditions\Wiaoj.Preconditions\Wiaoj.Preconditions.csproj" />
+  </ItemGroup>
+
+</Project>

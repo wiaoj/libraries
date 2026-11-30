@@ -37,11 +37,48 @@ public static class CircuitBreakerExecutionExtensions {
     /// <exception cref="ArgumentNullException">Thrown when any required parameter is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException">Thrown when <paramref name="key"/> is null, empty, or whitespace.</exception>
     /// <exception cref="CircuitBreakerOpenException">Thrown when the circuit is open.</exception>
-    public static async ValueTask<TResult> ExecuteAsync<TResult>(
+    public static ValueTask<TResult> ExecuteAsync<TResult>(
         this ICircuitBreaker circuitBreaker,
         string key,
         Func<CancellationToken, ValueTask<TResult>> operation,
         CancellationToken cancellationToken = default) {
+
+        Preca.ThrowIfNull(circuitBreaker);
+        Preca.ThrowIfNullOrWhiteSpace(key);
+        Preca.ThrowIfNull(operation);
+        return circuitBreaker.ExecuteAsync(key, operation, static (callback, ct) => callback(ct), cancellationToken);
+    }
+
+    /// <summary>Executes a stateful operation under circuit breaker protection.</summary>
+    /// <typeparam name="TState">The type of the state passed to the callback.</typeparam>
+    /// <typeparam name="TResult">The operation result type.</typeparam>
+    /// <param name="circuitBreaker">The circuit breaker instance.</param>
+    /// <param name="key">The key identifying the protected operation.</param>
+    /// <param name="state">The state passed to the callback.</param>
+    /// <param name="operation">The callback receiving the state and caller cancellation token.</param>
+    /// <param name="cancellationToken">A token that observes cancellation requested by the caller.</param>
+    /// <returns>The operation result.</returns>
+    /// <exception cref="ArgumentException">Thrown when <paramref name="key"/> is empty or whitespace.</exception>
+    /// <exception cref="ArgumentNullException">Thrown when the breaker, key, or callback is null.</exception>
+    /// <exception cref="CircuitBreakerOpenException">Thrown when the circuit denies execution.</exception>
+    /// <exception cref="OperationCanceledException">Thrown when the caller cancels execution.</exception>
+    [OverloadResolutionPriority(1)]
+    public static ValueTask<TResult> ExecuteAsync<TState, TResult>(
+        this ICircuitBreaker circuitBreaker,
+        string key,
+        TState state,
+        Func<TState, CancellationToken, ValueTask<TResult>> operation,
+        CancellationToken cancellationToken = default) {
+        Preca.ThrowIfNull(circuitBreaker);
+        return circuitBreaker.ExecuteAsync(key, state, operation, cancellationToken);
+    }
+
+    internal static async ValueTask<TResult> ExecuteCoreAsync<TState, TResult>(
+        ICircuitBreaker circuitBreaker,
+        string key,
+        TState state,
+        Func<TState, CancellationToken, ValueTask<TResult>> operation,
+        CancellationToken cancellationToken) {
 
         Preca.ThrowIfNull(circuitBreaker);
         Preca.ThrowIfNullOrWhiteSpace(key);
@@ -54,7 +91,7 @@ public static class CircuitBreakerExecutionExtensions {
 
         TResult result;
         try {
-            result = await operation(cancellationToken).ConfigureAwait(false);
+            result = await operation(state, cancellationToken).ConfigureAwait(false);
         }
         catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested) {
             ResilienceTracing.MarkCancelled(activity);
@@ -80,11 +117,46 @@ public static class CircuitBreakerExecutionExtensions {
     /// <exception cref="ArgumentNullException">Thrown when any required parameter is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException">Thrown when <paramref name="key"/> is null, empty, or whitespace.</exception>
     /// <exception cref="CircuitBreakerOpenException">Thrown when the circuit is open.</exception>
-    public static async ValueTask ExecuteAsync(
+    public static ValueTask ExecuteAsync(
         this ICircuitBreaker circuitBreaker,
         string key,
         Func<CancellationToken, ValueTask> operation,
         CancellationToken cancellationToken = default) {
+
+        Preca.ThrowIfNull(circuitBreaker);
+        Preca.ThrowIfNullOrWhiteSpace(key);
+        Preca.ThrowIfNull(operation);
+        return circuitBreaker.ExecuteAsync(key, operation, static (callback, ct) => callback(ct), cancellationToken);
+    }
+
+    /// <summary>Executes a stateful operation under circuit breaker protection.</summary>
+    /// <typeparam name="TState">The type of the state passed to the callback.</typeparam>
+    /// <param name="circuitBreaker">The circuit breaker instance.</param>
+    /// <param name="key">The key identifying the protected operation.</param>
+    /// <param name="state">The state passed to the callback.</param>
+    /// <param name="operation">The callback receiving the state and caller cancellation token.</param>
+    /// <param name="cancellationToken">A token that observes cancellation requested by the caller.</param>
+    /// <returns>A task representing completion of the operation.</returns>
+    /// <exception cref="ArgumentException">Thrown when <paramref name="key"/> is empty or whitespace.</exception>
+    /// <exception cref="ArgumentNullException">Thrown when the breaker, key, or callback is null.</exception>
+    /// <exception cref="CircuitBreakerOpenException">Thrown when the circuit denies execution.</exception>
+    /// <exception cref="OperationCanceledException">Thrown when the caller cancels execution.</exception>
+    public static ValueTask ExecuteAsync<TState>(
+        this ICircuitBreaker circuitBreaker,
+        string key,
+        TState state,
+        Func<TState, CancellationToken, ValueTask> operation,
+        CancellationToken cancellationToken = default) {
+        Preca.ThrowIfNull(circuitBreaker);
+        return circuitBreaker.ExecuteAsync(key, state, operation, cancellationToken);
+    }
+
+    internal static async ValueTask ExecuteCoreAsync<TState>(
+        ICircuitBreaker circuitBreaker,
+        string key,
+        TState state,
+        Func<TState, CancellationToken, ValueTask> operation,
+        CancellationToken cancellationToken) {
 
         Preca.ThrowIfNull(circuitBreaker);
         Preca.ThrowIfNullOrWhiteSpace(key);
@@ -96,7 +168,7 @@ public static class CircuitBreakerExecutionExtensions {
         await AcquireAsync(circuitBreaker, key, activity, cancellationToken).ConfigureAwait(false);
 
         try {
-            await operation(cancellationToken).ConfigureAwait(false);
+            await operation(state, cancellationToken).ConfigureAwait(false);
         }
         catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested) {
             ResilienceTracing.MarkCancelled(activity);
@@ -183,6 +255,70 @@ public static class CircuitBreakerExecutionExtensions {
         }
         catch(Exception ex) {
             return await fallbackFactory(ex, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Executes a stateful operation with a fallback if the strategy fails.</summary>
+    /// <typeparam name="TState">The state supplied to the operation.</typeparam>
+    /// <typeparam name="TResult">The operation result type.</typeparam>
+    /// <param name="circuitBreaker">The strategy protecting the operation.</param>
+    /// <param name="key">The resilience key for the operation.</param>
+    /// <param name="state">The state passed to the operation without capturing it.</param>
+    /// <param name="operation">The asynchronous operation.</param>
+    /// <param name="fallbackValue">The value to return on failure.</param>
+    /// <param name="cancellationToken">The caller's cancellation token.</param>
+    /// <returns>The operation result or the fallback result.</returns>
+    /// <exception cref="OperationCanceledException">Caller cancellation is propagated instead of invoking the fallback.</exception>
+    public static async ValueTask<TResult> ExecuteWithFallbackAsync<TState, TResult>(
+        this ICircuitBreaker circuitBreaker,
+        string key,
+        TState state,
+        Func<TState, CancellationToken, ValueTask<TResult>> operation,
+        TResult fallbackValue,
+        CancellationToken cancellationToken = default) {
+        Preca.ThrowIfNull(circuitBreaker);
+        Preca.ThrowIfNullOrWhiteSpace(key);
+        Preca.ThrowIfNull(operation);
+
+        try {
+            return await circuitBreaker.ExecuteAsync(key, state, operation, cancellationToken).ConfigureAwait(false);
+        } catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested) {
+            throw;
+        } catch {
+            return fallbackValue;
+        }
+    }
+
+    /// <summary>Executes a stateful operation with a fallback if the strategy fails.</summary>
+    /// <typeparam name="TState">The state supplied to the operation.</typeparam>
+    /// <typeparam name="TResult">The operation result type.</typeparam>
+    /// <param name="circuitBreaker">The strategy protecting the operation.</param>
+    /// <param name="key">The resilience key for the operation.</param>
+    /// <param name="state">The state passed to the operation without capturing it.</param>
+    /// <param name="operation">The asynchronous operation.</param>
+    /// <param name="fallbackFactory">The asynchronous fallback, given the triggering exception.</param>
+    /// <param name="cancellationToken">The caller's cancellation token.</param>
+    /// <returns>The operation result or the fallback result.</returns>
+    /// <exception cref="OperationCanceledException">Caller cancellation is propagated instead of invoking the fallback.</exception>
+    [OverloadResolutionPriority(1)]
+    public static async ValueTask<TResult> ExecuteWithFallbackAsync<TState, TResult>(
+        this ICircuitBreaker circuitBreaker,
+        string key,
+        TState state,
+        Func<TState, CancellationToken, ValueTask<TResult>> operation,
+        Func<Exception, CancellationToken, ValueTask<TResult>> fallbackFactory,
+        CancellationToken cancellationToken = default) {
+        Preca.ThrowIfNull(circuitBreaker);
+        Preca.ThrowIfNullOrWhiteSpace(key);
+        Preca.ThrowIfNull(operation);
+        Preca.ThrowIfNull(fallbackFactory);
+
+        try {
+            return await circuitBreaker.ExecuteAsync(key, state, operation, cancellationToken).ConfigureAwait(false);
+        } catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested) {
+            throw;
+        } catch(Exception exception) {
+            return await fallbackFactory(exception, cancellationToken).ConfigureAwait(false);
         }
     }
 

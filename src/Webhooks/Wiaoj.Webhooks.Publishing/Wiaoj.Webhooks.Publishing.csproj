@@ -8,15 +8,19 @@
 	  <GenerateDocumentationFile>true</GenerateDocumentationFile>
 	  <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
 	  <NoWarn>$(NoWarn);1591</NoWarn>
+    <EnablePackageValidation>true</EnablePackageValidation>
+    <Description>Topic-based webhook publishing, subscription matching, and batch tracking.</Description>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
 
-  <ItemGroup>
-		<None Include="README.md" Pack="true" PackagePath="\" />
-	</ItemGroup>
 
 	<ItemGroup>
     <ProjectReference Include="..\Wiaoj.Webhooks.Abstractions\Wiaoj.Webhooks.Abstractions.csproj" />
     <ProjectReference Include="..\Wiaoj.Webhooks\Wiaoj.Webhooks.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\README.md" Pack="true" PackagePath="\" />
   </ItemGroup>
 
 </Project>

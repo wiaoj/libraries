@@ -121,6 +121,7 @@
     <Project Path="src/RateLimiting/Wiaoj.RateLimiting/Wiaoj.RateLimiting.csproj" Id="3350a94a-e110-4126-99c7-88f98a7b8e98" />
   </Folder>
   <Folder Name="/src/Resilience/">
+    <Project Path="src/Resilience/Wiaoj.Resilience.Http/Wiaoj.Resilience.Http.csproj" />
     <Project Path="src/Resilience/Wiaoj.Resilience/Wiaoj.Resilience.csproj" Id="d22f366f-a6eb-45d7-aec7-665427c3c236" />
   </Folder>
   <Folder Name="/src/Serialization/">

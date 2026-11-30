@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging;
 using System.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
 using Wiaoj.Resilience.Diagnostics;
+using System.Runtime.CompilerServices;
 
 namespace Wiaoj.Resilience;
 
@@ -48,9 +49,21 @@ public sealed class FixedTimeoutStrategy : ITimeoutStrategy {
     }
 
     /// <inheritdoc/>
-    public async ValueTask<TResult> ExecuteAsync<TResult>(
+    public ValueTask<TResult> ExecuteAsync<TResult>(
         string key,
         Func<CancellationToken, ValueTask<TResult>> operation,
+        CancellationToken cancellationToken = default) {
+        Preca.ThrowIfNullOrWhiteSpace(key);
+        Preca.ThrowIfNull(operation);
+        return this.ExecuteAsync(key, operation, static (callback, ct) => callback(ct), cancellationToken);
+    }
+
+    /// <inheritdoc/>
+    [OverloadResolutionPriority(1)]
+    public async ValueTask<TResult> ExecuteAsync<TState, TResult>(
+        string key,
+        TState state,
+        Func<TState, CancellationToken, ValueTask<TResult>> operation,
         CancellationToken cancellationToken = default) {
         Preca.ThrowIfNullOrWhiteSpace(key);
         Preca.ThrowIfNull(operation);
@@ -66,7 +79,7 @@ public sealed class FixedTimeoutStrategy : ITimeoutStrategy {
         using Activity? activity = ResilienceTracing.StartTimeout(key, this._timeout);
 
         try {
-            TResult result = await operation(linkedCts?.Token ?? timeoutCts.Token).ConfigureAwait(false);
+            TResult result = await operation(state, linkedCts?.Token ?? timeoutCts.Token).ConfigureAwait(false);
             ResilienceTracing.MarkSuccess(activity);
             return result;
         }
@@ -86,9 +99,20 @@ public sealed class FixedTimeoutStrategy : ITimeoutStrategy {
     }
 
     /// <inheritdoc/>
-    public async ValueTask ExecuteAsync(
+    public ValueTask ExecuteAsync(
         string key,
         Func<CancellationToken, ValueTask> operation,
+        CancellationToken cancellationToken = default) {
+        Preca.ThrowIfNullOrWhiteSpace(key);
+        Preca.ThrowIfNull(operation);
+        return this.ExecuteAsync(key, operation, static (callback, ct) => callback(ct), cancellationToken);
+    }
+
+    /// <inheritdoc/>
+    public async ValueTask ExecuteAsync<TState>(
+        string key,
+        TState state,
+        Func<TState, CancellationToken, ValueTask> operation,
         CancellationToken cancellationToken = default) {
         Preca.ThrowIfNullOrWhiteSpace(key);
         Preca.ThrowIfNull(operation);
@@ -104,7 +128,7 @@ public sealed class FixedTimeoutStrategy : ITimeoutStrategy {
         using Activity? activity = ResilienceTracing.StartTimeout(key, this._timeout);
 
         try {
-            await operation(linkedCts?.Token ?? timeoutCts.Token).ConfigureAwait(false);
+            await operation(state, linkedCts?.Token ?? timeoutCts.Token).ConfigureAwait(false);
             ResilienceTracing.MarkSuccess(activity);
         }
         catch(OperationCanceledException) when(!cancellationToken.IsCancellationRequested && timeoutCts.IsCancellationRequested) {

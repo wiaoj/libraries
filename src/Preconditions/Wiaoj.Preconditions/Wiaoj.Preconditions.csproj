@@ -37,6 +37,7 @@
 		<TreatWarningsAsErrors>true</TreatWarningsAsErrors>
 		<GenerateDocumentationFile>true</GenerateDocumentationFile>
 		<PackageReadmeFile>README.md</PackageReadmeFile>
+		<AssemblyName>Wiaoj.Preconditions</AssemblyName>
 	</PropertyGroup>
 
 	<!-- Debug/Release -->
