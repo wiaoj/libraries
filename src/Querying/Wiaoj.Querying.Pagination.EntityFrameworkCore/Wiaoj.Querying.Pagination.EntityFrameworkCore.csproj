@@ -10,6 +10,7 @@
 		<GenerateDocumentationFile>true</GenerateDocumentationFile>
 		<TreatWarningsAsErrors>true</TreatWarningsAsErrors>
 		<PackageReadmeFile>README.md</PackageReadmeFile>
+		<Description>Applies Wiaoj queries and pagination to Entity Framework Core data.</Description>
 	</PropertyGroup>
 
 	<ItemGroup>

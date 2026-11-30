@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <EnablePackageValidation>true</EnablePackageValidation>
@@ -23,6 +23,7 @@
 
 	  <GenerateDocumentationFile>true</GenerateDocumentationFile>
 	  <PackageReadmeFile>README.md</PackageReadmeFile>
+    <Description>Context-scoped secret protection and encryption key management.</Description>
   </PropertyGroup>
 
 	<ItemGroup>

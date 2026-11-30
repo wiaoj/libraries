@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
 	<PropertyGroup>
 		<EnablePackageValidation>true</EnablePackageValidation>
@@ -14,6 +14,8 @@
 
 		<IsPackable>true</IsPackable>
 		<GeneratePackageOnBuild Condition="'$(Configuration)' == 'Release'">true</GeneratePackageOnBuild>
+		<GenerateDocumentationFile>true</GenerateDocumentationFile>
+		<PackageReadmeFile>README.md</PackageReadmeFile>
 	</PropertyGroup>
 
 	<ItemGroup>
@@ -24,5 +26,9 @@
 		<ProjectReference Include="..\..\..\Extensions\DependencyInjection\Wiaoj.Extensions.DependencyInjection\Wiaoj.Extensions.DependencyInjection.csproj" />
 		<ProjectReference Include="..\Wiaoj.Ddd.Abstractions\Wiaoj.Ddd.Abstractions.csproj" />
 	</ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
 
 </Project>

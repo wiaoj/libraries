@@ -11,6 +11,7 @@
 		<TreatWarningsAsErrors>true</TreatWarningsAsErrors>
 		<IsAotCompatible>true</IsAotCompatible>
 		<PackageReadmeFile>README.md</PackageReadmeFile>
+		<Description>Well-known resource metadata contracts and endpoint helpers.</Description>
 	</PropertyGroup>
 
 	<ItemGroup>

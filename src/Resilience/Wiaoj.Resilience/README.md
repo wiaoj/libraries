@@ -1,6 +1,6 @@
 # Wiaoj.Resilience
 
-Distributed circuit breaker and timeout primitives for the `Wiaoj` library family.
+Retry, composite pipelines, distributed circuit breakers, and timeouts for the `Wiaoj` library family.
 
 Circuit state is held in `Wiaoj.DistributedCounter`, so a circuit tripped by one node is observed by every node sharing the same storage backend. The package ships the breaker algorithms, policy registration builders, execution helpers with fallback degradation, and OpenTelemetry metrics and tracing.
 
@@ -13,6 +13,177 @@ dotnet add package Wiaoj.Resilience
 ```
 
 ---
+
+## Retry and Pipelines
+
+Retry and pipelines ship in Wiaoj.Resilience. For HttpClient integration use Wiaoj.Resilience.Http.
+
+### Backoff Strategies
+
+#### 1. `RetryBackoffType.Constant`
+- Waits the exact configured `Delay` before each retry attempt.
+
+#### 2. `RetryBackoffType.Linear`
+- Scales the delay linearly with each attempt (`Delay * attempt`), capped at `MaxDelay`.
+
+#### 3. `RetryBackoffType.Exponential` *(Default)*
+- Doubles the delay on each retry attempt (`Delay * 2^(attempt - 1)`), overflow-protected and capped at `MaxDelay`.
+
+When `UseJitter` is enabled (the default), equal jitter (`0.5x`–`1.0x` of the computed delay) is applied to prevent synchronized retry storms across callers without collapsing delays to zero.
+
+---
+
+### Dependency Injection Setup
+
+Retry policies plug directly into `AddWiaojResilience`:
+
+```csharp
+using Wiaoj.Resilience;
+
+var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.AddWiaojResilience(resilience => {
+    // Named policy using default RetryOptions (3 retries after the initial attempt, exponential backoff, jitter enabled).
+    resilience.AddRetry("default-http");
+
+    // Named policy with custom backoff and transient filter.
+    resilience.AddRetry("payments", options => {
+        options.MaxRetryAttempts = 4;
+        options.Delay = TimeSpan.FromMilliseconds(500);
+        options.MaxDelay = TimeSpan.FromSeconds(15);
+        options.BackoffType = RetryBackoffType.Exponential;
+        options.UseJitter = true;
+        options.ShouldRetry = ex => ex is HttpRequestException or TimeoutException;
+        options.OnRetry = ctx => {
+            Console.WriteLine($"Retrying {ctx.Key} ({ctx.AttemptNumber}/{ctx.MaxRetryAttempts}) in {ctx.Delay}");
+            return ValueTask.CompletedTask;
+        };
+    });
+
+    // Strongly-typed policy, keyed by the marker type's name.
+    resilience.AddRetry<ShippingPolicy>(options => {
+        options.MaxRetryAttempts = 3;
+        options.BackoffType = RetryBackoffType.Linear;
+    });
+
+    // Default fallback policy.
+    resilience.UseDefaultRetry(options => {
+        options.MaxRetryAttempts = 2;
+        options.Delay = TimeSpan.FromSeconds(1);
+    });
+});
+```
+
+---
+
+### Executing with Retry
+
+Resolve a named policy through `IRetryStrategyFactory`, or inject `IRetryStrategy<TPolicy>` for a typed one.
+
+```csharp
+public sealed class ShippingClient(IRetryStrategy<ShippingPolicy> retry, HttpClient http) {
+    public ValueTask<ShipmentQuote> GetQuoteAsync(QuoteRequest request, CancellationToken ct) {
+        return retry.ExecuteAsync(
+            key: "shipping-quotes",
+            operation: token => this.PostQuoteAsync(request, token),
+            cancellationToken: ct);
+    }
+}
+```
+
+#### Graceful Degradation
+
+`ExecuteWithFallbackAsync` mirrors the circuit breaker and timeout overloads — swallowing terminal failures after retries are exhausted and returning either a static value or a factory result. Caller cancellation is always rethrown rather than falling back.
+
+```csharp
+IReadOnlyList<Product> results = await retry.ExecuteWithFallbackAsync(
+    key: "search-cluster",
+    operation: token => this._search.QueryAsync(term, token),
+    fallbackFactory: (exception, token) => this._cache.LastKnownGoodAsync(term, token),
+    cancellationToken: ct);
+```
+
+---
+
+### Composing with Circuit Breaker and Timeout
+
+`RetryStrategy` is designed to compose cleanly with `ICircuitBreaker` and `ITimeoutStrategy`:
+
+- **Open circuits fail fast:** By default (`RetryOnCircuitOpen = false`), a `CircuitBreakerOpenException` is not retried so open circuits do not waste attempts.
+- **Caller cancellation is never retried:** An `OperationCanceledException` when `cancellationToken.IsCancellationRequested` is `true` immediately aborts without calling `ShouldRetry` or waiting.
+- **Inner timeouts are retryable:** An `OperationCanceledException` or `TimeoutException` produced by an inner deadline while the caller's token is not cancelled is treated as a transient failure.
+- **Caller bugs propagate:** `ArgumentException` is never retried.
+
+```csharp
+return await retry.ExecuteAsync(
+    key: "payments-gateway",
+    operation: ct => breaker.ExecuteAsync(
+        key: "payments-gateway",
+        operation: innerCt => timeout.ExecuteAsync("payments-gateway", token => PostAsync(token), innerCt),
+        cancellationToken: ct),
+    cancellationToken: cancellationToken);
+```
+
+---
+
+### Configuration Reference
+
+#### `RetryOptions`
+
+| Property | Default | Description |
+| --- | --- | --- |
+| `MaxRetryAttempts` | `3` | Maximum retry attempts after the initial failure (`0` disables retries). |
+| `Delay` | `1 second` | Base delay between retry attempts. |
+| `MaxDelay` | `30 seconds` | Upper bound applied after backoff calculation. |
+| `BackoffType` | `Exponential` | Delay progression (`Constant`, `Linear`, `Exponential`). |
+| `UseJitter` | `true` | Applies equal jitter (`0.5x`–`1.0x`) to computed delays. |
+| `RetryOnCircuitOpen` | `false` | Whether `CircuitBreakerOpenException` is eligible for retry. |
+| `ShouldRetry` | `null` | Optional exception predicate; `null` retries all non-argument, non-caller-cancelled exceptions. |
+| `OnRetry` | `null` | Optional async hook invoked with `RetryAttemptContext` before waiting. |
+
+`RetryOptions` is validated on registration and implements `IDeepCloneable<RetryOptions>` and `IMergeable<RetryOptions>`.
+
+---
+
+### Observability
+
+Metrics are emitted on the `Wiaoj.Resilience.Retry` meter and spans on the `Wiaoj.Resilience.Retry` activity source.
+
+| Instrument | Kind | Description |
+| --- | --- | --- |
+| `retry.attempts` | Counter | Retry attempts scheduled, tagged by strategy, key, and attempt number. |
+| `retry.recoveries` | Counter | Operations that succeeded after one or more retries. |
+| `retry.exhausted` | Counter | Operations that failed after exhausting retries or hitting a non-retryable exception. |
+
+Spans are emitted on the `Wiaoj.Resilience.Retry` activity source for `ExecuteAsync` / `ExecuteWithFallbackAsync`:
+
+| Span / Event | Emitted by | Tags |
+| --- | --- | --- |
+| `retry.execute` | `ExecuteAsync` | `resilience.key`, `resilience.max_retry_attempts`, `resilience.retry_attempts`, `resilience.outcome` |
+| `retry.attempt` *(event)* | Each scheduled retry | `resilience.attempt`, `resilience.retry_delay_ms`, `exception.type`, `exception.message` |
+
+`resilience.outcome` is one of `success`, `recovered`, `failure`, or `cancelled`; `failure` sets an `Error` status and records the terminal exception. `StartActivity` returns `null` when no listener is subscribed, keeping the hot path zero-overhead.
+
+```csharp
+builder.Services.AddOpenTelemetry()
+    .WithMetrics(metrics => metrics.AddMeter("Wiaoj.Resilience.Retry"))
+    .WithTracing(tracing => tracing.AddSource("Wiaoj.Resilience.Retry"));
+```
+
+---
+
+### Fallback and cancellation
+
+Retry, timeout, circuit breaker, and composite pipeline all support a static
+fallback value or an asynchronous fallback factory, with or without explicit
+operation state. Pass state alongside a static delegate to avoid a caller-side
+closure. Caller cancellation is propagated rather than triggering fallback.
+
+Retry can also classify operation results. In that overload the fallback
+factory receives the exception on failure or null when the last result is
+still retryable. The predicate should be side-effect free: it is also used
+to classify the final result. HTTP status handling, response disposal, and
+Retry-After are handled by the separate HTTP adapter.
 
 ## Circuit Breaker Strategies
 

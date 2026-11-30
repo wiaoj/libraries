@@ -65,4 +65,12 @@ internal sealed class TypedTimeoutStrategyWrapper<TPolicy>(ITimeoutStrategyFacto
 
     public ValueTask ExecuteAsync(string key, Func<CancellationToken, ValueTask> operation, CancellationToken cancellationToken = default)
         => this._inner.Value.ExecuteAsync(key, operation, cancellationToken);
+
+    public ValueTask<TResult> ExecuteAsync<TState, TResult>(string key, TState state,
+        Func<TState, CancellationToken, ValueTask<TResult>> operation, CancellationToken cancellationToken = default)
+        => this._inner.Value.ExecuteAsync(key, state, operation, cancellationToken);
+
+    public ValueTask ExecuteAsync<TState>(string key, TState state,
+        Func<TState, CancellationToken, ValueTask> operation, CancellationToken cancellationToken = default)
+        => this._inner.Value.ExecuteAsync(key, state, operation, cancellationToken);
 }

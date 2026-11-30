@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using System.Net;
+using System.Net.Sockets;
 using Wiaoj.Preconditions;
 
 namespace Wiaoj.Net;
@@ -304,7 +305,7 @@ public sealed record OutboundNetworkPolicy {
     /// <param name="cancellationToken">Cancels the resolution and the connection.</param>
     /// <returns>The connected socket, owned by the caller.</returns>
     /// <exception cref="OutboundNetworkPolicyException">The port, or every address the host resolves to, is refused.</exception>
-    public ValueTask<System.Net.Sockets.Socket> ConnectAsync(string host, int port, CancellationToken cancellationToken = default) {
+    public ValueTask<Socket> ConnectAsync(string host, int port, CancellationToken cancellationToken = default) {
         return this.ConnectAsync(host, port, DnsResolver.System, cancellationToken);
     }
 
@@ -324,10 +325,10 @@ public sealed record OutboundNetworkPolicy {
     /// The check is the one the HTTP handler makes, at the same moment: the host is resolved once and only an allowed
     /// address is connected to, so DNS cannot answer differently between the check and the connection. Several allowed
     /// addresses are raced as Happy Eyeballs (RFC 8305). Hand the socket to the protocol's client (for example a
-    /// <see cref="System.Net.Sockets.NetworkStream"/>, or a client library's connect-with-socket overload); a client that
+    /// <see cref="NetworkStream"/>, or a client library's connect-with-socket overload); a client that
     /// resolves the host again on its own bypasses the policy.
     /// </remarks>
-    public ValueTask<System.Net.Sockets.Socket> ConnectAsync(string host, int port, DnsResolver resolver, CancellationToken cancellationToken = default) {
+    public ValueTask<Socket> ConnectAsync(string host, int port, DnsResolver resolver, CancellationToken cancellationToken = default) {
         Preca.ThrowIfNullOrWhiteSpace(host);
         Preca.ThrowIfOutOfRange(port, IPEndPoint.MinPort + 1, IPEndPoint.MaxPort);
         Preca.ThrowIfNull(resolver);

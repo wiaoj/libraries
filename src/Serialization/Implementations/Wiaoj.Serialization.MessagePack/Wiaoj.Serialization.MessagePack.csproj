@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <EnablePackageValidation>true</EnablePackageValidation>
@@ -14,6 +14,10 @@
     <!-- Make this packable -->
     <IsPackable>true</IsPackable>
     <GeneratePackageOnBuild Condition="'$(Configuration)' == 'Release'">true</GeneratePackageOnBuild>
+    <RootNamespace>Wiaoj.Serialization.MessagePack</RootNamespace>
+    <AssemblyName>Wiaoj.Serialization.MessagePack</AssemblyName>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
 
   <ItemGroup>
@@ -27,6 +31,10 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Wiaoj.Serialization.MessagePack.Tests.Unit" /> 
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\..\README.md" Pack="true" PackagePath="\" />
   </ItemGroup>
 
 </Project>

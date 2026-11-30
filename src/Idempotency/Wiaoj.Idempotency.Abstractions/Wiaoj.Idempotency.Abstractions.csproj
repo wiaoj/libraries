@@ -11,6 +11,7 @@
 		<TreatWarningsAsErrors>true</TreatWarningsAsErrors>
 		<IsAotCompatible>true</IsAotCompatible>
 		<PackageReadmeFile>README.md</PackageReadmeFile>
+		<Description>Contracts for idempotent execution and result storage.</Description>
 	</PropertyGroup>
 
 	<ItemGroup>

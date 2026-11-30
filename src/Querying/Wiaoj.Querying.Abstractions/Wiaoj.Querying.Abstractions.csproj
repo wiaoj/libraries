@@ -16,6 +16,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <IsAotCompatible>true</IsAotCompatible>
+    <Description>Contracts for query definitions and their application.</Description>
   </PropertyGroup>
 
   <ItemGroup>

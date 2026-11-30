@@ -12,6 +12,7 @@
 		<TreatWarningsAsErrors>true</TreatWarningsAsErrors>
 		<IsAotCompatible>true</IsAotCompatible>
 		<PackageReadmeFile>README.md</PackageReadmeFile>
+		<Description>Shared contracts for typed identifier and codec implementations.</Description>
 	</PropertyGroup>
 
 	<ItemGroup>

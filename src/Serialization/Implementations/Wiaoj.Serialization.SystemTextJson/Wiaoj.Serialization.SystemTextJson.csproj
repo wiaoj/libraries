@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
 	<PropertyGroup>
 		<EnablePackageValidation>true</EnablePackageValidation>
@@ -16,6 +16,10 @@
 		<Optimize>true</Optimize>
 		<IsAotCompatible>true</IsAotCompatible>
 		<IsTrimmable>true</IsTrimmable>
+		<RootNamespace>Wiaoj.Serialization.SystemTextJson</RootNamespace>
+		<AssemblyName>Wiaoj.Serialization.SystemTextJson</AssemblyName>
+		<GenerateDocumentationFile>true</GenerateDocumentationFile>
+		<PackageReadmeFile>README.md</PackageReadmeFile>
 	</PropertyGroup>
 
 	<ItemGroup>
@@ -26,5 +30,9 @@
 	<ItemGroup>
 		<InternalsVisibleTo Include="Wiaoj.Serialization.SystemTextJson.Tests.Unit" />
 	</ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\..\README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
 
 </Project>

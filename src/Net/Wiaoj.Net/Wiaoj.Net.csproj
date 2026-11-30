@@ -11,6 +11,7 @@
 		<TreatWarningsAsErrors>true</TreatWarningsAsErrors>
 		<IsAotCompatible>true</IsAotCompatible>
 		<PackageReadmeFile>README.md</PackageReadmeFile>
+		<Description>Network helpers, DNS resolution, and outbound connection policies for .NET.</Description>
 	</PropertyGroup>
 
 	<ItemGroup>

@@ -4,11 +4,21 @@
     <EnablePackageValidation>true</EnablePackageValidation>
     <PackageValidationBaselineVersion>0.3.0-alpha.1</PackageValidationBaselineVersion>
     <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Wiaoj.Security.Testing</RootNamespace>
+    <AssemblyName>Wiaoj.Security.Testing</AssemblyName>
+    <PackageId>Wiaoj.Security.Testing</PackageId>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <Description>Test doubles and in-memory infrastructure for Wiaoj.Security integration tests.</Description>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
   
   <ItemGroup>
     <ProjectReference Include="..\Wiaoj.Security\Wiaoj.Security.csproj" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="README.md" Pack="true" PackagePath="\" />
   </ItemGroup>
 
 </Project>

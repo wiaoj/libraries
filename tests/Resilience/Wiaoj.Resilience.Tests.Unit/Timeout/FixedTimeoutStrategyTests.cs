@@ -53,6 +53,53 @@ public sealed class FixedTimeoutStrategyTests {
     }
 
     public sealed class TheExecutionBoundary {
+        [Fact]
+        public async Task StatefulOverloads_UseTheSuppliedStateAndDeadline() {
+            FakeTimeProvider time = new();
+            ITimeoutStrategy strategy = new FixedTimeoutStrategy(TimeSpan.FromSeconds(2), time);
+            var ct = TestContext.Current.CancellationToken;
+            List<int> calls = [];
+
+            int result = await strategy.ExecuteAsync("result", (Value: 7, Calls: calls), static (state, token) => {
+                token.ThrowIfCancellationRequested();
+                state.Calls.Add(state.Value);
+                return ValueTask.FromResult(state.Value);
+            }, ct);
+            Assert.Equal(7, result);
+            await strategy.ExecuteAsync("completion", calls, static (state, _) => {
+                state.Add(9);
+                return ValueTask.CompletedTask;
+            }, ct);
+            Assert.Equal([7, 9], calls);
+
+            Task slow = strategy.ExecuteAsync("timeout", DotNetTimeout.InfiniteTimeSpan,
+                static (delay, token) => new ValueTask(Task.Delay(delay, token)), ct).AsTask();
+            time.Advance(TimeSpan.FromSeconds(3));
+            await Assert.ThrowsAsync<TimeoutException>(() => slow);
+        }
+
+        [Fact]
+        public async Task StatefulOverloads_AdaptAnExistingTimeoutImplementation() {
+            ITimeoutStrategy strategy = new LegacyTimeoutStrategy();
+            var ct = TestContext.Current.CancellationToken;
+            List<int> calls = [];
+            Assert.Equal(3, await strategy.ExecuteAsync("legacy", 3, static (value, _) => ValueTask.FromResult(value), ct));
+            await strategy.ExecuteAsync("legacy", calls, static (values, _) => {
+                values.Add(3);
+                return ValueTask.CompletedTask;
+            }, ct);
+            Assert.Equal([3], calls);
+        }
+
+        private sealed class LegacyTimeoutStrategy : ITimeoutStrategy {
+            public ValueTask<TResult> ExecuteAsync<TResult>(string key,
+                Func<CancellationToken, ValueTask<TResult>> operation, CancellationToken cancellationToken = default) =>
+                operation(cancellationToken);
+
+            public ValueTask ExecuteAsync(string key, Func<CancellationToken, ValueTask> operation,
+                CancellationToken cancellationToken = default) => operation(cancellationToken);
+        }
+
         [Theory]
         [InlineData(false, false)]
         [InlineData(false, true)]

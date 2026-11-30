@@ -6,6 +6,9 @@
     <AssemblyName>Wiaoj.Webhooks.Transports.InMemory</AssemblyName>
     <PackageId>Wiaoj.Webhooks.Transports.InMemory</PackageId>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <EnablePackageValidation>true</EnablePackageValidation>
+    <Description>In-memory transport for webhook delivery and test hosts.</Description>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
 	
 	<ItemGroup>

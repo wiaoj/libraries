@@ -11,6 +11,7 @@
 		<TreatWarningsAsErrors>true</TreatWarningsAsErrors>
 		<IsAotCompatible>true</IsAotCompatible>
 		<PackageReadmeFile>README.md</PackageReadmeFile>
+		<Description>Idempotent execution and in-memory storage for repeatable requests.</Description>
 	</PropertyGroup>
 
 	<ItemGroup>

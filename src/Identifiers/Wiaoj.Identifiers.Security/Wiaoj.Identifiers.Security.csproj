@@ -11,6 +11,7 @@
 		<TreatWarningsAsErrors>true</TreatWarningsAsErrors>
 		<IsAotCompatible>true</IsAotCompatible>
 		<PackageReadmeFile>README.md</PackageReadmeFile>
+		<Description>Security-focused codecs for Wiaoj identifiers.</Description>
 	</PropertyGroup>
 
 	<ItemGroup>

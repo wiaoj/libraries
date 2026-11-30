@@ -11,6 +11,7 @@
 	  
 	  <GenerateDocumentationFile>true</GenerateDocumentationFile>
 	  <PackageReadmeFile>README.md</PackageReadmeFile>
+    <Description>Bloom filter implementations for approximate membership tests.</Description>
   </PropertyGroup>
 
   <ItemGroup>

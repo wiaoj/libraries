@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 	<PropertyGroup>
 		<EnablePackageValidation>true</EnablePackageValidation>
 		<PackageValidationBaselineVersion>0.3.0-alpha.1</PackageValidationBaselineVersion>
@@ -6,6 +6,10 @@
 		<PackageId>Wiaoj.Serialization.Bson</PackageId>
 		<Description>MongoDB.Bson implementation for Wiaoj Serialization.</Description>
 		<IsPackable>true</IsPackable>
+		<RootNamespace>Wiaoj.Serialization.Bson</RootNamespace>
+		<AssemblyName>Wiaoj.Serialization.Bson</AssemblyName>
+		<GenerateDocumentationFile>true</GenerateDocumentationFile>
+		<PackageReadmeFile>README.md</PackageReadmeFile>
 	</PropertyGroup>
 
 	<ItemGroup>
@@ -18,4 +22,8 @@
 		<ProjectReference Include="..\..\Core\Wiaoj.Serialization.Abstractions\Wiaoj.Serialization.Abstractions.csproj" />
 		<ProjectReference Include="..\..\Core\Wiaoj.Serialization.DependencyInjection\Wiaoj.Serialization.DependencyInjection.csproj" />		    
 	</ItemGroup>
+  <ItemGroup>
+    <None Include="..\..\README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
 </Project>

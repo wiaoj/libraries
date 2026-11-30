@@ -11,6 +11,7 @@
 		<TreatWarningsAsErrors>true</TreatWarningsAsErrors>
 		<IsAotCompatible>true</IsAotCompatible>
 		<PackageReadmeFile>README.md</PackageReadmeFile>
+		<Description>Typed identifiers and codecs for application and domain models.</Description>
 	</PropertyGroup>
 
 	<ItemGroup>

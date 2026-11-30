@@ -1,11 +1,11 @@
-﻿using Wiaoj.Serialization.YamlDotNet;
+using Wiaoj.Serialization.YamlDotNet;
 using YamlDotNet.Serialization;
 using YamlDotNet.Serialization.NamingConventions;
 
 #pragma warning disable IDE0130 // Namespace does not match folder structure
 namespace Wiaoj.Serialization;
 #pragma warning restore IDE0130 // Namespace does not match folder structure
-/// <summary>
+/// <summary>Dependency injection extensions for the YamlDotNet serializer.</summary>
 public static class YamlDotNetSerializerExtensions {
     /// <summary>
     /// Registers YamlDotNet as a serializer for the given key type.
