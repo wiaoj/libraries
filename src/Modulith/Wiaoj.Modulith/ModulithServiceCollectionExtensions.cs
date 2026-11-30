@@ -103,6 +103,7 @@ public static class ModulithServiceCollectionExtensions {
         }
 
         services.AddSingleton(new ModuleRegistry(modules, loadResult.SkippedModules));
+        services.AddSingleton<IModuleCatalog>(static sp => sp.GetRequiredService<ModuleRegistry>());
         services.AddHostedService<ModulithHostedService>();
 
         return services;

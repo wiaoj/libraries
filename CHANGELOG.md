@@ -8,6 +8,21 @@ package shape.
 Versions below are NuGet package versions. The release train publishes every package at one version
 (`publish.yml` passes a single `-p:Version` to `Wiaoj.Publish.slnf`).
 
+## Unreleased
+
+### Public API boundary changes
+
+- Wiaoj.Ddd.EntityFrameworkCore: import Wiaoj.Ddd.EntityFrameworkCore when using
+  AuditInterceptor directly. UseDddInterceptors is unchanged. OutboxInstanceInfo
+  is now internal; configure worker identity with UseInstanceId on the EF Core builder.
+- Wiaoj.Ddd: resolve IDomainEventDispatcher instead of referencing
+  InMemoryDomainEventDispatcher directly.
+- Wiaoj.Webhooks: use UseNullStore to disable job persistence instead of
+  referencing NullWebhookStore.
+- Wiaoj.Modulith: resolve IModuleCatalog for the ordered, read-only list of active
+  modules. The concrete registry is internal.
+
+
 ## 0.4.0-alpha.1 — published 2026-10-30
 
 57 packages published (`Wiaoj.Publish.slnf` lists 58 entries; `Wiaoj.Identifiers.Generators` sets

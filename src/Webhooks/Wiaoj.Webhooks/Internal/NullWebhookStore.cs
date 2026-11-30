@@ -3,7 +3,7 @@ namespace Wiaoj.Webhooks.Internal;
 /// <summary>
 /// No-op implementation of <see cref="IWebhookStore"/> used when persistent job auditing is disabled.
 /// </summary>
-public sealed class NullWebhookStore : IWebhookStore {
+internal sealed class NullWebhookStore : IWebhookStore {
     /// <summary>
     /// Gets the singleton instance of <see cref="NullWebhookStore"/>.
     /// </summary>

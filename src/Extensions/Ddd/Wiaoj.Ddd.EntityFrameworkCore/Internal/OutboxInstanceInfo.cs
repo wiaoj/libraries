@@ -1,5 +1,5 @@
-﻿namespace Wiaoj.Ddd.EntityFrameworkCore.Internal;
-public sealed record OutboxInstanceInfo {
+namespace Wiaoj.Ddd.EntityFrameworkCore.Internal;
+internal sealed record OutboxInstanceInfo {
     public string InstanceId { get; } = Guid.NewGuid().ToString();
 
     public OutboxInstanceInfo(string instanceId) {
