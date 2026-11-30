@@ -516,6 +516,52 @@ public class ProductQueryEndpointTests(TestApplicationFixture fixture) : IClassF
             Assert.True(problem.Errors.ContainsKey("InternalSecret"));
         }
 
+        [Theory]
+        [InlineData("colour", "Blue", """{"colour":"Blue"}""")]
+        [InlineData("price", "not-a-price", """{"price":"not-a-price"}""")]
+        public async Task Should_Validate_Json_Shorthand_And_Query_String_Identically(
+            string field, string value, string json) {
+            CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+            using HttpResponseMessage getResponse = await this.Client.GetAsync(
+                $"/api/v1/products?{field}={value}", cancellationToken);
+            using HttpRequestMessage request = new(new HttpMethod("QUERY"), "/api/v1/products") {
+                Content = new StringContent(json, Encoding.UTF8, "application/json")
+            };
+            using HttpResponseMessage queryResponse = await this.Client.SendAsync(request, cancellationToken);
+
+            Assert.Equal(HttpStatusCode.BadRequest, getResponse.StatusCode);
+            Assert.Equal(getResponse.StatusCode, queryResponse.StatusCode);
+            Assert.Equal(getResponse.Content.Headers.ContentType, queryResponse.Content.Headers.ContentType);
+            ValidationProblemDetails? getProblem =
+                await getResponse.Content.ReadFromJsonAsync<ValidationProblemDetails>(cancellationToken);
+            ValidationProblemDetails? queryProblem =
+                await queryResponse.Content.ReadFromJsonAsync<ValidationProblemDetails>(cancellationToken);
+            Assert.NotNull(getProblem);
+            Assert.NotNull(queryProblem);
+            Assert.Equal(getProblem.Status, queryProblem.Status);
+            Assert.Equal(getProblem.Title, queryProblem.Title);
+            Assert.Equal(getProblem.Errors.Keys, queryProblem.Errors.Keys);
+            Assert.Equal(getProblem.Errors[field], queryProblem.Errors[field]);
+        }
+
+        [Fact]
+        public async Task Should_Filter_Products_Using_Json_Shorthand_Alongside_Explicit_Filters() {
+            CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+            const string json = """
+            {"category":"Electronics","sort":"-price","filters":[{"field":"price","op":"gte","value":300}]}
+            """;
+            using HttpRequestMessage request = new(new HttpMethod("QUERY"), "/api/v1/products") {
+                Content = new StringContent(json, Encoding.UTF8, "application/json")
+            };
+            using HttpResponseMessage response = await this.Client.SendAsync(request, cancellationToken);
+
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            List<Product>? items = await response.Content.ReadFromJsonAsync<List<Product>>(cancellationToken);
+            Assert.NotNull(items);
+            Assert.Equal([2500m, 450m], items.Select(item => item.Price));
+            Assert.All(items, item => Assert.Equal("Electronics", item.Category));
+        }
+
         [Fact]
         public async Task Should_Gracefully_Reject_Json_Body_Exceeding_The_Parser_Size_Limit() {
             // Arrange: 70,000 chars comfortably exceeds JsonQueryParser's internal 64 KB UTF-8 ceiling

@@ -118,13 +118,24 @@ public static class JsonQueryParser {
                         return false;
                     }
 
-                    filters = ParseFiltersArray(ref reader);
-                    if(filters is null) {
+                    List<FilterConditionNode>? explicitFilters = ParseFiltersArray(ref reader);
+                    if(explicitFilters is null) {
                         return false;
+                    }
+                    if(filters is null) {
+                        filters = explicitFilters;
+                    }
+                    else {
+                        filters.AddRange(explicitFilters);
                     }
                 }
                 else {
-                    reader.Skip();
+                    string? field = reader.GetString()?.Trim();
+                    if(string.IsNullOrEmpty(field) || !TryReadFilterValue(ref reader, out string? rawValue)) {
+                        return false;
+                    }
+
+                    (filters ??= []).Add(new FilterConditionNode(field, QueryOperator.Equal, rawValue));
                 }
             }
 
@@ -177,24 +188,12 @@ public static class JsonQueryParser {
                     }
                 }
                 else if(Ascii.EqualsIgnoreCase(propName, PropertyValue)) {
-                    if(!reader.Read()) {
-                        return null;
-                    }
-                    rawValue = reader.TokenType switch {
-                        JsonTokenType.String => reader.GetString(),
-                        JsonTokenType.Number => reader.GetDecimal().ToString(CultureInfo.InvariantCulture),
-                        JsonTokenType.True => bool.TrueString.ToLowerInvariant(),
-                        JsonTokenType.False => bool.FalseString.ToLowerInvariant(),
-                        JsonTokenType.Null => null,
-                        _ => null
-                    };
-
-                    if(rawValue is null && reader.TokenType is not (JsonTokenType.Null or JsonTokenType.String)) {
+                    if(!TryReadFilterValue(ref reader, out rawValue)) {
                         return null;
                     }
                 }
                 else {
-                    reader.Skip();
+                    return null;
                 }
             }
 
@@ -214,6 +213,35 @@ public static class JsonQueryParser {
         }
 
         return list;
+    }
+
+    private static bool TryReadFilterValue(ref Utf8JsonReader reader, out string? value) {
+        value = null;
+        if(!reader.Read()) {
+            return false;
+        }
+
+        switch(reader.TokenType) {
+            case JsonTokenType.String:
+                value = reader.GetString();
+                return true;
+            case JsonTokenType.Number:
+                if(!reader.TryGetDecimal(out decimal number)) {
+                    return false;
+                }
+                value = number.ToString(CultureInfo.InvariantCulture);
+                return true;
+            case JsonTokenType.True:
+                value = "true";
+                return true;
+            case JsonTokenType.False:
+                value = "false";
+                return true;
+            case JsonTokenType.Null:
+                return true;
+            default:
+                return false;
+        }
     }
 
     private static bool TryMapOperator(ReadOnlySpan<char> opSpan, out QueryOperator queryOperator) {

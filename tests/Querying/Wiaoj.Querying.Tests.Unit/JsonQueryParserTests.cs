@@ -1,4 +1,4 @@
-﻿using System.Text;
+using System.Text;
 using Wiaoj.Querying.Parsers;
 
 namespace Wiaoj.Querying.Tests.Unit;
@@ -93,30 +93,40 @@ public class JsonQueryParserTests {
             Assert.Equal("1500", filter.RawValue);
         }
 
-        [Fact]
-        public void Should_Ignore_Unrecognized_Top_Level_And_Filter_Properties() {
-            // Arrange: Unrecognized metadata, extra schema fields
-            const string json = """
-            {
-              "clientVersion": 2,
-              "q": "monitor",
-              "filters": [
-                { "field": "price", "op": "lte", "value": 500, "clientTag": "ui-filter" }
-              ],
-              "debugTraceId": "abc-123"
-            }
-            """;
+        [Theory]
+        [InlineData("""{"name":"desk","stock":5,"active":true,"archived":false,"retiredAt":null}""")]
+        [InlineData("""{"NAME":"desk","stock":5,"active":true,"archived":false,"retiredAt":null}""")]
+        public void Should_Preserve_Root_Scalars_As_Equality_Filters(string json) {
+            Assert.True(JsonQueryParser.TryParse(json, out QueryRequest result));
+            Assert.Equal(5, result.Filters.Count);
+            Assert.All(result.Filters, filter => Assert.Equal(QueryOperator.Equal, filter.Operator));
+            Assert.Equal("desk", result.Filters[0].RawValue);
+            Assert.Equal("5", result.Filters[1].RawValue);
+            Assert.Equal("true", result.Filters[2].RawValue);
+            Assert.Equal("false", result.Filters[3].RawValue);
+            Assert.Null(result.Filters[4].RawValue);
+        }
 
-            // Act
-            bool parsed = JsonQueryParser.TryParse(json, out QueryRequest result);
+        [Theory]
+        [InlineData("""{"stock":5,"filters":[{"field":"price","op":"lte","value":500}]}""")]
+        [InlineData("""{"filters":[{"field":"price","op":"lte","value":500}],"stock":5}""")]
+        public void Should_Combine_Shorthand_And_Explicit_Filters_Regardless_Of_Order(string json) {
+            Assert.True(JsonQueryParser.TryParse(json, out QueryRequest result));
+            Assert.Equal(2, result.Filters.Count);
+            Assert.Contains(result.Filters, filter => filter.Field == "price" &&
+                filter.Operator == QueryOperator.LessThanOrEqual && filter.RawValue == "500");
+            Assert.Contains(result.Filters, filter => filter.Field == "stock" &&
+                filter.Operator == QueryOperator.Equal && filter.RawValue == "5");
+        }
 
-            // Assert
-            Assert.True(parsed);
-            Assert.Equal("monitor", result.Q.Value);
-            var filter = Assert.Single(result.Filters);
-            Assert.Equal("price", filter.Field);
-            Assert.Equal(QueryOperator.LessThanOrEqual, filter.Operator);
-            Assert.Equal("500", filter.RawValue);
+        [Theory]
+        [InlineData("""{"tags":["desk"]}""")]
+        [InlineData("""{"dimensions":{"width":20}}""")]
+        [InlineData("""{" ":5}""")]
+        [InlineData("""{"filters":[{"field":"price","op":"lte","value":500,"clientTag":"ui-filter"}]}""")]
+        public void Should_Reject_Unsupported_Filter_Shapes(string json) {
+            Assert.False(JsonQueryParser.TryParse(json, out QueryRequest result));
+            Assert.Equal(QueryRequest.Empty, result);
         }
     }
 

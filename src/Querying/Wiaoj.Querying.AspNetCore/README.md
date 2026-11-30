@@ -172,7 +172,7 @@ The `Query<TEntity>` record implements `IBindableFromHttpContext<Query<TEntity>>
 
 1. **HTTP `QUERY` / `POST` Requests:**
    - Reads `Content-Type` header.
-   - If `application/json` -> parses body via `JsonQueryParser`.
+   - If `application/json` -> parses body via `JsonQueryParser`. Besides `q`, `sort`, and the explicit `filters` array, top-level scalar properties are equality filters (e.g. `{"category":"Books"}`). Shorthand and explicit filters can be combined. The endpoint schema rejects undeclared fields and invalid values just like a query string; extra metadata keys are not silently discarded. Use explicit filter entries for operators other than equality.
    - If `text/plain` or `application/x-www-form-urlencoded` -> parses body via `BracketQueryParser`.
    - If custom format registered (e.g. YAML) -> delegates to matching `IQueryPayloadParser`.
    - If body is empty -> falls back to URL query parameters.
