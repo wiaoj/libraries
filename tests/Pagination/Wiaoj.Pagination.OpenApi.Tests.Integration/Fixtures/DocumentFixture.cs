@@ -1,3 +1,6 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.OpenApi;
+using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
@@ -29,6 +32,8 @@ public sealed class DocumentFixture : IAsyncLifetime {
 
     /// <summary>Gets the generated OpenAPI document, parsed.</summary>
     public JsonDocument Document { get; private set; } = null!;
+    public JsonDocument PreserveCaseDocument { get; private set; } = null!;
+    public JsonDocument CustomNamesDocument { get; private set; } = null!;
 
     public async ValueTask InitializeAsync() {
         WebApplicationBuilder builder = WebApplication.CreateBuilder(new WebApplicationOptions {
@@ -38,12 +43,33 @@ public sealed class DocumentFixture : IAsyncLifetime {
 
         builder.Logging.SetMinimumLevel(LogLevel.Warning);
         builder.Services.AddRouting();
-        builder.Services.AddOpenApi(options => options.AddWiaojPagination());
+        builder.Services.AddOpenApi(options => options
+            .AddOperationTransformer((operation, context, _) => {
+                if(context.Description.RelativePath == "offset-metadata") {
+                    OpenApiParameter page = operation.Parameters!.OfType<OpenApiParameter>()
+                        .Single(parameter => parameter.In == ParameterLocation.Query && parameter.Name == "Page");
+                    page.Description = "Authored page description.";
+                    page.Example = JsonValue.Create(7);
+                }
+                return Task.CompletedTask;
+            })
+            .AddWiaojPagination());
+        builder.Services.AddOpenApi("preserve", options =>
+            options.AddWiaojPagination(pagination => pagination.RewriteCasing = false));
+        builder.Services.AddOpenApi("custom", options => options.AddWiaojPagination(pagination => {
+            pagination.PageName = "pg";
+            pagination.SizeName = "perPage";
+        }));
         builder.WebHost.UseTestServer();
 
         this._app = builder.Build();
 
         this._app.MapGet("/offset", () => Page()).WithPagination();
+        this._app.MapGet("/offset-bound", ([AsParameters] PageRequest request) => Page()).WithPagination();
+        this._app.MapGet("/offset-header-only", ([FromHeader(Name = "Page")] int? header) => Page()).WithPagination();
+        this._app.MapGet("/offset-metadata", ([AsParameters] PageRequest request, [FromHeader(Name = "Page")] int? header) => Page()).WithPagination();
+        this._app.MapGet("/offset-custom", ([FromQuery(Name = "pg")] int page, [FromQuery(Name = "perPage")] int size) =>
+            new PagedResult<Product>(new EquatableArray<Product>([]), new PageMetadata(100, page, size))).WithPagination();
         this._app.MapGet("/keyset", (CursorParameters paging) => Window()).WithPagination();
         this._app.MapGet("/compact", (CursorRequest paging) => Window()).WithPagination();
 
@@ -59,9 +85,13 @@ public sealed class DocumentFixture : IAsyncLifetime {
         string json = await client.GetStringAsync("/openapi/v1.json", TestContext.Current.CancellationToken);
 
         this.Document = JsonDocument.Parse(json);
+        this.PreserveCaseDocument = JsonDocument.Parse(await client.GetStringAsync("/openapi/preserve.json", TestContext.Current.CancellationToken));
+        this.CustomNamesDocument = JsonDocument.Parse(await client.GetStringAsync("/openapi/custom.json", TestContext.Current.CancellationToken));
     }
 
     public async ValueTask DisposeAsync() {
+        this.CustomNamesDocument?.Dispose();
+        this.PreserveCaseDocument?.Dispose();
         this.Document?.Dispose();
 
         if(this._app is not null) {
@@ -78,12 +108,17 @@ public sealed class DocumentFixture : IAsyncLifetime {
     }
 
     /// <summary>Gets the parameters declared for an operation.</summary>
-    public JsonElement Parameters(string path) {
-        return this.Document.RootElement
+    public JsonElement Parameters(string path, JsonDocument? document = null) {
+        return (document ?? this.Document).RootElement
             .GetProperty("paths")
             .GetProperty(path)
             .GetProperty("get")
             .GetProperty("parameters");
+    }
+
+    public async Task<string> ReadAsync(string path) {
+        using HttpClient client = this._app!.GetTestClient();
+        return await client.GetStringAsync(path, TestContext.Current.CancellationToken);
     }
 
     private static PagedResult<Product> Page() {

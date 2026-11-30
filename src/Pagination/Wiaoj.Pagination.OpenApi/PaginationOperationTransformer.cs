@@ -15,9 +15,9 @@ namespace Wiaoj.Pagination.OpenApi;
 /// This reads the endpoint metadata left by <c>WithPagination()</c> and writes those down.
 /// </para>
 /// <para>
-/// It also documents the paging query parameters, but only those the document does not already carry — a
-/// handler taking <c>[AsParameters] PageRequest</c> has them described already, and duplicating a parameter
-/// produces an invalid document. A handler taking <c>CursorParameters</c> has none of them described,
+/// It also documents paging query parameters. An existing offset query parameter is
+/// reused rather than duplicated, with canonical casing and a description added when missing. A duplicate
+/// would produce an invalid document. A handler taking <c>CursorParameters</c> has none of them described,
 /// because a type that binds itself contributes nothing to the document. Which set applies is decided by the
 /// declared response type, not guessed: <c>PagedResult&lt;T&gt;</c> means offset paging,
 /// <c>CursorResult&lt;T&gt;</c> means keyset. Only an endpoint whose response type cannot say — one returning
@@ -30,9 +30,13 @@ namespace Wiaoj.Pagination.OpenApi;
 /// gets its grammar written down instead.
 /// </para>
 /// </remarks>
-internal sealed class PaginationOperationTransformer : IOpenApiOperationTransformer {
+internal sealed class PaginationOperationTransformer(PaginationOpenApiOptions pagination) : IOpenApiOperationTransformer {
     private const string LinkHeader = "Link";
     private const string ETagHeader = "ETag";
+
+    private readonly string _pageName = pagination.PageName;
+    private readonly string _sizeName = pagination.SizeName;
+    private readonly bool _rewriteCasing = pagination.RewriteCasing;
 
     public Task TransformAsync(
         OpenApiOperation operation,
@@ -84,10 +88,10 @@ internal sealed class PaginationOperationTransformer : IOpenApiOperationTransfor
     }
 
     /// <summary>
-    /// Adds the paging query parameters for whichever style the endpoint returns, skipping any the document
-    /// already describes.
+    /// Describes the paging query parameters for whichever style the endpoint returns, without duplicating those
+    /// already in the document.
     /// </summary>
-    private static void DescribeParameters(
+    private void DescribeParameters(
         OpenApiOperation operation,
         OpenApiOperationTransformerContext context,
         PagingStyle style) {
@@ -99,9 +103,9 @@ internal sealed class PaginationOperationTransformer : IOpenApiOperationTransfor
         operation.Parameters ??= [];
 
         if(style == PagingStyle.Offset) {
-            AddIfMissing(operation, PaginationParameters.Page, "integer", "int32",
-                $"1-based page number. Defaults to 1.");
-            AddIfMissing(operation, PaginationParameters.Size, "integer", "int32",
+            this.DescribeOffsetParameter(operation, this._pageName,
+                "1-based page number. Defaults to 1.");
+            this.DescribeOffsetParameter(operation, this._sizeName,
                 $"Items per page. Defaults to {PageRequest.DefaultSize}, capped at {PageRequest.MaxSize}.");
             return;
         }
@@ -202,6 +206,39 @@ internal sealed class PaginationOperationTransformer : IOpenApiOperationTransfor
         if(options.EnableETag) {
             operation.Responses.TryAdd("304", new OpenApiResponse {
                 Description = "The page is unchanged since the ETag supplied in If-None-Match."
+            });
+        }
+    }
+
+    private void DescribeOffsetParameter(OpenApiOperation operation, string name, string description) {
+        var parameters = operation.Parameters!;
+        var matches = parameters.Where(parameter => parameter.In == ParameterLocation.Query
+            && string.Equals(parameter.Name, name, StringComparison.OrdinalIgnoreCase)).ToArray();
+        var documented = matches.FirstOrDefault(parameter => string.Equals(parameter.Name, name, StringComparison.Ordinal));
+
+        // A query and a path/header parameter with the same name are distinct. If there are many
+        // case variants, avoid collapsing them into conflicting OpenAPI keys or rewriting references.
+        if(documented is null && matches.Length == 1) {
+            documented = matches[0];
+            if(this._rewriteCasing && documented is OpenApiParameter mutable) {
+                mutable.Name = name;
+            }
+        }
+
+        if(documented is OpenApiParameter parameter) {
+            if(string.IsNullOrWhiteSpace(parameter.Description)) {
+                parameter.Description = description;
+            }
+            return;
+        }
+
+        if(matches.Length == 0) {
+            parameters.Add(new OpenApiParameter {
+                Name = name,
+                In = ParameterLocation.Query,
+                Required = false,
+                Description = description,
+                Schema = new OpenApiSchema { Type = JsonSchemaType.Integer, Format = "int32" }
             });
         }
     }
