@@ -57,17 +57,16 @@ public sealed class FixedTimeoutStrategy : ITimeoutStrategy {
 
         cancellationToken.ThrowIfCancellationRequested();
 
-        using CancellationTokenSource timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        using ITimer timer = this._timeProvider.CreateTimer(
-            static state => ((CancellationTokenSource)state!).Cancel(),
-            timeoutCts,
-            this._timeout,
-            Timeout.InfiniteTimeSpan);
+        // The CTS owns its timer and safely handles callbacks already dispatched at disposal.
+        using CancellationTokenSource timeoutCts = new(this._timeout, this._timeProvider);
+        using CancellationTokenSource? linkedCts = cancellationToken.CanBeCanceled
+            ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token)
+            : null;
 
         using Activity? activity = ResilienceTracing.StartTimeout(key, this._timeout);
 
         try {
-            TResult result = await operation(timeoutCts.Token).ConfigureAwait(false);
+            TResult result = await operation(linkedCts?.Token ?? timeoutCts.Token).ConfigureAwait(false);
             ResilienceTracing.MarkSuccess(activity);
             return result;
         }
@@ -96,17 +95,16 @@ public sealed class FixedTimeoutStrategy : ITimeoutStrategy {
 
         cancellationToken.ThrowIfCancellationRequested();
 
-        using CancellationTokenSource timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        using ITimer timer = this._timeProvider.CreateTimer(
-            static state => ((CancellationTokenSource)state!).Cancel(),
-            timeoutCts,
-            this._timeout,
-            Timeout.InfiniteTimeSpan);
+        // The CTS owns its timer and safely handles callbacks already dispatched at disposal.
+        using CancellationTokenSource timeoutCts = new(this._timeout, this._timeProvider);
+        using CancellationTokenSource? linkedCts = cancellationToken.CanBeCanceled
+            ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token)
+            : null;
 
         using Activity? activity = ResilienceTracing.StartTimeout(key, this._timeout);
 
         try {
-            await operation(timeoutCts.Token).ConfigureAwait(false);
+            await operation(linkedCts?.Token ?? timeoutCts.Token).ConfigureAwait(false);
             ResilienceTracing.MarkSuccess(activity);
         }
         catch(OperationCanceledException) when(!cancellationToken.IsCancellationRequested && timeoutCts.IsCancellationRequested) {

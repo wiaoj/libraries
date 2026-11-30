@@ -1,10 +1,14 @@
 ﻿using Microsoft.Extensions.Options;
+using System.Collections.Concurrent;
 
 namespace Wiaoj.Resilience.Internal;
 
 internal sealed class DefaultTimeoutStrategyFactory : ITimeoutStrategyFactory {
+    // Empty is reserved for the single fallback; arbitrary unknown names are never cached.
+    private const string DefaultCacheKey = "";
     private readonly IServiceProvider _serviceProvider;
     private readonly ResilienceOptions _options;
+    private readonly ConcurrentDictionary<string, Lazy<ITimeoutStrategy>> _resolvedStrategies;
 
     public DefaultTimeoutStrategyFactory(
         IServiceProvider serviceProvider,
@@ -14,6 +18,7 @@ internal sealed class DefaultTimeoutStrategyFactory : ITimeoutStrategyFactory {
 
         this._serviceProvider = serviceProvider;
         this._options = options.Value;
+        this._resolvedStrategies = new(this._options.TimeoutPolicies.Comparer);
     }
 
     public ITimeoutStrategy Create<TPolicy>() where TPolicy : notnull {
@@ -24,14 +29,30 @@ internal sealed class DefaultTimeoutStrategyFactory : ITimeoutStrategyFactory {
         Preca.ThrowIfNullOrWhiteSpace(policyName);
 
         if(this._options.TimeoutPolicies.TryGetValue(policyName, out Func<IServiceProvider, ITimeoutStrategy>? factory)) {
-            return factory(this._serviceProvider);
+            return this.Resolve(policyName, factory);
         }
 
-        if(this._options.DefaultTimeoutPolicy is not null) {
-            return this._options.DefaultTimeoutPolicy(this._serviceProvider);
+        if(this._options.DefaultTimeoutPolicy is { } fallback) {
+            return this.Resolve(DefaultCacheKey, fallback);
         }
 
         throw new InvalidOperationException($"No timeout policy named '{policyName}' was registered and no default timeout policy was configured.");
+    }
+
+    private ITimeoutStrategy Resolve(string cacheKey, Func<IServiceProvider, ITimeoutStrategy> factory) {
+        // GetOrAdd can create more than one Lazy, but only the stored Lazy runs its factory.
+        Lazy<ITimeoutStrategy> strategy = this._resolvedStrategies.GetOrAdd(cacheKey,
+            static (_, args) => new Lazy<ITimeoutStrategy>(() => args.Factory(args.Provider)),
+            (Factory: factory, Provider: this._serviceProvider));
+
+        try {
+            return strategy.Value;
+        }
+        catch {
+            // Evict only this failed entry so a later request can retry initialization.
+            this._resolvedStrategies.TryRemove(new KeyValuePair<string, Lazy<ITimeoutStrategy>>(cacheKey, strategy));
+            throw;
+        }
     }
 }
 

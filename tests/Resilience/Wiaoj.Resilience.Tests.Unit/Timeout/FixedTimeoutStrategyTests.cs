@@ -1,4 +1,4 @@
-﻿using Microsoft.Extensions.Time.Testing;
+using Microsoft.Extensions.Time.Testing;
 using DotNetTimeout = System.Threading.Timeout;
 
 namespace Wiaoj.Resilience.Tests.Unit.Timeout;
@@ -25,7 +25,57 @@ public sealed class FixedTimeoutStrategyTests {
         }
     }
 
+    private sealed class DispatchedTimerProvider : TimeProvider {
+        private TimerCallback? _callback;
+        private object? _state;
+
+        public bool IsDisposed { get; private set; }
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) {
+            this._callback = callback;
+            this._state = state;
+            return new TestTimer(this);
+        }
+
+        // Disposal cannot recall a callback that has already been dispatched.
+        public void RunDispatchedCallback() => this._callback!(this._state);
+
+        private sealed class TestTimer(DispatchedTimerProvider owner) : ITimer {
+            public bool Change(TimeSpan dueTime, TimeSpan period) => throw new NotSupportedException();
+
+            public void Dispose() => owner.IsDisposed = true;
+
+            public ValueTask DisposeAsync() {
+                this.Dispose();
+                return ValueTask.CompletedTask;
+            }
+        }
+    }
+
     public sealed class TheExecutionBoundary {
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(false, true)]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        public async Task ExecuteAsync_WhenDispatchedTimerFinishesAfterOperation_DoesNotThrow(
+            bool returnsResult, bool hasCallerToken) {
+            DispatchedTimerProvider timeProvider = new();
+            FixedTimeoutStrategy strategy = new(TimeSpan.FromSeconds(2), timeProvider);
+            CancellationToken ct = hasCallerToken ? TestContext.Current.CancellationToken : CancellationToken.None;
+
+            if(returnsResult) {
+                int value = await strategy.ExecuteAsync("completed", _ => ValueTask.FromResult(7), ct);
+                Assert.Equal(7, value);
+            }
+            else {
+                await strategy.ExecuteAsync("completed", _ => ValueTask.CompletedTask, ct);
+            }
+
+            Assert.True(timeProvider.IsDisposed);
+            timeProvider.RunDispatchedCallback();
+        }
+
 
         [Fact]
         public async Task ExecuteAsync_WhenOperationCompletesWithinDeadline_ReturnsResultSuccessfully() {
@@ -47,21 +97,26 @@ public sealed class FixedTimeoutStrategyTests {
             Assert.Equal("success", result);
         }
 
-        [Fact]
-        public async Task ExecuteAsync_WhenOperationExceedsDeadline_ThrowsTimeoutException() {
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(false, true)]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        public async Task ExecuteAsync_WhenOperationExceedsDeadline_ThrowsTimeoutException(
+            bool returnsResult, bool hasCallerToken) {
             // Arrange
             FakeTimeProvider timeProvider = new();
             FixedTimeoutStrategy strategy = new(TimeSpan.FromSeconds(2), timeProvider);
-            CancellationToken ct = TestContext.Current.CancellationToken;
+            CancellationToken ct = hasCallerToken ? TestContext.Current.CancellationToken : CancellationToken.None;
 
             // Act & Assert
-            Task executionTask = strategy.ExecuteAsync(
-                "slow_operation",
-                async token => {
+            Task executionTask = returnsResult
+                ? strategy.ExecuteAsync("slow_operation", async token => {
                     await Task.Delay(DotNetTimeout.InfiniteTimeSpan, token);
                     return true;
-                },
-                ct).AsTask();
+                }, ct).AsTask()
+                : strategy.ExecuteAsync("slow_operation",
+                    token => new ValueTask(Task.Delay(DotNetTimeout.InfiniteTimeSpan, token)), ct).AsTask();
 
             timeProvider.Advance(TimeSpan.FromSeconds(3));
 
