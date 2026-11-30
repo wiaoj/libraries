@@ -47,7 +47,7 @@ public sealed class PaginationOperationTransformerTests {
             ApplicationServices = null!
         };
 
-        new PaginationOperationTransformer()
+        new PaginationOperationTransformer(new PaginationOpenApiOptions())
             .TransformAsync(operation, context, TestContext.Current.CancellationToken)
             .GetAwaiter().GetResult();
 

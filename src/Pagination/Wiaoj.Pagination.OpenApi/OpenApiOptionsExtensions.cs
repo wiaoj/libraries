@@ -37,11 +37,21 @@ public static class PaginationOpenApiExtensions {
     /// builder.Services.AddOpenApi(options => options.AddWiaojPagination());
     /// </code>
     /// </example>
-    public static OpenApiOptions AddWiaojPagination(this OpenApiOptions options) {
+    public static OpenApiOptions AddWiaojPagination(this OpenApiOptions options) =>
+        options.AddWiaojPagination(configure: null);
+
+    /// <summary>Documents pagination endpoints with custom offset query parameter names.</summary>
+    /// <param name="options">The OpenAPI options to add the transformers to.</param>
+    /// <param name="configure">Configures how offset parameters are documented, not how requests are bound.</param>
+    /// <returns>The same options, for chaining.</returns>
+    public static OpenApiOptions AddWiaojPagination(this OpenApiOptions options, Action<PaginationOpenApiOptions>? configure) {
         Preca.ThrowIfNull(options);
+        PaginationOpenApiOptions pagination = new();
+        configure?.Invoke(pagination);
+        pagination.Validate();
 
         options.AddSchemaTransformer<PaginationSchemaTransformer>();
-        options.AddOperationTransformer<PaginationOperationTransformer>();
+        options.AddOperationTransformer(new PaginationOperationTransformer(pagination));
         return options;
     }
 }

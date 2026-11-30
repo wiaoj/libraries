@@ -55,7 +55,18 @@ A handler returning `IResult` has no response type to read. `WithPagination(Pagi
 
 Whether `Link` and `ETag` are documented follows the settings actually in effect — `services.AddPagination(...)`, refined by the endpoint's own `WithPagination(options => ...)`. The document resolves them through the same method, on the same metadata, the filter uses at run time, so it cannot advertise an ETag the application turned off.
 
-Parameters the document already carries are left alone. A handler taking `[AsParameters] PageRequest` already has `page` and `size` described by ASP.NET Core, and adding them twice produces an invalid document. A handler taking `CursorParameters` has *nothing* described — a type that binds itself contributes no parameters to the document — so this is where `cursor`, `limit` and `direction` come from.
+Existing offset query parameters are updated in place: `[AsParameters] PageRequest` is documented as `page` and `size`, with defaults and limits explained when no description was authored. Existing schemas, examples, and descriptions are preserved. Other parameter locations are unaffected. A handler taking `CursorParameters` contributes no parameters to the document, so this transformer still adds `cursor`, `limit`, and `direction` as before.
+
+If your runtime binder already accepts custom offset names, give those same names to OpenAPI:
+
+```csharp
+builder.Services.AddOpenApi(options => options.AddWiaojPagination(pagination => {
+    pagination.PageName = "pg";
+    pagination.SizeName = "perPage";
+}));
+```
+
+Set `RewriteCasing = false` to keep the spelling already emitted by ApiExplorer while still filling missing descriptions. These options affect the document only; they do not change ASP.NET Core binding.
 
 A handler taking a bare `CursorRequest` or `PageRequest` — without `[AsParameters]` — is a different endpoint: it binds the whole request from **one** query value, in the compact format `cursor:limit:direction` or `page:size`. The document is given that grammar, and the separate parameters are *not* added, because that endpoint does not accept them.
 
