@@ -68,6 +68,11 @@ A package may offer **only** the callback overload when the complete configurati
 
 ### Namespaces
 
+Namespaces with an Internal segment must not export public types. Expose an
+intentional contract in a public namespace when a sibling assembly needs to
+collaborate; keep the implementation internal. Use InternalsVisibleTo for test
+assemblies, not as the default integration contract.
+
 An extension method lives in the namespace of the type it extends:
 
 | Extends | Namespace | Examples |

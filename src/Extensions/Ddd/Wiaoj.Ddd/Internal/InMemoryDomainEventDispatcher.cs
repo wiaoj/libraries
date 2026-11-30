@@ -1,9 +1,9 @@
-﻿using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection;
 using Wiaoj.Ddd;
 using Wiaoj.Ddd.DomainEvents;
 
 namespace Wiaoj.Ddd.Internal;
-public sealed class InMemoryDomainEventDispatcher(IServiceProvider serviceProvider) : IDomainEventDispatcher {
+internal sealed class InMemoryDomainEventDispatcher(IServiceProvider serviceProvider) : IDomainEventDispatcher {
     public async ValueTask DispatchPreCommitAsync<TDomainEvent>(TDomainEvent @event, CancellationToken cancellationToken)
         where TDomainEvent : IDomainEvent {
         IEnumerable<IPreDomainEventHandler<TDomainEvent>> handlers = serviceProvider.GetServices<IPreDomainEventHandler<TDomainEvent>>();

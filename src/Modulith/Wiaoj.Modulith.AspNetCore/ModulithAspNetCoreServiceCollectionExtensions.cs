@@ -1,5 +1,5 @@
-﻿using Wiaoj.Modulith.AspNetCore.Internal;
-using Wiaoj.Modulith.Internal;
+using Wiaoj.Modulith.AspNetCore.Internal;
+using Wiaoj.Modulith;
 
 #pragma warning disable IDE0130
 namespace Microsoft.Extensions.DependencyInjection;
@@ -34,8 +34,8 @@ public static class ModulithAspNetCoreServiceCollectionExtensions {
     /// </example>
     public static IServiceCollection AddModulithAspNetCore(this IServiceCollection services) {
         services.AddSingleton<WebModuleRegistry>(sp => {
-            ModuleRegistry core = sp.GetRequiredService<ModuleRegistry>();
-            return new WebModuleRegistry(core);
+            IModuleCatalog catalog = sp.GetRequiredService<IModuleCatalog>();
+            return new WebModuleRegistry(catalog);
         });
 
         return services;

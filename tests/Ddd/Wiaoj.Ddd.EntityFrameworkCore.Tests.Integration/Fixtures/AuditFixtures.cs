@@ -1,7 +1,7 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Wiaoj.Ddd;
-using Wiaoj.Ddd.EntityFrameworkCore.Internal;
+using Wiaoj.Ddd.EntityFrameworkCore;
 using Wiaoj.Ddd.ValueObjects;
 
 namespace Wiaoj.Ddd.EntityFrameworkCore.Tests.Integration.Fixtures;

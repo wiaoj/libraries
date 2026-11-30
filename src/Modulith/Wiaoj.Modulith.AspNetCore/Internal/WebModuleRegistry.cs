@@ -1,15 +1,15 @@
-﻿using Microsoft.AspNetCore.Builder;
-using Wiaoj.Modulith.Internal;
+using Microsoft.AspNetCore.Builder;
+
 
 namespace Wiaoj.Modulith.AspNetCore.Internal;
 /// <summary>
-/// Wraps <see cref="ModuleRegistry"/> and adds web-specific <see cref="IWebModule"/>
+/// Wraps <see cref="IModuleCatalog"/> and adds web-specific <see cref="IWebModule"/>
 /// configuration orchestration.
 /// Registered as a singleton by <c>AddModulithAspNetCore()</c>.
 /// </summary>
-internal sealed class WebModuleRegistry(ModuleRegistry coreRegistry) {
+internal sealed class WebModuleRegistry(IModuleCatalog catalog) {
 
-    private readonly IReadOnlyList<IWebModule> _webModules = [.. coreRegistry.Modules.OfType<IWebModule>()];
+    private readonly IReadOnlyList<IWebModule> _webModules = [.. catalog.Modules.OfType<IWebModule>()];
 
     /// <summary>
     /// Invokes <see cref="IWebModule.ConfigureAsync"/> on all web modules in boot order.

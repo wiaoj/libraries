@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Intentional public API boundary corrections. See the root CHANGELOG.md. -->
+<Suppressions>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Wiaoj.Ddd.Internal.InMemoryDomainEventDispatcher</Target>
+    <Left>lib/net10.0/Wiaoj.Ddd.dll</Left>
+    <Right>lib/net10.0/Wiaoj.Ddd.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+</Suppressions>

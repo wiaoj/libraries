@@ -1,9 +1,16 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 
-namespace Wiaoj.Ddd.EntityFrameworkCore.Internal;
+namespace Wiaoj.Ddd.EntityFrameworkCore;
+
+/// <summary>
+/// Stamps creation and update times and applies soft deletes for entities implementing
+/// the DDD audit interfaces when EF Core saves changes asynchronously.
+/// </summary>
+/// <param name="timeProvider">The clock used to obtain the current UTC time.</param>
 public sealed class AuditInterceptor(TimeProvider timeProvider) : SaveChangesInterceptor {
+    /// <inheritdoc/>
     public override ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default) {
         DbContext? context = eventData.Context;
 
