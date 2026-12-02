@@ -2,6 +2,7 @@
   <Folder Name="/benchmarks/">
     <Project Path="benchmarks/Wiaoj.Benchmarks.BloomFilter/Wiaoj.Benchmarks.BloomFilter.csproj" Id="f3eb7b68-751e-4bdc-acd4-b42d968726d6" />
     <Project Path="benchmarks/Wiaoj.Benchmarks.DistributedCounter/Wiaoj.Benchmarks.DistributedCounter.csproj" />
+    <Project Path="benchmarks/Wiaoj.Benchmarks.Http/Wiaoj.Benchmarks.Http.csproj" />
     <Project Path="benchmarks/Wiaoj.Benchmarks.Mediator/Wiaoj.Benchmarks.Mediator.csproj" />
     <Project Path="benchmarks/Wiaoj.Benchmarks.Primitives/Wiaoj.Benchmarks.Primitives.csproj" Id="47a9018c-29c4-4747-8ef4-ffc2eacdaca2" />
     <Project Path="benchmarks/Wiaoj.Benchmarks.Results/Wiaoj.Benchmarks.Results.csproj" Id="a5cbb59e-b752-4de1-b3b7-77c70d4d6c57" />
@@ -71,6 +72,10 @@
   </Folder>
   <Folder Name="/src/Extensions/Concurrency/">
     <Project Path="src/Extensions/Concurrency/Wiaoj.Concurrency/Wiaoj.Concurrency.csproj" />
+  </Folder>
+  <Folder Name="/src/Http/">
+    <Project Path="src/Http/Wiaoj.Http/Wiaoj.Http.csproj" />
+    <Project Path="src/Http/Wiaoj.Http.AspNetCore/Wiaoj.Http.AspNetCore.csproj" />
   </Folder>
   <Folder Name="/src/Idempotency/">
     <Project Path="src/Idempotency/Wiaoj.Idempotency.Abstractions/Wiaoj.Idempotency.Abstractions.csproj" />
@@ -184,6 +189,11 @@
     <Project Path="tests/DistributedCounter/Wiaoj.DistributedCounter.Redis.Tests.Integration/Wiaoj.DistributedCounter.Redis.Tests.Integration.csproj" Id="267e56ef-24da-47b0-98f4-b9b0173c8e68" />
     <Project Path="tests/DistributedCounter/Wiaoj.DistributedCounter.Tests.Unit/Wiaoj.DistributedCounter.Tests.Unit.csproj" Id="3b49f798-09fc-4e18-899b-5011603b215f" />
   </Folder>
+  <Folder Name="/tests/Http/">
+    <Project Path="tests/Http/Wiaoj.Http.Tests.Unit/Wiaoj.Http.Tests.Unit.csproj" />
+    <Project Path="tests/Http/Wiaoj.Http.AspNetCore.Tests.Unit/Wiaoj.Http.AspNetCore.Tests.Unit.csproj" />
+    <Project Path="tests/Http/Wiaoj.Http.AspNetCore.Tests.Integration/Wiaoj.Http.AspNetCore.Tests.Integration.csproj" />
+  </Folder>
   <Folder Name="/tests/Idempotency/">
     <Project Path="tests/Idempotency/Wiaoj.Idempotency.Tests.Unit/Wiaoj.Idempotency.Tests.Unit.csproj" />
     <Project Path="tests/Idempotency/Wiaoj.Idempotency.Redis.Tests.Integration/Wiaoj.Idempotency.Redis.Tests.Integration.csproj" />
@@ -231,13 +241,5 @@
   <Folder Name="/tests/WellKnown/">
     <Project Path="tests/WellKnown/Wiaoj.WellKnown.Discovery.Tests.Unit/Wiaoj.WellKnown.Discovery.Tests.Unit.csproj" />
     <Project Path="tests/WellKnown/Wiaoj.WellKnown.Tests.Integration/Wiaoj.WellKnown.Tests.Integration.csproj" />
-  </Folder>
-  <Folder Name="/Http/">
-    <Project Path="benchmarks/Wiaoj.Benchmarks.Http/Wiaoj.Benchmarks.Http.csproj" />
-    <Project Path="src/Http/Wiaoj.Http/Wiaoj.Http.csproj" />
-    <Project Path="src/Http/Wiaoj.Http.AspNetCore/Wiaoj.Http.AspNetCore.csproj" />
-    <Project Path="tests/Http/Wiaoj.Http.Tests.Unit/Wiaoj.Http.Tests.Unit.csproj" />
-    <Project Path="tests/Http/Wiaoj.Http.AspNetCore.Tests.Unit/Wiaoj.Http.AspNetCore.Tests.Unit.csproj" />
-    <Project Path="tests/Http/Wiaoj.Http.AspNetCore.Tests.Integration/Wiaoj.Http.AspNetCore.Tests.Integration.csproj" />
   </Folder>
 </Solution>
