@@ -152,7 +152,7 @@ These four fields belong to HttpResponseHeaders; no irrelevant HttpContentHeader
 CacheControlReadResult retains directive order, unknown extensions and quoted values. TryGetPolicy only
 projects the whole value when every directive fits CacheControl. Field-qualified private/no-cache, unknown
 extensions and durations exceeding Int32 are Unsupported for projection, not silently dropped. Malformed
-numeric values, duplicate supported directives and public/private conflicts are Invalid. Canonical output emits `max-age` and `s-maxage` as unquoted decimal digits, even if the input quoted them; constructing either directive with a missing or non-digit value throws. Other valued directives supported by the reader retain their quoted canonical formatting. Unknown extensions are retained; original whitespace, casing, and quoting are not guaranteed. See [RFC 9111 §5.2](https://www.rfc-editor.org/rfc/rfc9111.html#section-5.2).
+numeric values, duplicate supported directives and public/private conflicts are Invalid. Canonical output emits `max-age`, `s-maxage`, `stale-while-revalidate` and `stale-if-error` as unquoted decimal digits, even if the input quoted them. Constructing a `max-age` or `s-maxage` directive with a missing or non-digit value throws. Other valued directives supported by the reader retain their quoted canonical formatting. Unknown extensions are retained; original whitespace, casing, and quoting are not guaranteed. See [RFC 9111 §5.2](https://www.rfc-editor.org/rfc/rfc9111.html#section-5.2).
 Read limits bound raw characters/items across lines before materialization; parsing never joins lines first.
 Reader materialization allocates owned models/strings; prepared result TryFormat does not allocate.
 
