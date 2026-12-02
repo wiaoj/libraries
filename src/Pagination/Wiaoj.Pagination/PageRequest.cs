@@ -51,7 +51,7 @@ public readonly record struct PageRequest :
     /// <summary>
     /// Gets the 1-based requested page index.
     /// </summary>
-    public int Page { get; }
+    public long Page { get; }
 
     /// <summary>
     /// Gets the requested page capacity.
@@ -69,30 +69,35 @@ public readonly record struct PageRequest :
     /// <param name="page">The 1-based page index. Clamped to minimum 1.</param>
     /// <param name="size">The requested page size. Clamped between 1 and <see cref="MaxSize"/>.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public PageRequest(int page = 1, int size = DefaultSize) {
+    public PageRequest(long page, int size) {
         this.Page = page < 1 ? 1 : page;
         this.Size = size < 1 ? DefaultSize : (size > MaxSize ? MaxSize : size);
     }
 
-    /// <summary>
-    /// Calculates the number of records to skip in SQL / LINQ queries, protected against integer overflow.
-    /// </summary>
-    /// <returns>The zero-based offset calculation. Clamped to <see cref="int.MaxValue"/> on overflow.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public int CalculateSkip() {
-        if(this.Page <= 1 || this.Size <= 0) {
-            return 0;
-        }
+    /// <summary>Creates a page request using the default page size, without optional constructor parameters.</summary>
+    public static PageRequest ForPage(long page) => new(page, DefaultSize);
 
-        long skip = (long)(this.Page - 1) * this.Size;
-        return skip > int.MaxValue ? int.MaxValue : (int)skip;
+    /// <summary>Calculates the exact zero-based offset. Default requests have offset zero.</summary>
+    /// <exception cref="OverflowException">The mathematical offset exceeds Int64.</exception>
+    public long CalculateOffset() => TryCalculateOffset(out long offset) ? offset : throw new OverflowException("The page offset exceeds Int64.");
+
+    /// <summary>Calculates the exact offset without clamping; returns false and zero on Int64 overflow.</summary>
+    public bool TryCalculateOffset(out long offset) {
+        offset = 0;
+        if(Page <= 1 || Size <= 0) return true;
+        long pages = Page - 1;
+        if(pages > long.MaxValue / Size) return false;
+        offset = checked(pages * Size); return true;
     }
+
+    /// <summary>Returns the same checked Int64 offset as CalculateOffset; no Int32 saturation is performed.</summary>
+    public long CalculateSkip() => CalculateOffset();
 
     /// <summary>
     /// Deconstructs the request into its page index and size components.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void Deconstruct(out int page, out int size) {
+    public void Deconstruct(out long page, out int size) {
         page = this.Page;
         size = this.Size;
     }
@@ -159,7 +164,7 @@ public readonly record struct PageRequest :
 
         int separatorIndex = s.IndexOfAny(PrimarySeparator, AlternateSeparator);
         if(separatorIndex < 0) {
-            if(int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out int pageOnly)) {
+            if(long.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out long pageOnly)) {
                 result = new PageRequest(pageOnly, DefaultSize);
                 return true;
             }
@@ -170,7 +175,7 @@ public readonly record struct PageRequest :
         ReadOnlySpan<char> pageSpan = s[..separatorIndex];
         ReadOnlySpan<char> sizeSpan = s[(separatorIndex + 1)..];
 
-        if(int.TryParse(pageSpan, NumberStyles.Integer, CultureInfo.InvariantCulture, out int page) &&
+        if(long.TryParse(pageSpan, NumberStyles.Integer, CultureInfo.InvariantCulture, out long page) &&
            int.TryParse(sizeSpan, NumberStyles.Integer, CultureInfo.InvariantCulture, out int size)) {
             result = new PageRequest(page, size);
             return true;
@@ -189,13 +194,14 @@ public readonly record struct PageRequest :
             return true;
         }
 
-        Span<char> charBuf = stackalloc char[utf8Text.Length];
-        if(System.Text.Ascii.ToUtf16(utf8Text, charBuf, out _) == System.Buffers.OperationStatus.Done) {
-            return TryParse(charBuf, out result);
+        int separator = utf8Text.IndexOfAny((byte)PrimarySeparator, (byte)AlternateSeparator);
+        if(separator < 0) {
+            if(long.TryParse(utf8Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out long pageOnly)) { result = new(pageOnly, DefaultSize); return true; }
+        } else if(long.TryParse(utf8Text[..separator], NumberStyles.Integer, CultureInfo.InvariantCulture, out long page)
+            && int.TryParse(utf8Text[(separator + 1)..], NumberStyles.Integer, CultureInfo.InvariantCulture, out int size)) {
+            result = new(page, size); return true;
         }
-
-        result = default;
-        return false;
+        result = default; return false;
     }
 
     #endregion

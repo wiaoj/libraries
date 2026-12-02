@@ -52,7 +52,7 @@ public sealed class PageMetadataTests {
             PageMetadata sut = new(totalCount: 95, page: 2, size: 10);
 
             // Act
-            (long totalCount, int pageNumber, int pageSize, long totalPages) = sut;
+            (long totalCount, long pageNumber, int pageSize, long totalPages) = sut;
 
             // Assert
             Assert.Equal(95, totalCount);

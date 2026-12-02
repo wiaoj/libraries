@@ -72,7 +72,7 @@ public sealed class PageRequestTests {
             PageRequest sut = new(page, size);
 
             // Act
-            int skip = sut.CalculateSkip();
+            long skip = sut.CalculateSkip();
 
             // Assert
             Assert.Equal(expectedSkip, skip);
@@ -84,22 +84,22 @@ public sealed class PageRequestTests {
             PageRequest sut = default;
 
             // Act
-            int skip = sut.CalculateSkip();
+            long skip = sut.CalculateSkip();
 
             // Assert
             Assert.Equal(0, skip);
         }
 
         [Fact]
-        public void Should_Prevent_Integer_Overflow_When_PageNumber_Is_Extreme() {
+        public void Should_Return_Exact_Int64_Offset_Beyond_Int32() {
             // Arrange: (int.MaxValue - 1) * 100 exceeds int.MaxValue
             PageRequest sut = new(page: int.MaxValue, size: 100);
 
             // Act
-            int skip = sut.CalculateSkip();
+            long skip = sut.CalculateSkip();
 
-            // Assert: Must cap at int.MaxValue without wrapping to negative
-            Assert.Equal(int.MaxValue, skip);
+            // Assert: Preserve the exact offset without saturation or wrapping.
+            Assert.Equal(((long)int.MaxValue - 1) * 100, skip);
         }
     }
 
@@ -300,7 +300,7 @@ public sealed class PageRequestTests {
             PageRequest request = new(3, 25);
 
             // Act
-            (int pageNumber, int pageSize) = request;
+            (long pageNumber, int pageSize) = request;
 
             // Assert
             Assert.Equal(3, pageNumber);

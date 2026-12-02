@@ -214,3 +214,21 @@ Pre-configured `System.Text.Json` converters are registered directly on types.
 ## License
 
 This project is licensed under the MIT License.
+# Int64 page contract
+
+PageRequest.Page and PageMetadata.Page are Int64. TotalCount/TotalPages remain Int64; Size and the
+per-page collection Count remain bounded Int32. Constructors/deconstruction, JSON page values and
+OpenAPI page schemas use the same width. Existing compiled consumers must rebuild for this intentional
+API migration; the narrow baseline compatibility records name only the replaced signatures.
+
+Use `new PageRequest(page, size)`, `PageRequest.ForPage(page)` or `PageRequest.Default`. Core constructors
+have no optional arguments. `default(PageRequest)` remains the uninitialized empty value. CalculateOffset
+and CalculateSkip return the exact Int64 offset; TryCalculateOffset returns false/zero on multiplication
+overflow, while CalculateOffset throws OverflowException. Offsets are never silently saturated to Int32.
+UTF-8 parsing reads numeric spans directly, without input-sized stack allocation. Size parsing remains Int32.
+
+For optional Minimal API query fields use `PageParameters paging` from Wiaoj.Pagination.AspNetCore
+directly, without AsParameters; it converts to PageRequest. It applies page 1/size 20 only for absent fields
+and rejects duplicate, empty, malformed or out-of-range values with 400. `[AsParameters] PageRequest` binds
+the explicit constructor and therefore requires both fields. OpenAPI preserves that distinction.
+

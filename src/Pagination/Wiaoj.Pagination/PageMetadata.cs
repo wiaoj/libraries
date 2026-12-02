@@ -52,7 +52,7 @@ public readonly record struct PageMetadata :
     /// <summary>
     /// Gets the current 1-based page index.
     /// </summary>
-    public int Page { get; }
+    public long Page { get; }
 
     /// <summary>
     /// Gets the maximum number of items per page.
@@ -97,7 +97,7 @@ public readonly record struct PageMetadata :
     /// <param name="page">The 1-based page number. Values less than 1 are clamped to 1.</param>
     /// <param name="size">The page size limit. Values less than 1 are clamped to 1.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public PageMetadata(long totalCount, int page, int size) {
+    public PageMetadata(long totalCount, long page, int size) {
         this.TotalCount = totalCount < 0 ? 0 : totalCount;
         this.Page = page < 1 ? 1 : page;
         this.Size = size < 1 ? 1 : size;
@@ -111,7 +111,7 @@ public readonly record struct PageMetadata :
     /// <param name="size">The page size capacity.</param>
     /// <param name="totalPages">The calculated total page count.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void Deconstruct(out long totalCount, out int page, out int size, out long totalPages) {
+    public void Deconstruct(out long totalCount, out long page, out int size, out long totalPages) {
         totalCount = this.TotalCount;
         page = this.Page;
         size = this.Size;

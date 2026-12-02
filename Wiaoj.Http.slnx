@@ -8,4 +8,6 @@
   <Project Path="tests/Pagination/Wiaoj.Pagination.AspNetCore.Tests.Unit/Wiaoj.Pagination.AspNetCore.Tests.Unit.csproj" />
   <Project Path="tests/Pagination/Wiaoj.Pagination.OpenApi.Tests.Unit/Wiaoj.Pagination.OpenApi.Tests.Unit.csproj" />
   <Project Path="tests/Pagination/Wiaoj.Pagination.OpenApi.Tests.Integration/Wiaoj.Pagination.OpenApi.Tests.Integration.csproj" />
+  <Project Path="tests/Pagination/Wiaoj.Pagination.EntityFrameworkCore.Tests.Integration/Wiaoj.Pagination.EntityFrameworkCore.Tests.Integration.csproj" />
+  <Project Path="tests/Querying/Wiaoj.Querying.Pagination.EntityFrameworkCore.Tests.Integration/Wiaoj.Querying.Pagination.EntityFrameworkCore.Tests.Integration.csproj" />
 </Solution>

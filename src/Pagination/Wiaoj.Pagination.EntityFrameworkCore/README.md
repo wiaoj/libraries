@@ -292,3 +292,12 @@ In offset pagination, the total count is fetched first via `LongCountAsync`. If 
 ## License
 
 This project is licensed under the MIT License.
+# Int64 request / IQueryable boundary
+
+PageRequest carries an Int64 page and exact Int64 offset. This adapter checks the complete mathematical
+offset before executing any query: overflow or an offset above Int32.MaxValue raises
+ArgumentOutOfRangeException. IQueryable.Skip accepts Int32, so the adapter never truncates/saturates or
+pretends that arbitrary Int64 offsets are supported. Use cursor traversal for deeper provider-backed pages.
+The supported boundary remains inclusive: page 2147483648 with size 1 has offset Int32.MaxValue.
+An in-range offset beyond the known row count still returns an empty page with the original Int64 metadata.
+

@@ -59,7 +59,7 @@ public static partial class QueryablePaginationExtensions {
 
         Preca.ThrowIfNull(source);
 
-        return ToPagedResultInternalAsync(source, request.Page, request.Size, request.CalculateSkip(), cancellationToken);
+        return ToPagedResultInternalAsync(source, request.Page, request.Size, GetSupportedSkip(request), cancellationToken);
     }
 
     /// <summary>
@@ -84,19 +84,25 @@ public static partial class QueryablePaginationExtensions {
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Task<PagedResult<T>> ToPagedResultAsync<T>(
         this IQueryable<T> source,
-        int page,
+        long page,
         int size,
         CancellationToken cancellationToken = default) {
 
         Preca.ThrowIfNull(source);
 
         PageRequest request = new(page, size);
-        return ToPagedResultInternalAsync(source, request.Page, request.Size, request.CalculateSkip(), cancellationToken);
+        return ToPagedResultInternalAsync(source, request.Page, request.Size, GetSupportedSkip(request), cancellationToken);
+    }
+
+    private static int GetSupportedSkip(PageRequest request) {
+        if(!request.TryCalculateOffset(out long offset) || offset > int.MaxValue)
+            throw new ArgumentOutOfRangeException(nameof(request), "This IQueryable adapter supports offsets through Int32.MaxValue. Use cursor pagination for deeper traversal.");
+        return (int)offset;
     }
 
     private static async Task<PagedResult<T>> ToPagedResultInternalAsync<T>(
         IQueryable<T> source,
-        int page,
+        long page,
         int size,
         int skip,
         CancellationToken cancellationToken) {
