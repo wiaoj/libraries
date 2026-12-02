@@ -2,15 +2,10 @@
 
 .NET 11 / C# 15, xUnit v3, Microsoft.Testing.Platform. SDK 11.0.100 is selected in global.json.
 
-| Project | Passed |
-| --- | ---: |
-| Wiaoj.Http.Tests.Unit | 312 |
-| Wiaoj.Http.AspNetCore.Tests.Unit | 26 |
-| Wiaoj.Http.AspNetCore.Tests.Integration | 52 |
-| Almanac.Api.Tests | 237 (two pre-existing skipped QUERY payload validation cases) |
+Run the HTTP and Pagination regression group from the repository root:
 
 ```powershell
-dotnet test --solution Almanac.slnx -c Release
+dotnet test --solution .github/test-filters/http-pagination.slnf -c Release
 ```
 
 Core tests have no ASP.NET Core framework/TestHost reference. Adapter unit tests use framework objects;
@@ -27,9 +22,6 @@ checks, Kestrel diagnostics and issue links. Coverage does not establish exhaust
 full RFC compliance. KnownLimitation tests retain the language-tag subset and tolerant quality parameters.
 The legacy ConditionalGet helper leaves existence to the caller; the new ConditionalRequest adapter
 models it explicitly. Verification uses the discoverable unit and integration projects.
-
-The .NET 11 host migration also aligns OpenAPI/MVC TestHost packages. The generated OpenAPI 3.1.2 snapshot
-now includes the seven existing QUERY routes as x-oai-additionalOperations; no new application route was added.
 
 ## Coverage
 
@@ -48,5 +40,4 @@ ApiOverloadContractTests inspect all methods/constructors, including non-public 
 assemblies. IsOptional/HasDefaultValue are rejected except for CancellationToken. Explicit overload
 results, configuration null rejection, reusable options, metadata presence and zero warmed allocations
 are tested. The guard first failed against f136486 before the overload migration.
-Current full Release result: 627 passed, two pre-existing QUERY validation skips.
 Historical benchmark snapshots retain old signatures solely for before/after measurements; they are not packaged.

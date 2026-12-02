@@ -132,8 +132,7 @@ The BCL may normalize whitespace when its typed header properties parse a value.
 ## Readers and URI references
 
 The canonical package source and HTTP tests now live in wiaoj/libraries under src/Http and tests/Http.
-Almanac consumes a pinned source revision for reproducible development; no independently maintained
-copy of the implementation is required. Both packages target net10.0/net11.0 and follow the libraries
+Both packages target net10.0/net11.0 and follow the libraries
 release train. The established minimum Primitives/Preconditions dependency remains 0.4.0-alpha.3.
 
 For repeated URI generation, FormatWithQueryParameters writes query replacements directly into the
@@ -199,7 +198,7 @@ Application-specific tenant policy, configuration reload, external revision look
 belong in application services. Such a service may call these static functions; wrapping every formatter
 in a DI interface would add registration and lifetime obligations without adding a substitution point.
 Keep Primitives/Preconditions below Http, and pagination decisions above it; Http must not depend on
-Almanac, pagination metadata or ASP.NET Core. See also the adapter's extension/lifecycle guidance.
+application code, pagination metadata or ASP.NET Core. See also the adapter's extension/lifecycle guidance.
 
 ```csharp
 using Wiaoj.Http;
@@ -221,8 +220,7 @@ catalogs use frozen indexes instead of rebuilding dictionaries per request.
 
 Query separators, spaces and Unicode are percent-encoded, preventing ambiguous key/value boundaries.
 The default query policy preserves key case and repeated-value order; null values encode as empty.
-Use `QueryCanonicalOptions.CaseInsensitiveSorted` for the former lower-case/sorted contract (Almanac
-passes it explicitly), or configure `LowercaseKeys`, `SortValues` and `NullValues` independently.
+Use `QueryCanonicalOptions.CaseInsensitiveSorted` for a lowercase, sorted contract, or configure `LowercaseKeys`, `SortValues` and `NullValues` independently.
 `KeyOnly` distinguishes null from empty; `Omit` omits null pairs. ASP.NET Core's parsed query collection
 already groups names case-insensitively, so the adapter cannot recover spelling/order discarded upstream.
 
@@ -234,8 +232,7 @@ are rejected. Default entity tags do not match as validators. CacheControl valid
 basic range; zero wins duplicate ties. Explicit positive child ranges override broader exclusions for
 that child, but cannot re-enable an excluded parent through fallback. If an existing candidate is excluded, `TryLookupBest` continues to the next ancestor before moving to a different range. `TryLookupBest` skips wildcard
 ranges, following the package's lookup policy. `TryNegotiate` accepts an explicit default and rejects
-it when excluded. Application defaults remain application policy: Almanac deliberately disregards
-an entirely unacceptable header and serves its configured default instead of returning 406.
+it when excluded. Whether to return 406 or serve a configured default when no language is acceptable is application policy.
 The language parser retains its 35-character limit and restricted tag forms. Lookup is syntactic,
 without likely-subtag data; duplicate quality and unknown-parameter tolerance remain.
 
