@@ -8,8 +8,8 @@ namespace Wiaoj.Http;
 /// <summary>An HTTP entity-tag, with explicit strong and weak comparison semantics.</summary>
 public readonly struct EntityTag : IEquatable<EntityTag> {
     private const string WeakPrefix = "W/";
-    private const string StrongPrefix = "\"";
-    private const string WeakQuotedPrefix = WeakPrefix + StrongPrefix;
+    private const string QuoteText = "\"";
+    private const string WeakQuotedPrefix = WeakPrefix + QuoteText;
     private const int MaxOpaqueLength = 128;
     private readonly string? _opaqueTag;
     private EntityTag(string opaqueTag, bool weak) { _opaqueTag = opaqueTag; IsWeak = weak; }
@@ -48,7 +48,7 @@ public readonly struct EntityTag : IEquatable<EntityTag> {
     }
     private static bool IsValidOpaque(ReadOnlySpan<char> value) {
         if(value.Length > MaxOpaqueLength) return false;
-        foreach(char c in value) if(c is < '\x21' or '"' or '\x7f' or > '\xff') return false;
+        foreach(char c in value) if(c is < '\x21' or HttpSyntax.Quote or '\x7f' or > '\xff') return false;
         return true;
     }
     public static bool IsAny(string? condition) => condition.AsSpan().Trim(HttpSyntax.OptionalWhitespace).SequenceEqual(HttpSyntax.Wildcard);
@@ -105,11 +105,22 @@ public readonly struct EntityTag : IEquatable<EntityTag> {
     public bool Equals(EntityTag other) => IsWeak == other.IsWeak && _opaqueTag == other._opaqueTag;
     public override bool Equals(object? obj) => obj is EntityTag other && Equals(other);
     public override int GetHashCode() => HashCode.Combine(_opaqueTag, IsWeak);
-    public override string ToString() => IsEmpty ? throw new InvalidOperationException("A default entity-tag has no wire representation.") : string.Concat(IsWeak ? WeakQuotedPrefix : StrongPrefix, OpaqueTag, StrongPrefix);
+    public override string ToString() => IsEmpty ? throw new InvalidOperationException("A default entity-tag has no wire representation.") : string.Concat(GetPrefix(IsWeak), OpaqueTag, QuoteText);
 
-    /// <summary>Writes a tag into caller-owned storage without allocating a string.</summary>
+    /// <summary>Returns the number of characters in this tag's wire representation.</summary>
     public int GetFormattedLength() => IsEmpty ? throw new InvalidOperationException("A default entity-tag has no wire representation.")
-        : OpaqueTag.Length + (IsWeak ? WeakQuotedPrefix.Length + StrongPrefix.Length : StrongPrefix.Length * 2);
+        : GetWireLength(OpaqueTag.Length, GetPrefix(IsWeak));
+
+    /// <summary>Returns the buffer length required to format an opaque value of the given length.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">The length is negative or exceeds the supported opaque length.</exception>
+    public static int GetFormattedLength(int opaqueTagLength, bool isWeak) {
+        ArgumentOutOfRangeException.ThrowIfNegative(opaqueTagLength);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(opaqueTagLength, MaxOpaqueLength);
+        return GetWireLength(opaqueTagLength, GetPrefix(isWeak));
+    }
+
+    private static string GetPrefix(bool isWeak) => isWeak ? WeakQuotedPrefix : QuoteText;
+    private static int GetWireLength(int opaqueTagLength, string prefix) => prefix.Length + opaqueTagLength + QuoteText.Length;
 
     public bool TryFormat(Span<char> destination, out int charsWritten) {
         if(IsEmpty) { charsWritten = 0; return false; }
@@ -125,8 +136,8 @@ public readonly struct EntityTag : IEquatable<EntityTag> {
 
     private static bool TryFormatOpaque(ReadOnlySpan<char> opaqueTag, bool isWeak, Span<char> destination, out int charsWritten) {
         charsWritten = 0;
-        string prefix = isWeak ? WeakQuotedPrefix : StrongPrefix;
-        int length = prefix.Length + opaqueTag.Length + StrongPrefix.Length;
+        string prefix = GetPrefix(isWeak);
+        int length = GetWireLength(opaqueTag.Length, prefix);
         if(destination.Length < length) return false;
         // Copy the opaque value before writing the prefix, so overlapping spans are also supported.
         opaqueTag.CopyTo(destination[prefix.Length..]);

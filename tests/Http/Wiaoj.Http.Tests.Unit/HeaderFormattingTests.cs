@@ -4,6 +4,21 @@ namespace Wiaoj.Http.Tests.Unit;
 
 public sealed class HeaderFormattingTests {
     private delegate bool Formatter(Span<char> destination, out int written);
+    [Theory]
+    [InlineData("", false, 2)]
+    [InlineData("", true, 4)]
+    [InlineData("wire", false, 6)]
+    [InlineData("wire", true, 8)]
+    public void Raw_entity_tag_length_agrees_with_instance_and_exact_span_formatting(string opaque, bool weak, int length) {
+        EntityTag tag = weak ? EntityTag.Weak(opaque) : EntityTag.Strong(opaque);
+        Assert.Equal(length, EntityTag.GetFormattedLength(opaque.Length, weak));
+        Assert.Equal(length, tag.GetFormattedLength());
+        Span<char> output = stackalloc char[length];
+        Assert.True(EntityTag.TryFormat(opaque, weak, output, out int written));
+        Assert.Equal(length, written);
+        Assert.Equal(tag.ToString(), output.ToString());
+    }
+
     [Fact]
     public void Raw_entity_tag_formatting_is_atomic_and_supports_overlapping_spans() {
         Span<char> buffer = stackalloc char[9];
