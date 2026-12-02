@@ -78,10 +78,24 @@ public sealed class ResponseHeaderReaderTests {
         Assert.Equal(HttpValueParseStatus.LimitExceeded, ResponseHeaderReader.ReadEntityTag(Lines(), new(3, 1), HttpParseMode.Strict).Status);
         static IEnumerable<string> Lines() { yield return "\"a\""; yield return "\"b\""; throw new InvalidOperationException("Enumeration must stop."); }
     }
+    [Theory]
+    [InlineData("max-age=60, s-maxage=120, stale-while-revalidate=30, stale-if-error=300")]
+    [InlineData("MAX-AGE=\"60\", S-MAXAGE=\"120\", STALE-WHILE-REVALIDATE=\"30\", STALE-IF-ERROR=\"300\"")]
+    public void Cache_durations_round_trip_as_delta_seconds_tokens(string header) {
+        const string expected = "max-age=60, s-maxage=120, stale-while-revalidate=30, stale-if-error=300";
+        Assert.Equal(HttpValueParseStatus.Success, CacheControlHeaderReader.TryParse(header, out var result));
+        Assert.Equal(expected, result.ToString());
+        Assert.Equal(HttpValueParseStatus.Success, CacheControlHeaderReader.TryParse(result.ToString(), out var reparsed));
+        Assert.Equal(result.Select(d => (d.Name, d.Value)), reparsed.Select(d => (d.Name, d.Value)));
+        Assert.Equal(HttpValueParseStatus.Success, reparsed.TryGetPolicy(out var policy));
+        Assert.Equal(new CacheControl { MaxAge = 60, SharedMaxAge = 120, StaleWhileRevalidate = 30, StaleIfError = 300 }, policy);
+        Assert.Equal(expected, policy.ToString());
+    }
+
     [Fact]
     public void Cache_result_formats_atomically_and_prepared_formatting_does_not_allocate() {
-        Assert.Equal(HttpValueParseStatus.Success, CacheControlHeaderReader.TryParse("public, max-age=60, s-maxage=\"120\", custom=\"a,b\"", out var value));
-        string expected = "public, max-age=60, s-maxage=120, custom=\"a,b\"";
+        Assert.Equal(HttpValueParseStatus.Success, CacheControlHeaderReader.TryParse("public, max-age=60, s-maxage=\"120\", stale-while-revalidate=\"00030\", stale-if-error=0, custom=\"a,b\", x-duration=60", out var value));
+        string expected = "public, max-age=60, s-maxage=120, stale-while-revalidate=00030, stale-if-error=0, custom=\"a,b\", x-duration=\"60\"";
         Assert.Equal(expected.Length, value.GetFormattedLength());
         Assert.Equal(HttpValueParseStatus.Success, CacheControlHeaderReader.TryParse(expected, out var reparsed));
         Assert.Equal(expected, reparsed.ToString());

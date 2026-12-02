@@ -23,4 +23,6 @@ internal static class CacheDirectives {
     internal const string StaleIfError = "stale-if-error";
     internal const string MustRevalidate = "must-revalidate";
     internal const string Immutable = "immutable";
+
+    internal static bool UsesDeltaSecondsToken(string name) => name is MaxAge or SharedMaxAge or StaleWhileRevalidate or StaleIfError;
 }
