@@ -84,8 +84,9 @@ internal sealed class PaginationOperationTransformer(PaginationOpenApiOptions pa
 
         string? method = context.Description.HttpMethod;
         bool revalidates = method is not null && (HttpMethods.IsGet(method) || HttpMethods.IsHead(method));
+        bool conditionalQuery = method is not null && HttpMethods.IsQuery(method);
         DescribeParameters(operation, context, style);
-        DescribeResponseHeaders(operation, options, revalidates);
+        DescribeResponseHeaders(operation, options, revalidates, conditionalQuery);
 
         return Task.CompletedTask;
     }
@@ -177,9 +178,10 @@ internal sealed class PaginationOperationTransformer(PaginationOpenApiOptions pa
     }
 
     /// <summary>
-    /// Records the headers the filter writes, and the 304 it can answer.
+    /// Records the headers and conditional responses that the filter can send for this operation.
     /// </summary>
-    private static void DescribeResponseHeaders(OpenApiOperation operation, PaginationOptions options, bool revalidates) {
+    private static void DescribeResponseHeaders(OpenApiOperation operation, PaginationOptions options,
+        bool revalidates, bool conditionalQuery) {
         if(operation.Responses is null) {
             return;
         }
@@ -200,9 +202,11 @@ internal sealed class PaginationOperationTransformer(PaginationOpenApiOptions pa
 
             if(options.EnableETag) {
                 response.Headers.TryAdd(ETagHeader, new OpenApiHeader {
-                    Description = revalidates
-                        ? "Entity tag for the page. Send it back as If-None-Match to receive 304 if the page is unchanged."
-                        : "Entity tag for the page.",
+                    Description = (revalidates, conditionalQuery) switch {
+                        (true, _) => "Entity tag for the page. Send it back as If-None-Match to receive 304 if the page is unchanged.",
+                        (_, true) => "Entity tag for the selected query result. A matching If-None-Match returns 412.",
+                        _ => "Entity tag for the page."
+                    },
                     Schema = new OpenApiSchema { Type = JsonSchemaType.String }
                 });
             }
@@ -211,6 +215,10 @@ internal sealed class PaginationOperationTransformer(PaginationOpenApiOptions pa
         if(options.EnableETag && revalidates) {
             operation.Responses.TryAdd("304", new OpenApiResponse {
                 Description = "The page is unchanged since the ETag supplied in If-None-Match."
+            });
+        } else if(options.EnableETag && conditionalQuery) {
+            operation.Responses.TryAdd("412", new OpenApiResponse {
+                Description = "If-None-Match matched the result selected by the QUERY request content."
             });
         }
     }

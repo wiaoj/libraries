@@ -1,8 +1,10 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.OpenApi;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -18,6 +20,14 @@ namespace Wiaoj.Pagination.OpenApi.Tests.Integration;
 [Trait("Component", "Conditional requests")]
 public sealed class PaginationConditionalRequestTests {
     private const string PagePath = "/items";
+    private const string QueryPath = "/query-items";
+    private static readonly HttpMethod QueryMethod = new(HttpMethods.Query);
+
+    public sealed record QuerySelection(string Item);
+
+    private static PagedResult<string> Page(string item) => new(
+        new EquatableArray<string>(item),
+        new PageMetadata(totalCount: 20, page: 2, size: 2));
 
     private sealed class Host : IAsyncDisposable {
         private readonly WebApplication _app;
@@ -48,10 +58,10 @@ public sealed class PaginationConditionalRequestTests {
                         Interlocked.Increment(ref effectCount);
                     }
 
-                    return TypedResults.Ok(new PagedResult<string>(
-                        new EquatableArray<string>("item"),
-                        new PageMetadata(totalCount: 20, page: 2, size: 2)));
+                    return TypedResults.Ok(Page("item"));
                 }).WithPagination();
+            app.MapMethods(QueryPath, [HttpMethods.Query],
+                ([FromBody] QuerySelection selection) => TypedResults.Ok(Page(selection.Item))).WithPagination();
             app.MapOpenApi();
 
             try {
@@ -118,13 +128,55 @@ public sealed class PaginationConditionalRequestTests {
             await result.Content.ReadAsByteArrayAsync(cancellationToken));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Query_uses_weak_comparison_against_the_representation_selected_by_its_body(bool strongSpelling) {
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        await using Host host = await Host.StartAsync(cancellationToken);
+        using HttpResponseMessage initial = await SendQueryAsync(host, "alpha", null, cancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, initial.StatusCode);
+        byte[] body = await initial.Content.ReadAsByteArrayAsync(cancellationToken);
+        Assert.Contains("alpha", await initial.Content.ReadAsStringAsync(cancellationToken));
+        string etag = Assert.Single(initial.Headers.GetValues(HeaderNames.ETag));
+        Assert.Equal($"W/\"{XxHash3.Compute(body.AsSpan()):x}\"", etag);
+        string link = Assert.Single(initial.Headers.GetValues(HeaderNames.Link));
+        string condition = strongSpelling ? etag[2..] : etag;
+
+        using HttpResponseMessage same = await SendQueryAsync(host, "alpha", condition, cancellationToken);
+        Assert.Equal(HttpStatusCode.PreconditionFailed, same.StatusCode);
+        Assert.Equal(etag, Assert.Single(same.Headers.GetValues(HeaderNames.ETag)));
+        Assert.Equal(link, Assert.Single(same.Headers.GetValues(HeaderNames.Link)));
+        Assert.Empty(await same.Content.ReadAsByteArrayAsync(cancellationToken));
+
+        using HttpResponseMessage different = await SendQueryAsync(host, "beta", condition, cancellationToken);
+        Assert.Equal(HttpStatusCode.OK, different.StatusCode);
+        Assert.NotEqual(etag, Assert.Single(different.Headers.GetValues(HeaderNames.ETag)));
+        Assert.Equal(link, Assert.Single(different.Headers.GetValues(HeaderNames.Link)));
+        Assert.Contains("beta", await different.Content.ReadAsStringAsync(cancellationToken));
+        Assert.Equal(0, host.EffectCount);
+    }
+
+    private static async Task<HttpResponseMessage> SendQueryAsync(
+        Host host, string item, string? ifNoneMatch, CancellationToken cancellationToken) {
+        using HttpRequestMessage request = new(QueryMethod, QueryPath) {
+            Content = JsonContent.Create(new QuerySelection(item))
+        };
+        if(ifNoneMatch is not null) {
+            Assert.True(request.Headers.TryAddWithoutValidation(HeaderNames.IfNoneMatch, ifNoneMatch));
+        }
+        return await host.Client.SendAsync(request, cancellationToken);
+    }
+
     [Fact]
     public async Task Documents_304_only_for_the_methods_the_filter_revalidates() {
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
         await using Host host = await Host.StartAsync(cancellationToken);
         string json = await host.Client.GetStringAsync("/openapi/v1.json", cancellationToken);
         using JsonDocument document = JsonDocument.Parse(json);
-        JsonElement methods = document.RootElement.GetProperty("paths").GetProperty(PagePath);
+        JsonElement paths = document.RootElement.GetProperty("paths");
+        JsonElement methods = paths.GetProperty(PagePath);
 
         Assert.True(methods.GetProperty("get").GetProperty("responses").TryGetProperty("304", out _));
         Assert.True(methods.GetProperty("head").GetProperty("responses").TryGetProperty("304", out _));
@@ -133,5 +185,16 @@ public sealed class PaginationConditionalRequestTests {
         string? description = postResponses.GetProperty("200").GetProperty("headers")
             .GetProperty(HeaderNames.ETag).GetProperty("description").GetString();
         Assert.DoesNotContain("If-None-Match", description);
+
+        // OpenAPI versions without custom operations may omit QUERY. It must not be advertised as
+        // a different verb. If the host can emit QUERY, the operation must match the runtime contract.
+        if(paths.TryGetProperty(QueryPath, out JsonElement queryPath)) {
+            Assert.All(queryPath.EnumerateObject(), property => {
+                Assert.Equal("query", property.Name);
+                JsonElement responses = property.Value.GetProperty("responses");
+                Assert.True(responses.TryGetProperty("412", out _));
+                Assert.False(responses.TryGetProperty("304", out _));
+            });
+        }
     }
 }

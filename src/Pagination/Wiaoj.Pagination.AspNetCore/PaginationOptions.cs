@@ -15,7 +15,7 @@ public sealed class PaginationOptions {
     public bool EnableLinkHeaders { get; set; } = true;
 
     /// <summary>
-    /// Gets or sets whether the filter writes an <c>ETag</c> and revalidates GET and HEAD responses.
+    /// Gets or sets whether the filter writes an <c>ETag</c> and evaluates <c>If-None-Match</c> for GET, HEAD and QUERY.
     /// Default is <see langword="true"/>.
     /// </summary>
     public bool EnableETag { get; set; } = true;

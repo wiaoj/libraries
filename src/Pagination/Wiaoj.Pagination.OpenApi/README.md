@@ -43,6 +43,7 @@ The responses are correct; only the document is silent about them. It surfaces o
 | `Link` response header | on every 2xx response, when link headers are enabled |
 | `ETag` response header | on every 2xx response, when ETag evaluation is enabled |
 | `304` response | on GET and HEAD when ETag evaluation is enabled |
+| `412` response | on QUERY operations exposed by the host OpenAPI generator when ETag evaluation is enabled |
 | Paging query parameters | `page` / `size`, or `cursor` / `limit` / `direction` |
 
 A cursor is described as a nullable **string**, not as the struct it is. A caller sends back what it was given; the inside of a cursor is not part of the contract, and describing it would invite clients to read it.

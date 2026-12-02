@@ -32,7 +32,7 @@ Extension methods are exposed directly under the `Microsoft.AspNetCore.Builder` 
 
 - **RFC 8288 Web Linking:** Automatically formats and appends standard HTTP `Link` headers (`rel="first"`, `rel="prev"`, `rel="next"`, `rel="last"`) for both offset and keyset pagination.
 - **SIMD-Accelerated ETag Caching:** Generates high-throughput weak ETags (`W/"..."`) using `XxHash3` (30+ GB/s) and cryptographic strong ETags using `Sha256Hash`.
-- **Automatic 304 Not Modified Handling:** Revalidates GET and HEAD responses with `If-None-Match`. Other methods keep the handler response; the filter does not enforce mutation preconditions.
+- **Automatic 304 Not Modified Handling:** Revalidates GET and HEAD responses with `If-None-Match`. On an explicitly mapped, read-only `QUERY` endpoint, a matching `If-None-Match` returns `412 Precondition Failed` for the representation selected by the request body. The filter does not enforce mutation preconditions or add QUERY routing or caching.
 - **Endpoint Filter:** Provides a pre-allocated singleton instance for default `.WithPagination()` routes.
 
 > **Note:** Pagination state (`totalCount`, `pageNumber`, `pageSize`, `totalPages`, `hasPrevious`, `hasNext`) is exposed exclusively via the response body's `metadata` object, not via a separate header. This avoids duplicating the same data across two channels — see [`PagedResult<T>`](#) and [`PageMetadata`](#).
