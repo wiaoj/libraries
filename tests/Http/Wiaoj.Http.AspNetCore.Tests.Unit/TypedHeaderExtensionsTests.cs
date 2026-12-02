@@ -1,0 +1,95 @@
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Primitives;
+
+namespace Wiaoj.Http.AspNetCore.Tests.Unit;
+
+public sealed class TypedHeaderExtensionsTests {
+    [Fact]
+    public void Set_replaces_append_preserves_and_empty_values_remove_defined_headers() {
+        IHeaderDictionary headers = new HeaderDictionary(); headers["X-Keep"] = "yes";
+        headers.SetEntityTag(EntityTag.Weak("v1")); Assert.Equal("W/\"v1\"", headers.ETag.ToString());
+        headers.SetCacheControl(CacheControl.Public(60)); Assert.Equal("public, max-age=60", headers.CacheControl.ToString());
+        headers.SetCacheControl(default); Assert.False(headers.ContainsKey("Cache-Control"));
+        headers.SetVary(VaryList.Of("Accept-Encoding"));
+        headers.AppendVary(VaryList.Of("Accept-Language", "accept-encoding"));
+        Assert.Equal("Accept-Encoding, Accept-Language", headers.Vary.ToString());
+        headers.SetVary(VaryList.Of("X-Only")); Assert.Equal("X-Only", headers.Vary.ToString());
+        headers.SetVary(VaryList.Empty); Assert.False(headers.ContainsKey("Vary"));
+        var link = LinkHeaderValue.Create(new LinkValue("/next", "next"));
+        headers.SetLink(link); headers.AppendLink(LinkHeaderValue.Create(new LinkValue("/prev", "prev")));
+        Assert.Equal(2, headers.Link.Count); Assert.Equal("</next>; rel=\"next\",</prev>; rel=\"prev\"", headers.Link.ToString());
+        headers.SetLink(link); Assert.Equal(1, headers.Link.Count);
+        headers.SetAcceptLanguage(AcceptLanguageValue.Create(AcceptLanguagePreference.Wildcard())); Assert.Equal("*", headers.AcceptLanguage.ToString());
+        headers.SetIfMatch(EntityTagCondition.Any); headers.SetIfNoneMatch(EntityTagCondition.Of(EntityTag.Strong("*")));
+        Assert.Equal("*", headers.IfMatch.ToString()); Assert.Equal("\"*\"", headers.IfNoneMatch.ToString());
+        var value = RequestPreconditionSet.Empty.WithIfModifiedSince(DateTimeOffset.UnixEpoch).WithIfUnmodifiedSince(DateTimeOffset.UnixEpoch);
+        headers.SetPreconditions(value);
+        Assert.False(headers.ContainsKey("If-Match")); Assert.False(headers.ContainsKey("If-None-Match"));
+        var read = headers.ReadPreconditions();
+        Assert.Equal(value.ToRaw().IfModifiedSince, read.GetValue(PreconditionHeader.IfModifiedSince, 0));
+        Assert.Equal(value.ToRaw().IfUnmodifiedSince, read.GetValue(PreconditionHeader.IfUnmodifiedSince, 0));
+        headers.SetPreconditions(default); Assert.False(headers.ContainsKey("If-Modified-Since")); Assert.False(headers.ContainsKey("If-Unmodified-Since"));
+        Assert.Equal("yes", headers["X-Keep"].ToString());
+    }
+    [Fact]
+    public void Raw_reader_preserves_presence_empty_lines_quoted_commas_and_multiline_semantics() {
+        IHeaderDictionary headers = new HeaderDictionary(new Dictionary<string, StringValues> { ["If-Match"] = StringValues.Empty });
+        var empty = headers.ReadPreconditions();
+        Assert.Equal(1, empty.GetCount(PreconditionHeader.IfMatch)); Assert.Equal("", empty.GetValue(PreconditionHeader.IfMatch, 0));
+        Assert.Equal(0, empty.GetCount(PreconditionHeader.IfNoneMatch));
+        Assert.Equal(PreconditionResult.PreconditionFailed, PreconditionEvaluator.Evaluate(empty, true, true, EntityTag.Strong("x")));
+        headers.IfMatch = new StringValues(["\"a,b\"", "*"]);
+        headers.IfModifiedSince = new StringValues(["Thu, 01 Jan 1970 00:00:00 GMT", "Thu, 01 Jan 1970 00:00:00 GMT"]);
+        var snapshot = headers.ReadPreconditions();
+        headers.Remove("If-Match");
+        Assert.Equal(2, snapshot.GetCount(PreconditionHeader.IfMatch));
+        Assert.Equal("\"a,b\"", snapshot.GetValue(PreconditionHeader.IfMatch, 0));
+        Assert.Equal(PreconditionResult.Continue, PreconditionEvaluator.Evaluate(snapshot, true, true, EntityTag.Strong("x"), DateTimeOffset.UnixEpoch));
+        Assert.Throws<ArgumentOutOfRangeException>(() => snapshot.GetValue(PreconditionHeader.IfMatch, 2));
+        Assert.Throws<ArgumentOutOfRangeException>(() => empty.GetValue(PreconditionHeader.IfNoneMatch, 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => empty.GetCount((PreconditionHeader)99));
+    }
+    [Fact]
+    public void Invalid_values_leave_existing_headers_unchanged() {
+        IHeaderDictionary headers = new HeaderDictionary(); headers.ETag = "\"old\""; headers.Vary = "Accept-Encoding"; headers["X-Keep"] = "yes";
+        string before = Snapshot(headers);
+        Assert.Throws<InvalidOperationException>(() => headers.SetEntityTag(default));
+        Assert.Throws<ArgumentNullException>(() => headers.SetVary(null!));
+        Assert.Throws<ArgumentNullException>(() => headers.AppendVary((VaryList)null!));
+        Assert.Throws<ArgumentNullException>(() => headers.SetLink((LinkHeaderValue)null!));
+        Assert.Throws<ArgumentNullException>(() => headers.AppendLink((LinkHeaderValue)null!));
+        Assert.Throws<ArgumentNullException>(() => headers.SetAcceptLanguage(null!));
+        Assert.Throws<ArgumentNullException>(() => headers.SetIfMatch(null!));
+        Assert.Throws<ArgumentNullException>(() => headers.SetIfNoneMatch(null!));
+        Assert.Equal(before, Snapshot(headers));
+    }
+    [Fact]
+    public void Null_destinations_are_rejected_at_the_extension_boundary() {
+        var vary = VaryList.Empty; var language = AcceptLanguageValue.Create(AcceptLanguagePreference.Wildcard());
+        var links = LinkHeaderValue.Create(new LinkValue("/", "next"));
+        Assert.Throws<ArgumentNullException>(() => TypedHeaderExtensions.SetEntityTag(null!, EntityTag.Strong("x")));
+        Assert.Throws<ArgumentNullException>(() => TypedHeaderExtensions.SetCacheControl(null!, default));
+        Assert.Throws<ArgumentNullException>(() => TypedHeaderExtensions.SetVary(null!, vary));
+        Assert.Throws<ArgumentNullException>(() => TypedHeaderExtensions.AppendVary(null!, vary));
+        Assert.Throws<ArgumentNullException>(() => TypedHeaderExtensions.SetLink(null!, links));
+        Assert.Throws<ArgumentNullException>(() => TypedHeaderExtensions.AppendLink(null!, links));
+        Assert.Throws<ArgumentNullException>(() => TypedHeaderExtensions.SetAcceptLanguage(null!, language));
+        Assert.Throws<ArgumentNullException>(() => TypedHeaderExtensions.SetIfMatch(null!, EntityTagCondition.Any));
+        Assert.Throws<ArgumentNullException>(() => TypedHeaderExtensions.SetIfNoneMatch(null!, EntityTagCondition.Any));
+        Assert.Throws<ArgumentNullException>(() => TypedHeaderExtensions.SetPreconditions(null!, default));
+        Assert.Throws<ArgumentNullException>(() => TypedHeaderExtensions.ReadPreconditions(null!));
+        Assert.Throws<ArgumentNullException>(() => new AspNetPreconditionHeaders(null!));
+    }
+    [Fact]
+    public void Prepared_header_and_raw_reader_paths_do_not_allocate_when_warm() {
+        IHeaderDictionary headers = new HeaderDictionary();
+        var links = LinkHeaderValue.Create(new LinkValue("/", "next")); var vary = VaryList.Of("Accept-Encoding");
+        var language = AcceptLanguageValue.Create(AcceptLanguagePreference.Wildcard());
+        var set = RequestPreconditionSet.Empty.WithIfNoneMatch(EntityTagCondition.Any);
+        for(int i = 0; i < 1000; i++) { headers.SetLink(links); headers.SetVary(vary); headers.AppendVary(vary); headers.SetAcceptLanguage(language); headers.SetPreconditions(set); _ = headers.ReadPreconditions(); }
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for(int i = 0; i < 1000; i++) { headers.SetLink(links); headers.SetVary(vary); headers.AppendVary(vary); headers.SetAcceptLanguage(language); headers.SetPreconditions(set); _ = headers.ReadPreconditions(); }
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+    }
+    private static string Snapshot(IHeaderDictionary headers) => string.Join('|', headers.OrderBy(p => p.Key).Select(p => p.Key + ":" + p.Value.ToString()));
+}
