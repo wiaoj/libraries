@@ -112,14 +112,25 @@ public readonly struct EntityTag : IEquatable<EntityTag> {
         : OpaqueTag.Length + (IsWeak ? WeakQuotedPrefix.Length + StrongPrefix.Length : StrongPrefix.Length * 2);
 
     public bool TryFormat(Span<char> destination, out int charsWritten) {
+        if(IsEmpty) { charsWritten = 0; return false; }
+        return TryFormatOpaque(OpaqueTag, IsWeak, destination, out charsWritten);
+    }
+
+    /// <summary>Formats a caller-provided opaque value without allocating a string.
+    /// Returns false without changing the destination if the value is invalid or the buffer is too short.</summary>
+    public static bool TryFormat(ReadOnlySpan<char> opaqueTag, bool isWeak, Span<char> destination, out int charsWritten) {
+        if(!IsValidOpaque(opaqueTag)) { charsWritten = 0; return false; }
+        return TryFormatOpaque(opaqueTag, isWeak, destination, out charsWritten);
+    }
+
+    private static bool TryFormatOpaque(ReadOnlySpan<char> opaqueTag, bool isWeak, Span<char> destination, out int charsWritten) {
         charsWritten = 0;
-        if(IsEmpty) return false;
-        int length = GetFormattedLength();
+        string prefix = isWeak ? WeakQuotedPrefix : StrongPrefix;
+        int length = prefix.Length + opaqueTag.Length + StrongPrefix.Length;
         if(destination.Length < length) return false;
-        int offset = 0;
-        if(IsWeak) { WeakPrefix.AsSpan().CopyTo(destination); offset = WeakPrefix.Length; }
-        destination[offset++] = HttpSyntax.Quote;
-        OpaqueTag.AsSpan().CopyTo(destination[offset..]);
+        // Copy the opaque value before writing the prefix, so overlapping spans are also supported.
+        opaqueTag.CopyTo(destination[prefix.Length..]);
+        prefix.AsSpan().CopyTo(destination);
         destination[length - 1] = HttpSyntax.Quote;
         charsWritten = length;
         return true;

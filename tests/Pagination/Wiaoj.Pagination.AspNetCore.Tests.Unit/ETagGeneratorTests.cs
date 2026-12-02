@@ -1,4 +1,5 @@
 ﻿using Wiaoj.Pagination.AspNetCore.Caching;
+using Wiaoj.Primitives.Hashing;
 using Xunit;
 
 namespace Wiaoj.Pagination.AspNetCore.Tests.Unit;
@@ -6,6 +7,19 @@ namespace Wiaoj.Pagination.AspNetCore.Tests.Unit;
 [Trait("Category", "Unit")]
 [Trait("Subsystem", "AspNetCore.Caching")]
 public sealed class ETagGeneratorTests {
+
+    [Fact]
+    public void Should_Preserve_The_Existing_Wire_Bytes() {
+        ReadOnlySpan<byte> payload = "abc"u8;
+        string previousWeak = $"W/\"{XxHash3.Compute(payload):x}\"";
+        Assert.Equal(previousWeak, ETagGenerator.GenerateWeakETag(payload));
+
+        Span<char> destination = stackalloc char[20];
+        Assert.True(ETagGenerator.TryGenerateWeakETag(payload, destination, out int written));
+        Assert.Equal(previousWeak, destination[..written].ToString());
+        Assert.Equal("\"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\"",
+            ETagGenerator.GenerateStrongETag(payload));
+    }
 
     public sealed class GenerateWeakETagMethod {
         [Fact]
@@ -98,6 +112,16 @@ public sealed class ETagGeneratorTests {
     }
 
     public sealed class IsNotModifiedMethod {
+        [Theory]
+        [InlineData("\"revision\"", "W/\"revision\"", true)]
+        [InlineData("W/\"revision\"", "\"revision\"", true)]
+        [InlineData("W/\"old,revision\", \"new,revision\"", "W/\"new,revision\"", true)]
+        [InlineData("\"Revision\"", "W/\"revision\"", false)]
+        [InlineData("*", "invalid", false)]
+        public void Should_Compare_Valid_Entity_Tags_Weakly(string condition, string current, bool expected) {
+            Assert.Equal(expected, ETagGenerator.IsNotModified(condition, current));
+        }
+
         [Fact]
         public void Should_Return_True_When_ETags_Match_Exactly() {
             // Arrange
