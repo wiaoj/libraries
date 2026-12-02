@@ -1,8 +1,16 @@
 # Wiaoj.Http.AspNetCore
 
-ASP.NET Core 10/11 adapters for Wiaoj.Http. Depends on Wiaoj.Http and Microsoft.AspNetCore.App.
-Wiaoj buffer/guard dependencies are supplied by the core; this adapter adds no serialization,
-resilience, database or result-model dependency.
+Adapters for ASP.NET Core 10 and 11. Use [Wiaoj.Http](https://github.com/wiaoj/libraries/blob/main/src/Http/Wiaoj.Http/README.md) for protocol semantics and this package for `HttpContext`, header and query integration. It references `Microsoft.AspNetCore.App` and adds no serialization, resilience, database, or result-model dependency.
+
+## Installation
+
+```sh
+dotnet add package Wiaoj.Http.AspNetCore --prerelease
+```
+
+ASP.NET Core applications do not need a registration call. [HTTP package guide](https://github.com/wiaoj/libraries/blob/main/src/Http/README.md) · [Integration tests](https://github.com/wiaoj/libraries/blob/main/tests/Http/Wiaoj.Http.AspNetCore.Tests.Integration/README.md)
+
+## Choose an entry point
 
 | API | Purpose |
 | --- | --- |
@@ -15,6 +23,42 @@ resilience, database or result-model dependency.
 | IHeaderDictionary.AppendVary(VaryList) / AppendLink | Merge Vary fields or append validated Link values explicitly |
 | IHeaderDictionary.SetAcceptLanguage / SetIfMatch / SetIfNoneMatch | Typed request-header writing, useful in adapters and tests |
 | IHeaderDictionary.SetPreconditions / ReadPreconditions | Replace all four preconditions or snapshot raw header lines |
+
+## Quick start: conditional GET with a selected representation
+
+This example exposes a fixed public representation. In an application, resolve authorization, existence, and the relevant representation first; use the selected representation's validators and cache policy, not client input.
+
+```csharp
+using Wiaoj.Http;
+using Wiaoj.Http.AspNetCore;
+
+var builder = WebApplication.CreateBuilder(args);
+var app = builder.Build();
+
+var tag = EntityTag.Strong("greeting-v1");
+var cache = CacheControl.Public(60);
+var policy = new ConditionalGetPolicy(tag, cache);
+
+app.MapGet("/greeting", (HttpContext context) =>
+{
+    if (ConditionalRequest.TryHandle(context, resourceExists: true, policy: policy))
+        return Results.Empty; // The helper already set the response status.
+
+    context.Response.Headers.SetEntityTag(tag);
+    context.Response.Headers.SetCacheControl(cache);
+    return Results.Text("Hello");
+});
+
+app.Run();
+```
+
+| Outcome | Handler responsibility |
+| --- | --- |
+| Return `false` | Continue the ordinary response. For `ConditionalRequest`, write the normal success metadata and body yourself. |
+| Return `true` | Stop writing the normal response. Depending on the inputs, the helper already selected 304, 412, or 431. |
+| Ordinary routing, authorization, or validation failure | Preserve the normal outcome; do not turn a 401, 403, or read-time 404 into 304. Let the application establish that outcome before calling the helper. |
+
+For a conditional write, evaluate before mutation. The application's persistence boundary must enforce the same revision atomically; an HTTP helper alone cannot prevent a concurrent update after the check.
 
 ## Extension surface and lifecycle
 
@@ -104,8 +148,8 @@ Migration: import Wiaoj.Http.AspNetCore for adapters and replace QueryCanonical.
 with request.Query.ToCanonicalQuery(). Both packages target .NET 10 and .NET 11; building from source requires SDK 11.
 
 ```powershell
-dotnet test --project tests/Wiaoj.Http.AspNetCore.Tests.Unit/Wiaoj.Http.AspNetCore.Tests.Unit.csproj -c Release
-dotnet test --project tests/Wiaoj.Http.AspNetCore.Tests.Integration/Wiaoj.Http.AspNetCore.Tests.Integration.csproj -c Release
+dotnet test --project tests/Http/Wiaoj.Http.AspNetCore.Tests.Unit/Wiaoj.Http.AspNetCore.Tests.Unit.csproj -c Release
+dotnet test --project tests/Http/Wiaoj.Http.AspNetCore.Tests.Integration/Wiaoj.Http.AspNetCore.Tests.Integration.csproj -c Release
 ```
 
 Integration tests use in-memory TestServer, including actual OnStarting execution, encoded query input,
