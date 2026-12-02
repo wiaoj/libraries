@@ -9,7 +9,7 @@ public sealed class ConditionalGetPolicyTests {
         var context = new DefaultHttpContext();
         context.Request.Method = "POST";
         context.Request.Headers.IfNoneMatch = "\"revision\"";
-        Assert.True(ConditionalGet.TryHandle(context, policy));
+        Assert.True(ConditionalRequest.TryHandle(context, new ConditionalResponse(true) { Policy = policy, StampSuccessfulRead = true }, PreconditionEvaluationOptions.Default));
         Assert.Equal(412, context.Response.StatusCode);
         Assert.Throws<ArgumentException>(() => context.Response.Headers.AppendVary("X Bad"));
     }
@@ -31,10 +31,10 @@ public sealed class ConditionalGetPolicyTests {
         var context = new DefaultHttpContext();
         context.Request.Method = "GET";
         context.Request.Headers.IfNoneMatch = "W/\"revision\"";
-        for(int i = 0; i < 100; i++) ConditionalGet.TryHandle(context, policy);
+        for(int i = 0; i < 100; i++) ConditionalRequest.TryHandle(context, new ConditionalResponse(true) { Policy = policy, StampSuccessfulRead = true }, PreconditionEvaluationOptions.Default);
         long before = GC.GetAllocatedBytesForCurrentThread();
         bool handled = true;
-        for(int i = 0; i < 1000; i++) handled &= ConditionalGet.TryHandle(context, policy);
+        for(int i = 0; i < 1000; i++) handled &= ConditionalRequest.TryHandle(context, new ConditionalResponse(true) { Policy = policy, StampSuccessfulRead = true }, PreconditionEvaluationOptions.Default);
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         Assert.True(handled);
         Assert.Equal(304, context.Response.StatusCode);

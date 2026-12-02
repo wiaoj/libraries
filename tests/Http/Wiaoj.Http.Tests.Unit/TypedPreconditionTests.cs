@@ -39,11 +39,11 @@ public sealed class TypedPreconditionTests {
             var none = RequestPreconditionSet.Empty.WithIfNoneMatch(condition);
             var match = RequestPreconditionSet.Empty.WithIfMatch(condition);
             Assert.Equal(weakMatch ? read ? PreconditionResult.NotModified : PreconditionResult.PreconditionFailed : PreconditionResult.Continue,
-                PreconditionEvaluator.Evaluate(none, read, exists, current));
+                TestEvaluation.Evaluate(none, new PreconditionFacts((read ? PreconditionMethod.GetOrHead : PreconditionMethod.Other), exists, new RepresentationValidators(current)), PreconditionEvaluationOptions.Default));
             Assert.Equal(strongMatch ? PreconditionResult.Continue : PreconditionResult.PreconditionFailed,
-                PreconditionEvaluator.Evaluate(match, read, exists, current));
-            Assert.Equal(PreconditionEvaluator.Evaluate(match.ToRaw(), read, exists, current), PreconditionEvaluator.Evaluate(match, read, exists, current));
-            Assert.Equal(PreconditionEvaluator.Evaluate(none.ToRaw(), read, exists, current), PreconditionEvaluator.Evaluate(none, read, exists, current));
+                TestEvaluation.Evaluate(match, new PreconditionFacts((read ? PreconditionMethod.GetOrHead : PreconditionMethod.Other), exists, new RepresentationValidators(current)), PreconditionEvaluationOptions.Default));
+            Assert.Equal(TestEvaluation.Evaluate(match.ToRaw(), new PreconditionFacts((read ? PreconditionMethod.GetOrHead : PreconditionMethod.Other), exists, new RepresentationValidators(current)), PreconditionEvaluationOptions.Default), TestEvaluation.Evaluate(match, new PreconditionFacts((read ? PreconditionMethod.GetOrHead : PreconditionMethod.Other), exists, new RepresentationValidators(current)), PreconditionEvaluationOptions.Default));
+            Assert.Equal(TestEvaluation.Evaluate(none.ToRaw(), new PreconditionFacts((read ? PreconditionMethod.GetOrHead : PreconditionMethod.Other), exists, new RepresentationValidators(current)), PreconditionEvaluationOptions.Default), TestEvaluation.Evaluate(none, new PreconditionFacts((read ? PreconditionMethod.GetOrHead : PreconditionMethod.Other), exists, new RepresentationValidators(current)), PreconditionEvaluationOptions.Default));
         }
     }
     [Fact]
@@ -54,15 +54,15 @@ public sealed class TypedPreconditionTests {
             .WithIfMatch(EntityTagCondition.Of(EntityTag.Strong("v1"))).WithIfNoneMatch(EntityTagCondition.Of(EntityTag.Weak("other")));
         Assert.Equal("Wed, 02 Dec 2026 12:00:00 GMT", value.ToRaw().IfModifiedSince);
         Assert.Equal(value.ToRaw().IfModifiedSince, value.ToRaw().IfUnmodifiedSince);
-        Assert.Equal(PreconditionResult.Continue, PreconditionEvaluator.Evaluate(value, true, true, EntityTag.Strong("v1"), lastModified)); // If-None-Match overrides IMS.
+        Assert.Equal(PreconditionResult.Continue, TestEvaluation.Evaluate(value, new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(EntityTag.Strong("v1"), lastModified)), PreconditionEvaluationOptions.Default)); // If-None-Match overrides IMS.
         var stale = value.WithIfUnmodifiedSince(lastModified.AddDays(-1));
-        Assert.Equal(PreconditionResult.Continue, PreconditionEvaluator.Evaluate(stale, true, true, EntityTag.Strong("v1"), lastModified)); // If-Match overrides IUS.
+        Assert.Equal(PreconditionResult.Continue, TestEvaluation.Evaluate(stale, new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(EntityTag.Strong("v1"), lastModified)), PreconditionEvaluationOptions.Default)); // If-Match overrides IUS.
         var mismatch = value.WithIfMatch(EntityTagCondition.Of(EntityTag.Strong("other")));
-        Assert.Equal(PreconditionResult.PreconditionFailed, PreconditionEvaluator.Evaluate(mismatch, true, true, EntityTag.Strong("v1"), lastModified));
+        Assert.Equal(PreconditionResult.PreconditionFailed, TestEvaluation.Evaluate(mismatch, new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(EntityTag.Strong("v1"), lastModified)), PreconditionEvaluationOptions.Default));
         foreach(var v in new[] { value, stale, mismatch, value.WithoutIfMatch(), value.WithoutIfNoneMatch(), value.WithoutIfMatch().WithoutIfNoneMatch() })
         foreach(bool read in new[] { false, true })
         foreach(bool exists in new[] { false, true })
-            Assert.Equal(PreconditionEvaluator.Evaluate(v.ToRaw(), read, exists, EntityTag.Strong("v1"), lastModified), PreconditionEvaluator.Evaluate(v, read, exists, EntityTag.Strong("v1"), lastModified));
+            Assert.Equal(TestEvaluation.Evaluate(v.ToRaw(), new PreconditionFacts((read ? PreconditionMethod.GetOrHead : PreconditionMethod.Other), exists, new RepresentationValidators(EntityTag.Strong("v1"), lastModified)), PreconditionEvaluationOptions.Default), TestEvaluation.Evaluate(v, new PreconditionFacts((read ? PreconditionMethod.GetOrHead : PreconditionMethod.Other), exists, new RepresentationValidators(EntityTag.Strong("v1"), lastModified)), PreconditionEvaluationOptions.Default));
     }
     [Fact]
     public void Absent_and_raw_present_empty_are_distinct_and_fluent_values_are_immutable() {
@@ -88,7 +88,7 @@ public sealed class TypedPreconditionTests {
             var date = DateTimeOffset.UnixEpoch.AddTicks(-1);
             var set = RequestPreconditionSet.Empty.WithIfModifiedSince(date);
             Assert.Equal("Wed, 31 Dec 1969 23:59:59 GMT", set.ToRaw().IfModifiedSince);
-            Assert.Equal(PreconditionResult.NotModified, PreconditionEvaluator.Evaluate(set, true, true, date));
+            Assert.Equal(PreconditionResult.NotModified, TestEvaluation.Evaluate(set, new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(date)), PreconditionEvaluationOptions.Default));
         } finally { CultureInfo.CurrentCulture = old; }
     }
     [Fact]
@@ -98,10 +98,10 @@ public sealed class TypedPreconditionTests {
             .WithIfModifiedSince(DateTimeOffset.UnixEpoch);
         var raw = set.ToRaw();
         int length = raw.IfMatch!.Length + raw.IfNoneMatch!.Length + raw.IfModifiedSince!.Length;
-        Assert.Equal(HttpParseStatus.Success, PreconditionEvaluator.TryEvaluate(set, out var result, true, true, default(RepresentationValidators), new PreconditionEvaluationOptions { Limits = new(length, 4) }));
+        Assert.Equal(HttpParseStatus.Success, PreconditionEvaluator.TryEvaluate(set, new PreconditionFacts(PreconditionMethod.GetOrHead, true, default(RepresentationValidators)), new PreconditionEvaluationOptions { Limits = new(length, 4) }, out var result));
         Assert.Equal(PreconditionResult.PreconditionFailed, result);
         foreach(var limits in new[] { new HttpInputLimits(length - 1, 4), new HttpInputLimits(length, 3) }) {
-            Assert.Equal(HttpParseStatus.LimitExceeded, PreconditionEvaluator.TryEvaluate(set, out _, true, true, default(RepresentationValidators), new PreconditionEvaluationOptions { Limits = limits }));
+            Assert.Equal(HttpParseStatus.LimitExceeded, PreconditionEvaluator.TryEvaluate(set, new PreconditionFacts(PreconditionMethod.GetOrHead, true, default(RepresentationValidators)), new PreconditionEvaluationOptions { Limits = limits }, out _));
         }
     }
     [Fact]
@@ -115,7 +115,7 @@ public sealed class TypedPreconditionTests {
             for(int i = 0; i < 100; i++) {
                 Assert.True(language.TryFormat(buffer, out int written)); Assert.Equal("tr-TR, *;q=0", new string(buffer[..written]));
                 Assert.True(links.TryFormat(buffer, out written)); Assert.Equal("</items?p=2>; rel=\"next\"", new string(buffer[..written]));
-                Assert.Equal(PreconditionResult.NotModified, PreconditionEvaluator.Evaluate(set, true, true, EntityTag.Strong("v1")));
+                Assert.Equal(PreconditionResult.NotModified, TestEvaluation.Evaluate(set, new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(EntityTag.Strong("v1"))), PreconditionEvaluationOptions.Default));
             }
         }, TestContext.Current.CancellationToken)));
     }
@@ -126,9 +126,9 @@ public sealed class TypedPreconditionTests {
         var condition = EntityTagCondition.Of(tag);
         var set = RequestPreconditionSet.Empty.WithIfMatch(condition).WithIfModifiedSince(date);
         Span<char> output = stackalloc char[64];
-        for(int i = 0; i < 1000; i++) { condition.TryFormat(output, out _); _ = PreconditionEvaluator.Evaluate(set, true, true, tag, date); }
+        for(int i = 0; i < 1000; i++) { condition.TryFormat(output, out _); _ = TestEvaluation.Evaluate(set, new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(tag, date)), PreconditionEvaluationOptions.Default); }
         long before = GC.GetAllocatedBytesForCurrentThread();
-        for(int i = 0; i < 1000; i++) { condition.TryFormat(output, out _); _ = PreconditionEvaluator.Evaluate(set, true, true, tag, date); }
+        for(int i = 0; i < 1000; i++) { condition.TryFormat(output, out _); _ = TestEvaluation.Evaluate(set, new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(tag, date)), PreconditionEvaluationOptions.Default); }
         Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
     }
 }

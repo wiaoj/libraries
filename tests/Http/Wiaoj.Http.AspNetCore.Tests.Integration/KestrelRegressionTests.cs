@@ -28,8 +28,9 @@ public sealed class KestrelRegressionTests(ITestOutputHelper output) {
         var date = RequestPreconditionSet.Empty.WithIfModifiedSince(new(2026, 12, 2, 15, 0, 0, TimeSpan.FromHours(3)));
         foreach(var (method, conditions, status) in new[] {
             ("GET", RequestPreconditionSet.Empty, 200), ("HEAD", RequestPreconditionSet.Empty, 200),
-            ("GET", none, 304), ("HEAD", none, 304), ("PUT", none, 412), ("PUT", match, 200), ("PUT", strong, 412), ("GET", date, 304) }) {
+            ("GET", none, 304), ("HEAD", none, 304), ("PUT", none, 412), ("QUERY", none, 412), ("PUT", match, 200), ("PUT", strong, 412), ("GET", date, 304) }) {
             using var request = server.Request(method, "/typed");
+            if(method == "QUERY") request.Content = new StringContent("{\"select\":\"typed\"}", Encoding.UTF8, "application/json");
             request.Headers.SetAcceptLanguage(language);
             request.Headers.SetPreconditions(conditions);
             using var response = await server.Client.SendAsync(request, TestContext.Current.CancellationToken);
@@ -249,7 +250,13 @@ public sealed class KestrelRegressionTests(ITestOutputHelper output) {
                     var languages = AcceptLanguageHeader.Parse(context.Request.Headers.AcceptLanguage.ToString());
                     if(languages.Count != 3 || languages[0].Range != "tr-TR" || languages[1].Quality != .5 || languages[2].Quality != 0) { context.Response.StatusCode = 400; return; }
                     var raw = context.Request.Headers.ReadPreconditions();
-                    var decision = PreconditionEvaluator.Evaluate(raw, HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method), true, typedPolicy.EntityTag, new DateTimeOffset(2026, 12, 2, 12, 0, 0, TimeSpan.Zero));
+                    string method = context.Request.Method;
+                    var kind = HttpMethods.IsGet(method) || HttpMethods.IsHead(method) ? PreconditionMethod.GetOrHead :
+                        HttpMethods.IsQuery(method) ? PreconditionMethod.Query : PreconditionMethod.Other;
+                    var modified = new DateTimeOffset(2026, 12, 2, 12, 0, 0, TimeSpan.Zero);
+                    var facts = new PreconditionFacts(kind, true, new RepresentationValidators(typedPolicy.EntityTag, modified));
+                    if(PreconditionEvaluator.TryEvaluate(raw, facts, PreconditionEvaluationOptions.Default, out var decision)
+                        != HttpParseStatus.Success) throw new InvalidOperationException("Unexpected parse limit.");
                     context.Response.Headers["X-Languages"] = string.Join('|', languages.Select(l => l.Range));
                     context.Response.Headers.SetVary(VaryList.Of("X-Existing"));
                     context.Response.Headers.AppendVary(typedVary);
@@ -257,7 +264,7 @@ public sealed class KestrelRegressionTests(ITestOutputHelper output) {
                     context.Response.Headers.AppendLink(previousLink);
                     context.Response.Headers.SetEntityTag(typedPolicy.EntityTag);
                     context.Response.Headers.SetCacheControl(CacheControl.Public(60));
-                    bool handled = ConditionalRequest.TryHandle(context, true, typedPolicy, new DateTimeOffset(2026, 12, 2, 12, 0, 0, TimeSpan.Zero));
+                    bool handled = ConditionalRequest.TryHandle(context, new ConditionalResponse(true) { Policy = typedPolicy, LastModified = modified }, PreconditionEvaluationOptions.Default);
                     if(handled != (decision != PreconditionResult.Continue)) throw new InvalidOperationException("Typed/raw evaluator disagreement.");
                     if(handled) return;
                     if(!HttpMethods.IsHead(context.Request.Method)) await context.Response.WriteAsync("typed", context.RequestAborted);
@@ -277,7 +284,7 @@ public sealed class KestrelRegressionTests(ITestOutputHelper output) {
                 bool exists = context.Request.Path != "/missing";
                 var selectedPolicy = context.Request.Path == "/encoded"
                     ? new ConditionalGetPolicy(EntityTag.Strong("v1-"+context.Request.Headers.AcceptEncoding.ToString()),CacheControl.Public(60),"Accept-Encoding") : policy;
-                if(ConditionalRequest.TryHandle(context, exists, selectedPolicy, new(2026,12,2,12,0,0,TimeSpan.Zero), evaluation)) return;
+                if(ConditionalRequest.TryHandle(context, new ConditionalResponse(exists) { Policy = selectedPolicy, LastModified = new DateTimeOffset(2026,12,2,12,0,0,TimeSpan.Zero) }, evaluation)) return;
                 if(!exists) { context.Response.StatusCode = 404; return; }
                 context.Response.Headers.ETag = selectedPolicy.ETagHeader;
                 context.Response.Headers.CacheControl = selectedPolicy.CacheControl;

@@ -18,9 +18,10 @@ using Wiaoj.Http;
 var query = HttpQuery.Empty.Append("tag", "http").Append("tag", "caching");
 var tag = EntityTag.Strong("catalog-42");
 var requestHeaders = new RequestPreconditions { IfNoneMatch = "W/\"catalog-42\"" };
-var decision = PreconditionEvaluator.Evaluate(
-    requestHeaders, isGetOrHead: true, resourceExists: true, current: tag);
-// decision == PreconditionResult.NotModified (If-None-Match uses weak comparison).
+var facts = new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(tag));
+var status = PreconditionEvaluator.TryEvaluate(
+    requestHeaders, facts, PreconditionEvaluationOptions.Default, out var decision);
+// Success, NotModified (If-None-Match uses weak comparison).
 ```
 
 [API map](#apis) · [Query and typed header creation](#query-and-typed-header-creation) · [Readers and URI references](#readers-and-uri-references) · [Protocol semantics and limits](#protocol-semantics-and-limits) · [Verification](#verification)
@@ -236,10 +237,17 @@ it when excluded. Whether to return 406 or serve a configured default when no la
 The language parser retains its 35-character limit and restricted tag forms. Lookup is syntactic,
 without likely-subtag data; duplicate quality and unknown-parameter tolerance remain.
 
-`PreconditionEvaluator.Evaluate` returns Continue, NotModified or PreconditionFailed using RFC 9110
+`PreconditionEvaluator.TryEvaluate` returns a parse status and reports Continue, NotModified or PreconditionFailed using RFC 9110
 section 13.2.2 ordering. It handles strong If-Match, weak If-None-Match, date precedence, second precision,
 three HTTP-date forms and explicit representation existence. Invoke it after ordinary request checks.
 Range/If-Range, historical validator metadata, and detecting an already-applied write are outside its scope.
+
+Breaking migration: the previous `PreconditionEvaluator.Evaluate` and `TryEvaluate` overload families
+are replaced by the single generic `TryEvaluate` above. Both values and repeated-line transport views
+implement `IPreconditionHeaders`. Pass existence, method classification and validators as
+`PreconditionFacts` and explicitly handle `LimitExceeded` (no partial result). Use `Query` for a
+read-only HTTP QUERY; matching If-None-Match is still 412, not 304. Use `Other` for other methods;
+write preconditions must run before changing state.
 EntityTag now accepts empty opaque tags, distinct from default(EntityTag). Strict parsing accepts the
 case-sensitive W/ marker and HTTP OWS (SP/HTAB); use HttpParseMode.Tolerant explicitly for lowercase w/.
 Default tags cannot be formatted: TryFormat returns false and ToString throws. The 128-character opaque
@@ -281,7 +289,8 @@ CancellationToken = default is the only permitted exception, enforced by assembl
 var request = new RequestPreconditions { IfNoneMatch = header };
 var validators = new RepresentationValidators(tag, modified);
 var evaluation = new PreconditionEvaluationOptions { TimeProvider = clock, Limits = limits };
-var result = PreconditionEvaluator.Evaluate(request, true, true, validators, evaluation);
+var facts = new PreconditionFacts(PreconditionMethod.GetOrHead, true, validators);
+var status = PreconditionEvaluator.TryEvaluate(request, facts, evaluation, out var result);
 var cache = CacheControl.Public(60) with { StaleIfError = 300 };
 var customCache = new CacheControl { MaxAge = 60, MustRevalidate = true };
 ```

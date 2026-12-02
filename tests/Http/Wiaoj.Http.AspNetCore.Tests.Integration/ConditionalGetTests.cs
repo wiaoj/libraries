@@ -15,7 +15,7 @@ public sealed class ConditionalGetTests {
         var host = new HostBuilder().ConfigureWebHost(web => web.UseTestServer().Configure(app => app.Run(async context => {
             context.Response.Headers.Vary = "Accept-Encoding";
             var etag = weak ? EntityTag.Weak("revision") : EntityTag.Strong("revision");
-            if(ConditionalGet.TryHandle(context, etag, Cache, "Accept-Language", "accept-encoding")) return;
+            if(ConditionalRequest.TryHandle(context, new ConditionalResponse(true) { Policy = new ConditionalGetPolicy(etag, Cache, "Accept-Language", "accept-encoding"), StampSuccessfulRead = true }, PreconditionEvaluationOptions.Default)) return;
             context.Response.StatusCode = status;
             // Successful-response Vary is intentionally the caller's responsibility.
             context.Response.Headers.AppendVary("Accept-Language");
@@ -109,6 +109,18 @@ public sealed class ConditionalGetTests {
         using var response = await client.SendAsync(request, TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.NotModified, response.StatusCode);
         Assert.Equal("", await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task Successful_head_stamps_metadata_without_a_body() {
+        using var server = await CreateServer();
+        using var client = server.GetTestClient();
+        using var request = new HttpRequestMessage(HttpMethod.Head, "/");
+        using var response = await client.SendAsync(request, TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("\"revision\"", response.Headers.ETag?.ToString());
+        Assert.Equal(Cache, response.Headers.CacheControl?.ToString());
+        Assert.Empty(await response.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
     }
 
     [Theory]

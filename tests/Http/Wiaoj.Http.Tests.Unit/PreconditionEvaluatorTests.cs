@@ -13,7 +13,7 @@ public sealed class PreconditionEvaluatorTests {
     [InlineData("PUT", true, "W/\"v1\"", 412)]
     [InlineData("GET", true, "\"other\"", 200)]
     public void None_match_matrix(string method, bool exists, string condition, int expected) {
-        var result = PreconditionEvaluator.Evaluate(new() { IfNoneMatch = condition }, method is "GET" or "HEAD", exists, EntityTag.Strong("v1"));
+        var result = TestEvaluation.Evaluate(new RequestPreconditions { IfNoneMatch = condition }, new PreconditionFacts((method is "GET" or "HEAD" ? PreconditionMethod.GetOrHead : PreconditionMethod.Other), exists, new RepresentationValidators(EntityTag.Strong("v1"))), PreconditionEvaluationOptions.Default);
         Assert.Equal(expected, Status(result));
     }
     [Theory]
@@ -25,7 +25,7 @@ public sealed class PreconditionEvaluatorTests {
     [InlineData(true, "\"other\", \"v1\"", false, 200)]
     [InlineData(true, "garbage", false, 412)]
     public void Match_uses_strong_comparison(bool exists, string condition, bool weak, int expected) {
-        Assert.Equal(expected, Status(PreconditionEvaluator.Evaluate(new() { IfMatch = condition }, false, exists, weak ? EntityTag.Weak("v1") : EntityTag.Strong("v1"))));
+        Assert.Equal(expected, Status(TestEvaluation.Evaluate(new RequestPreconditions { IfMatch = condition }, new PreconditionFacts(PreconditionMethod.Other, exists, new RepresentationValidators(weak ? EntityTag.Weak("v1") : EntityTag.Strong("v1"))), PreconditionEvaluationOptions.Default)));
     }
     [Fact]
     public void Preconditions_obey_order_and_present_tag_conditions_suppress_dates() {
@@ -41,7 +41,7 @@ public sealed class PreconditionEvaluatorTests {
     [InlineData(0, 304)]
     [InlineData(1, 304)]
     public void Modified_since_uses_second_precision(int offset, int expected) {
-        Assert.Equal(expected, Status(PreconditionEvaluator.Evaluate(new() { IfModifiedSince = Modified.AddSeconds(offset).ToString("r") }, true,true, lastModified:Modified.AddMilliseconds(900))));
+        Assert.Equal(expected, Status(TestEvaluation.Evaluate(new RequestPreconditions { IfModifiedSince = Modified.AddSeconds(offset).ToString("r") }, new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(Modified.AddMilliseconds(900))), PreconditionEvaluationOptions.Default)));
     }
     [Theory]
     [InlineData(-1, 412)]
@@ -61,14 +61,14 @@ public sealed class PreconditionEvaluatorTests {
     [Fact]
     public void Missing_metadata_and_write_methods_ignore_modified_since() {
         var date = Modified.ToString("r");
-        Assert.Equal(PreconditionResult.Continue, PreconditionEvaluator.Evaluate(new() { IfModifiedSince = date }, false,true,lastModified:Modified));
-        Assert.Equal(PreconditionResult.Continue, PreconditionEvaluator.Evaluate(new() { IfModifiedSince = date }, true,true));
-        Assert.Equal(PreconditionResult.Continue, PreconditionEvaluator.Evaluate(new() { IfModifiedSince = date }, true,false,lastModified:Modified));
-        Assert.Equal(PreconditionResult.NotModified, PreconditionEvaluator.Evaluate(new() { IfNoneMatch = "*" },true,true));
+        Assert.Equal(PreconditionResult.Continue, TestEvaluation.Evaluate(new RequestPreconditions { IfModifiedSince = date }, new PreconditionFacts(PreconditionMethod.Other, true, new RepresentationValidators(Modified)), PreconditionEvaluationOptions.Default));
+        Assert.Equal(PreconditionResult.Continue, TestEvaluation.Evaluate(new RequestPreconditions { IfModifiedSince = date }, new PreconditionFacts(PreconditionMethod.GetOrHead, true, default), PreconditionEvaluationOptions.Default));
+        Assert.Equal(PreconditionResult.Continue, TestEvaluation.Evaluate(new RequestPreconditions { IfModifiedSince = date }, new PreconditionFacts(PreconditionMethod.GetOrHead, false, new RepresentationValidators(Modified)), PreconditionEvaluationOptions.Default));
+        Assert.Equal(PreconditionResult.NotModified, TestEvaluation.Evaluate(new RequestPreconditions { IfNoneMatch = "*" }, new PreconditionFacts(PreconditionMethod.GetOrHead, true, default), PreconditionEvaluationOptions.Default));
     }
     [Fact]
     public void Quoted_commas_and_multi_tag_conditions_are_not_split_inside_opaque_values() {
-        Assert.Equal(PreconditionResult.NotModified, PreconditionEvaluator.Evaluate(new() { IfNoneMatch = "\"x,y\", \"z\"" },true,true,EntityTag.Strong("x,y")));
+        Assert.Equal(PreconditionResult.NotModified, TestEvaluation.Evaluate(new RequestPreconditions { IfNoneMatch = "\"x,y\", \"z\"" }, new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(EntityTag.Strong("x,y"))), PreconditionEvaluationOptions.Default));
     }
     [Theory]
     [InlineData("Sun, 06 Nov 1994 08:49:37 GMT")]
@@ -76,15 +76,15 @@ public sealed class PreconditionEvaluatorTests {
     [InlineData("Sun Nov  6 08:49:37 1994")]
     public void All_three_http_date_forms_are_understood(string date) {
         var modified = new DateTimeOffset(1994,11,6,8,49,37,TimeSpan.Zero);
-        Assert.Equal(PreconditionResult.NotModified,PreconditionEvaluator.Evaluate(new() { IfModifiedSince = date },true,true,lastModified:modified));
+        Assert.Equal(PreconditionResult.NotModified,TestEvaluation.Evaluate(new RequestPreconditions { IfModifiedSince = date }, new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(modified)), PreconditionEvaluationOptions.Default));
     }
     [Fact]
     public void Strong_and_weak_condition_scanners_do_not_allocate_after_warmup() {
         var tag = EntityTag.Strong("v1");
         var conditions = new RequestPreconditions { IfMatch = "\"other\", \"v1\"", IfNoneMatch = "W/\"v1\"" };
-        for(int i=0;i<1000;i++) _ = PreconditionEvaluator.Evaluate(conditions,true,true,tag);
+        for(int i=0;i<1000;i++) _ = TestEvaluation.Evaluate(conditions, new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(tag)), PreconditionEvaluationOptions.Default);
         long before = GC.GetAllocatedBytesForCurrentThread();
-        for(int i=0;i<1000;i++) _ = PreconditionEvaluator.Evaluate(conditions,true,true,tag);
+        for(int i=0;i<1000;i++) _ = TestEvaluation.Evaluate(conditions, new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(tag)), PreconditionEvaluationOptions.Default);
         Assert.Equal(0,GC.GetAllocatedBytesForCurrentThread()-before);
     }
     [Theory]
@@ -100,9 +100,9 @@ public sealed class PreconditionEvaluatorTests {
         var current = currentWeak ? EntityTag.Weak("v1") : EntityTag.Strong("v1");
         var condition = conditionWeak ? "W/\"v1\"" : "\"v1\"";
         Assert.Equal(read ? PreconditionResult.NotModified : PreconditionResult.PreconditionFailed,
-            PreconditionEvaluator.Evaluate(new() { IfNoneMatch = condition },read,true,current));
-        Assert.Equal(PreconditionResult.Continue,PreconditionEvaluator.Evaluate(new() { IfNoneMatch = condition },read,false,current));
+            TestEvaluation.Evaluate(new RequestPreconditions { IfNoneMatch = condition }, new PreconditionFacts((read ? PreconditionMethod.GetOrHead : PreconditionMethod.Other), true, new RepresentationValidators(current)), PreconditionEvaluationOptions.Default));
+        Assert.Equal(PreconditionResult.Continue,TestEvaluation.Evaluate(new RequestPreconditions { IfNoneMatch = condition }, new PreconditionFacts((read ? PreconditionMethod.GetOrHead : PreconditionMethod.Other), false, new RepresentationValidators(current)), PreconditionEvaluationOptions.Default));
     }
-    private static PreconditionResult Evaluate(RequestPreconditions conditions) => PreconditionEvaluator.Evaluate(conditions,true,true,EntityTag.Strong("v1"),Modified);
+    private static PreconditionResult Evaluate(RequestPreconditions conditions) => TestEvaluation.Evaluate(conditions, new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(EntityTag.Strong("v1"), Modified)), PreconditionEvaluationOptions.Default);
     private static int Status(PreconditionResult result) => result switch { PreconditionResult.Continue => 200, PreconditionResult.NotModified => 304, _ => 412 };
 }

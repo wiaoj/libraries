@@ -1,3 +1,5 @@
+using Wiaoj.Preconditions;
+
 namespace Wiaoj.Http.AspNetCore;
 
 /// <summary>Immutable headers prepared once for an existing representation; safe to share across requests.</summary>
@@ -21,7 +23,7 @@ public sealed class ConditionalGetPolicy {
     public string VaryHeader { get; }
     internal ReadOnlySpan<string> VaryFields => _varyFields;
     internal static void ValidateCacheControl(string cacheControl) {
-        ArgumentNullException.ThrowIfNull(cacheControl);
+        Preca.ThrowIfNull(cacheControl, static () => new ArgumentNullException(nameof(cacheControl)));
         if(cacheControl.AsSpan().ContainsAnyExceptInRange(' ', '~')) throw new ArgumentException("Invalid Cache-Control header.", nameof(cacheControl));
     }
 }
