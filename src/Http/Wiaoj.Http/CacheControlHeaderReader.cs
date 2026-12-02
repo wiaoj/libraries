@@ -14,19 +14,40 @@ public readonly struct CacheDirective {
     public CacheDirective(string name, string? value) {
         ArgumentNullException.ThrowIfNull(name);
         if(!VaryList.IsValidFieldName(name)) throw new ArgumentException("Invalid cache directive name.", nameof(name));
-        if(value is not null) foreach(char c in value) if(c < ' ' || c > '~') throw new ArgumentException("Directive values must be printable ASCII.", nameof(value));
-        _name = name.ToLowerInvariant(); Value = value;
+        string normalizedName = name.ToLowerInvariant();
+        if(UsesDeltaSecondsToken(normalizedName)) {
+            if(!IsDeltaSeconds(value)) throw new ArgumentException("Cache duration must contain only ASCII digits.", nameof(value));
+        } else if(value is not null) {
+            foreach(char c in value) if(c < ' ' || c > '~') throw new ArgumentException("Directive values must be printable ASCII.", nameof(value));
+        }
+        _name = normalizedName; Value = value;
+    }
+    private static bool UsesDeltaSecondsToken(string name) => name is CacheDirectives.MaxAge or CacheDirectives.SharedMaxAge;
+    internal static bool IsDeltaSeconds(string? value) {
+        if(string.IsNullOrEmpty(value)) return false;
+        foreach(char c in value) if(!char.IsAsciiDigit(c)) return false;
+        return true;
     }
     internal int GetFormattedLength() {
         if(IsEmpty) throw new ArgumentException("A default cache directive is invalid.");
         long length = Name.Length;
-        if(Value is { } value) { length += value.Length + 3L; foreach(char c in value) if(c is '"' or '\\') length++; }
+        if(Value is { } value) {
+            length += value.Length + 1L;
+            if(!UsesDeltaSecondsToken(Name)) {
+                length += 2; foreach(char c in value) if(c is '"' or '\\') length++;
+            }
+        }
         return checked((int)length);
     }
     internal void Write(Span<char> output, ref int offset) {
         Name.AsSpan().CopyTo(output[offset..]); offset += Name.Length;
         if(Value is not { } value) return;
-        output[offset++] = '='; output[offset++] = '"';
+        output[offset++] = '=';
+        if(UsesDeltaSecondsToken(Name)) {
+            value.AsSpan().CopyTo(output[offset..]); offset += value.Length;
+            return;
+        }
+        output[offset++] = '"';
         foreach(char c in value) { if(c is '"' or '\\') output[offset++] = '\\'; output[offset++] = c; }
         output[offset++] = '"';
     }
@@ -108,7 +129,7 @@ public static class CacheControlHeaderReader {
                     }
                     if(IsKnown(name)) {
                         foreach(var previous in directives.AsSpan()) if(previous.Name == name) return HttpValueParseStatus.Invalid;
-                        if(IsDuration(name)) { if(string.IsNullOrEmpty(value)) return HttpValueParseStatus.Invalid; foreach(char c in value) if(!char.IsAsciiDigit(c)) return HttpValueParseStatus.Invalid; }
+                        if(IsDuration(name)) { if(!CacheDirective.IsDeltaSeconds(value)) return HttpValueParseStatus.Invalid; }
                         else if(name is CacheDirectives.Private or CacheDirectives.NoCache) { if(value is not null) { try { if(VaryList.Parse(value).Count == 0) return HttpValueParseStatus.Invalid; } catch(ArgumentException) { return HttpValueParseStatus.Invalid; } } }
                         else if(value is not null) return HttpValueParseStatus.Invalid;
                         if(name is CacheDirectives.Public or CacheDirectives.Private) foreach(var previous in directives.AsSpan()) if(previous.Name is CacheDirectives.Public or CacheDirectives.Private) return HttpValueParseStatus.Invalid;

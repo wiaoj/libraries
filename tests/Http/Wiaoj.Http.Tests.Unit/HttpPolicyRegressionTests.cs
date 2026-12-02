@@ -23,6 +23,16 @@ public sealed class HttpPolicyRegressionTests {
         Assert.False(LanguageMatcher.TryLookupBest(ranges, (IReadOnlySet<string>)new HashSet<string>(["en"]), out _));
     }
     [Fact]
+    public void Lookup_continues_past_an_excluded_existing_candidate() {
+        var ranges = AcceptLanguageHeader.Parse("en-US-u-ca-gregory, en-US;q=0, tr;q=0.5");
+        string[] languages = ["en-US", "en", "tr"];
+        Assert.True(LanguageMatcher.TryLookupBest(ranges, languages, out string collectionMatch));
+        Assert.Equal("en", collectionMatch);
+        IReadOnlySet<string> available = new HashSet<string>(languages, StringComparer.OrdinalIgnoreCase);
+        Assert.True(LanguageMatcher.TryLookupBest(ranges, available, out string setMatch));
+        Assert.Equal("en", setMatch);
+    }
+    [Fact]
     public void Wildcard_uses_explicit_default_and_does_not_override_exclusion() {
         Assert.True(LanguageMatcher.TryNegotiate(AcceptLanguageHeader.Parse("*"), new[] { "tr", "en" }, "en", out var match));
         Assert.Equal("en", match);
@@ -119,6 +129,7 @@ public sealed class HttpPolicyRegressionTests {
     [Fact]
     public void Default_ranges_and_bounded_null_entity_list_are_safe() {
         Assert.True(LanguageMatcher.IsAcceptable("en",[default]));
+        Assert.True(LanguageMatcher.IsAcceptable(string.Empty,[default]));
         Assert.Empty(EntityTag.ParseList(null,new HttpInputLimits(0,0)));
     }
     [Fact]

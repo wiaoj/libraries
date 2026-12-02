@@ -29,6 +29,21 @@ public sealed class ResponseHeaderReaderTests {
         Assert.Equal(HttpValueParseStatus.Unsupported, large.TryGetPolicy(out _));
         Assert.Equal(HttpValueParseStatus.Success, CacheControlHeaderReader.TryParse("max-age=\"00060\"", out var quoted));
         Assert.Equal(HttpValueParseStatus.Success, quoted.TryGetPolicy(out var seconds)); Assert.Equal(60, seconds.MaxAge);
+        Assert.Equal("max-age=00060", quoted.ToString());
+        Assert.Equal("max-age=999999999999999999999", large.ToString());
+        var constructed = new CacheDirective("S-MAXAGE", "00060");
+        Assert.Equal("s-maxage", constructed.Name);
+        Assert.Equal("00060", constructed.Value);
+    }
+    [Theory]
+    [InlineData("max-age", null)]
+    [InlineData("MAX-AGE", "")]
+    [InlineData("max-age", " 60")]
+    [InlineData("s-maxage", "-1")]
+    [InlineData("s-maxage", "one")]
+    [InlineData("S-MAXAGE", "1.5")]
+    public void Delta_seconds_directive_construction_requires_ascii_digits(string name, string? value) {
+        Assert.Throws<ArgumentException>(() => new CacheDirective(name, value));
     }
     [Theory]
     [InlineData("max-age=-1")]
@@ -65,8 +80,11 @@ public sealed class ResponseHeaderReaderTests {
     }
     [Fact]
     public void Cache_result_formats_atomically_and_prepared_formatting_does_not_allocate() {
-        CacheControlHeaderReader.TryParse("public, max-age=60, custom=\"a,b\"", out var value);
-        string expected = "public, max-age=\"60\", custom=\"a,b\"";
+        Assert.Equal(HttpValueParseStatus.Success, CacheControlHeaderReader.TryParse("public, max-age=60, s-maxage=\"120\", custom=\"a,b\"", out var value));
+        string expected = "public, max-age=60, s-maxage=120, custom=\"a,b\"";
+        Assert.Equal(expected.Length, value.GetFormattedLength());
+        Assert.Equal(HttpValueParseStatus.Success, CacheControlHeaderReader.TryParse(expected, out var reparsed));
+        Assert.Equal(expected, reparsed.ToString());
         Assert.Equal(expected, value.ToString());
         for(int size = 0; size <= expected.Length + 1; size++) {
             char[] buffer = Enumerable.Repeat('!', size).ToArray(); bool success = value.TryFormat(buffer, out int written);
