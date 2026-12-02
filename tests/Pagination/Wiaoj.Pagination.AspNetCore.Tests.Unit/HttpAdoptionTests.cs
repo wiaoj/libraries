@@ -17,17 +17,21 @@ namespace Wiaoj.Pagination.AspNetCore.Tests.Unit;
 
 public sealed class HttpAdoptionTests {
     [Fact]
-    public void Unrepresentable_next_and_last_pages_do_not_wrap_into_negative_urls() {
+    public void Long_next_and_last_pages_do_not_wrap_or_disappear_at_Int32_boundaries() {
         var metadata = new PageMetadata(long.MaxValue, int.MaxValue, 1);
         string header = Linking.Rfc8288LinkHeaderBuilder.Build(metadata, page => {
-            Assert.InRange(page, 1, int.MaxValue);
+            Assert.InRange(page, 1L, long.MaxValue);
             return "/items?page=" + page.ToString(System.Globalization.CultureInfo.InvariantCulture);
         });
-        Assert.DoesNotContain("rel=\"next\"", header); Assert.DoesNotContain("rel=\"last\"", header);
+        Assert.Contains("</items?page=2147483648>; rel=\"next\"", header);
+        Assert.Contains("</items?page=9223372036854775807>; rel=\"last\"", header);
         Assert.Contains("rel=\"first\"", header); Assert.Contains("rel=\"prev\"", header);
         string boundary = Linking.Rfc8288LinkHeaderBuilder.Build(new PageMetadata(int.MaxValue, int.MaxValue - 1, 1), page => "/items?page=" + page.ToString(System.Globalization.CultureInfo.InvariantCulture));
         Assert.Contains("</items?page=2147483647>; rel=\"next\"", boundary);
         Assert.Contains("</items?page=2147483647>; rel=\"last\"", boundary);
+        string final = Linking.Rfc8288LinkHeaderBuilder.Build(new PageMetadata(long.MaxValue, long.MaxValue, 1), page => "/items?page=" + page.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        Assert.DoesNotContain("rel=\"next\"", final);
+        Assert.Contains("</items?page=9223372036854775806>; rel=\"prev\"", final);
     }
     [Fact]
     public async Task Repeated_values_delimiters_and_pathbase_survive_offset_links() {
@@ -68,6 +72,9 @@ public sealed class HttpAdoptionTests {
             int pageNumber = int.Parse(context.Request.Query["page"].ToString(), System.Globalization.CultureInfo.InvariantCulture);
             return TypedResults.Ok(new PagedResult<string>(new EquatableArray<string>("one"), new PageMetadata(100, pageNumber, 10)));
         }).WithPagination(options => options.EnableETag = false);
+        app.MapGet("/long-items", (PageParameters paging) => TypedResults.Ok(
+            new PagedResult<string>(new EquatableArray<string>("one"), new PageMetadata(long.MaxValue, paging.Page, paging.Size))))
+            .WithPagination(options => options.EnableETag = false);
         await app.StartAsync(TestContext.Current.CancellationToken);
         using var client = new HttpClient { BaseAddress = new Uri(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single()) };
         using var firstRequest = Request("/tenant/items?tag=a&tag=b&q=a%26b%3Dc%23d%2B%25&page=2");
@@ -81,6 +88,19 @@ public sealed class HttpAdoptionTests {
         Assert.Equal("a&b=c#d+%", Assert.Single(second.Headers.GetValues("X-Q")));
         var following = second.Headers.ReadLinks().Value.Single(l => l.ContainsRelation("next"));
         Assert.Equal("4", QueryHelpers.ParseQuery(new Uri(client.BaseAddress, following.Target).Query)["page"].ToString());
+        foreach(long page in new[] { 2147483648L, long.MaxValue }) {
+            using var largeRequest = Request("/tenant/long-items?page=" + page.ToString(System.Globalization.CultureInfo.InvariantCulture) + "&size=1");
+            using var large = await client.SendAsync(largeRequest, TestContext.Current.CancellationToken);
+            Assert.Equal(HttpStatusCode.OK, large.StatusCode); Assert.Equal(http2 ? 2 : 1, large.Version.Major);
+            using var json = System.Text.Json.JsonDocument.Parse(await large.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+            Assert.Equal(page, json.RootElement.GetProperty("metadata").GetProperty("page").GetInt64());
+            var links = large.Headers.ReadLinks().Value;
+            Assert.Equal(long.MaxValue.ToString(System.Globalization.CultureInfo.InvariantCulture), QueryHelpers.ParseQuery(new Uri(client.BaseAddress, links.Single(l => l.ContainsRelation("last")).Target).Query)["page"].ToString());
+            Assert.Equal(page < long.MaxValue, links.Any(l => l.ContainsRelation("next")));
+        }
+        using var invalidRequest = Request("/tenant/long-items?page=9223372036854775808");
+        using var invalid = await client.SendAsync(invalidRequest, TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
         HttpRequestMessage Request(string target) => new(HttpMethod.Get, target) { Version = http2 ? HttpVersion.Version20 : HttpVersion.Version11, VersionPolicy = HttpVersionPolicy.RequestVersionExact };
     }
 }

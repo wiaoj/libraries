@@ -78,7 +78,7 @@ public static class GeneratedDocumentTests {
 
             Assert.Equal("int64", properties.GetProperty("totalCount").GetProperty("format").GetString());
             Assert.Equal("int64", properties.GetProperty("totalPages").GetProperty("format").GetString());
-            Assert.Equal("int32", properties.GetProperty("page").GetProperty("format").GetString());
+            Assert.Equal("int64", properties.GetProperty("page").GetProperty("format").GetString());
         }
     }
 

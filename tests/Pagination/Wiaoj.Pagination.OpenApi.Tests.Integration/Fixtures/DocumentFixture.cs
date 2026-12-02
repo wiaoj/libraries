@@ -65,6 +65,8 @@ public sealed class DocumentFixture : IAsyncLifetime {
         this._app = builder.Build();
 
         this._app.MapGet("/offset", () => Page()).WithPagination();
+        this._app.MapGet("/offset-long", (PageParameters paging) =>
+            new PagedResult<Product>(new EquatableArray<Product>([]), new PageMetadata(long.MaxValue, paging.Page, paging.Size))).WithPagination();
         this._app.MapGet("/offset-bound", ([AsParameters] PageRequest request) => Page()).WithPagination();
         this._app.MapGet("/offset-header-only", ([FromHeader(Name = "Page")] int? header) => Page()).WithPagination();
         this._app.MapGet("/offset-metadata", ([AsParameters] PageRequest request, [FromHeader(Name = "Page")] int? header) => Page()).WithPagination();

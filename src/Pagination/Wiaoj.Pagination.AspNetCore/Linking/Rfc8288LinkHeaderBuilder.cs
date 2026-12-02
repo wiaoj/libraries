@@ -31,13 +31,13 @@ public static class Rfc8288Relations {
 /// </remarks>
 public static class Rfc8288LinkHeaderBuilder {
     /// <summary>Selects offset-page relations and delegates their wire formatting to Wiaoj.Http.</summary>
-    public static string Build(PageMetadata metadata, Func<int, string> pageUriFactory) {
+    public static string Build(PageMetadata metadata, Func<long, string> pageUriFactory) {
         Preca.ThrowIfNull(pageUriFactory);
         if(metadata.IsEmpty || metadata.TotalCount == 0) return string.Empty;
         string first = pageUriFactory(1);
         string? previous = metadata.HasPrevious ? pageUriFactory(metadata.Page - 1) : null;
-        string? next = metadata.HasNext && metadata.Page < int.MaxValue ? pageUriFactory(metadata.Page + 1) : null;
-        string? last = metadata.TotalPages is > 1 and <= int.MaxValue ? pageUriFactory((int)metadata.TotalPages) : null;
+        string? next = metadata.HasNext ? pageUriFactory(metadata.Page + 1) : null;
+        string? last = metadata.TotalPages > 1 ? pageUriFactory(metadata.TotalPages) : null;
         return Wiaoj.Http.LinkHeader.BuildPaging(first, previous, next, last) ?? string.Empty;
     }
     /// <summary>Selects available cursor directions and delegates their wire formatting to Wiaoj.Http.</summary>

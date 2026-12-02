@@ -6,6 +6,8 @@ The optional `--profile` flag separates query preparation, path parsing and one 
 Legacy files freeze the pre-adoption production implementations from libraries commit 02a47e1;
 only the namespace and offset helper visibility were changed. They are benchmark fixtures, not
 production implementations. The candidate uses the same public HTTP composition path as Pagination.
+The frozen Int32 callback now explicitly adapts the modern Int64 metadata; benchmark pages remain small
+and representable, preserving the original arithmetic/workload rather than benchmarking the migration.
 Safe ASCII output is checked for equality before measurement. Inputs have 3 or 40 decoded, single-value
 pairs and no existing page key; repeated/reserved inputs have different corrected semantics and are
 covered by tests rather than presented as equivalent workloads.

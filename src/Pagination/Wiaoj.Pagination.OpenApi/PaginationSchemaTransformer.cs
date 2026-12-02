@@ -124,7 +124,7 @@ internal sealed class PaginationSchemaTransformer : IOpenApiSchemaTransformer {
         schema.Type = JsonSchemaType.Object;
         schema.Properties = new Dictionary<string, IOpenApiSchema>(StringComparer.Ordinal) {
             ["totalCount"] = Count("int64", "Total number of items across all pages."),
-            ["page"] = Count("int32", "1-based index of this page."),
+            ["page"] = Count("int64", "1-based index of this page."),
             ["size"] = Count("int32", "Requested page size."),
             ["totalPages"] = Count("int64", "Number of pages at this page size."),
             ["hasPrevious"] = Flag("Whether a page exists before this one."),

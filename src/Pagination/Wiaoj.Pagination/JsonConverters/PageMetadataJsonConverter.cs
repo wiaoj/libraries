@@ -22,7 +22,7 @@ public sealed class PageMetadataJsonConverter : JsonConverter<PageMetadata> {
         }
 
         long totalCount = 0;
-        int pageNumber = 1;
+        long pageNumber = 1;
         int pageSize = 1;
 
         while(reader.Read()) {
@@ -40,7 +40,7 @@ public sealed class PageMetadataJsonConverter : JsonConverter<PageMetadata> {
             }
             else if(reader.ValueTextEquals(PageName.EncodedUtf8Bytes)) {
                 reader.Read();
-                pageNumber = reader.GetInt32();
+                pageNumber = reader.GetInt64();
             }
             else if(reader.ValueTextEquals(SizeName.EncodedUtf8Bytes)) {
                 reader.Read();

@@ -103,9 +103,9 @@ internal sealed class PaginationOperationTransformer(PaginationOpenApiOptions pa
         operation.Parameters ??= [];
 
         if(style == PagingStyle.Offset) {
-            this.DescribeOffsetParameter(operation, this._pageName,
+            this.DescribeOffsetParameter(operation, this._pageName, "int64",
                 "1-based page number. Defaults to 1.");
-            this.DescribeOffsetParameter(operation, this._sizeName,
+            this.DescribeOffsetParameter(operation, this._sizeName, "int32",
                 $"Items per page. Defaults to {PageRequest.DefaultSize}, capped at {PageRequest.MaxSize}.");
             return;
         }
@@ -210,7 +210,7 @@ internal sealed class PaginationOperationTransformer(PaginationOpenApiOptions pa
         }
     }
 
-    private void DescribeOffsetParameter(OpenApiOperation operation, string name, string description) {
+    private void DescribeOffsetParameter(OpenApiOperation operation, string name, string format, string description) {
         var parameters = operation.Parameters!;
         var matches = parameters.Where(parameter => parameter.In == ParameterLocation.Query
             && string.Equals(parameter.Name, name, StringComparison.OrdinalIgnoreCase)).ToArray();
@@ -227,7 +227,9 @@ internal sealed class PaginationOperationTransformer(PaginationOpenApiOptions pa
 
         if(documented is OpenApiParameter parameter) {
             if(string.IsNullOrWhiteSpace(parameter.Description)) {
-                parameter.Description = description;
+                parameter.Description = parameter.Required
+                    ? name == this._pageName ? "1-based Int64 page number." : $"Items per page, capped at {PageRequest.MaxSize}."
+                    : description;
             }
             return;
         }
@@ -238,7 +240,7 @@ internal sealed class PaginationOperationTransformer(PaginationOpenApiOptions pa
                 In = ParameterLocation.Query,
                 Required = false,
                 Description = description,
-                Schema = new OpenApiSchema { Type = JsonSchemaType.Integer, Format = "int32" }
+                Schema = new OpenApiSchema { Type = JsonSchemaType.Integer, Format = format }
             });
         }
     }

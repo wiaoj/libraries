@@ -23,6 +23,9 @@ jobs:
       - run: dotnet run --project benchmarks/Wiaoj.Benchmarks.Http -c Release -- --verify-only
       - run: dotnet pack src/Http/Wiaoj.Http/Wiaoj.Http.csproj -c Release --no-build -o TestResults/packages
       - run: dotnet pack src/Http/Wiaoj.Http.AspNetCore/Wiaoj.Http.AspNetCore.csproj -c Release --no-build -o TestResults/packages
+      - run: dotnet pack src/Pagination/Wiaoj.Pagination/Wiaoj.Pagination.csproj -c Release -o TestResults/packages
+      - run: dotnet pack src/Pagination/Wiaoj.Pagination.AspNetCore/Wiaoj.Pagination.AspNetCore.csproj -c Release -o TestResults/packages
+      - run: dotnet pack src/Pagination/Wiaoj.Pagination.EntityFrameworkCore/Wiaoj.Pagination.EntityFrameworkCore.csproj -c Release -o TestResults/packages
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:

@@ -1,5 +1,11 @@
 # Wiaoj.Pagination.AspNetCore
 
+Int64 migration: use `PageParameters paging` directly in Minimal API handlers when page/size are optional.
+It retains page 1/size 20 defaults, reads Int64 pages and bounded Int32 sizes, and implicitly converts to
+PageRequest. Do not annotate this custom binder with AsParameters. The explicit `[AsParameters] PageRequest`
+constructor binds required fields; OpenAPI describes required fields without claiming they have defaults.
+Link page factories now receive `long` and metadata page schemas are int64; size remains int32.
+
 Link/query migration: formatting and component encoding delegate to Wiaoj.Http.AspNetCore/Wiaoj.Http.
 Pagination retains metadata, relation selection, page/cursor parameter names and directional decisions.
 Rfc8288LinkHeaderBuilder remains a public compatibility facade. Both HTTP packages support net10.0
@@ -9,8 +15,8 @@ Generated links include PathBase and preserve repeated filter values individuall
 data (&, =, #, +, %) is encoded rather than becoming URI syntax or being joined into one comma-separated
 value. Existing page/cursor/direction keys are replaced case-insensitively at their first position.
 This deliberately corrects the old multi-value/escaping behavior; safe single-value output remains
-semantically equivalent. Unrepresentable next/last page numbers are omitted instead of overflowing the
-int page-request contract. First/previous and representable int.MaxValue relations remain available.
+semantically equivalent. Page numbers and Link callbacks use Int64, including next/last values beyond Int32.
+At long.MaxValue the metadata has no next page, so incrementing cannot wrap.
 
 Run the HTTP and pagination regression solution with SDK 11 and .NET 10/11 runtimes:
 `dotnet test --solution Wiaoj.Http.slnx -c Release`. Existing pagination/OpenAPI tests remain separate;
