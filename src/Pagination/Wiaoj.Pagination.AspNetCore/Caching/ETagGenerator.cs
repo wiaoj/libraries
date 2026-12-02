@@ -1,4 +1,5 @@
 ﻿using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 using Wiaoj.Http;
 using Wiaoj.Primitives.Cryptography.Hashing;
 using Wiaoj.Primitives.Hashing;
@@ -19,10 +20,12 @@ namespace Wiaoj.Pagination.AspNetCore.Caching;
 /// </para>
 /// </remarks>
 public static class ETagGenerator {
-    private const int XxHash3HexLength = XxHash3.SizeInBytes * 2;
-    private const int Sha256HexLength = 64;
-    private const int WeakETagTotalLength = XxHash3HexLength + 4;
-    private const int StrongETagTotalLength = Sha256HexLength + 2;
+    private const int HexCharsPerByte = 2;
+    private const string LowercaseHexFormat = "x";
+    private const int XxHash3HexLength = XxHash3.SizeInBytes * HexCharsPerByte;
+    private const int Sha256HexLength = SHA256.HashSizeInBytes * HexCharsPerByte;
+    private static readonly int WeakETagTotalLength = EntityTag.GetFormattedLength(XxHash3HexLength, isWeak: true);
+    private static readonly int StrongETagTotalLength = EntityTag.GetFormattedLength(Sha256HexLength, isWeak: false);
 
     /// <summary>
     /// Generates an RFC 9110 compliant weak <c>ETag</c> (<c>W/"{xxhash64_hex}"</c>) from a UTF-8 byte payload using <see cref="XxHash3"/>.
@@ -74,7 +77,7 @@ public static class ETagGenerator {
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool TryFormatWeakETag(XxHash3 hash, Span<char> destination, out int charsWritten) {
         Span<char> opaqueTag = stackalloc char[XxHash3HexLength];
-        if(!hash.TryFormat(opaqueTag, out int hexWritten, "x") || hexWritten != opaqueTag.Length) {
+        if(!hash.TryFormat(opaqueTag, out int hexWritten, LowercaseHexFormat) || hexWritten != opaqueTag.Length) {
             charsWritten = 0;
             return false;
         }
@@ -92,7 +95,7 @@ public static class ETagGenerator {
         Sha256Hash hash = Sha256Hash.Compute(utf8Payload);
         Span<char> opaqueTag = stackalloc char[Sha256HexLength];
         Span<char> wire = stackalloc char[StrongETagTotalLength];
-        if(!hash.TryFormat(opaqueTag, out int hexWritten, "x") || hexWritten != opaqueTag.Length
+        if(!hash.TryFormat(opaqueTag, out int hexWritten, LowercaseHexFormat) || hexWritten != opaqueTag.Length
             || !EntityTag.TryFormat(opaqueTag, isWeak: false, wire, out int written)) {
             throw new InvalidOperationException("Could not format the computed SHA-256 ETag.");
         }
