@@ -31,7 +31,7 @@ Every type follows the same verbs, so the name of a factory tells you what it do
 
 Standard .NET types like `string` and `byte[]` are managed by the Garbage Collector (GC). They are immutable, meaning any modification creates a copy, and they linger in memory until a GC cycle collects them. This makes them highly vulnerable to memory dumps and timing attacks.
 
-`Secret<T>` solves this by allocating memory outside the managed heap using `NativeMemory.AllocZeroed`. The memory is pinned, inaccessible to the GC, and guaranteed to be cryptographically wiped (`CryptographicOperations.ZeroMemory`) when disposed.
+`Secret<T>` solves this by allocating memory outside the managed heap using `NativeMemory.AllocZeroed`. The buffer is native, not pinned managed memory. Dispose promptly: disposal closes all copies to new access, and the buffer is zeroed (`CryptographicOperations.ZeroMemory`) and freed after the last active access finishes. This does not lock memory against paging or protect copies made by callers.
 
 ```csharp
 using Wiaoj.Primitives;
