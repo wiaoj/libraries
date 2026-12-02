@@ -166,9 +166,9 @@ struct view without StringValues.ToString concatenation. The warmed multiline ma
 
 Select strong ETags per encoded representation, or use a shared weak tag for semantically equivalent
 identity/gzip/Brotli/Zstandard variants. Always include Accept-Encoding in Vary when encoding varies.
-Almanac's endpoint filter now evaluates conditionals after a successful handler result; this preserves
-404/400 responses when wildcard conditions are supplied. Handler work therefore runs before a 304,
-while serialization and response-body transmission are skipped.
+When a read-only endpoint filter evaluates conditionals after a successful handler result, it can
+preserve 404/400 responses even with wildcard conditions. The handler still runs before a 304;
+serialization and response-body transmission are skipped.
 
 Query defaults preserve key case and repeated-value order. Existing consumers requiring the previous
 normalization must pass `QueryCanonicalOptions.CaseInsensitiveSorted`. Optional `HttpInputLimits`
