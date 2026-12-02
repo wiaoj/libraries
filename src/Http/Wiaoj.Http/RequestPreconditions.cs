@@ -1,4 +1,5 @@
 using Wiaoj.Http.Internal;
+using Wiaoj.Preconditions;
 using System.Globalization;
 
 namespace Wiaoj.Http;
@@ -34,61 +35,14 @@ public readonly record struct RequestPreconditions : IPreconditionHeaders {
 
 /// <summary>RFC 9110 section 13.2.2, after ordinary routing/authorization checks. Range/If-Range is outside this evaluator.</summary>
 public static class PreconditionEvaluator {
-    public static PreconditionResult Evaluate(in RequestPreconditions conditions, bool isGetOrHead, bool resourceExists)
-        => EvaluateCore(conditions,isGetOrHead,resourceExists,default, PreconditionEvaluationOptions.Default);
-    public static HttpParseStatus TryEvaluate(in RequestPreconditions conditions, out PreconditionResult result, bool isGetOrHead, bool resourceExists)
-        => TryEvaluateCore(conditions,out result,isGetOrHead,resourceExists,default, PreconditionEvaluationOptions.Default);
-    public static PreconditionResult Evaluate(in RequestPreconditions conditions, bool isGetOrHead, bool resourceExists, EntityTag current)
-        => EvaluateCore(conditions,isGetOrHead,resourceExists,new RepresentationValidators(current), PreconditionEvaluationOptions.Default);
-    public static HttpParseStatus TryEvaluate(in RequestPreconditions conditions, out PreconditionResult result, bool isGetOrHead, bool resourceExists, EntityTag current)
-        => TryEvaluateCore(conditions,out result,isGetOrHead,resourceExists,new RepresentationValidators(current), PreconditionEvaluationOptions.Default);
-    public static PreconditionResult Evaluate(in RequestPreconditions conditions, bool isGetOrHead, bool resourceExists, DateTimeOffset lastModified)
-        => EvaluateCore(conditions,isGetOrHead,resourceExists,new RepresentationValidators(lastModified), PreconditionEvaluationOptions.Default);
-    public static HttpParseStatus TryEvaluate(in RequestPreconditions conditions, out PreconditionResult result, bool isGetOrHead, bool resourceExists, DateTimeOffset lastModified)
-        => TryEvaluateCore(conditions,out result,isGetOrHead,resourceExists,new RepresentationValidators(lastModified), PreconditionEvaluationOptions.Default);
-    public static PreconditionResult Evaluate(in RequestPreconditions conditions, bool isGetOrHead, bool resourceExists, EntityTag current, DateTimeOffset lastModified)
-        => EvaluateCore(conditions,isGetOrHead,resourceExists,new RepresentationValidators(current,lastModified), PreconditionEvaluationOptions.Default);
-    public static HttpParseStatus TryEvaluate(in RequestPreconditions conditions, out PreconditionResult result, bool isGetOrHead, bool resourceExists, EntityTag current, DateTimeOffset lastModified)
-        => TryEvaluateCore(conditions,out result,isGetOrHead,resourceExists,new RepresentationValidators(current,lastModified), PreconditionEvaluationOptions.Default);
-    public static PreconditionResult Evaluate(in RequestPreconditions conditions, bool isGetOrHead, bool resourceExists, RepresentationValidators validators)
-        => EvaluateCore(conditions,isGetOrHead,resourceExists,validators, PreconditionEvaluationOptions.Default);
-    public static HttpParseStatus TryEvaluate(in RequestPreconditions conditions, out PreconditionResult result, bool isGetOrHead, bool resourceExists, RepresentationValidators validators)
-        => TryEvaluateCore(conditions,out result,isGetOrHead,resourceExists,validators, PreconditionEvaluationOptions.Default);
-    public static PreconditionResult Evaluate(in RequestPreconditions conditions, bool isGetOrHead, bool resourceExists, RepresentationValidators validators, PreconditionEvaluationOptions options)
-        => EvaluateCore(conditions,isGetOrHead,resourceExists,validators, options);
-    public static HttpParseStatus TryEvaluate(in RequestPreconditions conditions, out PreconditionResult result, bool isGetOrHead, bool resourceExists, RepresentationValidators validators, PreconditionEvaluationOptions options)
-        => TryEvaluateCore(conditions,out result,isGetOrHead,resourceExists,validators, options);
-    public static PreconditionResult Evaluate<THeaders>(in THeaders conditions, bool isGetOrHead, bool resourceExists) where THeaders : IPreconditionHeaders
-        => EvaluateCore(conditions,isGetOrHead,resourceExists,default, PreconditionEvaluationOptions.Default);
-    public static HttpParseStatus TryEvaluate<THeaders>(in THeaders conditions, out PreconditionResult result, bool isGetOrHead, bool resourceExists) where THeaders : IPreconditionHeaders
-        => TryEvaluateCore(conditions,out result,isGetOrHead,resourceExists,default, PreconditionEvaluationOptions.Default);
-    public static PreconditionResult Evaluate<THeaders>(in THeaders conditions, bool isGetOrHead, bool resourceExists, EntityTag current) where THeaders : IPreconditionHeaders
-        => EvaluateCore(conditions,isGetOrHead,resourceExists,new RepresentationValidators(current), PreconditionEvaluationOptions.Default);
-    public static HttpParseStatus TryEvaluate<THeaders>(in THeaders conditions, out PreconditionResult result, bool isGetOrHead, bool resourceExists, EntityTag current) where THeaders : IPreconditionHeaders
-        => TryEvaluateCore(conditions,out result,isGetOrHead,resourceExists,new RepresentationValidators(current), PreconditionEvaluationOptions.Default);
-    public static PreconditionResult Evaluate<THeaders>(in THeaders conditions, bool isGetOrHead, bool resourceExists, DateTimeOffset lastModified) where THeaders : IPreconditionHeaders
-        => EvaluateCore(conditions,isGetOrHead,resourceExists,new RepresentationValidators(lastModified), PreconditionEvaluationOptions.Default);
-    public static HttpParseStatus TryEvaluate<THeaders>(in THeaders conditions, out PreconditionResult result, bool isGetOrHead, bool resourceExists, DateTimeOffset lastModified) where THeaders : IPreconditionHeaders
-        => TryEvaluateCore(conditions,out result,isGetOrHead,resourceExists,new RepresentationValidators(lastModified), PreconditionEvaluationOptions.Default);
-    public static PreconditionResult Evaluate<THeaders>(in THeaders conditions, bool isGetOrHead, bool resourceExists, EntityTag current, DateTimeOffset lastModified) where THeaders : IPreconditionHeaders
-        => EvaluateCore(conditions,isGetOrHead,resourceExists,new RepresentationValidators(current,lastModified), PreconditionEvaluationOptions.Default);
-    public static HttpParseStatus TryEvaluate<THeaders>(in THeaders conditions, out PreconditionResult result, bool isGetOrHead, bool resourceExists, EntityTag current, DateTimeOffset lastModified) where THeaders : IPreconditionHeaders
-        => TryEvaluateCore(conditions,out result,isGetOrHead,resourceExists,new RepresentationValidators(current,lastModified), PreconditionEvaluationOptions.Default);
-    public static PreconditionResult Evaluate<THeaders>(in THeaders conditions, bool isGetOrHead, bool resourceExists, RepresentationValidators validators) where THeaders : IPreconditionHeaders
-        => EvaluateCore(conditions,isGetOrHead,resourceExists,validators, PreconditionEvaluationOptions.Default);
-    public static HttpParseStatus TryEvaluate<THeaders>(in THeaders conditions, out PreconditionResult result, bool isGetOrHead, bool resourceExists, RepresentationValidators validators) where THeaders : IPreconditionHeaders
-        => TryEvaluateCore(conditions,out result,isGetOrHead,resourceExists,validators, PreconditionEvaluationOptions.Default);
-    public static PreconditionResult Evaluate<THeaders>(in THeaders conditions, bool isGetOrHead, bool resourceExists, RepresentationValidators validators, PreconditionEvaluationOptions options) where THeaders : IPreconditionHeaders
-        => EvaluateCore(conditions,isGetOrHead,resourceExists,validators,options);
-    public static HttpParseStatus TryEvaluate<THeaders>(in THeaders conditions, out PreconditionResult result, bool isGetOrHead, bool resourceExists, RepresentationValidators validators, PreconditionEvaluationOptions options) where THeaders : IPreconditionHeaders
-        => TryEvaluateCore(conditions,out result,isGetOrHead,resourceExists,validators,options);
-    private static PreconditionResult EvaluateCore<THeaders>(in THeaders conditions, bool isGetOrHead, bool resourceExists, RepresentationValidators validators, PreconditionEvaluationOptions options) where THeaders : IPreconditionHeaders {
-        if(TryEvaluateCore(conditions,out var result,isGetOrHead,resourceExists,validators,options)==HttpParseStatus.LimitExceeded)
-            throw new ArgumentException("HTTP input exceeds configured limits.",nameof(conditions));
-        return result;
-    }
-    private static HttpParseStatus TryEvaluateCore<THeaders>(in THeaders conditions, out PreconditionResult result, bool isGetOrHead, bool resourceExists, RepresentationValidators validators, PreconditionEvaluationOptions options) where THeaders : IPreconditionHeaders {
-        ArgumentNullException.ThrowIfNull(options);
+    /// <summary>Evaluate raw header lines against the selected representation without partial results on limit failures.</summary>
+    public static HttpParseStatus TryEvaluate<THeaders>(
+        in THeaders conditions, in PreconditionFacts facts, PreconditionEvaluationOptions options,
+        out PreconditionResult result) where THeaders : IPreconditionHeaders {
+        Preca.ThrowIfNull(options, static () => new ArgumentNullException(nameof(options)));
+        bool isGetOrHead = facts.Method == PreconditionMethod.GetOrHead;
+        bool resourceExists = facts.ResourceExists;
+        var validators = facts.Validators;
         var limits=options.Limits;
         var current=validators.EntityTag;
         var lastModified=validators.LastModified;

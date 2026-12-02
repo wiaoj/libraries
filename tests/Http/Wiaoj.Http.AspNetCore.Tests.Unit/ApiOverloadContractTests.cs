@@ -11,21 +11,22 @@ public sealed class ApiOverloadContractTests {
         Assert.Empty(offenders);
     }
     [Fact]
-    public void Explicit_existence_overloads_use_the_same_evaluator_and_metadata() {
-        var policy=new ConditionalGetPolicy(EntityTag.Strong("v1"),CacheControl.Public(1));
-        var date=new DateTimeOffset(2026,12,2,0,0,0,TimeSpan.Zero);
-        var options=new PreconditionEvaluationOptions { Limits=new HttpInputLimits(100,3) };
-        for(int api=0;api<8;api++) {
-            var context=new Microsoft.AspNetCore.Http.DefaultHttpContext();context.Request.Method="GET";context.Request.Headers.IfNoneMatch="*";
-            bool handled=api switch {
-                0=>ConditionalRequest.TryHandle(context,true),1=>ConditionalRequest.TryHandle(context,true,options),
-                2=>ConditionalRequest.TryHandle(context,true,date),3=>ConditionalRequest.TryHandle(context,true,date,options),
-                4=>ConditionalRequest.TryHandle(context,true,policy),5=>ConditionalRequest.TryHandle(context,true,policy,options),
-                6=>ConditionalRequest.TryHandle(context,true,policy,date),_=>ConditionalRequest.TryHandle(context,true,policy,date,options)
-            };
-            Assert.True(handled);Assert.Equal(304,context.Response.StatusCode);
-            Assert.Equal(api>=4,context.Response.Headers.ContainsKey("ETag"));
-            Assert.Equal(api is 2 or 3 or 6 or 7,context.Response.Headers.ContainsKey("Last-Modified"));
+    public void One_handler_accepts_selected_response_and_explicit_evaluation_options() {
+        Assert.Equal("TryHandle", Assert.Single(typeof(ConditionalRequest).GetMethods(
+            BindingFlags.DeclaredOnly | BindingFlags.Public | BindingFlags.Static)).Name);
+        var policy = new ConditionalGetPolicy(EntityTag.Strong("v1"), CacheControl.Public(1));
+        var date = new DateTimeOffset(2026, 12, 2, 0, 0, 0, TimeSpan.Zero);
+        var options = new PreconditionEvaluationOptions { Limits = new HttpInputLimits(100, 3) };
+        foreach(bool hasPolicy in new[] {false, true}) foreach(bool hasDate in new[] {false, true}) {
+            var context = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+            context.Request.Method = "GET";
+            context.Request.Headers.IfNoneMatch = "*";
+            Assert.True(ConditionalRequest.TryHandle(context, new ConditionalResponse(true) {
+                Policy = hasPolicy ? policy : null, LastModified = hasDate ? date : null
+            }, options));
+            Assert.Equal(304, context.Response.StatusCode);
+            Assert.Equal(hasPolicy, context.Response.Headers.ContainsKey("ETag"));
+            Assert.Equal(hasDate, context.Response.Headers.ContainsKey("Last-Modified"));
         }
     }
     [Fact]

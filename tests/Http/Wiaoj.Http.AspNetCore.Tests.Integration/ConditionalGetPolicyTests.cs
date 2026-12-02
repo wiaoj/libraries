@@ -14,7 +14,7 @@ public sealed class ConditionalGetPolicyTests {
         var policy = new ConditionalGetPolicy(EntityTag.Strong("revision"), "public, max-age=60", "Accept-Language");
         using var host = new HostBuilder().ConfigureWebHost(web => web.UseTestServer().Configure(app => app.Run(async context => {
             context.Response.Headers.Vary = "Accept-Encoding";
-            if(ConditionalGet.TryHandle(context, policy)) return;
+            if(ConditionalRequest.TryHandle(context, new ConditionalResponse(true) { Policy = policy, StampSuccessfulRead = true }, PreconditionEvaluationOptions.Default)) return;
             context.Response.Headers.AppendVary("Accept-Language");
             await context.Response.WriteAsync("body", context.RequestAborted);
         }))).Build();

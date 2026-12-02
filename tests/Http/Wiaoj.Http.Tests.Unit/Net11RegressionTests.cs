@@ -11,18 +11,18 @@ public sealed class Net11RegressionTests {
     public void Rfc850_fifty_year_cutoff_uses_full_timestamp(int offset, PreconditionResult expected) {
         var now = new DateTimeOffset(2026,12,2,12,0,0,TimeSpan.Zero);
         var date = now.AddYears(50).AddSeconds(offset).ToString("dddd, dd-MMM-yy HH:mm:ss 'GMT'",CultureInfo.InvariantCulture);
-        Assert.Equal(expected,PreconditionEvaluator.Evaluate(new() { IfModifiedSince = date }, true, true, new RepresentationValidators(now.AddDays(-1)), new PreconditionEvaluationOptions { TimeProvider = new FixedClock(now) }));
+        Assert.Equal(expected,TestEvaluation.Evaluate(new RequestPreconditions { IfModifiedSince = date }, new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(now.AddDays(-1))), new PreconditionEvaluationOptions { TimeProvider = new FixedClock(now) }));
         Assert.Equal(expected == PreconditionResult.Continue ? PreconditionResult.PreconditionFailed : PreconditionResult.Continue,
-            PreconditionEvaluator.Evaluate(new() { IfUnmodifiedSince = date }, false, true, new RepresentationValidators(now), new PreconditionEvaluationOptions { TimeProvider = new FixedClock(now) }));
+            TestEvaluation.Evaluate(new RequestPreconditions { IfUnmodifiedSince = date }, new PreconditionFacts(PreconditionMethod.Other, true, new RepresentationValidators(now)), new PreconditionEvaluationOptions { TimeProvider = new FixedClock(now) }));
     }
     [Fact]
     public void Century_rollover_and_leap_day_are_deterministic() {
         var now = new DateTimeOffset(2099,12,31,23,59,59,TimeSpan.Zero);
         var date = now.AddYears(50).ToString("dddd, dd-MMM-yy HH:mm:ss 'GMT'",CultureInfo.InvariantCulture);
-        Assert.Equal(PreconditionResult.NotModified,PreconditionEvaluator.Evaluate(new() { IfModifiedSince = date }, true, true, new RepresentationValidators(now), new PreconditionEvaluationOptions { TimeProvider = new FixedClock(now) }));
+        Assert.Equal(PreconditionResult.NotModified,TestEvaluation.Evaluate(new RequestPreconditions { IfModifiedSince = date }, new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(now)), new PreconditionEvaluationOptions { TimeProvider = new FixedClock(now) }));
         now = new(2024,2,29,12,0,0,TimeSpan.Zero);
         date = now.AddYears(50).AddSeconds(1).ToString("dddd, dd-MMM-yy HH:mm:ss 'GMT'",CultureInfo.InvariantCulture);
-        Assert.Equal(PreconditionResult.Continue,PreconditionEvaluator.Evaluate(new() { IfModifiedSince = date }, true, true, new RepresentationValidators(now), new PreconditionEvaluationOptions { TimeProvider = new FixedClock(now) }));
+        Assert.Equal(PreconditionResult.Continue,TestEvaluation.Evaluate(new RequestPreconditions { IfModifiedSince = date }, new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(now)), new PreconditionEvaluationOptions { TimeProvider = new FixedClock(now) }));
     }
     [Fact]
     public void Empty_tag_is_valid_and_distinct_from_default_and_round_trips() {
@@ -32,7 +32,7 @@ public sealed class Net11RegressionTests {
         Assert.Equal(tag,parsed);
         Assert.True(EntityTag.MatchesAnyCondition("W/\"\"",tag));
         Assert.False(tag.Equals(default(EntityTag)));
-        Assert.Equal(PreconditionResult.NotModified,PreconditionEvaluator.Evaluate(new() { IfNoneMatch = "\"\"" },true,true,tag));
+        Assert.Equal(PreconditionResult.NotModified,TestEvaluation.Evaluate(new RequestPreconditions { IfNoneMatch = "\"\"" }, new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(tag)), PreconditionEvaluationOptions.Default));
         Span<char> buffer = stackalloc char[2];
         Assert.True(tag.TryFormat(buffer,out int written));
         Assert.Equal(2,written);
@@ -60,9 +60,9 @@ public sealed class Net11RegressionTests {
         Assert.Equal(HttpParseStatus.LimitExceeded,QueryCanonical.TryBuild([new("a","b"),new("c","d")],out var query,limits:new HttpInputLimits(20,1)));
         Assert.Equal("",query);
         var conditions = new RequestPreconditions { IfNoneMatch = "\"v1\",\"second\"" };
-        Assert.Equal(HttpParseStatus.LimitExceeded,PreconditionEvaluator.TryEvaluate(conditions, out var result, true, true, new RepresentationValidators(EntityTag.Strong("v1")), new PreconditionEvaluationOptions { Limits = new(100,1) }));
+        Assert.Equal(HttpParseStatus.LimitExceeded,PreconditionEvaluator.TryEvaluate(conditions, new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(EntityTag.Strong("v1"))), new PreconditionEvaluationOptions { Limits = new(100,1) }, out var result));
         Assert.Equal(PreconditionResult.Continue,result);
-        Assert.Throws<ArgumentException>(() => PreconditionEvaluator.Evaluate(conditions, true, true, new RepresentationValidators(EntityTag.Strong("v1")), new PreconditionEvaluationOptions { Limits = new(2,100) }));
+        Assert.Throws<ArgumentException>(() => TestEvaluation.Evaluate(conditions, new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(EntityTag.Strong("v1"))), new PreconditionEvaluationOptions { Limits = new(2,100) }));
         Assert.Equal(HttpParseStatus.Success,EntityTag.TryParseList("w/\"v1\"",out tags,mode:HttpParseMode.Tolerant));
         Assert.Single(tags);
     }
@@ -72,9 +72,9 @@ public sealed class Net11RegressionTests {
         var limits = new HttpInputLimits(3,1);
         var tag = EntityTag.Strong("v1");
         var options = new PreconditionEvaluationOptions { Limits = limits };
-        for(int i=0;i<1000;i++) _ = PreconditionEvaluator.TryEvaluate(input, out _, true, true, new RepresentationValidators(tag), options);
+        for(int i=0;i<1000;i++) _ = PreconditionEvaluator.TryEvaluate(input, new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(tag)), options, out _);
         long before = GC.GetAllocatedBytesForCurrentThread();
-        for(int i=0;i<1000;i++) _ = PreconditionEvaluator.TryEvaluate(input, out _, true, true, new RepresentationValidators(tag), options);
+        for(int i=0;i<1000;i++) _ = PreconditionEvaluator.TryEvaluate(input, new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(tag)), options, out _);
         Assert.Equal(0,GC.GetAllocatedBytesForCurrentThread()-before);
     }
     [Fact]
@@ -89,16 +89,16 @@ public sealed class Net11RegressionTests {
     [Fact]
     public void Multiline_preconditions_are_evaluated_without_joining_or_losing_precedence() {
         var source = new Lines(["\"wrong\"","\"v1\""],["W/\"v1\""],[]);
-        Assert.Equal(PreconditionResult.NotModified,PreconditionEvaluator.Evaluate(source,true,true,EntityTag.Strong("v1")));
-        Assert.Equal(HttpParseStatus.LimitExceeded,PreconditionEvaluator.TryEvaluate(source, out _, true, true, new RepresentationValidators(EntityTag.Strong("v1")), new PreconditionEvaluationOptions { Limits = new(100,2) }));
+        Assert.Equal(PreconditionResult.NotModified,TestEvaluation.Evaluate(source, new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(EntityTag.Strong("v1"))), PreconditionEvaluationOptions.Default));
+        Assert.Equal(HttpParseStatus.LimitExceeded,PreconditionEvaluator.TryEvaluate(source, new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(EntityTag.Strong("v1"))), new PreconditionEvaluationOptions { Limits = new(100,2) }, out _));
         source = new([],[],["Wed, 02 Dec 2026 12:00:00 GMT","Wed, 02 Dec 2026 12:00:00 GMT"]);
-        Assert.Equal(PreconditionResult.Continue,PreconditionEvaluator.Evaluate(source,true,true,lastModified:new(2026,12,2,0,0,0,TimeSpan.Zero)));
+        Assert.Equal(PreconditionResult.Continue,TestEvaluation.Evaluate(source, new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(new DateTimeOffset(2026,12,2,0,0,0,TimeSpan.Zero))), PreconditionEvaluationOptions.Default));
     }
     [Fact]
     public void Rfc850_does_not_clamp_an_invalid_leap_day_in_the_past_century() {
         var clock = new FixedClock(new DateTimeOffset(1950,2,28,12,0,0,TimeSpan.Zero));
         var modified = new DateTimeOffset(1800,1,1,0,0,0,TimeSpan.Zero);
-        Assert.Equal(PreconditionResult.Continue,PreconditionEvaluator.Evaluate(new() { IfModifiedSince = "Tuesday, 29-Feb-00 12:00:00 GMT" }, true, true, new RepresentationValidators(modified), new PreconditionEvaluationOptions { TimeProvider = clock }));
+        Assert.Equal(PreconditionResult.Continue,TestEvaluation.Evaluate(new RequestPreconditions { IfModifiedSince = "Tuesday, 29-Feb-00 12:00:00 GMT" }, new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(modified)), new PreconditionEvaluationOptions { TimeProvider = clock }));
     }
     [Fact]
     public void Pooled_query_size_and_policy_boundaries_match_bcl_reference() {

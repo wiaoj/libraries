@@ -51,30 +51,19 @@ public sealed class ApiOverloadContractTests {
         Assert.Throws<ArgumentNullException>(()=>EntityTag.ParseList(tags,(HttpInputLimits)null!));
     }
     [Fact]
-    public void Evaluator_overloads_preserve_wildcard_semantics_without_optional_arguments() {
-        var conditions=new RequestPreconditions { IfNoneMatch="*" };
-        var source=new HeaderView(conditions);
-        var date=new DateTimeOffset(2026,12,2,0,0,0,TimeSpan.Zero);
-        var tag=EntityTag.Strong("v1");var validators=new RepresentationValidators(tag,date);
-        var options=PreconditionEvaluationOptions.Default;
-        Assert.Equal(PreconditionResult.NotModified,PreconditionEvaluator.Evaluate(conditions,true,true));
-        Assert.Equal(PreconditionResult.NotModified,PreconditionEvaluator.Evaluate(conditions,true,true,tag));
-        Assert.Equal(PreconditionResult.NotModified,PreconditionEvaluator.Evaluate(conditions,true,true,date));
-        Assert.Equal(PreconditionResult.NotModified,PreconditionEvaluator.Evaluate(conditions,true,true,tag,date));
-        Assert.Equal(PreconditionResult.NotModified,PreconditionEvaluator.Evaluate(conditions,true,true,validators));
-        Assert.Equal(PreconditionResult.NotModified,PreconditionEvaluator.Evaluate(conditions,true,true,validators,options));
-        Assert.Equal(PreconditionResult.NotModified,PreconditionEvaluator.Evaluate(source,true,true));
-        Assert.Equal(PreconditionResult.NotModified,PreconditionEvaluator.Evaluate(source,true,true,tag));
-        Assert.Equal(PreconditionResult.NotModified,PreconditionEvaluator.Evaluate(source,true,true,date));
-        Assert.Equal(PreconditionResult.NotModified,PreconditionEvaluator.Evaluate(source,true,true,tag,date));
-        Assert.Equal(PreconditionResult.NotModified,PreconditionEvaluator.Evaluate(source,true,true,validators));
-        Assert.Equal(PreconditionResult.NotModified,PreconditionEvaluator.Evaluate(source,true,true,validators,options));
-        Assert.Equal(HttpParseStatus.Success,PreconditionEvaluator.TryEvaluate(conditions,out var result,true,true,date));Assert.Equal(PreconditionResult.NotModified,result);
-        Assert.Equal(HttpParseStatus.Success,PreconditionEvaluator.TryEvaluate(source,out result,true,true,date));Assert.Equal(PreconditionResult.NotModified,result);
-        Assert.Throws<ArgumentNullException>(()=>PreconditionEvaluator.Evaluate(conditions,true,true,validators,null!));
-        var (match,none,unmodified,modified)=conditions;
-        Assert.Null(match);Assert.Equal("*",none);Assert.Null(unmodified);Assert.Null(modified);
-        Assert.Same(TimeProvider.System,options.TimeProvider);Assert.Same(HttpInputLimits.Unlimited,options.Limits);
+    public void One_raw_evaluator_accepts_header_views_and_explicit_facts() {
+        Assert.Equal("TryEvaluate", Assert.Single(typeof(PreconditionEvaluator).GetMethods(
+            BindingFlags.DeclaredOnly | BindingFlags.Public | BindingFlags.Static)).Name);
+        var headers = new RequestPreconditions { IfNoneMatch = "*" };
+        var existing = new PreconditionFacts(PreconditionMethod.GetOrHead, true, default);
+        Assert.Equal(HttpParseStatus.Success, PreconditionEvaluator.TryEvaluate(headers, existing, PreconditionEvaluationOptions.Default, out var result));
+        Assert.Equal(PreconditionResult.NotModified, result);
+        Assert.Equal(HttpParseStatus.Success, PreconditionEvaluator.TryEvaluate(new HeaderView(headers),
+            new PreconditionFacts(PreconditionMethod.Query, true, default), PreconditionEvaluationOptions.Default, out result));
+        Assert.Equal(PreconditionResult.PreconditionFailed, result);
+        Assert.Throws<ArgumentOutOfRangeException>("method", () => new PreconditionFacts((PreconditionMethod)99, true, default));
+        Assert.Throws<ArgumentNullException>("options", () => PreconditionEvaluator.TryEvaluate(headers, existing, null!, out _));
+        Assert.Throws<ArgumentNullException>("value", () => new PreconditionEvaluationOptions { Limits = null! });
     }
     private readonly struct HeaderView(RequestPreconditions conditions) : IPreconditionHeaders {
         public int GetCount(PreconditionHeader header)=>conditions.GetCount(header);

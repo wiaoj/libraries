@@ -7,7 +7,7 @@ public sealed class ConditionalGetTests {
     public void Nonmatching_condition_defers_headers_and_leaves_success_vary_to_caller() {
         var context = new DefaultHttpContext();
         context.Request.Method = "GET";
-        Assert.False(ConditionalGet.TryHandle(context, EntityTag.Strong("revision"), "public, max-age=60", "Accept-Language"));
+        Assert.False(ConditionalRequest.TryHandle(context, new ConditionalResponse(true) { Policy = new ConditionalGetPolicy(EntityTag.Strong("revision"), "public, max-age=60", "Accept-Language"), StampSuccessfulRead = true }, PreconditionEvaluationOptions.Default));
         Assert.False(context.Response.HasStarted);
         Assert.Empty(context.Response.Headers);
     }
@@ -17,7 +17,7 @@ public sealed class ConditionalGetTests {
         var context = new DefaultHttpContext();
         context.Request.Method = "GET";
         context.Request.Headers.IfNoneMatch = "\"revision\"";
-        Assert.True(ConditionalGet.TryHandle(context, EntityTag.Strong("revision"), "public, max-age=60"));
+        Assert.True(ConditionalRequest.TryHandle(context, new ConditionalResponse(true) { Policy = new ConditionalGetPolicy(EntityTag.Strong("revision"), "public, max-age=60"), StampSuccessfulRead = true }, PreconditionEvaluationOptions.Default));
         Assert.Equal(304, context.Response.StatusCode);
         Assert.Equal("\"revision\"", context.Response.Headers.ETag.ToString());
         Assert.Equal("public, max-age=60", context.Response.Headers.CacheControl.ToString());
