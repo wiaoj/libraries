@@ -46,6 +46,7 @@ public sealed class NestedResultUnwrappingTests {
 
         DefaultHttpContext httpContext = new();
         httpContext.Request.Path = "/api/assets";
+        httpContext.Request.Method = HttpMethods.Get;
 
         if(ifNoneMatch is not null) {
             httpContext.Request.Headers.IfNoneMatch = ifNoneMatch;

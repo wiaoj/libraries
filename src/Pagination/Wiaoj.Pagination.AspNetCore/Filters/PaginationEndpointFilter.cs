@@ -15,7 +15,7 @@ namespace Wiaoj.Pagination.AspNetCore.Filters;
 
 /// <summary>
 /// An endpoint filter that automatically appends RFC 8288 <c>Link</c> headers,
-/// <c>ETag</c> headers, and evaluates conditional <c>304 Not Modified</c> requests for paginated results.
+/// <c>ETag</c> headers, and evaluates <c>If-None-Match</c> for GET, HEAD and QUERY.
 /// </summary>
 internal sealed class PaginationEndpointFilter : IEndpointFilter {
 
@@ -79,8 +79,14 @@ internal sealed class PaginationEndpointFilter : IEndpointFilter {
             string etag = ETagGenerator.FormatWeakETag(hash);
             httpContext.Response.Headers.ETag = etag;
 
-            if(ETagGenerator.IsNotModified(httpContext.Request.Headers.IfNoneMatch, etag)) {
-                return Results.StatusCode(StatusCodes.Status304NotModified);
+            // A safe QUERY handler selects the representation from the request body. Check the condition
+            // before returning it. This path does not enforce preconditions for mutation methods.
+            string method = httpContext.Request.Method;
+            bool isQuery = HttpMethods.IsQuery(method);
+            if((HttpMethods.IsGet(method) || HttpMethods.IsHead(method) || isQuery)
+                && ETagGenerator.IsNotModified(httpContext.Request.Headers.IfNoneMatch, etag)) {
+                // RFC 9110 §13.1.2: matching If-None-Match returns 304 only on GET and HEAD.
+                return Results.StatusCode(isQuery ? StatusCodes.Status412PreconditionFailed : StatusCodes.Status304NotModified);
             }
         }
 

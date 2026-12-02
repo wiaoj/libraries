@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Abstractions;
 using Microsoft.AspNetCore.Mvc.ApiExplorer;
 using Microsoft.AspNetCore.OpenApi;
@@ -22,9 +23,17 @@ public sealed class PaginationOperationTransformerTests {
     private static OpenApiOperation Transform(
         PaginationEndpointMetadata? metadata,
         Type? responseType,
+        params OpenApiParameter[] existingParameters) =>
+        TransformForMethod(HttpMethods.Get, metadata, responseType, existingParameters);
+
+    private static OpenApiOperation TransformForMethod(
+        string method,
+        PaginationEndpointMetadata? metadata,
+        Type? responseType,
         params OpenApiParameter[] existingParameters) {
 
         ApiDescription description = new() {
+            HttpMethod = method,
             ActionDescriptor = new ActionDescriptor {
                 EndpointMetadata = metadata is null ? [] : [metadata]
             }
@@ -82,6 +91,17 @@ public sealed class PaginationOperationTransformerTests {
                 typeof(PagedResult<Product>));
 
             Assert.True(operation.Responses!.ContainsKey("304"));
+        }
+
+        [Fact]
+        public void Should_Document_The_412_When_The_Host_Exposes_A_Query_Operation() {
+            OpenApiOperation operation = TransformForMethod(HttpMethods.Query,
+                new PaginationEndpointMetadata(new PaginationOptions()),
+                typeof(PagedResult<Product>));
+
+            Assert.True(operation.Responses!.ContainsKey("412"));
+            Assert.False(operation.Responses.ContainsKey("304"));
+            Assert.Contains("412", Header(operation, "200", "ETag")!.Description);
         }
 
         [Fact]
