@@ -1,12 +1,12 @@
-﻿using System.Globalization;
-using System.Runtime.CompilerServices;
+﻿using System.Runtime.CompilerServices;
+using Wiaoj.Http;
 using Wiaoj.Primitives.Cryptography.Hashing;
 using Wiaoj.Primitives.Hashing;
 
 namespace Wiaoj.Pagination.AspNetCore.Caching;
 
 /// <summary>
-/// Provides high-performance, zero-allocation utility methods for generating RFC 9110 / RFC 7232 compliant HTTP <c>ETag</c> headers
+/// Provides utility methods for generating RFC 9110 / RFC 7232 compliant HTTP <c>ETag</c> headers
 /// and evaluating <c>If-None-Match</c> conditional requests.
 /// </summary>
 /// <remarks>
@@ -19,18 +19,10 @@ namespace Wiaoj.Pagination.AspNetCore.Caching;
 /// </para>
 /// </remarks>
 public static class ETagGenerator {
-    private const char WeakIndicatorChar = 'W';
-    private const char SlashChar = '/';
-    private const char QuoteChar = '"';
-    private const char WildcardChar = '*';
-    private const string WeakPrefix = "W/\"";
-    private const string LowercaseHexFormat = "x";
-
-    private const int XxHash3HexLength = XxHash3.SizeInBytes * 2; // 16 hex characters
-
-    // W/" + 16 hex chars + " = 20
-    private const int WeakETagPrefixLength = 3;
-    private const int WeakETagTotalLength = WeakETagPrefixLength + XxHash3HexLength + 1;
+    private const int XxHash3HexLength = XxHash3.SizeInBytes * 2;
+    private const int Sha256HexLength = 64;
+    private const int WeakETagTotalLength = XxHash3HexLength + 4;
+    private const int StrongETagTotalLength = Sha256HexLength + 2;
 
     /// <summary>
     /// Generates an RFC 9110 compliant weak <c>ETag</c> (<c>W/"{xxhash64_hex}"</c>) from a UTF-8 byte payload using <see cref="XxHash3"/>.
@@ -51,7 +43,11 @@ public static class ETagGenerator {
     /// <returns>A formatted weak ETag string (e.g. <c>W/"3fa85f64ac28d019"</c>).</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static string FormatWeakETag(XxHash3 hash) {
-        return string.Create(CultureInfo.InvariantCulture, stackalloc char[WeakETagTotalLength], $"{WeakPrefix}{hash:x}{QuoteChar}");
+        Span<char> wire = stackalloc char[WeakETagTotalLength];
+        if(!TryFormatWeakETag(hash, wire, out int written)) {
+            throw new InvalidOperationException("Could not format the computed XxHash3 ETag.");
+        }
+        return new string(wire[..written]);
     }
 
     /// <summary>
@@ -77,24 +73,13 @@ public static class ETagGenerator {
     /// <returns><see langword="true"/> if formatting succeeded; otherwise, <see langword="false"/>.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool TryFormatWeakETag(XxHash3 hash, Span<char> destination, out int charsWritten) {
-        if(destination.Length < WeakETagTotalLength) {
+        Span<char> opaqueTag = stackalloc char[XxHash3HexLength];
+        if(!hash.TryFormat(opaqueTag, out int hexWritten, "x") || hexWritten != opaqueTag.Length) {
             charsWritten = 0;
             return false;
         }
 
-        destination[0] = WeakIndicatorChar;
-        destination[1] = SlashChar;
-        destination[2] = QuoteChar;
-
-        if(!hash.TryFormat(destination.Slice(WeakETagPrefixLength, XxHash3HexLength), out int hexWritten, LowercaseHexFormat)
-            || hexWritten != XxHash3HexLength) {
-            charsWritten = 0;
-            return false;
-        }
-
-        destination[WeakETagTotalLength - 1] = QuoteChar;
-        charsWritten = WeakETagTotalLength;
-        return true;
+        return EntityTag.TryFormat(opaqueTag, isWeak: true, destination, out charsWritten);
     }
 
     /// <summary>
@@ -105,7 +90,13 @@ public static class ETagGenerator {
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static string GenerateStrongETag(ReadOnlySpan<byte> utf8Payload) {
         Sha256Hash hash = Sha256Hash.Compute(utf8Payload);
-        return string.Create(CultureInfo.InvariantCulture, stackalloc char[66], $"{QuoteChar}{hash.ToHexStringLower()}{QuoteChar}");
+        Span<char> opaqueTag = stackalloc char[Sha256HexLength];
+        Span<char> wire = stackalloc char[StrongETagTotalLength];
+        if(!hash.TryFormat(opaqueTag, out int hexWritten, "x") || hexWritten != opaqueTag.Length
+            || !EntityTag.TryFormat(opaqueTag, isWeak: false, wire, out int written)) {
+            throw new InvalidOperationException("Could not format the computed SHA-256 ETag.");
+        }
+        return new string(wire[..written]);
     }
 
     /// <summary>
@@ -119,39 +110,8 @@ public static class ETagGenerator {
     /// <param name="currentETag">The current computed ETag for the response.</param>
     /// <returns><see langword="true"/> if the content is not modified; otherwise, <see langword="false"/>.</returns>
     public static bool IsNotModified(string? ifNoneMatchHeader, string currentETag) {
-        if(string.IsNullOrWhiteSpace(ifNoneMatchHeader) || string.IsNullOrEmpty(currentETag)) {
-            return false;
-        }
-
-        ReadOnlySpan<char> headerSpan = ifNoneMatchHeader.AsSpan().Trim();
-        ReadOnlySpan<char> targetSpan = currentETag.AsSpan().Trim();
-
-        // 1. Wildcard match: '*' matches any current entity
-        if(headerSpan.Length == 1 && headerSpan[0] == WildcardChar) {
-            return true;
-        }
-
-        // 2. Direct single match
-        if(MemoryExtensions.Equals(headerSpan, targetSpan, StringComparison.Ordinal)) {
-            return true;
-        }
-
-        // 3. Comma-separated list parsing without heap allocation
-        while(!headerSpan.IsEmpty) {
-            int commaIndex = headerSpan.IndexOf(',');
-            ReadOnlySpan<char> segment = commaIndex >= 0 ? headerSpan[..commaIndex].Trim() : headerSpan.Trim();
-
-            if(MemoryExtensions.Equals(segment, targetSpan, StringComparison.Ordinal)) {
-                return true;
-            }
-
-            if(commaIndex < 0) {
-                break;
-            }
-
-            headerSpan = headerSpan[(commaIndex + 1)..];
-        }
-
-        return false;
+        return !string.IsNullOrWhiteSpace(ifNoneMatchHeader)
+            && EntityTag.TryParse(currentETag, out EntityTag current)
+            && (EntityTag.IsAny(ifNoneMatchHeader) || EntityTag.MatchesAnyCondition(ifNoneMatchHeader, current));
     }
 }

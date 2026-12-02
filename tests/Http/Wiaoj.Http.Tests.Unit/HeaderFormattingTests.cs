@@ -5,6 +5,24 @@ namespace Wiaoj.Http.Tests.Unit;
 public sealed class HeaderFormattingTests {
     private delegate bool Formatter(Span<char> destination, out int written);
     [Fact]
+    public void Raw_entity_tag_formatting_is_atomic_and_supports_overlapping_spans() {
+        Span<char> buffer = stackalloc char[9];
+        "opaque!!!".AsSpan().CopyTo(buffer);
+
+        Assert.False(EntityTag.TryFormat("bad value", isWeak: false, buffer, out int invalid));
+        Assert.Equal(0, invalid);
+        Assert.Equal("opaque!!!", buffer.ToString());
+
+        Assert.False(EntityTag.TryFormat(buffer[..6], isWeak: true, buffer, out int shortBuffer));
+        Assert.Equal(0, shortBuffer);
+        Assert.Equal("opaque!!!", buffer.ToString());
+
+        Assert.True(EntityTag.TryFormat(buffer[..6], isWeak: false, buffer, out int written));
+        Assert.Equal(8, written);
+        Assert.Equal("\"opaque\"!", buffer.ToString());
+    }
+
+    [Fact]
     public void All_formatters_have_the_same_exact_short_oversized_and_no_partial_write_contract() {
         var old = CultureInfo.CurrentCulture;
         try {
