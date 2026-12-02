@@ -4,195 +4,444 @@ using System.Runtime.CompilerServices;
 
 namespace Wiaoj.Primitives.Buffers;
 
+/// <summary>
+/// Strategy that locates the next separator in a span.
+/// Implemented by small structs so that the JIT specializes <see cref="SpanSplitter{TSeparator}"/>
+/// per separator kind and the search call is devirtualized and inlined.
+/// </summary>
+[Experimental("WIAOJ_SPNSPLTTR")]
+public interface ISplitSeparator {
+    /// <summary>Finds the first separator in <paramref name="span"/>.</summary>
+    /// <param name="span">The span to search.</param>
+    /// <param name="separatorLength">The length of the separator that was found.</param>
+    /// <returns>The index of the separator, or -1 if none was found.</returns>
+    int IndexOf(ReadOnlySpan<char> span, out int separatorLength);
+}
+
+/// <summary>Separator strategy for a single character.</summary>
+/// <remarks>Creates a strategy that splits on <paramref name="separator"/>.</remarks>
+[Experimental("WIAOJ_SPNSPLTTR")]
+public readonly struct CharSeparator(char separator) : ISplitSeparator {
+    private readonly char _separator = separator;
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public int IndexOf(ReadOnlySpan<char> span, out int separatorLength) {
+        separatorLength = 1;
+        return span.IndexOf(this._separator);
+    }
+}
+
+/// <summary>Separator strategy for any of a set of characters, backed by <see cref="SearchValues{Char}"/>.</summary>
+[Experimental("WIAOJ_SPNSPLTTR")]
+public readonly struct AnySeparator : ISplitSeparator {
+    private readonly SearchValues<char> _searchValues;
+
+    /// <summary>Creates a strategy that splits on any character contained in <paramref name="searchValues"/>.</summary>
+    /// <exception cref="ArgumentNullException"><paramref name="searchValues"/> is <see langword="null"/>.</exception>
+    public AnySeparator(SearchValues<char> searchValues) {
+        Preca.ThrowIfNull(searchValues);
+        this._searchValues = searchValues;
+    }
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public int IndexOf(ReadOnlySpan<char> span, out int separatorLength) {
+        separatorLength = 1;
+        return span.IndexOfAny(this._searchValues);
+    }
+}
+
+/// <summary>
+/// Separator strategy for a multi-character sequence.
+/// An empty sequence never matches, so the whole input is returned as one entry.
+/// </summary>
+[Experimental("WIAOJ_SPNSPLTTR")]
+public readonly ref struct SequenceSeparator : ISplitSeparator {
+    private readonly ReadOnlySpan<char> _separator;
+
+    /// <summary>Creates a strategy that splits on the exact sequence <paramref name="separator"/>.</summary>
+    public SequenceSeparator(ReadOnlySpan<char> separator) {
+        this._separator = separator;
+    }
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public int IndexOf(ReadOnlySpan<char> span, out int separatorLength) {
+        separatorLength = this._separator.Length;
+        return separatorLength == 0 ? -1 : span.IndexOf(this._separator);
+    }
+}
 
 /// <summary>
 /// A high-performance, zero-allocation splitter for <see cref="ReadOnlySpan{Char}"/>.
-/// It uses the enumerator pattern to allow usage in <c>foreach</c> loops without any heap allocations.
+/// It uses the enumerator pattern, so it can be used in <c>foreach</c> loops without any heap allocations.
 /// </summary>
+/// <typeparam name="TSeparator">The separator strategy (<see cref="CharSeparator"/>, <see cref="AnySeparator"/>, <see cref="SequenceSeparator"/>).</typeparam>
+/// <remarks>
+/// Semantics follow <see cref="string.Split(char, StringSplitOptions)"/>:
+/// an empty input yields a single empty entry (or nothing when empty entries are removed),
+/// and a trailing separator yields a trailing empty entry.
+/// <para>
+/// Option order: entries are trimmed first (<see cref="StringSplitOptions.TrimEntries"/>),
+/// then empty entries are removed (<see cref="StringSplitOptions.RemoveEmptyEntries"/>).
+/// </para>
+/// <para>
+/// When <c>count</c> is specified, at most <c>count</c> entries are produced and the last one contains
+/// the unsplit remainder of the input.
+/// </para>
+/// </remarks>
 [Experimental("WIAOJ_SPNSPLTTR")]
-public ref struct SpanSplitter {
+public ref struct SpanSplitter<TSeparator> where TSeparator : struct, ISplitSeparator, allows ref struct {
     private readonly ReadOnlySpan<char> _original;
-    private ReadOnlySpan<char> _remaining;
-    private int _consumedCount;
-    private readonly char _separator;
-    private readonly SearchValues<char>? _searchValues;
+    private readonly TSeparator _separator;
     private readonly bool _removeEmptyEntries;
-    private bool _isStarted;
-    private bool _hasTrailingEmpty;
-    private int _currentStart;
-    private int _currentEnd;
+    private readonly bool _trimEntries;
+    private readonly int _maxCount;
 
-    /// <summary>
-    /// Initializes a splitter for a single character separator.
-    /// </summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public SpanSplitter(ReadOnlySpan<char> span, char separator)
-        : this(span, separator, false) { }
+    // Start index of the next segment. A value greater than _original.Length means the enumeration is finished.
+    private int _next;
+    private int _yielded;
+    private int _start;
+    private int _end;
 
-    /// <summary>
-    /// Initializes a splitter for a single character separator with optional empty entry removal.
-    /// </summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public SpanSplitter(ReadOnlySpan<char> span, char separator, bool removeEmptyEntries) {
+    /// <summary>Initializes a splitter.</summary>
+    /// <param name="span">The span to split.</param>
+    /// <param name="separator">The separator strategy.</param>
+    /// <param name="options">Split options.</param>
+    /// <param name="count">Maximum number of entries; the last one holds the remainder.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="count"/> is negative.</exception>
+    public SpanSplitter(ReadOnlySpan<char> span, TSeparator separator, StringSplitOptions options = StringSplitOptions.None, int count = int.MaxValue) {
+        Preca.ThrowIfNegative(count);
+
         this._original = span;
-        this._remaining = span;
         this._separator = separator;
-        this._searchValues = null;
-        this._removeEmptyEntries = removeEmptyEntries;
-        this._isStarted = false;
-        this._hasTrailingEmpty = false;
+        this._removeEmptyEntries = (options & StringSplitOptions.RemoveEmptyEntries) != 0;
+        this._trimEntries = (options & StringSplitOptions.TrimEntries) != 0;
+        this._maxCount = count;
+        this._next = 0;
+        this._yielded = 0;
+        this._start = 0;
+        this._end = 0;
     }
 
-    /// <summary>
-    /// Initializes a splitter for multiple character separators using optimized <see cref="SearchValues{Char}"/>.
-    /// </summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public SpanSplitter(ReadOnlySpan<char> span, SearchValues<char> searchValues)
-        : this(span, searchValues, false) { }
-
-    /// <summary>
-    /// Initializes a splitter for multiple character separators with optional empty entry removal.
-    /// </summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public SpanSplitter(ReadOnlySpan<char> span, SearchValues<char> searchValues, bool removeEmptyEntries) {
-        this._original = span;
-        this._remaining = span;
-        this._searchValues = searchValues;
-        this._separator = default;
-        this._removeEmptyEntries = removeEmptyEntries;
-        this._isStarted = false;
-        this._hasTrailingEmpty = false;
-    }
-
-    /// <summary>
-    /// Returns this instance as an enumerator for use in a <c>foreach</c> loop.
-    /// </summary>
-    public readonly SpanSplitter GetEnumerator() {
+    /// <summary>Returns this instance as an enumerator for use in a <c>foreach</c> loop.</summary>
+    public readonly SpanSplitter<TSeparator> GetEnumerator() {
         return this;
     }
 
     /// <summary>
-    /// Gets the element at the current position of the enumerator.
-    /// </summary>  
-    public readonly SplitEntry Current => new(this._original[this._currentStart..this._currentEnd], this._currentStart, this._currentEnd);
-
-    /// <summary>
-    /// Advances the enumerator to the next segment of the span.
+    /// Gets the entry at the current position of the enumerator.
+    /// Only valid after <see cref="MoveNext"/> returned <see langword="true"/>.
     /// </summary>
+    public readonly SplitEntry Current => new(this._original[this._start..this._end], this._start, this._end);
+
+    /// <summary>Advances the enumerator to the next segment of the span.</summary>
     /// <returns><see langword="true"/> if the enumerator was successfully advanced; otherwise, <see langword="false"/>.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool MoveNext() {
-        // İlk çalıştırma kontrolü
-        if(!this._isStarted) {
-            this._isStarted = true;
-            if(this._remaining.IsEmpty) return false;
-        }
+        ReadOnlySpan<char> original = this._original;
 
-        // Kalan veri bittiyse son durumu kontrol et (Trailing Empty)
-        if(this._remaining.IsEmpty) {
-            if(this._hasTrailingEmpty && !this._removeEmptyEntries) {
-                this._currentStart = this._consumedCount;
-                this._currentEnd = this._consumedCount;
-                this._hasTrailingEmpty = false; // Bir sonraki çağrıda false dönmesi için
-                return true;
+        while(this._next <= original.Length) {
+            // Entry limit reached (also covers count == 0).
+            if(this._yielded >= this._maxCount) {
+                this._next = original.Length + 1;
+                return false;
             }
-            return false;
-        }
 
-        // Ana Döngü (while true yerine daha doğrudan bir yapı)
-        do {
-            // Ayırıcıyı bul (En sıcak satır)
-            int index = this._searchValues != null
-                ? this._remaining.IndexOfAny(this._searchValues)
-                : this._remaining.IndexOf(this._separator);
+            int start = this._next;
+            int end;
 
-            if(index != -1) {
-                // Ayırıcı bulundu (Fast Path)
-                this._currentStart = this._consumedCount;
-                this._currentEnd = this._consumedCount + index;
-
-                // Durumu güncelle
-                int advance = index + 1;
-                this._remaining = this._remaining[advance..];
-                this._consumedCount += advance;
-                this._hasTrailingEmpty = true;
-
-                // Boş girişleri atlamıyorsak veya parça boş değilse dön
-                if(!this._removeEmptyEntries || this._currentStart != this._currentEnd) {
-                    return true;
+            if(this._yielded == this._maxCount - 1) {
+                // Before taking the final remainder, discard empty fields between the previous
+                // entry and this one. count == 1 must retain the complete input, as string.Split does.
+                if(this._removeEmptyEntries && this._yielded > 0) {
+                    start = this.SkipEmptyEntriesBeforeRemainder(original, start);
                 }
-
-                // Buraya geldiyse _removeEmptyEntries true'dur ve parça boştur, 
-                // do-while sayesinde otomatik başa döner (Continue mantığı)
+                end = original.Length;
+                this._next = original.Length + 1;
+            } else {
+                int index = this._separator.IndexOf(original[start..], out int separatorLength);
+                if(index < 0) {
+                    end = original.Length;
+                    this._next = original.Length + 1;
+                } else {
+                    end = start + index;
+                    this._next = end + separatorLength;
+                }
             }
-            else {
-                // Ayırıcı bulunamadı (Son parça)
-                this._currentStart = this._consumedCount;
-                this._currentEnd = this._consumedCount + this._remaining.Length;
-                this._remaining = default;
-                this._hasTrailingEmpty = false;
 
-                // Eğer son parça boşsa ve boşları atlamak istiyorsak bitti
-                return !(this._removeEmptyEntries && this._currentStart == this._currentEnd);
+            if(this._trimEntries) {
+                Trim(original, ref start, ref end);
             }
-        } while(!this._remaining.IsEmpty);
 
-        // Eğer döngüden çıkıldıysa ve hala dönmemiz gereken bir trailing empty varsa
-        if(this._hasTrailingEmpty && !this._removeEmptyEntries) {
-            this._currentStart = this._consumedCount;
-            this._currentEnd = this._consumedCount;
-            this._hasTrailingEmpty = false;
+            if(this._removeEmptyEntries && start == end) {
+                continue;
+            }
+
+            this._start = start;
+            this._end = end;
+            this._yielded++;
             return true;
         }
 
         return false;
     }
-}
-public readonly ref struct SplitEntry {
-    // Span'ı burada hazır (dilimlenmiş) halde tutuyoruz
-    public readonly ReadOnlySpan<char> Value;
-    public readonly int Start;
-    public readonly int End;
+
+    private readonly int SkipEmptyEntriesBeforeRemainder(ReadOnlySpan<char> original, int start) {
+        while(start < original.Length) {
+            int index = this._separator.IndexOf(original[start..], out int separatorLength);
+            if(index < 0) break;
+
+            int candidateStart = start;
+            int candidateEnd = start + index;
+            if(this._trimEntries) Trim(original, ref candidateStart, ref candidateEnd);
+            if(candidateStart != candidateEnd) break;
+
+            start += index + separatorLength;
+        }
+        return start;
+    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void Trim(ReadOnlySpan<char> original, ref int start, ref int end) {
+        while(start < end && char.IsWhiteSpace(original[start])) {
+            start++;
+        }
+        while(end > start && char.IsWhiteSpace(original[end - 1])) {
+            end--;
+        }
+    }
+}
+
+/// <summary>Represents one segment produced by <see cref="SpanSplitter{TSeparator}"/>.</summary>
+[Experimental("WIAOJ_SPNSPLTTR")]
+public readonly ref struct SplitEntry {
+    /// <summary>Initializes a new entry.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public SplitEntry(ReadOnlySpan<char> value, int start, int end) {
-        this.Value = value; // Dilimlenmiş veri zaten geliyor, sadece kopyalıyoruz
+        this.Value = value;
         this.Start = start;
         this.End = end;
     }
 
+    /// <summary>The segment content.</summary>
+    public ReadOnlySpan<char> Value { get; }
+
+    /// <summary>Inclusive start index of the segment in the original span.</summary>
+    public int Start { get; }
+
+    /// <summary>Exclusive end index of the segment in the original span.</summary>
+    public int End { get; }
+
+    /// <summary>The segment length.</summary>
+    public int Length => this.Value.Length;
+
+    /// <summary><see langword="true"/> if the segment is empty.</summary>
+    public bool IsEmpty => this.Value.IsEmpty;
+
+    /// <summary>The segment bounds in the original span.</summary>
     public Range Range => new(this.Start, this.End);
 
-    // Artık bu operatör sadece bir field (alan) okuması yapacak
-    // İşlemci seviyesinde sadece 1-2 komut (mov) sürecek
+    /// <summary>Deconstructs the entry into its value and bounds.</summary>
+    public void Deconstruct(out ReadOnlySpan<char> value, out int start, out int end) {
+        value = this.Value;
+        start = this.Start;
+        end = this.End;
+    }
+
+    /// <summary>Returns the segment content as a new string.</summary>
+    public override string ToString() {
+        return this.Value.ToString();
+    }
+
+    /// <summary>Implicitly converts an entry to its <see cref="ReadOnlySpan{Char}"/> value.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static implicit operator ReadOnlySpan<char>(SplitEntry entry) {
         return entry.Value;
     }
 }
 
+/// <summary>Extension methods that create a <see cref="SpanSplitter{TSeparator}"/> without allocating.</summary>
 [Experimental("WIAOJ_SPNSPLTTR")]
 public static class SpanSplitterExtensions {
-    /// <summary>Splits a string into segments without allocating new strings or arrays.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static SpanSplitter SplitValue(this string? s, char separator) {
-        return new(s.AsSpan(), separator, false);
+    private static StringSplitOptions ToOptions(bool removeEmptyEntries) {
+        return removeEmptyEntries ? StringSplitOptions.RemoveEmptyEntries : StringSplitOptions.None;
     }
 
+    #region ReadOnlySpan<char>
+
+    /// <summary>Splits a span on a single character without any heap allocation.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static SpanSplitter SplitValue(this string? s, char separator, bool removeEmptyEntries) {
-        return new(s.AsSpan(), separator, removeEmptyEntries);
+    public static SpanSplitter<CharSeparator> SplitSpan(this ReadOnlySpan<char> span, char separator) {
+        return new(span, new CharSeparator(separator));
     }
 
-    /// <summary>Splits a span into segments without any heap allocation.</summary>
+    /// <inheritdoc cref="SplitSpan(ReadOnlySpan{char}, char)"/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static SpanSplitter SplitValue(this ReadOnlySpan<char> span, char separator) {
-        return new(span, separator);
+    public static SpanSplitter<CharSeparator> SplitSpan(this ReadOnlySpan<char> span, char separator, bool removeEmptyEntries) {
+        return new(span, new CharSeparator(separator), ToOptions(removeEmptyEntries));
     }
 
-    /// <summary>Splits a span using multiple optimized separators.</summary>
+    /// <inheritdoc cref="SplitSpan(ReadOnlySpan{char}, char)"/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static SpanSplitter SplitValue(this ReadOnlySpan<char> span, SearchValues<char> searchValues) {
-        return new(span, searchValues);
+    public static SpanSplitter<CharSeparator> SplitSpan(this ReadOnlySpan<char> span, char separator, StringSplitOptions options, int count = int.MaxValue) {
+        return new(span, new CharSeparator(separator), options, count);
     }
+
+    /// <summary>Splits a span on any of the given characters using optimized <see cref="SearchValues{Char}"/>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static SpanSplitter<AnySeparator> SplitSpan(this ReadOnlySpan<char> span, SearchValues<char> searchValues) {
+        return new(span, new AnySeparator(searchValues));
+    }
+
+    /// <inheritdoc cref="SplitSpan(ReadOnlySpan{char}, SearchValues{char})"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static SpanSplitter<AnySeparator> SplitSpan(this ReadOnlySpan<char> span, SearchValues<char> searchValues, bool removeEmptyEntries) {
+        return new(span, new AnySeparator(searchValues), ToOptions(removeEmptyEntries));
+    }
+
+    /// <inheritdoc cref="SplitSpan(ReadOnlySpan{char}, SearchValues{char})"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static SpanSplitter<AnySeparator> SplitSpan(this ReadOnlySpan<char> span, SearchValues<char> searchValues, StringSplitOptions options, int count = int.MaxValue) {
+        return new(span, new AnySeparator(searchValues), options, count);
+    }
+
+    /// <summary>Splits a span on a multi-character separator sequence.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static SpanSplitter<SequenceSeparator> SplitSpan(this ReadOnlySpan<char> span, ReadOnlySpan<char> separator) {
+        return new(span, new SequenceSeparator(separator));
+    }
+
+    /// <inheritdoc cref="SplitSpan(ReadOnlySpan{char}, ReadOnlySpan{char})"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static SpanSplitter<SequenceSeparator> SplitSpan(this ReadOnlySpan<char> span, ReadOnlySpan<char> separator, bool removeEmptyEntries) {
+        return new(span, new SequenceSeparator(separator), ToOptions(removeEmptyEntries));
+    }
+
+    /// <inheritdoc cref="SplitSpan(ReadOnlySpan{char}, ReadOnlySpan{char})"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static SpanSplitter<SequenceSeparator> SplitSpan(this ReadOnlySpan<char> span, ReadOnlySpan<char> separator, StringSplitOptions options, int count = int.MaxValue) {
+        return new(span, new SequenceSeparator(separator), options, count);
+    }
+
+    #endregion
+
+    #region string?
+
+    /// <summary>Splits a string on a single character without allocating new strings or arrays.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static SpanSplitter<CharSeparator> SplitSpan(this string? s, char separator) {
+        return new(s.AsSpan(), new CharSeparator(separator));
+    }
+
+    /// <inheritdoc cref="SplitSpan(string?, char)"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static SpanSplitter<CharSeparator> SplitSpan(this string? s, char separator, bool removeEmptyEntries) {
+        return new(s.AsSpan(), new CharSeparator(separator), ToOptions(removeEmptyEntries));
+    }
+
+    /// <inheritdoc cref="SplitSpan(string?, char)"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static SpanSplitter<CharSeparator> SplitSpan(this string? s, char separator, StringSplitOptions options, int count = int.MaxValue) {
+        return new(s.AsSpan(), new CharSeparator(separator), options, count);
+    }
+
+    /// <summary>Splits a string on any of the given characters using optimized <see cref="SearchValues{Char}"/>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static SpanSplitter<AnySeparator> SplitSpan(this string? s, SearchValues<char> searchValues) {
+        return new(s.AsSpan(), new AnySeparator(searchValues));
+    }
+
+    /// <inheritdoc cref="SplitSpan(string?, SearchValues{char})"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static SpanSplitter<AnySeparator> SplitSpan(this string? s, SearchValues<char> searchValues, bool removeEmptyEntries) {
+        return new(s.AsSpan(), new AnySeparator(searchValues), ToOptions(removeEmptyEntries));
+    }
+
+    /// <inheritdoc cref="SplitSpan(string?, SearchValues{char})"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static SpanSplitter<AnySeparator> SplitSpan(this string? s, SearchValues<char> searchValues, StringSplitOptions options, int count = int.MaxValue) {
+        return new(s.AsSpan(), new AnySeparator(searchValues), options, count);
+    }
+
+    /// <summary>Splits a string on a multi-character separator sequence.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static SpanSplitter<SequenceSeparator> SplitSpan(this string? s, ReadOnlySpan<char> separator) {
+        return new(s.AsSpan(), new SequenceSeparator(separator));
+    }
+
+    /// <inheritdoc cref="SplitSpan(string?, ReadOnlySpan{char})"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static SpanSplitter<SequenceSeparator> SplitSpan(this string? s, ReadOnlySpan<char> separator, bool removeEmptyEntries) {
+        return new(s.AsSpan(), new SequenceSeparator(separator), ToOptions(removeEmptyEntries));
+    }
+
+    /// <inheritdoc cref="SplitSpan(string?, ReadOnlySpan{char})"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static SpanSplitter<SequenceSeparator> SplitSpan(this string? s, ReadOnlySpan<char> separator, StringSplitOptions options, int count = int.MaxValue) {
+        return new(s.AsSpan(), new SequenceSeparator(separator), options, count);
+    }
+
+    #endregion
+
+    #region Span<char>
+
+    // Extension receivers do not apply user-defined conversions, so Span<char> needs its own overloads.
+
+    /// <inheritdoc cref="SplitSpan(ReadOnlySpan{char}, char)"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static SpanSplitter<CharSeparator> SplitSpan(this Span<char> span, char separator) {
+        return new(span, new CharSeparator(separator));
+    }
+
+    /// <inheritdoc cref="SplitSpan(ReadOnlySpan{char}, char)"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static SpanSplitter<CharSeparator> SplitSpan(this Span<char> span, char separator, bool removeEmptyEntries) {
+        return new(span, new CharSeparator(separator), ToOptions(removeEmptyEntries));
+    }
+
+    /// <inheritdoc cref="SplitSpan(ReadOnlySpan{char}, char)"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static SpanSplitter<CharSeparator> SplitSpan(this Span<char> span, char separator, StringSplitOptions options, int count = int.MaxValue) {
+        return new(span, new CharSeparator(separator), options, count);
+    }
+
+    /// <inheritdoc cref="SplitSpan(ReadOnlySpan{char}, SearchValues{char})"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static SpanSplitter<AnySeparator> SplitSpan(this Span<char> span, SearchValues<char> searchValues) {
+        return new(span, new AnySeparator(searchValues));
+    }
+
+    /// <inheritdoc cref="SplitSpan(ReadOnlySpan{char}, SearchValues{char})"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static SpanSplitter<AnySeparator> SplitSpan(this Span<char> span, SearchValues<char> searchValues, bool removeEmptyEntries) {
+        return new(span, new AnySeparator(searchValues), ToOptions(removeEmptyEntries));
+    }
+
+    /// <inheritdoc cref="SplitSpan(ReadOnlySpan{char}, SearchValues{char})"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static SpanSplitter<AnySeparator> SplitSpan(this Span<char> span, SearchValues<char> searchValues, StringSplitOptions options, int count = int.MaxValue) {
+        return new(span, new AnySeparator(searchValues), options, count);
+    }
+
+    /// <inheritdoc cref="SplitSpan(ReadOnlySpan{char}, ReadOnlySpan{char})"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static SpanSplitter<SequenceSeparator> SplitSpan(this Span<char> span, ReadOnlySpan<char> separator) {
+        return new(span, new SequenceSeparator(separator));
+    }
+
+    /// <inheritdoc cref="SplitSpan(ReadOnlySpan{char}, ReadOnlySpan{char})"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static SpanSplitter<SequenceSeparator> SplitSpan(this Span<char> span, ReadOnlySpan<char> separator, bool removeEmptyEntries) {
+        return new(span, new SequenceSeparator(separator), ToOptions(removeEmptyEntries));
+    }
+
+    /// <inheritdoc cref="SplitSpan(ReadOnlySpan{char}, ReadOnlySpan{char})"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static SpanSplitter<SequenceSeparator> SplitSpan(this Span<char> span, ReadOnlySpan<char> separator, StringSplitOptions options, int count = int.MaxValue) {
+        return new(span, new SequenceSeparator(separator), options, count);
+    }
+
+    #endregion
 }
