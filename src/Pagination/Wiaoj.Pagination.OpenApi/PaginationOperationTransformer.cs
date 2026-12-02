@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.ApiExplorer;
 using Microsoft.AspNetCore.OpenApi;
 using Microsoft.OpenApi;
@@ -81,8 +82,10 @@ internal sealed class PaginationOperationTransformer(PaginationOpenApiOptions pa
         // cannot claim an ETag the application configured off.
         PaginationOptions options = metadata.Resolve(context.ApplicationServices);
 
+        string? method = context.Description.HttpMethod;
+        bool revalidates = method is not null && (HttpMethods.IsGet(method) || HttpMethods.IsHead(method));
         DescribeParameters(operation, context, style);
-        DescribeResponseHeaders(operation, options);
+        DescribeResponseHeaders(operation, options, revalidates);
 
         return Task.CompletedTask;
     }
@@ -176,7 +179,7 @@ internal sealed class PaginationOperationTransformer(PaginationOpenApiOptions pa
     /// <summary>
     /// Records the headers the filter writes, and the 304 it can answer.
     /// </summary>
-    private static void DescribeResponseHeaders(OpenApiOperation operation, PaginationOptions options) {
+    private static void DescribeResponseHeaders(OpenApiOperation operation, PaginationOptions options, bool revalidates) {
         if(operation.Responses is null) {
             return;
         }
@@ -197,13 +200,15 @@ internal sealed class PaginationOperationTransformer(PaginationOpenApiOptions pa
 
             if(options.EnableETag) {
                 response.Headers.TryAdd(ETagHeader, new OpenApiHeader {
-                    Description = "Entity tag for the page. Send it back as If-None-Match to receive 304.",
+                    Description = revalidates
+                        ? "Entity tag for the page. Send it back as If-None-Match to receive 304 if the page is unchanged."
+                        : "Entity tag for the page.",
                     Schema = new OpenApiSchema { Type = JsonSchemaType.String }
                 });
             }
         }
 
-        if(options.EnableETag) {
+        if(options.EnableETag && revalidates) {
             operation.Responses.TryAdd("304", new OpenApiResponse {
                 Description = "The page is unchanged since the ETag supplied in If-None-Match."
             });

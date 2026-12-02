@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Abstractions;
 using Microsoft.AspNetCore.Mvc.ApiExplorer;
 using Microsoft.AspNetCore.OpenApi;
@@ -25,6 +26,7 @@ public sealed class PaginationOperationTransformerTests {
         params OpenApiParameter[] existingParameters) {
 
         ApiDescription description = new() {
+            HttpMethod = HttpMethods.Get,
             ActionDescriptor = new ActionDescriptor {
                 EndpointMetadata = metadata is null ? [] : [metadata]
             }

@@ -32,7 +32,7 @@ Extension methods are exposed directly under the `Microsoft.AspNetCore.Builder` 
 
 - **RFC 8288 Web Linking:** Automatically formats and appends standard HTTP `Link` headers (`rel="first"`, `rel="prev"`, `rel="next"`, `rel="last"`) for both offset and keyset pagination.
 - **SIMD-Accelerated ETag Caching:** Generates high-throughput weak ETags (`W/"..."`) using `XxHash3` (30+ GB/s) and cryptographic strong ETags using `Sha256Hash`.
-- **Automatic 304 Not Modified Handling:** Evaluates client `If-None-Match` headers and short-circuits responses to `304 Not Modified` without transferring payload bodies.
+- **Automatic 304 Not Modified Handling:** Revalidates GET and HEAD responses with `If-None-Match`. Other methods keep the handler response; the filter does not enforce mutation preconditions.
 - **Endpoint Filter:** Provides a pre-allocated singleton instance for default `.WithPagination()` routes.
 
 > **Note:** Pagination state (`totalCount`, `pageNumber`, `pageSize`, `totalPages`, `hasPrevious`, `hasNext`) is exposed exclusively via the response body's `metadata` object, not via a separate header. This avoids duplicating the same data across two channels — see [`PagedResult<T>`](#) and [`PageMetadata`](#).
@@ -196,9 +196,11 @@ using Wiaoj.Pagination.AspNetCore.Caching;
 byte[] utf8Payload = "{\"items\":[...]}"u8.ToArray();
 string etag = ETagGenerator.GenerateWeakETag(utf8Payload); // W/"3fa85f64ac28d019"
 
-// 2. Evaluate incoming If-None-Match header
+// 2. Revalidate a read response; this is not a mutation precondition check.
+string method = httpContext.Request.Method;
 string? ifNoneMatch = httpContext.Request.Headers.IfNoneMatch;
-if (ETagGenerator.IsNotModified(ifNoneMatch, etag))
+if ((HttpMethods.IsGet(method) || HttpMethods.IsHead(method))
+    && ETagGenerator.IsNotModified(ifNoneMatch, etag))
 {
     // Return 304 Not Modified
     return Results.StatusCode(StatusCodes.Status304NotModified);

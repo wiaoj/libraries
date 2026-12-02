@@ -77,6 +77,7 @@ public sealed class PaginationEndpointFilterTests {
             // Second call simulating conditional request with matching If-None-Match
             var secondHttpContext = new DefaultHttpContext();
             secondHttpContext.Request.Path = "/api/items";
+            secondHttpContext.Request.Method = HttpMethods.Get;
             secondHttpContext.Request.Headers[HeaderNames.IfNoneMatch] = generatedETag;
             var secondContext = new DefaultEndpointFilterInvocationContext(secondHttpContext);
 

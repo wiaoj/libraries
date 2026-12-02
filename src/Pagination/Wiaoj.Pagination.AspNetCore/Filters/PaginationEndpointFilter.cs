@@ -15,7 +15,7 @@ namespace Wiaoj.Pagination.AspNetCore.Filters;
 
 /// <summary>
 /// An endpoint filter that automatically appends RFC 8288 <c>Link</c> headers,
-/// <c>ETag</c> headers, and evaluates conditional <c>304 Not Modified</c> requests for paginated results.
+/// <c>ETag</c> headers, and revalidates paginated results on GET and HEAD.
 /// </summary>
 internal sealed class PaginationEndpointFilter : IEndpointFilter {
 
@@ -79,7 +79,10 @@ internal sealed class PaginationEndpointFilter : IEndpointFilter {
             string etag = ETagGenerator.FormatWeakETag(hash);
             httpContext.Response.Headers.ETag = etag;
 
-            if(ETagGenerator.IsNotModified(httpContext.Request.Headers.IfNoneMatch, etag)) {
+            // This is response revalidation after the handler, not a mutation precondition check.
+            string method = httpContext.Request.Method;
+            if((HttpMethods.IsGet(method) || HttpMethods.IsHead(method))
+                && ETagGenerator.IsNotModified(httpContext.Request.Headers.IfNoneMatch, etag)) {
                 return Results.StatusCode(StatusCodes.Status304NotModified);
             }
         }
