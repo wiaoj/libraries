@@ -1,6 +1,29 @@
 # Wiaoj.Http
 
-HTTP protocol primitives for .NET 10 and .NET 11 / C# 15. No ASP.NET Core framework dependency.
+Typed HTTP values, parsers, formatters, and conditional-request evaluation for .NET 10 and .NET 11. Use it to work with validators, cache metadata, language preferences, links, query parameters, and URI references without taking a dependency on ASP.NET Core.
+
+[HTTP package guide](https://github.com/wiaoj/libraries/blob/main/src/Http/README.md) · [ASP.NET Core adapter](https://github.com/wiaoj/libraries/blob/main/src/Http/Wiaoj.Http.AspNetCore/README.md)
+
+## Installation and quick start
+
+```sh
+dotnet add package Wiaoj.Http --prerelease
+```
+
+For centrally managed solutions, pin the version in `Directory.Packages.props` and keep the project reference versionless. The example opts into prerelease packages; use an explicit approved version in production builds.
+
+```csharp
+using Wiaoj.Http;
+
+var query = HttpQuery.Empty.Append("tag", "http").Append("tag", "caching");
+var tag = EntityTag.Strong("catalog-42");
+var requestHeaders = new RequestPreconditions { IfNoneMatch = "W/\"catalog-42\"" };
+var decision = PreconditionEvaluator.Evaluate(
+    requestHeaders, isGetOrHead: true, resourceExists: true, current: tag);
+// decision == PreconditionResult.NotModified (If-None-Match uses weak comparison).
+```
+
+[API map](#apis) · [Query and typed header creation](#query-and-typed-header-creation) · [Readers and URI references](#readers-and-uri-references) · [Protocol semantics and limits](#protocol-semantics-and-limits) · [Verification](#verification)
 
 ## Wiaoj dependencies
 
@@ -35,7 +58,7 @@ constants and the typed core cache policy; the core has no ASP.NET Core dependen
 | LinkValue / LinkHeaderValue | Validated immutable links, ordered relations and prepared header output |
 | HttpRequestHeadersExtensions | Typed client request header replacement |
 
-## Safe header creation
+## Query and typed header creation
 
 Ordinary query construction uses `HttpQuery`, independently of sorted `QueryCanonical` output:
 `HttpQuery.Empty.Append("tag", "a").Append("tag", "b").Set("page", "2")` produces
@@ -106,7 +129,7 @@ fields absent from the supplied set. Null/default-invalid inputs are rejected be
 The client adapter uses validated output with TryAddWithoutValidation; it is not a raw header-writing API.
 The BCL may normalize whitespace when its typed header properties parse a value.
 
-## Static functions and services
+## Readers and URI references
 
 The canonical package source and HTTP tests now live in wiaoj/libraries under src/Http and tests/Http.
 Almanac consumes a pinned source revision for reproducible development; no independently maintained
@@ -130,8 +153,7 @@ These four fields belong to HttpResponseHeaders; no irrelevant HttpContentHeader
 CacheControlReadResult retains directive order, unknown extensions and quoted values. TryGetPolicy only
 projects the whole value when every directive fits CacheControl. Field-qualified private/no-cache, unknown
 extensions and durations exceeding Int32 are Unsupported for projection, not silently dropped. Malformed
-numeric values, duplicate supported directives and public/private conflicts are Invalid. Result ToString
-quotes values canonically and retains unknown directives; it does not preserve original whitespace/case.
+numeric values, duplicate supported directives and public/private conflicts are Invalid. Canonical output emits `max-age` and `s-maxage` as unquoted decimal digits, even if the input quoted them; constructing either directive with a missing or non-digit value throws. Other valued directives supported by the reader retain their quoted canonical formatting. Unknown extensions are retained; original whitespace, casing, and quoting are not guaranteed. See [RFC 9111 §5.2](https://www.rfc-editor.org/rfc/rfc9111.html#section-5.2).
 Read limits bound raw characters/items across lines before materialization; parsing never joins lines first.
 Reader materialization allocates owned models/strings; prepared result TryFormat does not allocate.
 
@@ -195,7 +217,7 @@ inputs use bounded stack storage, and larger inputs use Wiaoj-managed pooled ove
 global cache of request-controlled keys. Small Vary lists use linear comparisons; stable language
 catalogs use frozen indexes instead of rebuilding dictionaries per request.
 
-## Behavior changes
+## Protocol semantics and limits
 
 Query separators, spaces and Unicode are percent-encoded, preventing ambiguous key/value boundaries.
 The default query policy preserves key case and repeated-value order; null values encode as empty.
@@ -210,7 +232,7 @@ are rejected. Default entity tags do not match as validators. CacheControl valid
 
 `AcceptLanguageHeader.Parse` retains q=0. Lookup excludes a candidate according to its most specific
 basic range; zero wins duplicate ties. Explicit positive child ranges override broader exclusions for
-that child, but cannot re-enable an excluded parent through fallback. `TryLookupBest` skips wildcard
+that child, but cannot re-enable an excluded parent through fallback. If an existing candidate is excluded, `TryLookupBest` continues to the next ancestor before moving to a different range. `TryLookupBest` skips wildcard
 ranges, following the package's lookup policy. `TryNegotiate` accepts an explicit default and rejects
 it when excluded. Application defaults remain application policy: Almanac deliberately disregards
 an entirely unacceptable header and serves its configured default instead of returning 406.
@@ -247,11 +269,10 @@ reuse LanguageCatalog/LanguageMatcher rather than enumerating Subtags or materia
 ## Verification
 
 ```powershell
-dotnet test --project tests/Wiaoj.Http.Tests.Unit/Wiaoj.Http.Tests.Unit.csproj -c Release
+dotnet test --project tests/Http/Wiaoj.Http.Tests.Unit/Wiaoj.Http.Tests.Unit.csproj -c Release
 ```
 
-See the test README and `benchmarks/Wiaoj.Http.Benchmarks/RESULTS.md` for measured allocations,
-comparison methodology and operational limits. ASP.NET Core integration lives in Wiaoj.Http.AspNetCore.
+See the [unit test guide](https://github.com/wiaoj/libraries/blob/main/tests/Http/Wiaoj.Http.Tests.Unit/README.md) and [HTTP benchmark guide](https://github.com/wiaoj/libraries/blob/main/benchmarks/Wiaoj.Benchmarks.Http/README.md) for scope and methodology. Build the sources with the repository's pinned .NET SDK.
 
 ## Explicit overloads
 
