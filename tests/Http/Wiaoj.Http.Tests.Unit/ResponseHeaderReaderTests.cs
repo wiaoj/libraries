@@ -65,8 +65,11 @@ public sealed class ResponseHeaderReaderTests {
     }
     [Fact]
     public void Cache_result_formats_atomically_and_prepared_formatting_does_not_allocate() {
-        CacheControlHeaderReader.TryParse("public, max-age=60, custom=\"a,b\"", out var value);
-        string expected = "public, max-age=\"60\", custom=\"a,b\"";
+        Assert.Equal(HttpValueParseStatus.Success, CacheControlHeaderReader.TryParse("public, max-age=60, s-maxage=\"120\", custom=\"a,b\"", out var value));
+        string expected = "public, max-age=60, s-maxage=120, custom=\"a,b\"";
+        Assert.Equal(expected.Length, value.GetFormattedLength());
+        Assert.Equal(HttpValueParseStatus.Success, CacheControlHeaderReader.TryParse(expected, out var reparsed));
+        Assert.Equal(expected, reparsed.ToString());
         Assert.Equal(expected, value.ToString());
         for(int size = 0; size <= expected.Length + 1; size++) {
             char[] buffer = Enumerable.Repeat('!', size).ToArray(); bool success = value.TryFormat(buffer, out int written);

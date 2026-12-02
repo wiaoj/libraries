@@ -17,16 +17,27 @@ public readonly struct CacheDirective {
         if(value is not null) foreach(char c in value) if(c < ' ' || c > '~') throw new ArgumentException("Directive values must be printable ASCII.", nameof(value));
         _name = name.ToLowerInvariant(); Value = value;
     }
+    private bool UsesDeltaSecondsToken => Name is CacheDirectives.MaxAge or CacheDirectives.SharedMaxAge;
     internal int GetFormattedLength() {
         if(IsEmpty) throw new ArgumentException("A default cache directive is invalid.");
         long length = Name.Length;
-        if(Value is { } value) { length += value.Length + 3L; foreach(char c in value) if(c is '"' or '\\') length++; }
+        if(Value is { } value) {
+            length += value.Length + 1L;
+            if(!UsesDeltaSecondsToken) {
+                length += 2; foreach(char c in value) if(c is '"' or '\\') length++;
+            }
+        }
         return checked((int)length);
     }
     internal void Write(Span<char> output, ref int offset) {
         Name.AsSpan().CopyTo(output[offset..]); offset += Name.Length;
         if(Value is not { } value) return;
-        output[offset++] = '='; output[offset++] = '"';
+        output[offset++] = '=';
+        if(UsesDeltaSecondsToken) {
+            value.AsSpan().CopyTo(output[offset..]); offset += value.Length;
+            return;
+        }
+        output[offset++] = '"';
         foreach(char c in value) { if(c is '"' or '\\') output[offset++] = '\\'; output[offset++] = c; }
         output[offset++] = '"';
     }
