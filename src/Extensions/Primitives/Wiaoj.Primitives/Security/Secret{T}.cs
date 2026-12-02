@@ -12,13 +12,14 @@ namespace Wiaoj.Primitives;
 #pragma warning restore IDE0130
 /// <summary>
 /// Represents sensitive data (e.g., passwords, API keys, cryptographic keys) in a secure, GC-immune memory region.
-/// The lifetime of the data is deterministically controlled via the IDisposable pattern, ensuring it is securely erased from memory.
+/// The native buffer is zeroed before it is freed. Dispose the secret promptly to end its lifetime.
 /// </summary>
 /// <remarks>
 /// This struct is designed to combat "primitive obsession" by preventing sensitive data from being accidentally logged,
 /// leaked, or left lingering in managed memory. Access to the underlying data is provided through a controlled, scoped
-/// <see cref="Expose"/> method. This struct is not thread-safe at the instance level; concurrent access to the same
-/// instance must be synchronized by the user. However, the <see cref="Dispose"/> method is thread-safe.
+/// <see cref="Expose(Action{ReadOnlySpan{T}})"/> method. Copies share ownership of the same buffer.
+/// Disposal rejects new accesses and defers zeroing and release until existing accesses end.
+/// Native allocation does not prevent paging or protect copies made by callers.
 /// </remarks>
 /// <typeparam name="T">The unmanaged type to be stored in secure memory (e.g., byte, char, Guid).</typeparam>
 [DebuggerDisplay("{ToString(),nq}")]
@@ -27,16 +28,15 @@ public readonly unsafe partial struct Secret<T> :
     IEquatable<Secret<T>>,
     IEquatable<ReadOnlySpan<T>>
     where T : unmanaged {
-    private readonly T* _ptr;
+    private readonly SecretBuffer? _buffer;
     private readonly int _length;
-    private readonly DisposeState _disposeState;
 
     #region Properties & Constructor
 
     /// <summary>
     /// Gets a static, empty instance of <see cref="Secret{T}"/>.
     /// </summary>
-    public static Secret<T> Empty { get; } = new(null, 0);
+    public static Secret<T> Empty => default;
 
     /// <summary>
     /// Gets the factory instance used to access secret data generators that follow 
@@ -63,10 +63,9 @@ public readonly unsafe partial struct Secret<T> :
     public int Length => this._length;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private Secret(T* pointer, int length) {
-        this._ptr = pointer;
+    private Secret(SecretBuffer buffer, int length) {
+        this._buffer = buffer;
         this._length = length;
-        this._disposeState = new DisposeState();
     }
 
     #endregion
@@ -80,15 +79,7 @@ public readonly unsafe partial struct Secret<T> :
     public static Secret<byte> Generate(int byteCount) {
         Preca.ThrowIfNegativeOrZero(byteCount);
 
-        byte* ptr = (byte*)NativeMemory.AllocZeroed((nuint)byteCount);
-        try {
-            RandomNumberGenerator.Fill(new Span<byte>(ptr, byteCount));
-            return new Secret<byte>(ptr, byteCount);
-        }
-        catch {
-            NativeMemory.Free(ptr);
-            throw;
-        }
+        return CreateBytes(byteCount, 0, static (_, destination) => RandomNumberGenerator.Fill(destination));
     }
 
     /// <summary>
@@ -100,16 +91,13 @@ public readonly unsafe partial struct Secret<T> :
 
         // Disposal and equality require the secret to fit in a single byte span.
         int byteCount = checked(source.Length * sizeof(T));
-        T* ptr = (T*)NativeMemory.AllocZeroed((nuint)byteCount);
-        Span<T> destination = new(ptr, source.Length);
-
+        SecretBuffer buffer = new(byteCount);
         try {
-            source.CopyTo(destination);
-            return new Secret<T>(ptr, source.Length);
+            source.CopyTo(new Span<T>(buffer.Pointer, source.Length));
+            return new Secret<T>(buffer, source.Length);
         }
         catch {
-            CryptographicOperations.ZeroMemory(MemoryMarshal.AsBytes(destination));
-            NativeMemory.Free(ptr);
+            buffer.CloseBuffer();
             throw;
         }
     }
@@ -138,8 +126,7 @@ public readonly unsafe partial struct Secret<T> :
                     byte* newBuffer = (byte*)NativeMemory.Alloc((nuint)newCapacity);
                     Span<byte> written = new(buffer, length);
                     written.CopyTo(new Span<byte>(newBuffer, length));
-                    CryptographicOperations.ZeroMemory(written);
-                    NativeMemory.Free(buffer);
+                    SecretBuffer.ClearAndFree(buffer, length);
                     buffer = newBuffer;
                     capacity = newCapacity;
                 }
@@ -150,15 +137,12 @@ public readonly unsafe partial struct Secret<T> :
 
             if(length == 0) return Secret<byte>.Empty;
 
-            Secret<byte> result = new(buffer, length);
-            buffer = null; // The result now owns the allocation.
-            return result;
+            SecretBuffer owner = new(buffer, length);
+            buffer = null; // The owner now holds the allocation.
+            return new Secret<byte>(owner, length);
         }
         finally {
-            if(buffer is not null) {
-                CryptographicOperations.ZeroMemory(new Span<byte>(buffer, length));
-                NativeMemory.Free(buffer);
-            }
+            SecretBuffer.ClearAndFree(buffer, length);
 
             CryptographicOperations.ZeroMemory(readBuffer);
             ArrayPool<byte>.Shared.Return(readBuffer);
@@ -170,20 +154,11 @@ public readonly unsafe partial struct Secret<T> :
     /// This method is only available when <typeparamref name="T"/> is <see cref="byte"/>.
     /// </summary>
     public static Secret<byte> From(Base64String base64) {
-        int requiredLength = base64.GetDecodedLength();
-        if(requiredLength is 0) return Secret<byte>.Empty;
-
-        byte* ptr = (byte*)NativeMemory.AllocZeroed((nuint)requiredLength);
-        try {
-            if(base64.TryDecode(new Span<byte>(ptr, requiredLength), out int bytesWritten) && bytesWritten == requiredLength) {
-                return new Secret<byte>(ptr, requiredLength);
+        return CreateBytes(base64.GetDecodedLength(), base64, static (encoded, destination) => {
+            if(!encoded.TryDecode(destination, out int bytesWritten) || bytesWritten != destination.Length) {
+                throw new InvalidOperationException("Failed to decode Base64 string directly into secure memory.");
             }
-            throw new InvalidOperationException("Failed to decode Base64 string directly into secure memory.");
-        }
-        catch {
-            NativeMemory.Free(ptr);
-            throw;
-        }
+        });
     }
 
     /// <summary>
@@ -191,21 +166,11 @@ public readonly unsafe partial struct Secret<T> :
     /// This method is only available when <typeparamref name="T"/> is <see cref="byte"/>.
     /// </summary>
     public static Secret<byte> From(HexString hex) {
-        int requiredLength = hex.GetDecodedLength();
-        if(requiredLength is 0) return Secret<byte>.Empty;
-
-        byte* ptr = (byte*)NativeMemory.AllocZeroed((nuint)requiredLength);
-        try {
-            if(hex.TryDecode(new Span<byte>(ptr, requiredLength), out int bytesWritten) && bytesWritten == requiredLength) {
-                return new Secret<byte>(ptr, requiredLength);
+        return CreateBytes(hex.GetDecodedLength(), hex, static (encoded, destination) => {
+            if(!encoded.TryDecode(destination, out int bytesWritten) || bytesWritten != destination.Length) {
+                throw new InvalidOperationException("Failed to decode HexString directly into secure memory.");
             }
-
-            throw new InvalidOperationException("Failed to decode HexString directly into secure memory.");
-        }
-        catch {
-            NativeMemory.Free(ptr);
-            throw;
-        }
+        });
     }
 
     /// <summary>
@@ -213,21 +178,19 @@ public readonly unsafe partial struct Secret<T> :
     /// Critical for TOTP/2FA secrets.
     /// </summary>
     public static Secret<byte> From(Base32String base32) {
-        int requiredLength = base32.GetDecodedLength();
-        if(requiredLength is 0)
-            return Secret<byte>.Empty;
-
-        byte* ptr = (byte*)NativeMemory.AllocZeroed((nuint)requiredLength);
-        try {
-            if(base32.TryDecode(new Span<byte>(ptr, requiredLength), out int bytesWritten) && bytesWritten == requiredLength) {
-                return new Secret<byte>(ptr, requiredLength);
+        return CreateBytes(base32.GetDecodedLength(), base32, static (encoded, destination) => {
+            if(!encoded.TryDecode(destination, out int bytesWritten) || bytesWritten != destination.Length) {
+                throw new InvalidOperationException("Failed to decode Base32 string directly into secure memory.");
             }
-            throw new InvalidOperationException("Failed to decode Base32 string directly into secure memory.");
-        }
-        catch {
-            NativeMemory.Free(ptr);
-            throw;
-        }
+        });
+    }
+
+    private static Secret<byte> CreateBytes<TState>(int length, TState state, Action<TState, Span<byte>> fill) {
+        if(length is 0) return Secret<byte>.Empty;
+
+        SecretBuffer buffer = new(length);
+        buffer.Initialize(state, fill);
+        return new Secret<byte>(buffer, length);
     }
 
     /// <summary>
@@ -312,12 +275,9 @@ public readonly unsafe partial struct Secret<T> :
     /// Provides safe, scoped access to the secret data as a <see cref="ReadOnlySpan{T}"/>.
     /// </summary>
     public void Expose(Action<ReadOnlySpan<T>> action) {
-        if(this._ptr is not null) {
-            this._disposeState?.ThrowIfDisposingOrDisposed(nameof(Secret<>));
-        }
-
+        using Borrow borrow = new(this);
         Preca.ThrowIfNull(action);
-        action(this._ptr is null ? [] : new ReadOnlySpan<T>(this._ptr, this._length));
+        action(borrow.Span);
     }
 
     /// <summary>
@@ -327,22 +287,18 @@ public readonly unsafe partial struct Secret<T> :
     /// <param name="state">The state object to pass to the action.</param>
     /// <param name="action">The action to execute, receiving the state and the secret span.</param>
     public void Expose<TState>(TState state, Action<TState, ReadOnlySpan<T>> action) where TState : allows ref struct {
-        if(this._ptr is not null) {
-            this._disposeState?.ThrowIfDisposingOrDisposed(nameof(Secret<>));
-        }
+        using Borrow borrow = new(this);
         Preca.ThrowIfNull(action);
-        action(state, this._ptr is null ? [] : new ReadOnlySpan<T>(this._ptr, this._length));
+        action(state, borrow.Span);
     }
 
     /// <summary>
     /// Provides safe, scoped access to the secret data and returns a result.
     /// </summary>
     public TResult Expose<TResult>(Func<ReadOnlySpan<T>, TResult> func) {
-        if(this._ptr is not null) {
-            this._disposeState?.ThrowIfDisposingOrDisposed(nameof(Secret<>));
-        }
+        using Borrow borrow = new(this);
         Preca.ThrowIfNull(func);
-        return func(this._ptr is null ? [] : new ReadOnlySpan<T>(this._ptr, this._length));
+        return func(borrow.Span);
     }
 
 
@@ -350,11 +306,23 @@ public readonly unsafe partial struct Secret<T> :
     /// Provides safe, scoped access to the secret data with a state object and returns a result, preventing closure allocations.
     /// </summary>
     public TResult Expose<TState, TResult>(TState state, Func<TState, ReadOnlySpan<T>, TResult> func) where TState : allows ref struct {
-        if(this._ptr is not null) {
-            this._disposeState?.ThrowIfDisposingOrDisposed(nameof(Secret<>));
-        }
+        using Borrow borrow = new(this);
         Preca.ThrowIfNull(func);
-        return func(state, this._ptr is null ? [] : new ReadOnlySpan<T>(this._ptr, this._length));
+        return func(state, borrow.Span);
+    }
+
+    private readonly ref struct Borrow {
+        private readonly SecretBuffer? _buffer;
+
+        public Borrow(in Secret<T> secret) {
+            this._buffer = secret._buffer;
+            this._buffer?.Acquire();
+            this.Span = this._buffer is null ? [] : new ReadOnlySpan<T>(this._buffer.Pointer, secret._length);
+        }
+
+        public ReadOnlySpan<T> Span { get; }
+
+        public void Dispose() => this._buffer?.DangerousRelease();
     }
 
     #endregion
@@ -370,59 +338,29 @@ public readonly unsafe partial struct Secret<T> :
     }
 
     /// <summary>
-    /// Securely clears and frees the unmanaged memory holding the secret.
+    /// Ends access through all copies. An outstanding access keeps the buffer alive until it returns.
     /// </summary>
-    public void Dispose() {
-        if(this._ptr is null) return;
-
-        if(this._disposeState.TryBeginDispose()) {
-            try {
-                CryptographicOperations.ZeroMemory(MemoryMarshal.AsBytes(new Span<T>(this._ptr, this._length)));
-                NativeMemory.Free(this._ptr);
-            }
-            finally {
-                this._disposeState.SetDisposed();
-            }
-        }
-    } 
+    public void Dispose() => this._buffer?.CloseBuffer();
 
     /// <summary>
     /// Compares two secrets in a way that is resistant to timing attacks.
     /// </summary>
     public bool Equals(Secret<T> other) {
-        if(this._ptr is not null) {
-            this._disposeState?.ThrowIfDisposingOrDisposed(nameof(Secret<>));
-        }
+        using Borrow left = new(this);
+        using Borrow right = new(other);
 
-        if(other._ptr is not null) {
-            other._disposeState?.ThrowIfDisposingOrDisposed(nameof(other));
-        }
-
-        if(this._length != other._length) return false;
-        if(this._ptr == other._ptr) return true;
-        if(this._ptr is null || other._ptr is null) return false;
-
-        return CryptographicOperations.FixedTimeEquals(
-            MemoryMarshal.AsBytes(new ReadOnlySpan<T>(this._ptr, this._length)),
-            MemoryMarshal.AsBytes(new ReadOnlySpan<T>(other._ptr, other._length))
-        );
+        return this._length == other._length &&
+            (ReferenceEquals(this._buffer, other._buffer) ||
+             CryptographicOperations.FixedTimeEquals(MemoryMarshal.AsBytes(left.Span), MemoryMarshal.AsBytes(right.Span)));
     }
 
     /// <summary>
     /// Compares this secret to a <see cref="ReadOnlySpan{T}"/> in a way that is resistant to timing attacks.
     /// </summary>
     public bool Equals(ReadOnlySpan<T> other) {
-        if(this._ptr is not null) {
-            this._disposeState?.ThrowIfDisposingOrDisposed(nameof(Secret<>));
-        }
-
-        if(this.Length != other.Length) return false;
-        if(this._ptr is null) return true;
-
-        return CryptographicOperations.FixedTimeEquals(
-            MemoryMarshal.AsBytes(new ReadOnlySpan<T>(this._ptr, this._length)),
-            MemoryMarshal.AsBytes(other)
-        );
+        using Borrow borrow = new(this);
+        return this._length == other.Length &&
+            CryptographicOperations.FixedTimeEquals(MemoryMarshal.AsBytes(borrow.Span), MemoryMarshal.AsBytes(other));
     }
 
     /// <inheritdoc/>
@@ -490,21 +428,15 @@ public readonly unsafe partial struct Secret<T> :
             condition is not 0 and not 1,
             static () => new ArgumentOutOfRangeException(nameof(condition), "Condition must be 0 or 1."));
 
-        if(ifOne._ptr is not null)
-            ifOne._disposeState?.ThrowIfDisposingOrDisposed(nameof(ifOne));
-
-        if(ifZero._ptr is not null)
-            ifZero._disposeState?.ThrowIfDisposingOrDisposed(nameof(ifZero));
-
+        using Borrow one = new(ifOne);
+        using Borrow zero = new(ifZero);
         if(ifOne.Length is 0) return Empty;
 
-        int byteLength = ifOne.Length * sizeof(T);
-        T* ptr = (T*)NativeMemory.AllocZeroed((nuint)byteLength);
-        Secret<T> result = new(ptr, ifOne.Length);
-
-        byte* p1 = (byte*)ifOne._ptr;
-        byte* p0 = (byte*)ifZero._ptr;
-        byte* pDst = (byte*)result._ptr;
+        ReadOnlySpan<byte> bytesOne = MemoryMarshal.AsBytes(one.Span);
+        ReadOnlySpan<byte> bytesZero = MemoryMarshal.AsBytes(zero.Span);
+        int byteLength = bytesOne.Length;
+        SecretBuffer buffer = new(byteLength);
+        Span<byte> destination = new(buffer.Pointer, byteLength);
 
         int mask = condition == 1 ? -1 : 0;
 
@@ -512,16 +444,23 @@ public readonly unsafe partial struct Secret<T> :
         int chunkSize = sizeof(nuint);
         nuint umask = (nuint)(nint)mask;
 
-        for(; i <= byteLength - chunkSize; i += chunkSize) {
-            ((nuint*)(pDst + i))[0] =
-                (((nuint*)(p1 + i))[0] & umask) |
-                (((nuint*)(p0 + i))[0] & ~umask);
-        }
-        for(; i < byteLength; i++) {
-            pDst[i] = (byte)((p1[i] & mask) | (p0[i] & ~mask));
-        }
+        try {
+            for(; i <= byteLength - chunkSize; i += chunkSize) {
+                nuint a = MemoryMarshal.Read<nuint>(bytesOne[i..]);
+                nuint b = MemoryMarshal.Read<nuint>(bytesZero[i..]);
+                nuint selected = (a & umask) | (b & ~umask);
+                MemoryMarshal.Write(destination[i..], in selected);
+            }
+            for(; i < byteLength; i++) {
+                destination[i] = (byte)((bytesOne[i] & mask) | (bytesZero[i] & ~mask));
+            }
 
-        return result;
+            return new Secret<T>(buffer, ifOne.Length);
+        }
+        catch {
+            buffer.CloseBuffer();
+            throw;
+        }
     }
 
     public static Secret<T> Select(in Secret<T> ifTrue, in Secret<T> ifFalse, bool condition) {
