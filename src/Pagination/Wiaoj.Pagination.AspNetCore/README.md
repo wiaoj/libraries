@@ -1,5 +1,21 @@
 # Wiaoj.Pagination.AspNetCore
 
+Link/query migration: formatting and component encoding delegate to Wiaoj.Http.AspNetCore/Wiaoj.Http.
+Pagination retains metadata, relation selection, page/cursor parameter names and directional decisions.
+Rfc8288LinkHeaderBuilder remains a public compatibility facade. Both HTTP packages support net10.0
+and net11.0, so this package retains its net10.0 target. No canonical sorting is applied.
+
+Generated links include PathBase and preserve repeated filter values individually. Reserved component
+data (&, =, #, +, %) is encoded rather than becoming URI syntax or being joined into one comma-separated
+value. Existing page/cursor/direction keys are replaced case-insensitively at their first position.
+This deliberately corrects the old multi-value/escaping behavior; safe single-value output remains
+semantically equivalent. Unrepresentable next/last page numbers are omitted instead of overflowing the
+int page-request contract. First/previous and representable int.MaxValue relations remain available.
+
+Run the HTTP and pagination regression solution with SDK 11 and .NET 10/11 runtimes:
+`dotnet test --solution Wiaoj.Http.slnx -c Release`. Existing pagination/OpenAPI tests remain separate;
+real HTTP/1.1 and HTTP/2 tests follow generated links including repeated/reserved query data.
+
 ASP.NET Core integration for the Wiaoj Pagination ecosystem, providing RFC 8288 Web Linking and SIMD-accelerated XxHash3 ETag evaluation with HTTP 304 Not Modified handling.
 
 Extension methods are exposed directly under the `Microsoft.AspNetCore.Builder` namespace for fluent Minimal API routing.

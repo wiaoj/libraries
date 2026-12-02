@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Wiaoj.Http</RootNamespace>
+    <AssemblyName>Wiaoj.Http</AssemblyName>
+    <PackageId>Wiaoj.Http</PackageId>
+    <IsPackable>true</IsPackable>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <Description>RFC-level HTTP primitives: BCP 47 language tags, Accept-Language, RFC 4647 lookup, entity-tags, Cache-Control, Vary, Link.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Wiaoj.Primitives" />
+    <PackageReference Include="Wiaoj.Preconditions" />
+    <None Include="README.md" Pack="true" PackagePath="/" />
+  </ItemGroup>
+
+</Project>

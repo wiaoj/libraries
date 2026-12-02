@@ -60,7 +60,9 @@
       "src\\Resilience\\Wiaoj.Resilience.Http\\Wiaoj.Resilience.Http.csproj",
       "src\\WellKnown\\Wiaoj.WellKnown\\Wiaoj.WellKnown.csproj",
       "src\\WellKnown\\Wiaoj.WellKnown.Discovery\\Wiaoj.WellKnown.Discovery.csproj",
-      "src\\WellKnown\\Wiaoj.WellKnown.JwtBearer\\Wiaoj.WellKnown.JwtBearer.csproj"
+      "src\\WellKnown\\Wiaoj.WellKnown.JwtBearer\\Wiaoj.WellKnown.JwtBearer.csproj",
+      "src\\Http\\Wiaoj.Http\\Wiaoj.Http.csproj",
+      "src\\Http\\Wiaoj.Http.AspNetCore\\Wiaoj.Http.AspNetCore.csproj"
     ]
   }
 }

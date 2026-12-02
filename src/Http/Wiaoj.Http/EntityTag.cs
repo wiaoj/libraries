@@ -1,0 +1,147 @@
+using System.Buffers;
+using Wiaoj.Http.Internal;
+using Wiaoj.Preconditions;
+using Wiaoj.Primitives.Buffers;
+
+namespace Wiaoj.Http;
+
+/// <summary>An HTTP entity-tag, with explicit strong and weak comparison semantics.</summary>
+public readonly struct EntityTag : IEquatable<EntityTag> {
+    private const string WeakPrefix = "W/";
+    private const string StrongPrefix = "\"";
+    private const string WeakQuotedPrefix = WeakPrefix + StrongPrefix;
+    private const int MaxOpaqueLength = 128;
+    private readonly string? _opaqueTag;
+    private EntityTag(string opaqueTag, bool weak) { _opaqueTag = opaqueTag; IsWeak = weak; }
+    public string OpaqueTag => _opaqueTag ?? string.Empty;
+    public bool IsWeak { get; }
+    public bool IsEmpty => _opaqueTag is null;
+
+    public static EntityTag Strong(string opaqueTag) => Create(opaqueTag, false);
+    public static EntityTag Weak(string opaqueTag) => Create(opaqueTag, true);
+    private static EntityTag Create(string value, bool weak) {
+        Preca.ThrowIfNull(value);
+        if(!IsValidOpaque(value)) throw new ArgumentException("Invalid entity-tag opaque value.", nameof(value));
+        return new(value, weak);
+    }
+
+    public static bool TryParse(string? value, out EntityTag tag) => TryParse(value.AsSpan(),out tag,HttpParseMode.Strict);
+    public static bool TryParse(string? value, out EntityTag tag, HttpParseMode mode) => TryParse(value.AsSpan(), out tag, mode);
+    public static bool TryParse(ReadOnlySpan<char> value, out EntityTag tag) => TryParse(value,out tag,HttpParseMode.Strict);
+    public static bool TryParse(ReadOnlySpan<char> value, out EntityTag tag, HttpParseMode mode) {
+        if(!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
+        tag = default;
+        if(!TryRead(value, out var opaque, out bool weak, mode)) return false;
+        tag = new(opaque.ToString(), weak);
+        return true;
+    }
+    private static bool TryRead(ReadOnlySpan<char> value, out ReadOnlySpan<char> opaque, out bool weak, HttpParseMode mode) {
+        value = value.Trim(HttpSyntax.OptionalWhitespace);
+        weak = value.StartsWith(WeakPrefix, mode == HttpParseMode.Tolerant ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+        if(weak) value = value[WeakPrefix.Length..];
+        opaque = default;
+        if(value.Length < 2 || value[0] != HttpSyntax.Quote || value[^1] != HttpSyntax.Quote) return false;
+        value = value[1..^1];
+        if(!IsValidOpaque(value)) return false;
+        opaque = value;
+        return true;
+    }
+    private static bool IsValidOpaque(ReadOnlySpan<char> value) {
+        if(value.Length > MaxOpaqueLength) return false;
+        foreach(char c in value) if(c is < '\x21' or '"' or '\x7f' or > '\xff') return false;
+        return true;
+    }
+    public static bool IsAny(string? condition) => condition.AsSpan().Trim(HttpSyntax.OptionalWhitespace).SequenceEqual(HttpSyntax.Wildcard);
+
+    public static IReadOnlyList<EntityTag> ParseList(string? condition) => ParseList(condition,HttpInputLimits.Unlimited,HttpParseMode.Strict);
+    public static IReadOnlyList<EntityTag> ParseList(string? condition, HttpParseMode mode) => ParseList(condition,HttpInputLimits.Unlimited,mode);
+    public static IReadOnlyList<EntityTag> ParseList(string? condition, HttpInputLimits limits) => ParseList(condition,limits,HttpParseMode.Strict);
+    public static IReadOnlyList<EntityTag> ParseList(string? condition, HttpInputLimits limits, HttpParseMode mode) {
+        if(TryParseList(condition,out var result,limits,mode)==HttpParseStatus.LimitExceeded) throw new ArgumentException("HTTP input exceeds configured limits.",nameof(condition));
+        return result;
+    }
+    public static HttpParseStatus TryParseList(string? condition, out IReadOnlyList<EntityTag> result) => TryParseList(condition,out result,HttpInputLimits.Unlimited,HttpParseMode.Strict);
+    public static HttpParseStatus TryParseList(string? condition, out IReadOnlyList<EntityTag> result, HttpParseMode mode) => TryParseList(condition,out result,HttpInputLimits.Unlimited,mode);
+    public static HttpParseStatus TryParseList(string? condition, out IReadOnlyList<EntityTag> result, HttpInputLimits limits) => TryParseList(condition,out result,limits,HttpParseMode.Strict);
+    public static HttpParseStatus TryParseList(string? condition, out IReadOnlyList<EntityTag> result, HttpInputLimits limits, HttpParseMode mode) {
+        ArgumentNullException.ThrowIfNull(limits);
+        result = Array.Empty<EntityTag>();
+        if(!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
+        if(!ReferenceEquals(limits,HttpInputLimits.Unlimited) && (!limits.Allows(condition?.Length ?? 0, 0) || !limits.Allows(condition?.Length ?? 0, CountConditions(condition,limits.MaxItems)))) return HttpParseStatus.LimitExceeded;
+        if(string.IsNullOrWhiteSpace(condition) || IsAny(condition)) return HttpParseStatus.Success;
+        InlineBuffer<EntityTag> storage = default;
+        var tags = new ValueList<EntityTag>(storage);
+        try {
+            var enumerator = new ConditionEnumerator(condition);
+            while(enumerator.MoveNext()) if(TryParse(enumerator.Current, out var tag, mode)) tags.Add(tag);
+            result = tags.AsSpan().ToArray();
+            return HttpParseStatus.Success;
+        } finally { tags.Dispose(); }
+    }
+    internal static int CountConditions(ReadOnlySpan<char> condition, int maxItems) {
+        if(condition.IsWhiteSpace()) return 0;
+        int count = 0;
+        var enumerator = new ConditionEnumerator(condition);
+        while(enumerator.MoveNext()) { count++; if(count > maxItems) break; }
+        return count;
+    }
+
+    /// <summary>Scans a raw condition without allocating tags, substrings, or a list. Wildcard is caller policy.</summary>
+    public static bool MatchesAnyCondition(ReadOnlySpan<char> condition, in EntityTag current) => MatchesCondition(condition, current, false);
+    internal static bool MatchesCondition(ReadOnlySpan<char> condition, in EntityTag current, bool strong) {
+        if(current.IsEmpty) return false;
+        var enumerator = new ConditionEnumerator(condition);
+        while(enumerator.MoveNext()) {
+            if(TryRead(enumerator.Current, out var opaque, out bool weak, HttpParseMode.Strict) && (!strong || (!weak && !current.IsWeak)) && opaque.SequenceEqual(current.OpaqueTag)) return true;
+        }
+        return false;
+    }
+    public static bool AnyWeaklyMatches(IReadOnlyList<EntityTag> condition, in EntityTag current) {
+        for(int i = 0; i < condition.Count; i++) if(condition[i].WeaklyMatches(current)) return true;
+        return false;
+    }
+    public bool WeaklyMatches(in EntityTag other) => !IsEmpty && !other.IsEmpty && OpaqueTag == other.OpaqueTag;
+    public bool StronglyMatches(in EntityTag other) => !IsWeak && !other.IsWeak && WeaklyMatches(other);
+    public bool Equals(EntityTag other) => IsWeak == other.IsWeak && _opaqueTag == other._opaqueTag;
+    public override bool Equals(object? obj) => obj is EntityTag other && Equals(other);
+    public override int GetHashCode() => HashCode.Combine(_opaqueTag, IsWeak);
+    public override string ToString() => IsEmpty ? throw new InvalidOperationException("A default entity-tag has no wire representation.") : string.Concat(IsWeak ? WeakQuotedPrefix : StrongPrefix, OpaqueTag, StrongPrefix);
+
+    /// <summary>Writes a tag into caller-owned storage without allocating a string.</summary>
+    public int GetFormattedLength() => IsEmpty ? throw new InvalidOperationException("A default entity-tag has no wire representation.")
+        : OpaqueTag.Length + (IsWeak ? WeakQuotedPrefix.Length + StrongPrefix.Length : StrongPrefix.Length * 2);
+
+    public bool TryFormat(Span<char> destination, out int charsWritten) {
+        charsWritten = 0;
+        if(IsEmpty) return false;
+        int length = GetFormattedLength();
+        if(destination.Length < length) return false;
+        int offset = 0;
+        if(IsWeak) { WeakPrefix.AsSpan().CopyTo(destination); offset = WeakPrefix.Length; }
+        destination[offset++] = HttpSyntax.Quote;
+        OpaqueTag.AsSpan().CopyTo(destination[offset..]);
+        destination[length - 1] = HttpSyntax.Quote;
+        charsWritten = length;
+        return true;
+    }
+
+    private ref struct ConditionEnumerator(ReadOnlySpan<char> text) {
+        private readonly ReadOnlySpan<char> _text = text;
+        private int _offset;
+        public ReadOnlySpan<char> Current { get; private set; }
+        public bool MoveNext() {
+            if(_offset > _text.Length) return false;
+            if(_offset == _text.Length) { Current = default; _offset++; return true; }
+            int start = _offset;
+            bool quoted = false;
+            while(_offset < _text.Length) {
+                char c = _text[_offset++];
+                if(c == HttpSyntax.Quote) quoted = !quoted;
+                if(c == HttpSyntax.ListSeparator && !quoted) { Current = _text[start..(_offset - 1)]; return true; }
+            }
+            Current = _text[start..];
+            _offset++;
+            return true;
+        }
+    }
+}
