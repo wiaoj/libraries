@@ -29,6 +29,21 @@ public sealed class ResponseHeaderReaderTests {
         Assert.Equal(HttpValueParseStatus.Unsupported, large.TryGetPolicy(out _));
         Assert.Equal(HttpValueParseStatus.Success, CacheControlHeaderReader.TryParse("max-age=\"00060\"", out var quoted));
         Assert.Equal(HttpValueParseStatus.Success, quoted.TryGetPolicy(out var seconds)); Assert.Equal(60, seconds.MaxAge);
+        Assert.Equal("max-age=00060", quoted.ToString());
+        Assert.Equal("max-age=999999999999999999999", large.ToString());
+        var constructed = new CacheDirective("S-MAXAGE", "00060");
+        Assert.Equal("s-maxage", constructed.Name);
+        Assert.Equal("00060", constructed.Value);
+    }
+    [Theory]
+    [InlineData("max-age", null)]
+    [InlineData("MAX-AGE", "")]
+    [InlineData("max-age", " 60")]
+    [InlineData("s-maxage", "-1")]
+    [InlineData("s-maxage", "one")]
+    [InlineData("S-MAXAGE", "1.5")]
+    public void Delta_seconds_directive_construction_requires_ascii_digits(string name, string? value) {
+        Assert.Throws<ArgumentException>(() => new CacheDirective(name, value));
     }
     [Theory]
     [InlineData("max-age=-1")]
