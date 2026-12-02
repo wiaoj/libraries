@@ -19,7 +19,7 @@ semantically equivalent. Page numbers and Link callbacks use Int64, including ne
 At long.MaxValue the metadata has no next page, so incrementing cannot wrap.
 
 Run the HTTP and pagination regression solution with SDK 11 and .NET 10/11 runtimes:
-`dotnet test --solution Wiaoj.Http.slnx -c Release`. Existing pagination/OpenAPI tests remain separate;
+`dotnet test --solution .github/test-filters/http-pagination.slnf -c Release`. Existing pagination/OpenAPI tests remain separate;
 real HTTP/1.1 and HTTP/2 tests follow generated links including repeated/reserved query data.
 
 ASP.NET Core integration for the Wiaoj Pagination ecosystem, providing RFC 8288 Web Linking and SIMD-accelerated XxHash3 ETag evaluation with HTTP 304 Not Modified handling.
