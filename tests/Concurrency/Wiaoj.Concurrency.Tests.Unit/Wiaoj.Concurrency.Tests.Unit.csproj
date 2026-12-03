@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -10,11 +10,11 @@
     <PackageReference Include="xunit.v3" />
     <PackageReference Include="xunit.runner.visualstudio" />
   </ItemGroup>
-	
-	<ItemGroup>
-		<ProjectReference Include="..\..\src\Endpoints\Wiaoj.Endpoints\Wiaoj.Endpoints.csproj" />
-	</ItemGroup>
-	
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\Extensions\Concurrency\Wiaoj.Concurrency\Wiaoj.Concurrency.csproj" />
+  </ItemGroup>
+
   <ItemGroup>
     <Using Include="Xunit" />
   </ItemGroup>

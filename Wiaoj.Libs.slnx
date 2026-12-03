@@ -171,26 +171,26 @@
     <Project Path="src/WellKnown/Wiaoj.WellKnown.JwtBearer/Wiaoj.WellKnown.JwtBearer.csproj" />
     <Project Path="src/WellKnown/Wiaoj.WellKnown/Wiaoj.WellKnown.csproj" />
   </Folder>
-  <Folder Name="/tests/">
-    <Project Path="tests/Wiaoj.Concurrency.Tests.Unit/Wiaoj.Concurrency.Tests.Unit.csproj" Id="c5b97f1f-96ca-4a9c-afba-5df78c91a236" />
-    <Project Path="tests/Wiaoj.Endpoints.Tests.Unit/Wiaoj.Endpoints.Tests.Unit.csproj" Id="bd191de3-32fc-470d-be1c-b855f0730c68" />
-    <Project Path="tests/Wiaoj.Extensions.DependencyInjection.Tests.Unit/Wiaoj.Extensions.DependencyInjection.Tests.Unit.csproj" Id="dba407f5-a6c7-4f26-8bf6-f330e9e0a649" />
-    <Project Path="tests/Wiaoj.Modulith.Tests.Unit/Wiaoj.Modulith.Tests.Unit.csproj" Id="9f4c2996-1708-4765-950a-b19ff6a0f078" />
-    <Project Path="tests/Wiaoj.Primitives.Tests.Unit/Wiaoj.Primitives.Tests.Unit.csproj" Id="cef5fdb1-e581-46b4-964c-d5f75f7db1ff" />
-    <Project Path="tests/Wiaoj.RateLimiting.Tests.Unit/Wiaoj.RateLimiting.Tests.Unit.csproj" Id="a0e5a3bd-5e5a-4a9d-91bb-313fbd1af895" />
-    <Project Path="tests/Wiaoj.Security.Tests.Unit/Wiaoj.Security.Tests.Unit.csproj" Id="9514b855-ab9c-4310-9c23-6438d123b24d" />
-  </Folder>
   <Folder Name="/tests/BloomFilter/">
     <Project Path="tests/BloomFilter/Wiaoj.BloomFilter.Redis.Tests.Unit/Wiaoj.BloomFilter.Redis.Tests.Unit.csproj" />
     <Project Path="tests/BloomFilter/Wiaoj.BloomFilter.Tests.Unit/Wiaoj.BloomFilter.Tests.Unit.csproj" Id="7e199388-2442-4420-844b-3cc58288d009" />
+  </Folder>
+  <Folder Name="/tests/Concurrency/">
+    <Project Path="tests/Concurrency/Wiaoj.Concurrency.Tests.Unit/Wiaoj.Concurrency.Tests.Unit.csproj" Id="c5b97f1f-96ca-4a9c-afba-5df78c91a236" />
   </Folder>
   <Folder Name="/tests/Ddd/">
     <Project Path="tests/Ddd/Wiaoj.Ddd.Tests.Unit/Wiaoj.Ddd.Tests.Unit.csproj" Id="ac985ecb-c629-44c3-b5a7-3ee827cbffe6" />
     <Project Path="tests/Ddd/Wiaoj.Ddd.EntityFrameworkCore.Tests.Integration/Wiaoj.Ddd.EntityFrameworkCore.Tests.Integration.csproj" />
   </Folder>
+  <Folder Name="/tests/DependencyInjection/">
+    <Project Path="tests/DependencyInjection/Wiaoj.Extensions.DependencyInjection.Tests.Unit/Wiaoj.Extensions.DependencyInjection.Tests.Unit.csproj" Id="dba407f5-a6c7-4f26-8bf6-f330e9e0a649" />
+  </Folder>
   <Folder Name="/tests/DistributedCounter/">
     <Project Path="tests/DistributedCounter/Wiaoj.DistributedCounter.Redis.Tests.Integration/Wiaoj.DistributedCounter.Redis.Tests.Integration.csproj" Id="267e56ef-24da-47b0-98f4-b9b0173c8e68" />
     <Project Path="tests/DistributedCounter/Wiaoj.DistributedCounter.Tests.Unit/Wiaoj.DistributedCounter.Tests.Unit.csproj" Id="3b49f798-09fc-4e18-899b-5011603b215f" />
+  </Folder>
+  <Folder Name="/tests/Endpoints/">
+    <Project Path="tests/Endpoints/Wiaoj.Endpoints.Tests.Unit/Wiaoj.Endpoints.Tests.Unit.csproj" Id="bd191de3-32fc-470d-be1c-b855f0730c68" />
   </Folder>
   <Folder Name="/tests/Http/">
     <Project Path="tests/Http/Wiaoj.Http.Tests.Unit/Wiaoj.Http.Tests.Unit.csproj" />
@@ -206,6 +206,9 @@
     <Project Path="tests/Identifiers/Wiaoj.Identifiers.EntityFrameworkCore.Tests.Integration/Wiaoj.Identifiers.EntityFrameworkCore.Tests.Integration.csproj" />
     <Project Path="tests/Identifiers/Wiaoj.Identifiers.Tests.Unit/Wiaoj.Identifiers.Tests.Unit.csproj" />
   </Folder>
+  <Folder Name="/tests/Modulith/">
+    <Project Path="tests/Modulith/Wiaoj.Modulith.Tests.Unit/Wiaoj.Modulith.Tests.Unit.csproj" Id="9f4c2996-1708-4765-950a-b19ff6a0f078" />
+  </Folder>
   <Folder Name="/tests/Net/">
     <Project Path="tests/Net/Wiaoj.Net.Tests.Unit/Wiaoj.Net.Tests.Unit.csproj" />
   </Folder>
@@ -216,6 +219,9 @@
     <Project Path="tests/Pagination/Wiaoj.Pagination.OpenApi.Tests.Unit/Wiaoj.Pagination.OpenApi.Tests.Unit.csproj" />
     <Project Path="tests/Pagination/Wiaoj.Pagination.Tests.Unit/Wiaoj.Pagination.Tests.Unit.csproj" Id="63446244-a358-4a02-9cf8-e8d3dc69150d" />
   </Folder>
+  <Folder Name="/tests/Primitives/">
+    <Project Path="tests/Primitives/Wiaoj.Primitives.Tests.Unit/Wiaoj.Primitives.Tests.Unit.csproj" Id="cef5fdb1-e581-46b4-964c-d5f75f7db1ff" />
+  </Folder>
   <Folder Name="/tests/Querying/">
     <Project Path="tests/Querying/Wiaoj.Querying.AspNetCore.Tests.Unit/Wiaoj.Querying.AspNetCore.Tests.Unit.csproj" />
     <Project Path="tests/Querying/Wiaoj.Querying.OpenApi.Tests.Unit/Wiaoj.Querying.OpenApi.Tests.Unit.csproj" />
@@ -223,12 +229,18 @@
     <Project Path="tests/Querying/Wiaoj.Querying.Tests.Integration/Wiaoj.Querying.Tests.Integration.csproj" Id="114e3316-eebd-41ce-987b-e528d4b7136b" />
     <Project Path="tests/Querying/Wiaoj.Querying.Tests.Unit/Wiaoj.Querying.Tests.Unit.csproj" Id="28500331-19a0-440a-9400-2f19e2a2c489" />
   </Folder>
+  <Folder Name="/tests/RateLimiting/">
+    <Project Path="tests/RateLimiting/Wiaoj.RateLimiting.Tests.Unit/Wiaoj.RateLimiting.Tests.Unit.csproj" Id="a0e5a3bd-5e5a-4a9d-91bb-313fbd1af895" />
+  </Folder>
   <Folder Name="/tests/Resilience/">
     <Project Path="tests/Resilience/Wiaoj.Resilience.Tests.Unit/Wiaoj.Resilience.Tests.Unit.csproj" Id="415fcbe2-6fa6-4343-98bc-bea12a543110" />
   </Folder>
   <Folder Name="/tests/Results/">
     <Project Path="tests/Results/Wiaoj.Results.AspNetCore.Tests.Unit/Wiaoj.Results.AspNetCore.Tests.Unit.csproj" />
     <Project Path="tests/Results/Wiaoj.Results.Tests.Unit/Wiaoj.Results.Tests.Unit.csproj" />
+  </Folder>
+  <Folder Name="/tests/Security/">
+    <Project Path="tests/Security/Wiaoj.Security.Tests.Unit/Wiaoj.Security.Tests.Unit.csproj" Id="9514b855-ab9c-4310-9c23-6438d123b24d" />
   </Folder>
   <Folder Name="/tests/Serialization/">
     <Project Path="tests/Serialization/Wiaoj.Serialization.DependencyInjection.Tests.Unit/Wiaoj.Serialization.DependencyInjection.Tests.Unit.csproj" />
