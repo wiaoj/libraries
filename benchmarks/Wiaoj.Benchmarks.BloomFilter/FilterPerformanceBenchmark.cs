@@ -1,65 +1,68 @@
-﻿using BenchmarkDotNet.Attributes;
+using BenchmarkDotNet.Attributes;
+using BenchmarkDotNet.Configs;
+using BenchmarkDotNet.Jobs;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.IO;
 using System;
 using Wiaoj.BloomFilter;
 using Wiaoj.BloomFilter.Engine;
-using Wiaoj.Primitives;
 
 namespace Wiaoj.Benchmarks.BloomFilter;
 
-[MemoryDiagnoser] // RAM kullanımını gösterir
-[HtmlExporter]   // Sonuçları HTML olarak raporlar
+[MemoryDiagnoser]
+[HtmlExporter]
+[Config(typeof(IntrinsicsConfig))]
 public class FilterPerformanceBenchmark {
-    private InMemoryBloomFilter _simdFilter;
-    private InMemoryBloomFilter _noSimdFilter;
-    private byte[][] _testData;
+    private InMemoryBloomFilter _addFilter = null!;
+    private InMemoryBloomFilter _containsFilter = null!;
+    private byte[][] _testData = null!;
 
-    [Params(100_000)] // 100 bin öğe üzerinde test et
+    [Params(100_000)]
     public int Count;
 
     [GlobalSetup]
     public void Setup() {
-        var config = new BloomFilterConfiguration(
-            FilterName.Parse("bench"), Count, Percentage.FromDouble(0.01));
+        var factory = new BloomFilterConfigurationFactory();
+        var config = factory.Create(FilterName.Parse("bench"), Count, 0.01);
+        var context = new BloomFilterContext(
+            null, new RecyclableMemoryStreamManager(), NullLogger.Instance,
+            new BloomFilterOptions(), TimeProvider.System, factory);
+        this._addFilter = new InMemoryBloomFilter(config, context);
+        this._containsFilter = new InMemoryBloomFilter(config, context);
 
-        // SIMD Aktif
-        var optSimd = new BloomFilterOptions();
-        optSimd.Performance.EnableSimd = true;
-        _simdFilter = new InMemoryBloomFilter(config, null, NullLogger.Instance, optSimd, TimeProvider.System);
-
-        // SIMD Kapalı
-        var optNoSimd = new BloomFilterOptions();
-        optNoSimd.Performance.EnableSimd = false;
-        _noSimdFilter = new InMemoryBloomFilter(config, null, NullLogger.Instance, optNoSimd, TimeProvider.System);
-
-        // Test verisi oluştur
-        _testData = new byte[Count][];
-        for(int i = 0; i < Count; i++) {
-            _testData[i] = Guid.NewGuid().ToByteArray();
+        var random = new Random(42);
+        this._testData = new byte[Count][];
+        for(int i = 0; i < this._testData.Length; i++) {
+            byte[] key = new byte[16];
+            random.NextBytes(key);
+            this._testData[i] = key;
+            this._containsFilter.Add(key);
         }
     }
 
     [Benchmark]
-    public void Add_SIMD() {
-        for(int i = 0; i < _testData.Length; i++)
-            _simdFilter.Add(_testData[i]);
+    public void Add() {
+        foreach(byte[] key in this._testData)
+            this._addFilter.Add(key);
     }
 
     [Benchmark]
-    public void Add_NoSIMD() {
-        for(int i = 0; i < _testData.Length; i++)
-            _noSimdFilter.Add(_testData[i]);
+    public void ContainsHit() {
+        foreach(byte[] key in this._testData)
+            this._containsFilter.Contains(key);
     }
 
-    [Benchmark]
-    public void Contains_SIMD() {
-        for(int i = 0; i < _testData.Length; i++)
-            _simdFilter.Contains(_testData[i]);
+    [GlobalCleanup]
+    public void Cleanup() {
+        this._addFilter.Dispose();
+        this._containsFilter.Dispose();
     }
 
-    [Benchmark]
-    public void Contains_NoSIMD() {
-        for(int i = 0; i < _testData.Length; i++)
-            _noSimdFilter.Contains(_testData[i]);
+    public sealed class IntrinsicsConfig : ManualConfig {
+        public IntrinsicsConfig() {
+            AddJob(Job.Default.WithId("Default"));
+            // Process-wide switch; this compares more than Bloom's own vector paths.
+            AddJob(Job.Default.WithEnvironmentVariable("DOTNET_EnableHWIntrinsic", "0").WithId("NoHwIntrinsics"));
+        }
     }
 }
