@@ -2,6 +2,26 @@ namespace Wiaoj.Http.Tests.Unit;
 
 public sealed class HttpQueryTests {
     [Fact]
+    public void Result_does_not_allocate_for_empty_query_or_immediate_failures() {
+        static int Observe(HttpQueryReadResult result) => result switch {
+            HttpQuery query => query.Count,
+            InvalidQueryEncoding => 1,
+            QueryLimitExceeded => 2,
+            _ => -1
+        };
+        var limits = new HttpInputLimits(0, 0);
+        static int Exercise(HttpInputLimits limits) => Observe(HttpQuery.ReadEncoded(""))
+            + Observe(HttpQuery.ReadEncoded("%x"))
+            + Observe(HttpQuery.ReadEncoded("a", limits));
+        for(int i = 0; i < 512; i++) Exercise(limits);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        int sum = 0;
+        for(int i = 0; i < 512; i++) sum += Exercise(limits);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Equal(1536, sum);
+        Assert.Equal(0, allocated);
+    }
+    [Fact]
     public void Ordered_editing_preserves_duplicates_values_case_and_first_replacement_position() {
         QueryParameter[] input = [new("z", "1"), new("tag", "a"), new("Z", "2"), new("tag", "b"), new("flag"), new("empty", "")];
         var query = HttpQuery.Create(input); input[0] = default;
@@ -55,14 +75,14 @@ public sealed class HttpQueryTests {
     [InlineData("a=%ED%A0%80")]
     [InlineData("a=%F4%90%80%80")]
     public void Malformed_escapes_or_utf8_are_reported_without_partial_results(string raw) {
-        Assert.Equal(HttpValueParseStatus.Invalid, HttpQuery.TryParseEncoded(raw, out var result)); Assert.Empty(result);
+        Assert.True(HttpQuery.ReadEncoded(raw) is InvalidQueryEncoding);
         Assert.Throws<FormatException>(() => HttpQuery.ParseEncoded(raw));
     }
     [Fact]
     public void Malformed_utf16_defaults_nulls_and_invalid_comparison_are_rejected() {
         Assert.Throws<ArgumentException>(() => new QueryParameter("\ud800"));
         Assert.Throws<ArgumentException>(() => new QueryParameter("a", "\udc00"));
-        Assert.Equal(HttpValueParseStatus.Invalid, HttpQuery.TryParseEncoded("a=\ud800", out _));
+        Assert.True(HttpQuery.ReadEncoded("a=\ud800") is InvalidQueryEncoding);
         Assert.Throws<ArgumentException>(() => HttpQuery.Create(default(QueryParameter)));
         Assert.Throws<ArgumentNullException>(() => new QueryParameter(null!));
         Assert.Throws<ArgumentNullException>(() => HttpQuery.Create((HttpInputLimits)null!));
@@ -76,9 +96,9 @@ public sealed class HttpQueryTests {
         Assert.Throws<ArgumentException>(() => query.Append("b", "long"));
         Assert.Throws<ArgumentException>(() => query.SetValues("a", "1", "2", "3"));
         Assert.Throws<ArgumentException>(() => HttpQuery.Create(new HttpInputLimits(2, 1), new QueryParameter("ü")));
-        Assert.Equal(HttpValueParseStatus.LimitExceeded, HttpQuery.TryParseEncoded("&&", out _, new(3, 2)));
-        Assert.Equal(HttpValueParseStatus.LimitExceeded, HttpQuery.TryParseEncoded("x=+", out _, new(3, 1)));
-        Assert.Equal(HttpValueParseStatus.Success, HttpQuery.TryParseEncoded("", out var empty, new(0, 0))); Assert.Empty(empty);
+        Assert.True(HttpQuery.ReadEncoded("&&", new(3, 2)) is QueryLimitExceeded);
+        Assert.True(HttpQuery.ReadEncoded("x=+", new(3, 1)) is QueryLimitExceeded);
+        var empty = Assert.IsType<HttpQuery>(HttpQuery.ReadEncoded("", new(0, 0)).Value); Assert.Empty(empty);
         Assert.Throws<ArgumentException>(() => empty.Append("a"));
         Assert.Throws<ArgumentException>(() => HttpQuery.FromPairs(Pairs(), new(3, 1), QueryKeyComparison.Ordinal));
         static IEnumerable<KeyValuePair<string, string?>> Pairs() { yield return new("a", "1"); yield return new("b", "2"); throw new InvalidOperationException("Must stop at limit."); }

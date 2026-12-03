@@ -6,7 +6,7 @@ PageRequest. Do not annotate this custom binder with AsParameters. The explicit 
 constructor binds required fields; OpenAPI describes required fields without claiming they have defaults.
 Link page factories now receive `long` and metadata page schemas are int64; size remains int32.
 
-Link/query migration: formatting and component encoding delegate to Wiaoj.Http.AspNetCore/Wiaoj.Http.
+Paging builds links and ETags without shipping a dependency on the temporarily unpublished HTTP packages. See the repository migration note for provenance.
 Pagination retains metadata, relation selection, page/cursor parameter names and directional decisions.
 Rfc8288LinkHeaderBuilder remains a public compatibility facade. Both HTTP packages support net10.0
 and net11.0, so this package retains its net10.0 target. No canonical sorting is applied.

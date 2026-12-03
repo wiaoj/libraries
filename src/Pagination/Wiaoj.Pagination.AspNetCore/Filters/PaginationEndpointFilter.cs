@@ -1,6 +1,5 @@
 using System.Globalization;
-using Wiaoj.Http;
-using Wiaoj.Http.AspNetCore;
+using Wiaoj.Pagination.AspNetCore.Compatibility;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using System.Runtime.CompilerServices;
@@ -202,12 +201,10 @@ internal sealed class PaginationEndpointFilter : IEndpointFilter {
     private static void ApplyOffsetHeaders(HttpContext httpContext, PageMetadata metadata, PaginationOptions options) {
         if(metadata.IsEmpty || !options.EnableLinkHeaders) return;
 
-        PathString path = httpContext.Request.PathBase.Add(httpContext.Request.Path);
-        HttpQuery query = httpContext.Request.Query.ToHttpQuery();
-        var reference = HttpUriReference.ParseEncoded(path.ToUriComponent()).WithQuery(query);
+        var reference = PagingUri.FromRequest(httpContext.Request);
 
         string linkHeader = Rfc8288LinkHeaderBuilder.Build(metadata, page =>
-            reference.FormatWithQueryParameters(new QueryParameter(PaginationParameters.Page, page.ToString(CultureInfo.InvariantCulture))));
+            reference.Format(PaginationParameters.Page, page.ToString(CultureInfo.InvariantCulture)));
 
         if(!string.IsNullOrEmpty(linkHeader)) {
             httpContext.Response.Headers.Link = linkHeader;
@@ -217,12 +214,10 @@ internal sealed class PaginationEndpointFilter : IEndpointFilter {
     private static void ApplyCursorHeaders(HttpContext httpContext, CursorMetadata metadata, PaginationOptions options) {
         if(metadata.IsEmpty || !options.EnableLinkHeaders) return;
 
-        PathString path = httpContext.Request.PathBase.Add(httpContext.Request.Path);
-        HttpQuery query = httpContext.Request.Query.ToHttpQuery();
-        var reference = HttpUriReference.ParseEncoded(path.ToUriComponent()).WithQuery(query);
+        var reference = PagingUri.FromRequest(httpContext.Request);
 
         string linkHeader = Rfc8288LinkHeaderBuilder.Build(metadata, (cursor, direction) =>
-            reference.FormatWithQueryParameters(new QueryParameter(PaginationParameters.Cursor, cursor.Value), new QueryParameter(PaginationParameters.Direction, direction.ToString())));
+            reference.Format(PaginationParameters.Cursor, cursor.Value, PaginationParameters.Direction, direction.ToString()));
 
         if(!string.IsNullOrEmpty(linkHeader)) {
             httpContext.Response.Headers.Link = linkHeader;

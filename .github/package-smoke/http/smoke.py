@@ -11,11 +11,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 
-HTTP_PACKAGES = (
-    "Wiaoj.Http",
-    "Wiaoj.Http.AspNetCore",
-)
-PAGINATION_PACKAGES = HTTP_PACKAGES + (
+PAGINATION_PACKAGES = (
     "Wiaoj.Preconditions",
     "Wiaoj.Primitives",
     "Wiaoj.Pagination",
@@ -71,12 +67,12 @@ def check_consumer(feed: Path, entry_package: str, packages: tuple[str, ...], pr
         assets = json.loads((root / "obj" / "project.assets.json").read_text(encoding="utf-8"))
         for framework in ("net10.0", "net11.0"):
             target = assets["targets"][framework]
+            if any(key.split("/")[0] in {"Wiaoj.Http", "Wiaoj.Http.AspNetCore"} for key in target):
+                raise ValueError(f"{framework} restored an unpublished HTTP dependency")
             for package, packed_version in versions.items():
                 resolved = target.get(f"{package}/{packed_version}", {})
                 if resolved.get("type") != "package":
                     raise ValueError(f"{framework} did not restore {package}/{packed_version} as a package")
-                if package in HTTP_PACKAGES and f"lib/{framework}/{package}.dll" not in resolved.get("runtime", {}):
-                    raise ValueError(f"{framework} did not select the matching {package} runtime asset")
             subprocess.run(["dotnet", "build", "HttpPackageSmoke.csproj", "--no-restore",
                             "-c", "Release", "-f", framework, "--disable-build-servers", "-m:1"],
                            cwd=root, env=environment, check=True)
@@ -86,5 +82,6 @@ def check_consumer(feed: Path, entry_package: str, packages: tuple[str, ...], pr
 
 if __name__ == "__main__":
     feed = Path(sys.argv[1]).resolve(strict=True)
-    check_consumer(feed, "Wiaoj.Http.AspNetCore", HTTP_PACKAGES, "HttpConsumer.cs")
+    for archive in feed.glob("Wiaoj.Http.*.nupkg"):
+        raise ValueError(f"Unexpected unpublished HTTP package: {archive.name}")
     check_consumer(feed, "Wiaoj.Pagination.AspNetCore", PAGINATION_PACKAGES, "PaginationConsumer.cs")

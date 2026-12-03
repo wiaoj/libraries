@@ -69,7 +69,7 @@ cache policy. Their materialized output allocations are separate from prepared b
 
 `HttpRequest.GetRelativeUriReference` includes PathBase, Path and the raw QueryString without using Host
 or forwarded headers. It preserves encoded wire spelling; its query view follows RFC URI plus semantics.
-For ASP.NET form-decoded values use `IQueryCollection.ToHttpQuery`: it retains each StringValues element,
+For ASP.NET form-decoded values use `IQueryCollection.ReadQuery`: it retains each StringValues element,
 encodes decoded names/values once, and uses ordinal-ignore-case key lookup. Empty StringValues maps to a
 key-only pair. Both adapters accept explicit limits; neither performs canonical sorting or route selection.
 
