@@ -8,6 +8,7 @@ using Wiaoj.Webhooks.Internal;
 using Wiaoj.Webhooks.Security;
 using Wiaoj.Webhooks.Signing;
 using Wiaoj.Webhooks.Tests.Unit.TestData;
+using DnsResolver = Wiaoj.Net.DnsResolver;
 
 namespace Wiaoj.Webhooks.Tests.Unit.Security;
 

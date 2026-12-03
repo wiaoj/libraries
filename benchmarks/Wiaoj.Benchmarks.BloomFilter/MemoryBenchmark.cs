@@ -1,5 +1,5 @@
 ﻿using BenchmarkDotNet.Attributes;
-using Wiaoj.BloomFilter.Internal;
+using Wiaoj.BloomFilter.Engine;
 
 namespace Wiaoj.Benchmarks.BloomFilter;
 
