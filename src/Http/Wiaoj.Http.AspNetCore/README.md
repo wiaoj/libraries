@@ -25,6 +25,9 @@ service registration is needed.
 
 ## Quick start: conditional GET with a selected representation
 
+For a runnable example with separate English and Turkish representations, see the
+[standalone ASP.NET Core sample](../../../samples/Wiaoj.Samples.Http.AspNetCore/README.md).
+
 This example exposes a fixed public representation. In an application, resolve authorization, existence, and the relevant representation first; use the selected representation's validators and cache policy, not client input.
 
 ```csharp

@@ -20,6 +20,7 @@ jobs:
             10.0.x
             11.0.x
       - run: dotnet test --solution .github/test-filters/http-pagination.slnf -c Release
+      - run: dotnet build samples/Wiaoj.Samples.Http.AspNetCore/Wiaoj.Samples.Http.AspNetCore.csproj -c Release
       - run: dotnet run --project benchmarks/Wiaoj.Benchmarks.Http -c Release -- --verify-only
       - run: dotnet pack src/Pagination/Wiaoj.Pagination/Wiaoj.Pagination.csproj -c Release -o TestResults/packages
       - run: dotnet pack src/Pagination/Wiaoj.Pagination.AspNetCore/Wiaoj.Pagination.AspNetCore.csproj -c Release -o TestResults/packages
