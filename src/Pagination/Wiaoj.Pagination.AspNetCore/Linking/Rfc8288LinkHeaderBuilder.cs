@@ -1,4 +1,5 @@
-﻿using Wiaoj.Preconditions;
+using Wiaoj.Pagination.AspNetCore.Compatibility;
+using Wiaoj.Preconditions;
 using Wiaoj.Preconditions.Exceptions;
 
 namespace Wiaoj.Pagination.AspNetCore.Linking;
@@ -30,7 +31,7 @@ public static class Rfc8288Relations {
 /// </para>
 /// </remarks>
 public static class Rfc8288LinkHeaderBuilder {
-    /// <summary>Selects offset-page relations and delegates their wire formatting to Wiaoj.Http.</summary>
+    /// <summary>Selects offset-page relations and delegates their wire formatting to the internal paging formatter.</summary>
     public static string Build(PageMetadata metadata, Func<long, string> pageUriFactory) {
         Preca.ThrowIfNull(pageUriFactory);
         if(metadata.IsEmpty || metadata.TotalCount == 0) return string.Empty;
@@ -38,14 +39,14 @@ public static class Rfc8288LinkHeaderBuilder {
         string? previous = metadata.HasPrevious ? pageUriFactory(metadata.Page - 1) : null;
         string? next = metadata.HasNext ? pageUriFactory(metadata.Page + 1) : null;
         string? last = metadata.TotalPages > 1 ? pageUriFactory(metadata.TotalPages) : null;
-        return Wiaoj.Http.LinkHeader.BuildPaging(first, previous, next, last) ?? string.Empty;
+        return PagingLinkHeader.BuildPaging(first, previous, next, last) ?? string.Empty;
     }
-    /// <summary>Selects available cursor directions and delegates their wire formatting to Wiaoj.Http.</summary>
+    /// <summary>Selects available cursor directions and delegates their wire formatting to the internal paging formatter.</summary>
     public static string Build(CursorMetadata metadata, Func<CursorToken, CursorDirection, string> cursorUriFactory) {
         Preca.ThrowIfNull(cursorUriFactory);
         if(metadata.IsEmpty) return string.Empty;
         string? previous = metadata.HasPrevious && !metadata.StartCursor.IsEmpty ? cursorUriFactory(metadata.StartCursor, CursorDirection.Backward) : null;
         string? next = metadata.HasNext && !metadata.EndCursor.IsEmpty ? cursorUriFactory(metadata.EndCursor, CursorDirection.Forward) : null;
-        return Wiaoj.Http.LinkHeader.BuildPaging(null, previous, next, null) ?? string.Empty;
+        return PagingLinkHeader.BuildPaging(null, previous, next, null) ?? string.Empty;
     }
 }

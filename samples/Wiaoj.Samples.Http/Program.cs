@@ -55,9 +55,14 @@ static void ShowEntityTag(string input, HttpInputLimits limits) {
 }
 
 static void ShowQuery(string input, HttpInputLimits limits) {
-    HttpValueParseStatus status = HttpQuery.TryParseEncoded(input, out HttpQuery ordered, limits);
-    Console.WriteLine($"Query component (without '?'): {status}");
-    if (status != HttpValueParseStatus.Success) return;
+    HttpQueryReadResult result = HttpQuery.ReadEncoded(input, limits);
+    Console.WriteLine($"Query component (without '?'): {result switch {
+        HttpQuery => "Success",
+        InvalidQueryEncoding => "Invalid encoding",
+        QueryLimitExceeded => "Limit exceeded",
+        _ => "Uninitialized result"
+    }}");
+    if (result is not HttpQuery ordered) return;
     QueryCanonicalOptions policy = new() { NullValues = QueryNullValueHandling.KeyOnly };
     var pairs = ordered.Select(pair => new KeyValuePair<string, string?>(pair.Name, pair.Value));
     HttpParseStatus canonicalStatus = QueryCanonical.TryBuild(pairs, out string canonical, policy, limits);

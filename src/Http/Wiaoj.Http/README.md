@@ -133,7 +133,7 @@ The BCL may normalize whitespace when its typed header properties parse a value.
 ## Readers and URI references
 
 The canonical package source and HTTP tests now live in wiaoj/libraries under src/Http and tests/Http.
-Both packages target net10.0/net11.0 and follow the libraries
+Both HTTP projects target net11.0 and are temporarily excluded from NuGet publishing. They follow the libraries
 release train. The established minimum Primitives/Preconditions dependency remains 0.4.0-alpha.3.
 
 For repeated URI generation, FormatWithQueryParameters writes query replacements directly into the
@@ -302,3 +302,7 @@ instance on allocation-sensitive paths. EntityTag parsing has explicit strict/mo
 query construction has separate default/options/limits/full overloads. HttpInputLimits.Unlimited names
 the unrestricted default rather than using null as configuration. Nullable header/validator data still
 expresses genuinely missing HTTP metadata.
+
+For uncertain encoded query input, use HttpQuery.ReadEncoded. Match its C# 15 union as HttpQuery,
+InvalidQueryEncoding, or QueryLimitExceeded. ParseEncoded remains the throwing convenience for known
+valid input. See ../NET11-TRANSITION.md for the temporary packaging plan.
