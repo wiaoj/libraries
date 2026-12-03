@@ -19,12 +19,6 @@
 	</ItemGroup>
 
 	<ItemGroup>
-		<PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
-		<PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" />
-		<PackageReference Include="Microsoft.Extensions.Options" />
-	</ItemGroup>
-
-	<ItemGroup>
 		<ProjectReference Include="..\..\Preconditions\Wiaoj.Preconditions\Wiaoj.Preconditions.csproj" />
 		<!-- PrivateAssets="none": a project referencing only this package still gets the source generator. -->
 		<ProjectReference Include="..\Wiaoj.Identifiers.Abstractions\Wiaoj.Identifiers.Abstractions.csproj" PrivateAssets="none" />
