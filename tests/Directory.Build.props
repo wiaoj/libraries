@@ -11,7 +11,6 @@
         rather than a fight with an inherited value.
       - TreatWarningsAsErrors: no test project sets it today, and switching it on would fail the build on
         warnings that are already there (31 xUnit1051 in the Results suite alone).
-      - OutputType: only 7 of 40 test projects declare it; the rest take the SDK default.
   -->
 
   <PropertyGroup>
@@ -19,6 +18,7 @@
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
+    <OutputType>Exe</OutputType>
     <!-- xUnit v3 4.x hosts Microsoft Testing Platform v2. global.json selects native dotnet test mode. -->
     <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
   </PropertyGroup>

@@ -35,7 +35,8 @@ jobs:
         with:
           global-json-file: global.json
       - run: dotnet --info
-      - run: dotnet build Wiaoj.Libs.slnx -c Release
+      - name: Build without generating packages so package validation cannot mask test results
+        run: dotnet build Wiaoj.Libs.slnx -c Release -p:GeneratePackageOnBuild=false
       - name: Run all suites, including Redis containers, on Linux
         if: runner.os == 'Linux'
         run: dotnet test --solution Wiaoj.Libs.slnx -c Release --no-build --minimum-expected-tests 1
@@ -57,3 +58,6 @@ jobs:
           dotnet test --solution .github/test-filters/windows-libraries.slnf -c Release --no-build --minimum-expected-tests 1
       - name: Smoke-test native MTP coverage
         run: dotnet test --project tests/DependencyInjection/Wiaoj.Extensions.DependencyInjection.Tests.Unit/Wiaoj.Extensions.DependencyInjection.Tests.Unit.csproj -c Release --no-build --coverlet
+      - name: Validate packages against their published baselines
+        if: ${{ !cancelled() }}
+        run: dotnet build Wiaoj.Libs.slnx -c Release
