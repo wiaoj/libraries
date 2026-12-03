@@ -2,6 +2,15 @@
 
 Conventions every package in this repository follows. A pull request that changes a public API is checked against them.
 
+## Repository layout
+
+Keep source and test projects under the root `src/` and `tests/` directories.
+Group related projects by family (for example, `src/BloomFilter/` and
+`tests/BloomFilter/`). Use the same family name in the solution folders.
+Keep the existing project and assembly names when moving files. Update project
+references, solution entries, test filters and documented commands as applicable.
+Use `Wiaoj.Libs.slnx` rather than adding a solution for each family.
+
 ## NuGet packaging
 
 - Preserve each project's target frameworks, assembly name, package ID, and
