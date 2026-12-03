@@ -78,7 +78,7 @@ dependencies of your own package. 22 packages now declare ids they did not befor
 
 `System.IO.Hashing` is the clearest case: no product source file uses it. It exists because
 `Wiaoj.Primitives.Tests.Unit` compares our `XxHash3`/`XxHash128` against Microsoft's implementation
-(`tests/Wiaoj.Primitives.Tests.Unit/Hashing/XxHash3Tests.cs:6`, `XxHash128Tests.cs:6`) — a test-only oracle that
+(`tests/Primitives/Wiaoj.Primitives.Tests.Unit/Hashing/XxHash3Tests.cs:6`, `XxHash128Tests.cs:6`) — a test-only oracle that
 pinning promoted into two published manifests. Keeping the package is right (the differential test matters); its
 appearance in a consumer's manifest is an artifact of the switch, not a dependency of the code.
 

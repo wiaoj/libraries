@@ -14,10 +14,10 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\Extensions\Security\Wiaoj.Security.EntityFrameworkCore\Wiaoj.Security.EntityFrameworkCore.csproj" />
-    <ProjectReference Include="..\..\src\Extensions\Security\Wiaoj.Security.Rotation\Wiaoj.Security.Rotation.csproj" />
-    <ProjectReference Include="..\..\src\Extensions\Security\Wiaoj.Security.Testing\Wiaoj.Security.Testing.csproj" />
-    <ProjectReference Include="..\..\src\Extensions\Security\Wiaoj.Security\Wiaoj.Security.csproj" />
+    <ProjectReference Include="..\..\..\src\Extensions\Security\Wiaoj.Security.EntityFrameworkCore\Wiaoj.Security.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="..\..\..\src\Extensions\Security\Wiaoj.Security.Rotation\Wiaoj.Security.Rotation.csproj" />
+    <ProjectReference Include="..\..\..\src\Extensions\Security\Wiaoj.Security.Testing\Wiaoj.Security.Testing.csproj" />
+    <ProjectReference Include="..\..\..\src\Extensions\Security\Wiaoj.Security\Wiaoj.Security.csproj" />
   </ItemGroup>
 
   <ItemGroup>
