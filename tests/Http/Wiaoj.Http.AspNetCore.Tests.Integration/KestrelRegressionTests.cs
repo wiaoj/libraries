@@ -19,6 +19,40 @@ public sealed class KestrelRegressionTests(ITestOutputHelper output) {
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task Conditional_read_quick_start_keeps_cache_headers_consistent(bool http2) {
+        await using var server = await Server.Start(http2);
+        foreach(string method in new[] { "GET", "HEAD" }) {
+            using var fullRequest = server.Request(method, "/quick-start");
+            using var full = await server.Client.SendAsync(fullRequest, TestContext.Current.CancellationToken);
+            using var conditional = server.Request(method, "/quick-start");
+            conditional.Headers.IfNoneMatch.Add(new System.Net.Http.Headers.EntityTagHeaderValue("\"v1\""));
+            using var cached = await server.Client.SendAsync(conditional, TestContext.Current.CancellationToken);
+
+            Assert.Equal(HttpStatusCode.OK, full.StatusCode);
+            Assert.Equal(HttpStatusCode.NotModified, cached.StatusCode);
+            Assert.Equal("W/\"v1\"", full.Headers.ETag?.ToString());
+            Assert.Equal(full.Headers.ETag?.ToString(), cached.Headers.ETag?.ToString());
+            Assert.True(full.Headers.CacheControl?.Public);
+            Assert.Equal(TimeSpan.FromSeconds(60), full.Headers.CacheControl?.MaxAge);
+            Assert.Equal(full.Headers.CacheControl?.ToString(), cached.Headers.CacheControl?.ToString());
+            var expectedVary = new[] { "X-Existing", "Accept-Language", "Accept-Encoding" };
+            Assert.Equal(expectedVary, full.Headers.Vary);
+            Assert.Equal(expectedVary, cached.Headers.Vary);
+            Assert.Equal(method == "GET" ? Server.Payload : "", await full.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+            Assert.Empty(await cached.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
+        }
+
+        using var errorRequest = server.Request("GET", "/quick-start-error");
+        using var error = await server.Client.SendAsync(errorRequest, TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, error.StatusCode);
+        Assert.Null(error.Headers.ETag);
+        Assert.Null(error.Headers.CacheControl);
+        Assert.Equal(new[] { "X-Existing" }, error.Headers.Vary);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task Typed_writers_and_readers_round_trip_with_real_conditional_responses(bool http2) {
         await using var server = await Server.Start(http2);
         var language = AcceptLanguageValue.Create(new AcceptLanguagePreference(LanguageTag.Parse("tr-TR")), new AcceptLanguagePreference(LanguageTag.Parse("en"), new(500)), AcceptLanguagePreference.Wildcard(HttpQuality.Zero));
@@ -246,6 +280,16 @@ public sealed class KestrelRegressionTests(ITestOutputHelper output) {
             var previousLink = LinkHeaderValue.Create(new LinkValue("/items?page=1", "prev"));
             app.UseResponseCompression();
             app.Run(async context => {
+                if(context.Request.Path == "/quick-start" || context.Request.Path == "/quick-start-error") {
+                    context.Response.Headers.Vary = "X-Existing";
+                    if(context.TryHandleConditionalRead(policy)) return;
+                    if(context.Request.Path == "/quick-start-error") {
+                        context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                        return;
+                    }
+                    if(HttpMethods.IsGet(context.Request.Method)) await context.Response.WriteAsync(Payload, context.RequestAborted);
+                    return;
+                }
                 if(context.Request.Path == "/typed") {
                     var languages = AcceptLanguageHeader.Parse(context.Request.Headers.AcceptLanguage.ToString());
                     if(languages.Count != 3 || languages[0].Range != "tr-TR" || languages[1].Quality != .5 || languages[2].Quality != 0) { context.Response.StatusCode = 400; return; }

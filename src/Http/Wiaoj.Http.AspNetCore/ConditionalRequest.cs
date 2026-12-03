@@ -8,7 +8,7 @@ namespace Wiaoj.Http.AspNetCore;
 public readonly record struct ConditionalResponse(bool ResourceExists) {
     public ConditionalGetPolicy? Policy { get; init; }
     public DateTimeOffset? LastModified { get; init; }
-    /// <summary>With a policy, add ETag and Cache-Control on a final 200 GET/HEAD. Success Vary remains caller-owned.</summary>
+    /// <summary>With a policy, apply ETag, Cache-Control, and Vary on a final 200 GET/HEAD.</summary>
     public bool StampSuccessfulRead { get; init; }
 }
 
@@ -43,6 +43,7 @@ public static class ConditionalRequest {
                     if(stamp.Response.StatusCode == StatusCodes.Status200OK) {
                         stamp.Response.Headers.ETag = stamp.Policy.ETagHeader;
                         stamp.Response.Headers.CacheControl = stamp.Policy.CacheControl;
+                        ApplyVary(stamp.Response.Headers, stamp.Policy);
                     }
                     return Task.CompletedTask;
                 }, new SuccessStamp(response, policy));
@@ -58,12 +59,16 @@ public static class ConditionalRequest {
             if(policy is not null) {
                 response.Headers.ETag = policy.ETagHeader;
                 if(notModified) response.Headers.CacheControl = policy.CacheControl;
-                if(response.Headers.Vary.Count == 0) {
-                    if(policy.VaryHeader.Length > 0) response.Headers.Vary = policy.VaryHeader;
-                } else response.Headers.AppendVary(policy.VaryFields);
+                ApplyVary(response.Headers, policy);
             }
         }
         return true;
+    }
+
+    private static void ApplyVary(IHeaderDictionary headers, ConditionalGetPolicy policy) {
+        if(headers.Vary.Count == 0) {
+            if(policy.VaryHeader.Length > 0) headers.Vary = policy.VaryHeader;
+        } else headers.AppendVary(policy.VaryFields);
     }
 
     private sealed record SuccessStamp(HttpResponse Response, ConditionalGetPolicy Policy);

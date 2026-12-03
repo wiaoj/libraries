@@ -1,19 +1,19 @@
 # Wiaoj.Http.AspNetCore
 
-Adapters for ASP.NET Core 10 and 11. Use [Wiaoj.Http](https://github.com/wiaoj/libraries/blob/main/src/Http/Wiaoj.Http/README.md) for protocol semantics and this package for `HttpContext`, header and query integration. It references `Microsoft.AspNetCore.App` and adds no serialization, resilience, database, or result-model dependency.
+Adapters for ASP.NET Core 11. Use [Wiaoj.Http](https://github.com/wiaoj/libraries/blob/main/src/Http/Wiaoj.Http/README.md) for protocol semantics and this package for `HttpContext`, header and query integration. It references `Microsoft.AspNetCore.App` and adds no serialization, resilience, database, or result-model dependency.
 
-## Installation
+## Using this source revision
 
-```sh
-dotnet add package Wiaoj.Http.AspNetCore --prerelease
-```
-
-ASP.NET Core applications do not need a registration call. [HTTP package guide](https://github.com/wiaoj/libraries/blob/main/src/Http/README.md) · [Integration tests](https://github.com/wiaoj/libraries/blob/main/tests/Http/Wiaoj.Http.AspNetCore.Tests.Integration/README.md)
+This project targets `net11.0` only and is not currently published as a package from this repository.
+Use a project reference during the [packaging transition](../NET11-TRANSITION.md). No ASP.NET Core
+service registration is needed.
 
 ## Choose an entry point
 
 | API | Purpose |
 | --- | --- |
+| HttpContext.TryHandleConditionalRead | Recommended for an existing, selected GET/HEAD representation; applies one cache policy to the final 200 and to 304 |
+| HttpRequest.TryNegotiateLanguage | Select a supported language without changing culture, status, or headers |
 | ConditionalRequest.TryHandle | Explicit existence, wildcard, GET/HEAD and write preconditions (304/412) |
 | ConditionalGetPolicy | Immutable preformatted headers reusable across requests for the same representation |
 | IHeaderDictionary.AppendVary | Merge missing fields, with an allocation-free already-present fast path |
@@ -24,6 +24,9 @@ ASP.NET Core applications do not need a registration call. [HTTP package guide](
 | IHeaderDictionary.SetPreconditions / ReadPreconditions | Replace all four preconditions or snapshot raw header lines |
 
 ## Quick start: conditional GET with a selected representation
+
+For a runnable example with separate English and Turkish representations, see the
+[standalone ASP.NET Core sample](../../../samples/Wiaoj.Samples.Http.AspNetCore/README.md).
 
 This example exposes a fixed public representation. In an application, resolve authorization, existence, and the relevant representation first; use the selected representation's validators and cache policy, not client input.
 
@@ -40,11 +43,9 @@ var policy = new ConditionalGetPolicy(tag, cache);
 
 app.MapGet("/greeting", (HttpContext context) =>
 {
-    if (ConditionalRequest.TryHandle(context, new ConditionalResponse(true) { Policy = policy }, PreconditionEvaluationOptions.Default))
+    if (context.TryHandleConditionalRead(policy))
         return Results.Empty; // The helper already set the response status.
 
-    context.Response.Headers.SetEntityTag(tag);
-    context.Response.Headers.SetCacheControl(cache);
     return Results.Text("Hello");
 });
 
@@ -53,9 +54,14 @@ app.Run();
 
 | Outcome | Handler responsibility |
 | --- | --- |
-| Return `false` | Continue the ordinary response. For `ConditionalRequest`, write the normal success metadata and body yourself. |
+| Return `false` | Continue the ordinary response. Write the normal representation. The quick-start helper applies the selected cache policy if the final response is 200. |
 | Return `true` | Stop writing the normal response. Depending on the inputs, the helper already selected 304, 412, or 431. |
 | Ordinary routing, authorization, or validation failure | Preserve the normal outcome; do not turn a 401, 403, or read-time 404 into 304. Let the application establish that outcome before calling the helper. |
+
+The read helper is for GET/HEAD only, before the response starts. It takes the policy from the caller;
+it does not choose a cache lifetime or make a response public. Pass explicit `PreconditionEvaluationOptions`
+to bound parser work or use a custom clock. The default does not add a parser budget, so keep transport
+limits in place. For missing resources or a Last-Modified validator, use the detailed API below.
 
 For a conditional write, evaluate before mutation. The application's persistence boundary must enforce the same revision atomically; an HTTP helper alone cannot prevent a concurrent update after the check.
 
@@ -129,13 +135,12 @@ var policy = new ConditionalGetPolicy(EntityTag.Strong("revision-1"),
 // In the handler, after establishing that this resource exists:
 var selected = new ConditionalResponse(true) { Policy = policy, StampSuccessfulRead = true };
 if (ConditionalRequest.TryHandle(context, selected, PreconditionEvaluationOptions.Default)) return;
-context.Response.Headers.AppendVary("Accept-Language", "Accept-Encoding");
-// Write the normal representation; OnStarting stamps ETag/cache headers for a final 200.
+// Write the normal representation; OnStarting stamps ETag, Cache-Control and Vary for a final 200.
 ```
 
 Breaking migration: `ConditionalGet` and both `TryHandle` overloads are removed; migrate to
 `ConditionalRequest.TryHandle` and opt in to `StampSuccessfulRead` to retain final 200 GET/HEAD
-stamping. The successful response's Vary fields remain the caller's responsibility. The previous
+stamping. Policy Vary fields are merged on both 200 and 304 without replacing other fields. The previous
 raw cache-string facade now uses `ConditionalGetPolicy` to validate and prepare the headers.
 
 AppendVary preserves an existing header when it already contains the requested fields. Otherwise it
@@ -144,7 +149,7 @@ strings; measured zero managed allocation applies to the warmed helper path, exc
 HTTP transport, policy construction and initial header dictionary allocation.
 
 Migration: import Wiaoj.Http.AspNetCore for adapters and replace QueryCanonical.Build(request.Query)
-with request.Query.ToCanonicalQuery(). Both packages target .NET 10 and .NET 11; building from source requires SDK 11.
+with request.Query.ToCanonicalQuery(). Both projects in this source revision target .NET 11.
 
 ```powershell
 dotnet test --project tests/Http/Wiaoj.Http.AspNetCore.Tests.Unit/Wiaoj.Http.AspNetCore.Tests.Unit.csproj -c Release
@@ -170,9 +175,35 @@ When a read-only endpoint filter evaluates conditionals after a successful handl
 preserve 404/400 responses even with wildcard conditions. The handler still runs before a 304;
 serialization and response-body transmission are skipped.
 
-Query defaults preserve key case and repeated-value order. Existing consumers requiring the previous
-normalization must pass `QueryCanonicalOptions.CaseInsensitiveSorted`. Optional `HttpInputLimits`
-flow through the query adapter. TryToCanonicalQuery returns Success/LimitExceeded without throwing for a limit failure. See the core README for exact policies and restrictions.
+## Query: choose by input and intent
+
+For `?tag=red&tag=blue&q=a+b`, choose one path rather than feeding an already decoded value back into a parser:
+
+| Intent | Use | Meaning of the example |
+| --- | --- | --- |
+| Edit decoded values in an ASP.NET Core request | `request.Query.ReadQuery()` | Keeps both tag values. ASP.NET Core has already decoded `q` as `a b`. |
+| Read an encoded URI query with URI-component semantics | `HttpQuery.ReadEncoded("tag=red&tag=blue&q=a+b")` | Pass the query component without the leading `?`. Keeps both tag values; the literal plus in `a+b` is not a space. Match the result to distinguish invalid encoding from a limit violation. |
+| Produce a specified canonical string from decoded values | `request.Query.ToCanonicalQuery(options)` | Use only when your protocol specifies normalization. It is not a raw-wire round trip; the decoded space is encoded as `%20`. |
+
+Canonicalization defaults preserve key case and order within repeated values. Select
+`QueryCanonicalOptions.CaseInsensitiveSorted` only when the consuming protocol expects it.
+`TryToCanonicalQuery` reports a limit failure without throwing.
+
+## Language negotiation
+
+```csharp
+string[] supportedLanguages = ["en", "tr"];
+if (context.Request.TryNegotiateLanguage(supportedLanguages, "en", out var language))
+{
+    // Use language for representation selection before evaluating cache preconditions.
+}
+```
+
+The fallback is supplied by the application and cannot override a `q=0` exclusion.
+The helper does not set culture, `Content-Language`, `Vary`, or a response status. If the representation
+varies by language, include `Accept-Language` in its cache policy. Use `request.NegotiateLanguage` with
+explicit `HttpInputLimits` when you need to distinguish `LimitExceeded` from a successful parse with
+no acceptable language (null).
 
 ## Explicit overloads
 

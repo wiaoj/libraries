@@ -1,16 +1,13 @@
 # Wiaoj.Http
 
-Typed HTTP values, parsers, formatters, and conditional-request evaluation for .NET 10 and .NET 11. Use it to work with validators, cache metadata, language preferences, links, query parameters, and URI references without taking a dependency on ASP.NET Core.
+Typed HTTP values, parsers, formatters, and conditional-request evaluation for .NET 11. Use it to work with validators, cache metadata, language preferences, links, query parameters, and URI references without taking a dependency on ASP.NET Core.
 
 [HTTP package guide](https://github.com/wiaoj/libraries/blob/main/src/Http/README.md) · [ASP.NET Core adapter](https://github.com/wiaoj/libraries/blob/main/src/Http/Wiaoj.Http.AspNetCore/README.md)
 
-## Installation and quick start
+## Using this source revision
 
-```sh
-dotnet add package Wiaoj.Http --prerelease
-```
-
-For centrally managed solutions, pin the version in `Directory.Packages.props` and keep the project reference versionless. The example opts into prerelease packages; use an explicit approved version in production builds.
+This project targets `net11.0` only and is not currently published as a package from this repository.
+Use a project reference during the [packaging transition](../NET11-TRANSITION.md).
 
 ```csharp
 using Wiaoj.Http;
@@ -258,7 +255,7 @@ Pass `HttpInputLimits` to AcceptLanguage parsing, entity-tag list parsing or que
 to bound characters and raw item counts. Limits are opt-in; configure transport byte/header limits too.
 Query limits count decoded key/value characters before escaping, and count omitted null pairs as work.
 TryParse, TryParseList, TryBuild and PreconditionEvaluator.TryEvaluate return HttpParseStatus.LimitExceeded
-without throwing for excess input. Evaluate/Parse/Build remain throwing convenience wrappers. Configuration
+without throwing for excess input. Parse and Build remain throwing convenience wrappers. Configuration
 errors (null arguments, invalid enum values) still throw. Precondition limits aggregate all supplied lines
 before any match can short-circuit. Implement IPreconditionHeaders for a custom transport's header view;
 the generic evaluator carries struct implementations without boxing.
@@ -277,7 +274,7 @@ reuse LanguageCatalog/LanguageMatcher rather than enumerating Subtags or materia
 dotnet test --project tests/Http/Wiaoj.Http.Tests.Unit/Wiaoj.Http.Tests.Unit.csproj -c Release
 ```
 
-See the [unit test guide](https://github.com/wiaoj/libraries/blob/main/tests/Http/Wiaoj.Http.Tests.Unit/README.md) and [HTTP benchmark guide](https://github.com/wiaoj/libraries/blob/main/benchmarks/Wiaoj.Benchmarks.Http/README.md) for scope and methodology. Build the sources with the repository's pinned .NET SDK.
+See the [unit test guide](https://github.com/wiaoj/libraries/blob/main/tests/Http/Wiaoj.Http.Tests.Unit/README.md) and [HTTP benchmark guide](https://github.com/wiaoj/libraries/blob/main/benchmarks/Wiaoj.Benchmarks.Http/README.md) for scope and methodology. Build the sources with the .NET 11 SDK.
 
 ## Explicit overloads
 
