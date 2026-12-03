@@ -26,7 +26,7 @@ public sealed class MonotonicTimestampOverflowTests {
     [InlineData(4_611_686_018_427_387_903, 1_000_000_000)]
     [InlineData(-9_007_199_254_740_993, 1_000_000_000)]
     [InlineData(123_456_789, 1_000)]
-    [InlineData(987_654_321_987, 3)]
+    [InlineData(9_876_543_218, 3)] // At 1 GHz, the product exceeds long but the quotient fits.
     public void From_TimeProvider_ShouldScaleExactly(long rawTicks, long frequency) {
         FixedTimeProvider provider = new(0, frequency);
         MonotonicTimestamp.From(provider);
