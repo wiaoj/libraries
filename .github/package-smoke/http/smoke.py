@@ -65,19 +65,32 @@ def check_consumer(feed: Path, entry_package: str, packages: tuple[str, ...], pr
                        cwd=root, env=environment, check=True)
 
         assets = json.loads((root / "obj" / "project.assets.json").read_text(encoding="utf-8"))
-        for framework in ("net10.0", "net11.0"):
-            target = assets["targets"][framework]
-            if any(key.split("/")[0] in {"Wiaoj.Http", "Wiaoj.Http.AspNetCore"} for key in target):
-                raise ValueError(f"{framework} restored an unpublished HTTP dependency")
-            for package, packed_version in versions.items():
-                resolved = target.get(f"{package}/{packed_version}", {})
-                if resolved.get("type") != "package":
-                    raise ValueError(f"{framework} did not restore {package}/{packed_version} as a package")
-            subprocess.run(["dotnet", "build", "HttpPackageSmoke.csproj", "--no-restore",
-                            "-c", "Release", "-f", framework, "--disable-build-servers", "-m:1"],
-                           cwd=root, env=environment, check=True)
-            subprocess.run(["dotnet", str(root / "bin" / "Release" / framework / "HttpPackageSmoke.dll")],
-                           cwd=root, check=True)
+        framework = "net11.0"
+        target = assets["targets"][framework]
+        if any(key.split("/")[0] in {"Wiaoj.Http", "Wiaoj.Http.AspNetCore"} for key in target):
+            raise ValueError(f"{framework} restored an unpublished HTTP dependency")
+        for package, packed_version in versions.items():
+            resolved = target.get(f"{package}/{packed_version}", {})
+            if resolved.get("type") != "package":
+                raise ValueError(f"{framework} did not restore {package}/{packed_version} as a package")
+        subprocess.run(["dotnet", "build", "HttpPackageSmoke.csproj", "--no-restore",
+                        "-c", "Release", "-f", framework, "--disable-build-servers", "-m:1"],
+                       cwd=root, env=environment, check=True)
+        subprocess.run(["dotnet", str(root / "bin" / "Release" / framework / "HttpPackageSmoke.dll")],
+                       cwd=root, check=True)
+
+        # The same exact candidate must not accidentally advertise a .NET 10 asset.
+        incompatible = subprocess.run(
+            ["dotnet", "restore", "HttpPackageSmoke.csproj", "--configfile", str(config_path),
+             "--packages", str(root / "packages"), "-p:TargetFramework=net10.0",
+             "--disable-build-servers", "-m:1"],
+            cwd=root, env=environment, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        )
+        if incompatible.returncode == 0 or not any(
+            "NU1202" in line and entry_package in line for line in incompatible.stdout.splitlines()
+        ):
+            raise ValueError(f"Expected NU1202 for {entry_package} on net10.0:\n{incompatible.stdout}")
+        print(f"net10.0 rejected {entry_package} as expected (NU1202)")
 
 
 if __name__ == "__main__":

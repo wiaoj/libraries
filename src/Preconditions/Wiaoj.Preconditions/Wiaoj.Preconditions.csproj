@@ -3,7 +3,7 @@
 	<PropertyGroup>											 
 		<EnablePackageValidation>true</EnablePackageValidation>
 		<PackageValidationBaselineVersion>0.3.0-alpha.1</PackageValidationBaselineVersion>
-		<TargetFrameworks>net10.0</TargetFrameworks>
+		<TargetFrameworks>net11.0</TargetFrameworks>
 		<RootNamespace>Wiaoj.Preconditions</RootNamespace>
 
 		<!-- Package Configuration -->

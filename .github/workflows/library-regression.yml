@@ -1,0 +1,59 @@
+name: Library regression
+on:
+  pull_request:
+    paths:
+      - '**/*.csproj'
+      - '**/Directory.Build.props'
+      - 'Directory.Packages.props'
+      - 'global.json'
+      - 'Wiaoj.Libs.slnx'
+      - '.github/workflows/library-regression.yml'
+  push:
+    branches: [main]
+    paths:
+      - '**/*.csproj'
+      - '**/Directory.Build.props'
+      - 'Directory.Packages.props'
+      - 'global.json'
+      - 'Wiaoj.Libs.slnx'
+      - '.github/workflows/library-regression.yml'
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          global-json-file: global.json
+      - run: dotnet --info
+      - run: dotnet build Wiaoj.Libs.slnx -c Release
+      - name: Run all suites, including Redis containers, on Linux
+        if: runner.os == 'Linux'
+        run: dotnet test --solution Wiaoj.Libs.slnx -c Release --no-build --minimum-expected-tests 1
+      - name: Run all non-container suites on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          [xml] $solution = Get-Content Wiaoj.Libs.slnx -Raw
+          $projects = @($solution.SelectNodes('//Project') |
+            ForEach-Object { $_.GetAttribute('Path') } |
+            Where-Object { $_.StartsWith('tests/') -and $_ -notlike '*.Redis.Tests.Integration.csproj' })
+          if ($projects.Count -ne 42) { throw "Expected 42 non-container test projects, found $($projects.Count)." }
+          @{
+            solution = @{
+              path = '../../Wiaoj.Libs.slnx'
+              projects = $projects
+            }
+          } | ConvertTo-Json -Depth 4 | Set-Content .github/test-filters/windows-libraries.slnf
+          dotnet test --solution .github/test-filters/windows-libraries.slnf -c Release --no-build --minimum-expected-tests 1
+      - name: Smoke-test native MTP coverage
+        run: dotnet test --project tests/DependencyInjection/Wiaoj.Extensions.DependencyInjection.Tests.Unit/Wiaoj.Extensions.DependencyInjection.Tests.Unit.csproj -c Release --no-build --coverlet

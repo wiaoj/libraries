@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
 	<PropertyGroup>
-		<TargetFramework>net10.0</TargetFramework>
+		<TargetFramework>net11.0</TargetFramework>
 		<RootNamespace>Wiaoj.Webhooks.Testing</RootNamespace>
 		<AssemblyName>Wiaoj.Webhooks.Testing</AssemblyName>
 		<PackageId>Wiaoj.Webhooks.Testing</PackageId>
