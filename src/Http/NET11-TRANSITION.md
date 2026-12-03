@@ -6,8 +6,9 @@ Both Wiaoj.Http projects are .NET 11-only source projects during the API refacto
 They are not packable and are absent from the publishing solution. The debugger
 sample and HTTP tests follow the source projects to .NET 11.
 
-Only Wiaoj.Pagination.AspNetCore still depends on this behavior while targeting
-.NET 10. Its internal compatibility folder derives from the pre-migration
+Wiaoj.Pagination.AspNetCore retains the internal compatibility code across its
+.NET 11 retargeting, without adding a dependency on unpublished HTTP packages.
+Its compatibility folder derives from the pre-migration
 revision aeb5ebfd3e1da8d00c7876cf1d78fd614349da2d:
 
 | Local file | Source behavior |
@@ -17,8 +18,7 @@ revision aeb5ebfd3e1da8d00c7876cf1d78fd614349da2d:
 | PagingEntityTag.cs | EntityTag: format weak/strong tags, match strict wildcard and quoted lists with weak comparison |
 
 No HTTP types are exposed by Pagination and no shared source is linked across
-the package boundary. Once Pagination adopts .NET 11 and the shared HTTP API
-is ready, reconnect the project, delete these files and re-run transport and
+the package boundary. Once the shared HTTP API and package boundary are ready, reconnect the project, delete these files and re-run transport and
 clean package-restore coverage. Resume NuGet publishing only on explicit
 approval.
 

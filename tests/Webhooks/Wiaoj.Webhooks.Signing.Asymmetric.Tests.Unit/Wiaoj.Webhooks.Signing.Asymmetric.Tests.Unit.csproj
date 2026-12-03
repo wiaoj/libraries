@@ -1,15 +1,13 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
 	<NoWarn>$(NoWarn);WIAOJ_WEBHOOKS_ED25519</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="coverlet.collector" />
-    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="coverlet.MTP" />
 	  <PackageReference Include="xunit.v3" />
-	  <PackageReference Include="xunit.runner.visualstudio" />
   </ItemGroup>
 	
   <ItemGroup>
