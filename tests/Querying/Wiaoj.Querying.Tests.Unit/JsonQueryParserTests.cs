@@ -274,16 +274,16 @@ public class JsonQueryParserTests {
         }
 
         [Theory]
-        [InlineData(1500, "1500")]
-        [InlineData(-45.75, "-45.75")]
-        [InlineData(0, "0")]
-        [InlineData(0.001, "0.001")]
-        public void Should_Format_Numeric_Json_Values_To_Invariant_Strings(decimal numericValue, string expectedRaw) {
+        [InlineData("1500", "1500")]
+        [InlineData("-45.75", "-45.75")]
+        [InlineData("0", "0")]
+        [InlineData("1e-3", "0.001")]
+        public void Should_Format_Numeric_Json_Values_To_Invariant_Strings(string numericJson, string expectedRaw) {
             // Arrange
             string json = $$"""
             {
               "filters": [
-                { "field": "amount", "op": "gte", "value": {{numericValue.ToString(System.Globalization.CultureInfo.InvariantCulture)}} }
+                { "field": "amount", "op": "gte", "value": {{numericJson}} }
               ]
             }
             """;
