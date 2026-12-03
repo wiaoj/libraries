@@ -152,17 +152,24 @@ public class BloomFilterRegistrationTests {
 
         [Fact]
         public void Should_RegisterFileSystemStorage_WithCustomPath_When_PathOverloadUsed() {
-            ServiceCollection services = new();
-            services.AddBloomFilter(builder => {
-                builder.UseFileSystemStorage("/custom/bloom/dir");
-            });
+            DirectoryInfo temp = Directory.CreateTempSubdirectory("wiaoj-bloomfilter-registration-");
+            try {
+                string path = Path.Combine(temp.FullName, "storage");
+                ServiceCollection services = new();
+                services.AddBloomFilter(builder => {
+                    builder.UseFileSystemStorage(path);
+                });
 
-            using ServiceProvider sp = services.BuildServiceProvider();
-            IBloomFilterStorage storage = sp.GetRequiredService<IBloomFilterStorage>();
-            IOptions<FileSystemStorageOptions> options = sp.GetRequiredService<IOptions<FileSystemStorageOptions>>();
+                using ServiceProvider sp = services.BuildServiceProvider();
+                IBloomFilterStorage storage = sp.GetRequiredService<IBloomFilterStorage>();
+                IOptions<FileSystemStorageOptions> options = sp.GetRequiredService<IOptions<FileSystemStorageOptions>>();
 
-            Assert.IsType<FileSystemBloomFilterStorage>(storage);
-            Assert.Equal("/custom/bloom/dir", options.Value.Path);
+                Assert.IsType<FileSystemBloomFilterStorage>(storage);
+                Assert.Equal(path, options.Value.Path);
+                Assert.True(Directory.Exists(path));
+            } finally {
+                temp.Delete(recursive: true);
+            }
         }
 
         [Fact]
