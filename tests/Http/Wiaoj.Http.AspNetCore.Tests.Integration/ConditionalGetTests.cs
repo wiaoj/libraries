@@ -17,8 +17,6 @@ public sealed class ConditionalGetTests {
             var etag = weak ? EntityTag.Weak("revision") : EntityTag.Strong("revision");
             if(ConditionalRequest.TryHandle(context, new ConditionalResponse(true) { Policy = new ConditionalGetPolicy(etag, Cache, "Accept-Language", "accept-encoding"), StampSuccessfulRead = true }, PreconditionEvaluationOptions.Default)) return;
             context.Response.StatusCode = status;
-            // Successful-response Vary is intentionally the caller's responsibility.
-            context.Response.Headers.AppendVary("Accept-Language");
             if(status != 204 && !HttpMethods.IsHead(context.Request.Method)) {
                 await context.Response.WriteAsync("representation", context.RequestAborted);
             }
@@ -77,6 +75,7 @@ public sealed class ConditionalGetTests {
         Assert.Equal(status, (int)response.StatusCode);
         Assert.False(response.Headers.Contains("ETag"));
         Assert.False(response.Headers.Contains("Cache-Control"));
+        Assert.Equal(new[] { "Accept-Encoding" }, response.Headers.Vary);
     }
 
     [Fact]

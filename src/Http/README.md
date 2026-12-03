@@ -2,21 +2,22 @@
 
 Two packages for HTTP metadata in .NET. The core owns the protocol semantics; the ASP.NET Core adapter translates those semantics to framework request and response types. Use either at an application boundary without moving resource, tenant, or caching decisions into the library.
 
-| Package | Install when you need | What it does not decide |
+| Package | Use when you need | What it does not decide |
 | --- | --- | --- |
 | [Wiaoj.Http](Wiaoj.Http/README.md) | Typed validators and headers, language negotiation, query or URI construction, or an evaluator independent of ASP.NET Core | Which resource is selected, what languages exist, or where a URI is allowed to go |
 | [Wiaoj.Http.AspNetCore](Wiaoj.Http.AspNetCore/README.md) | Conditional request helpers, header adapters, or query handling for ASP.NET Core | Whether a request is authorized, whether a representation exists, or whether it may be cached publicly |
 
-Both projects target `net10.0` and `net11.0`. The adapter references the core and `Microsoft.AspNetCore.App`. The core depends on the Wiaoj primitives and argument guards but not on ASP.NET Core or an application container. The adapter does not require service registration.
+Both projects currently target `net11.0` only and are not packable during the [packaging transition](NET11-TRANSITION.md). The adapter references the core and `Microsoft.AspNetCore.App`. The core depends on the Wiaoj primitives and argument guards but not on ASP.NET Core or an application container. The adapter does not require service registration.
 
 ## Which API should I reach for?
 
 | Task | Start here |
 | --- | --- |
-| Revalidate a selected representation or evaluate a write precondition | `PreconditionEvaluator` in the core; `ConditionalRequest.TryHandle` in ASP.NET Core |
+| Revalidate an existing GET/HEAD representation | `context.TryHandleConditionalRead(policy)` in ASP.NET Core |
+| Evaluate write preconditions or supply detailed representation facts | `PreconditionEvaluator` in the core; `ConditionalRequest.TryHandle` in ASP.NET Core |
 | Prepare a cache policy, entity tag, or variant metadata | `CacheControl`, `EntityTag`, `VaryList`; apply them with the typed header writers |
 | Inspect upstream caching or link metadata | `HttpResponseHeaders.ReadEntityTag`, `ReadCacheControl`, `ReadVary`, and `ReadLinks`; inspect presence and status before using a value |
-| Use `Accept-Language` with a supported language list | `AcceptLanguageHeader` and `LanguageMatcher` or a prepared `LanguageCatalog`; keep fallback policy in the app |
+| Use `Accept-Language` with a supported language list | `request.TryNegotiateLanguage` in ASP.NET Core; `AcceptLanguageHeader` and `LanguageMatcher` in the core |
 | Add, replace, or retain repeated URI query parameters | `HttpQuery` and `HttpUriReference`; build from raw components or explicitly parse encoded input |
 | Produce a canonical, policy-controlled query string | `QueryCanonical` or `IQueryCollection.ToCanonicalQuery`; choose case, repeated-value order, and null policy deliberately |
 | Emit or parse relation metadata, such as a next-page link | `LinkHeader`, `HttpLink`, and `LinkHeaderReader`; compute page tokens elsewhere |
@@ -40,7 +41,7 @@ For example, a localized and compressed catalog can construct `Vary: Accept-Lang
 
 ## Build and verify
 
-Use the SDK selected by [global.json](../../global.json) and run these from the repository root:
+Use the .NET 11 SDK and run these from the repository root:
 
 ```sh
 dotnet test --project tests/Http/Wiaoj.Http.Tests.Unit/Wiaoj.Http.Tests.Unit.csproj -c Release
