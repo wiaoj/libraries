@@ -1,0 +1,73 @@
+name: .NET 11 published API comparison
+on:
+  pull_request:
+    branches: [cloud/net11-migration-audit, main]
+permissions:
+  contents: read
+jobs:
+  compare:
+    if: github.head_ref == 'cloud/net11-runtime-migration'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - package: Wiaoj.Primitives
+            project: src/Extensions/Primitives/Wiaoj.Primitives/Wiaoj.Primitives.csproj
+          - package: Wiaoj.Results
+            project: src/Extensions/Results/Wiaoj.Results/Wiaoj.Results.csproj
+          - package: Wiaoj.Pagination
+            project: src/Pagination/Wiaoj.Pagination/Wiaoj.Pagination.csproj
+    env:
+      DOTNET_NOLOGO: '1'
+      PACKAGE_ID: ${{ matrix.package }}
+      PACKAGE_PROJECT: ${{ matrix.project }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          dotnet-version: 10.0.100
+          global-json-file: global.json
+      - name: Compare the published .NET 10 assembly with the .NET 11 candidate
+        shell: bash
+        run: |
+          # Use an independent package consumer to collect the published assembly
+          # and its dependencies. No repository props or project references apply.
+          work="$(mktemp -d "${RUNNER_TEMP}/wiaoj-api-XXXXX")"
+          trap 'rm -rf -- "$work"' EXIT
+          version="$(dotnet msbuild "$PACKAGE_PROJECT" -nologo -getProperty:PackageValidationBaselineVersion)"
+          [[ "$version" =~ ^[0-9][0-9a-zA-Z.+-]*$ ]]
+          cat > "$work/ContractProbe.csproj" <<EOF
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <TargetFramework>net10.0</TargetFramework>
+              <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+            </PropertyGroup>
+            <ItemGroup>
+              <PackageReference Include="$PACKAGE_ID" Version="[$version]" />
+            </ItemGroup>
+          </Project>
+          EOF
+          cp global.json "$work/global.json"
+          dotnet build "$work/ContractProbe.csproj" -c Release --source https://api.nuget.org/v3/index.json -p:RestorePackagesPath="$work/packages"
+          dotnet build "$PACKAGE_PROJECT" -c Release -p:GeneratePackageOnBuild=false -p:CopyLocalLockFileAssemblies=true
+          candidate="$(dotnet msbuild "$PACKAGE_PROJECT" -nologo -p:Configuration=Release -getProperty:TargetPath)"
+          baseline="$work/bin/Release/net10.0/$PACKAGE_ID.dll"
+          test -f "$baseline"
+          test -f "$candidate"
+          # Require the intended net10 asset, not a lower-target compatible fallback.
+          declared="$work/packages/${PACKAGE_ID,,}/${version,,}/lib/net10.0/$PACKAGE_ID.dll"
+          cmp "$declared" "$baseline"
+          dotnet tool install Microsoft.DotNet.ApiCompat.Tool --tool-path "$work/tools" --version 11.0.100 --source https://api.nuget.org/v3/index.json
+          dotnet_home="$(dirname "$(readlink -f "$(command -v dotnet)")")"
+          left_ref="$(find "$dotnet_home/packs/Microsoft.NETCore.App.Ref" -type d -path '*/ref/net10.0' | sort -V | tail -1)"
+          right_ref="$(find "$dotnet_home/packs/Microsoft.NETCore.App.Ref" -type d -path '*/ref/net11.0' | sort -V | tail -1)"
+          test -d "$left_ref"
+          test -d "$right_ref"
+          printf 'Comparing %s %s (net10.0) against %s (net11.0). No suppressions applied.\n' "$PACKAGE_ID" "$version" "$GITHUB_SHA"
+          "$work/tools/apicompat" --left-assembly "$baseline" --right-assembly "$candidate" \
+            --left-assembly-references "$(dirname "$baseline"),$left_ref" \
+            --right-assembly-references "$(dirname "$candidate"),$right_ref"
