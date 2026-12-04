@@ -91,8 +91,10 @@ public sealed class WellKnownBuilderFlowTests {
         var named = await host.Client.GetFromJsonAsync<JsonElement>("/.well-known/oauth-protected-resource/catalog", ct);
         Assert.Equal(issuer, root.GetProperty("resource").GetString());
         Assert.Equal(catalog, named.GetProperty("resource").GetString());
-        Assert.Equal(["default:read"], root.GetProperty("scopes_supported").Deserialize<string[]>());
-        Assert.Equal(["catalog:read", "catalog:write"], named.GetProperty("scopes_supported").Deserialize<string[]>()!.Order(StringComparer.Ordinal));
+        string[] defaultScopes = Assert.IsType<string[]>(root.GetProperty("scopes_supported").Deserialize<string[]>());
+        string[] namedScopes = Assert.IsType<string[]>(named.GetProperty("scopes_supported").Deserialize<string[]>());
+        Assert.Equal(["default:read"], defaultScopes);
+        Assert.Equal(["catalog:read", "catalog:write"], namedScopes.Order(StringComparer.Ordinal));
 
         var defaultIssuer = await host.Client.GetFromJsonAsync<JsonElement>("/.well-known/oauth-authorization-server", ct);
         var namedIssuer = await host.Client.GetFromJsonAsync<JsonElement>("/.well-known/oauth-authorization-server/tenant", ct);
