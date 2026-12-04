@@ -1,4 +1,6 @@
+using System.Runtime.ExceptionServices;
 using System.Text.Json;
+using Wiaoj.Serialization;
 using Wiaoj.Webhooks.Publishing;
 
 namespace Wiaoj.Webhooks.EntityFrameworkCore.Internal;
@@ -197,7 +199,7 @@ internal static class WebhookEntityMapper {
 
     // ── Publish batches ──────────────────────────────────────────────────────
 
-    public static WebhookPublishBatchEntity ToEntity(WebhookPublishBatchRecord batch) {
+    public static WebhookPublishBatchEntity ToEntity(WebhookPublishBatchRecord batch, ISerializer<WebhookBatchTargetsSerializerKey> serializer) {
         string[] targets = new string[batch.TargetEndpoints.Count];
         for(int i = 0; i < targets.Length; i++) {
             targets[i] = batch.TargetEndpoints[i].Value;
@@ -208,7 +210,7 @@ internal static class WebhookEntityMapper {
             Namespace = batch.Namespace.Value,
             EventName = batch.EventName,
             SerializedPayload = batch.SerializedPayload,
-            TargetEndpoints = JsonSerializer.Serialize(targets),
+            TargetEndpoints = serializer.SerializeToString(targets),
             CreatedAtTicks = ToTicks(batch.CreatedAt)
         };
 
@@ -224,8 +226,8 @@ internal static class WebhookEntityMapper {
         entity.UpdatedAtTicks = ToTicks(batch.UpdatedAt);
     }
 
-    public static WebhookPublishBatchRecord ToBatch(WebhookPublishBatchEntity entity) {
-        string[] targets = JsonSerializer.Deserialize<string[]>(entity.TargetEndpoints) ?? [];
+    public static WebhookPublishBatchRecord ToBatch(WebhookPublishBatchEntity entity, ISerializer<WebhookBatchTargetsSerializerKey> serializer) {
+        string[] targets = ReadBatchTargets(entity.TargetEndpoints, serializer);
         WebhookEndpointId[] endpoints = new WebhookEndpointId[targets.Length];
         for(int i = 0; i < targets.Length; i++) {
             endpoints[i] = new WebhookEndpointId(targets[i]);
@@ -244,5 +246,20 @@ internal static class WebhookEntityMapper {
             LockExpiresAt = FromTicks(entity.LockExpiresAtTicks),
             UpdatedAt = FromTicks(entity.UpdatedAtTicks)
         };
+    }
+    private static string[] ReadBatchTargets(string data, ISerializer<WebhookBatchTargetsSerializerKey> serializer) {
+        ArgumentNullException.ThrowIfNull(data);
+        // Keep malformed persisted JSON distinct from configuration/DI failures, as before.
+        if(string.IsNullOrWhiteSpace(data)) {
+            throw new JsonException("The persisted webhook target list does not contain a JSON value.");
+        }
+
+        try {
+            return serializer.DeserializeFromString<string[]>(data) ?? [];
+        }
+        catch(DeserializationFormatException ex) when(ex.InnerException is JsonException error) {
+            ExceptionDispatchInfo.Throw(error);
+            throw;
+        }
     }
 }
