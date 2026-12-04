@@ -27,6 +27,23 @@ Every type follows the same verbs, so the name of a factory tells you what it do
 - **`Try` variants:** the `Try` form of each verb returns `false` instead of throwing, for untrusted input such as a JWT `exp` claim.
 - **Exception:** `GuidV7.Create()` keeps the name of the BCL's `Guid.CreateVersion7()`, which it wraps.
 
+## Fixed-width binary writing
+
+`UnixTimestamp.TryWriteBytes` writes a signed 64-bit count of milliseconds since the Unix epoch, in big-endian order. This is not seconds or .NET ticks. Negative timestamps use two’s complement; unsigned lexicographic byte ordering does not give chronological ordering across the epoch.
+
+`Percentage.TryWriteBytes` writes the stored fraction (e.g. `0.25` for 25%), as big-endian IEEE 754 binary64. Positive and negative zero emit the same positive-zero bytes; this does not change the stored value. The existing factories still reject nonfinite values and fractions outside `[0, 1]`.
+
+```csharp
+Span<byte> destination = stackalloc byte[16];
+bool timestampWritten = UnixTimestamp.FromMilliseconds(-1).TryWriteBytes(destination[..8]);
+bool percentageWritten = Percentage.FromInt(25).TryWriteBytes(destination[8..]);
+// FFFFFFFFFFFFFFFF 3FD0000000000000
+```
+
+Both writers require eight writable bytes. A shorter destination returns `false` without writing anything. On success they touch only the first eight bytes of the supplied span. JSON and text formats are unchanged.
+
+`SnowflakeId.TryWriteBytes` and `GuidV7.TryWriteBytes(destination, bigEndian, out bytesWritten)` retain their existing formats and overloads. `GeoCoordinate` and `SemVer` do not have this fixed-width format: a coordinate format must distinguish empty from `(0, 0)`, and version triples alone omit prerelease and build metadata.
+
 ## 1. Secure Memory Management (`Secret<T>`)
 
 Standard .NET types like `string` and `byte[]` are managed by the Garbage Collector (GC). They are immutable, meaning any modification creates a copy, and they linger in memory until a GC cycle collects them. This makes them highly vulnerable to memory dumps and timing attacks.
