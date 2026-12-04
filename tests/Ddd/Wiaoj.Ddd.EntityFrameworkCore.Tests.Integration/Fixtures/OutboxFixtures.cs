@@ -146,7 +146,6 @@ public sealed class OutboxHarness : IAsyncDisposable {
         services.AddSingleton<Microsoft.Extensions.Options.IOptions<OutboxOptions>>(
             Microsoft.Extensions.Options.Options.Create(new OutboxOptions { InitialDelay = TimeSpan.Zero }));
 
-        services.AddScoped<DddAmbientUnitOfWork>();
         services.AddSingleton<IDomainEventDispatcher, NoOpPreCommitDispatcher>();
         services.AddSingleton<OutboxSignal<OutboxTestContext>>();
         services.AddSingleton<DomainEventDispatcherInterceptor<OutboxTestContext>>();
