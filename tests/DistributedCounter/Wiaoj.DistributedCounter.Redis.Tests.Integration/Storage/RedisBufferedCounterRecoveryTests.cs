@@ -142,7 +142,6 @@ public sealed class RedisBufferedCounterRecoveryTests(RedisTestFixture fixture) 
 
     private static ServiceProvider BuildNode(IConnectionMultiplexer connection) {
         IServiceCollection services = new ServiceCollection();
-        services.AddLogging();
         services.AddSingleton(connection);
         services.AddDistributedCounter(builder => {
             builder.UseRedis();
