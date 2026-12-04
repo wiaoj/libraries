@@ -36,8 +36,8 @@ For each endpoint marked with `WithQueryValidation<T>()`, resolved from that ent
 | `sort` | listing the **sortable** fields |
 | `q` | free-text search |
 | `400` response | with a note that the body is a `ProblemDetails` carrying the validation errors |
-| **On `POST`:** a request body | one entry per media type the registered payload parsers declare; `application/json` as a typed schema (below). Not required, since an empty body falls back to the query string |
-| **On `POST`:** `413` and `415` | the statuses the binder returns for a body; `415` documents its `Accept` header |
+| **On `POST` and `QUERY`:** a request body | one entry per media type the registered payload parsers declare; `application/json` as a typed schema (below). Not required, since an empty body falls back to the query string |
+| **On `POST` and `QUERY`:** `413` and `415` | the statuses the binder returns for a body; `415` documents its `Accept` header |
 | **Where `QUERY` is accepted:** `Accept-Query` | on every response, listing the query media types |
 
 ### The JSON body
@@ -59,7 +59,7 @@ By default both the query parameters and the body are described. Set `RequestBod
 
 ### `QUERY` endpoints
 
-ASP.NET Core generates OpenAPI 3.0 or 3.1 documents (through Microsoft.OpenApi 2.x). Neither version has a `query` operation, so the generator **leaves the `QUERY` method out of the document**. An endpoint mapped for `QUERY` alone does not appear, and one mapped for `QUERY` and `POST` appears as `post` only. The document signals `QUERY` support through the `Accept-Query` header on the operations it does describe.
+On ASP.NET Core 11, OpenAPI 3.2 describes `QUERY` as a native `query` operation. For 3.0 and 3.1 the framework writes it under the path’s `x-oai-additionalOperations` extension. Wiaoj describes the same body, configured filters, body errors, and media types in either representation. `Accept-Query` remains documented on the operations of a route that accepts `QUERY`; GET describes query parameters and has no request body. Older client generators may ignore the extension; inspect their output before relying on a generated QUERY method. See [ASP.NET Core’s QUERY OpenAPI behavior](https://learn.microsoft.com/en-us/aspnet/core/release-notes/aspnetcore-11#http-query-in-generated-openapi-documents).
 
 Fields the endpoint ignores via `IgnoreQueryParameters(...)` — or that are ignored globally with `AddQuerying(q => q.IgnoreParameters(...))`, unless the schema or endpoint opts out of global rules — are left out, because the validator does not accept them. The rule is the same one the validation filter applies.
 

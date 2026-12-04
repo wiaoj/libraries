@@ -66,7 +66,8 @@ internal sealed class QueryValidationOperationTransformer(QueryOpenApiOptions op
 
         operation.Parameters ??= [];
 
-        bool readsBody = HttpMethods.IsPost(context.Description.HttpMethod ?? string.Empty);
+        string method = context.Description.HttpMethod ?? string.Empty;
+        bool readsBody = HttpMethods.IsPost(method) || HttpMethods.IsQuery(method);
         bool describeParameters = !readsBody || options.RequestBodyDescription == QueryRequestBodyDescription.BodyAndQueryParameters;
 
         // A limit of zero means the caller may send none, so none is advertised.
@@ -317,7 +318,7 @@ internal sealed class QueryValidationOperationTransformer(QueryOpenApiOptions op
     }
 
     /// <summary>
-    /// Describes the query body the binder reads on <c>POST</c>, one entry per media type the registered parsers declare.
+    /// Describes the query body the binder reads on <c>POST</c> and <c>QUERY</c>, using the registered parser media types.
     /// </summary>
     private static void DescribeRequestBody(
         OpenApiOperation operation,
@@ -456,8 +457,8 @@ internal sealed class QueryValidationOperationTransformer(QueryOpenApiOptions op
     }
 
     /// <summary>
-    /// Documents the <c>Accept-Query</c> field (RFC 10008 §3) on every response of an endpoint that accepts QUERY —
-    /// the only place the document can say so, since the QUERY operation itself cannot be described.
+    /// Documents <c>Accept-Query</c> (RFC 10008 §3) on the responses of an endpoint that accepts QUERY,
+    /// including its GET or POST operations when those methods share the endpoint.
     /// </summary>
     private static void DescribeAcceptQuery(OpenApiOperation operation, IReadOnlyList<string> mediaTypes) {
         if(operation.Responses is null) {
