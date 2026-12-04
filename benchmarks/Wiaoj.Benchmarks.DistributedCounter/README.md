@@ -20,3 +20,22 @@ unmatched machines or workloads.
   in-memory storage, at 1, 16 and 128 keys. This measures the whole public call,
   including result and grouping allocations, not just the rented buffers.
   There is no promise that the whole result-producing path allocates 0 bytes.
+
+## Completed work under one hot key
+
+```shell
+dotnet run --project benchmarks/Wiaoj.Benchmarks.DistributedCounter -c Release -- --filter '*CompletedCounterWorkload*'
+```
+
+The two strategies each perform 4,096 increments per invocation on one hot
+key, using 1, 4 or 16 workers on the same process and in-memory storage. The
+immediate path waits for every write; the buffered path includes its final
+flush. Both read the backing counter and verify the exact committed total
+before returning. This compares completed work, not just buffered enqueue.
+BenchmarkDotNet normalizes by 4,096 logical increments, including the cost of
+worker scheduling, storage read, and buffering/flush where applicable.
+
+This is not Redis/network performance, a multi-host sustained throughput
+measurement, or a hard 100,000-operations/second target. The separate real
+Redis fault suite verifies cross-process correctness, not an SLA. CounterKey
+formatting itself is not measured by the lookup benchmark.
