@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Wiaoj.Polling</RootNamespace>
+    <Description>Contracts and configuration for adaptive background polling.</Description>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Update="README.md" Pack="true" PackagePath="/" />
+    <ProjectReference Include="../../Extensions/Wiaoj.Extensions/Wiaoj.Extensions.csproj" />
+  </ItemGroup>
+</Project>
