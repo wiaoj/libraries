@@ -77,25 +77,7 @@ finally {
 }
 ~~~
 
-Aşağıdaki **öneri** mevcut fonksiyon imzalarına bağlanma taahhüdü değil. İlk ayırma PR'ında mevcut public API aynen taşınır; sonradan tüketici bunu gerektirirse, span yazma ve sahiplik davranışını tek yerde netleştiren küçük işlev düşünülür:
-
-~~~csharp
-public enum ProtectionReadStatus {
-    Success, InvalidPacket, DestinationTooSmall
-}
-
-// Algoritma ve mevcut paket sürümü key/profile ile seçilir.
-// Seal kendi nonce'unu üretir; boş AAD isteniyorsa çağrıda açıkça verilir.
-public interface ILocalPacketProtector {
-    int GetPacketSize(int plaintextLength);
-    int Seal(ReadOnlySpan<byte> plaintext, ReadOnlySpan<byte> associatedData,
-             Span<byte> packet);
-    ProtectionReadStatus TryOpen(ReadOnlySpan<byte> packet,
-        ReadOnlySpan<byte> associatedData, Span<byte> destination, out int written);
-}
-~~~
-
-Bu bir genel platform sağlayıcı arayüzü değil: cihaz/HSM imzası async olabilir ve anahtar hiçbir zaman export edilemez. Somut kullanım gerekene kadar aynı soyutlamayı yerel AEAD, uzak imza, şifreleme, token ve parola için zorlamayız. TryOpen başarısızlığında başarı sayacı 0; hedefte plaintext kalmayacağı belgelenip test edilmeli. Programcı hataları (ör. geçersiz boy, dispose sonrası kullanım), doğrulama sonucu ve provider/runtime arızası üç farklı durum; arıza invalid-input diye yutulmaz. Sınırda istemciye hata ayrıntıları/kilitler sızdırılmaz. Generic IAlgorithm, JSON'dan algoritma seçen registry, implicit fallback veya her işlem için DI yok.
+İlk geçiş PR'ı var olan key API’lerini taşır; yeni yüzey oluşturmaz. Somut kullanım kararları ve ileride ölçüm gerekirse genişletilecek tek API çizgisi bölüm 9’da.
 
 ## 5. Tehdit modeli ve anahtar yaşam döngüsü
 
@@ -143,6 +125,153 @@ Bu bir genel platform sağlayıcı arayüzü değil: cihaz/HSM imzası async ola
 
 Test katmanları: (a) standart known-answer testleri [NIST CAVP](https://csrc.nist.gov/projects/cryptographic-algorithm-validation-program), RFC 4231/5869/8032, üçüncü taraf birlikte çalışabilirlik; (b) özel corpus sadece sentetik anahtar, malformed/fuzz + limitler, parse exception sınıfları ve hata sonrası temizleme; (c) released → aday ve aday → released fixture; (d) .NET 11 Windows x64, Linux glibc x64, hedefleniyorsa Linux musl x64/arm64, macOS arm64; provider sürümü ve destek probu loga, anahtar yok; (e) untrimmed + trimmed + Native AOT publish **ve gerçek binary çalıştırma**; STJ JsonTypeInfo, metadata converter ve import/export; başlangıç uyarılarını bastırma yok; (f) BenchmarkDotNet Release, aynı platform ve provider; hash küçük/stream, MAC, AEAD body boyları, PEM/JWK parse, cold/warm/key import ayrımı, B/op ve throughput dış kopya/zeroize maliyetini içerir. Okuma/yazma semantiği veya güvenlik ölçüm uğruna gevşetilmez.
 
-## 9. Çıkış kararı
+## 9. Kullanım tarifleri: hangi paketi ne zaman kurarım?
+
+**Örnek etiketleri:** **Bugün** = incelenen repo API'si veya açıkça belirtilen .NET BCL. Bunlar ayrı senaryolardır; tek bir C# dosyasına art arda yapıştırmayın. **Taslak** = yeni pakete geçildikten sonra hedeflenen API ve hata sözleşmesi; bu plan PR'ı type, namespace veya NuGet paketi oluşturmaz. Örneklerde geçen metinler sentetiktir; üretim anahtarı yoktur.
+
+### 9.1 SHA-256: dosyanın baytları aynı mı?
+
+**Bugün · Wiaoj.Primitives.** Bir manifestteki checksum'ı karşılaştırırken ya da güvenilen bir kaynakla içerik karşılaştırırken yalnız Primitives yeter. Örnek veri üç UTF-8/ASCII baytı: `61 62 63`. BOM, boşluk ve satır sonu yok. [NIST bir blokluk SHA-256 örneği](https://csrc.nist.gov/csrc/media/projects/cryptographic-standards-and-guidelines/documents/examples/sha256.pdf) bu girdiyi referanslar.
+
+~~~csharp
+using Wiaoj.Primitives.Cryptography.Hashing;
+
+Sha256Hash digest = Sha256Hash.Compute("abc"u8);
+string hex = digest.ToString();
+// BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD
+
+bool same = Sha256Hash.TryParse(hex, out Sha256Hash expected) && digest == expected; // true
+bool malformed = Sha256Hash.TryParse("xyz", out _);                                  // false
+~~~
+
+Sonuç `Sha256Hash`: 32 ikili bayt, varsayılan metin 64 büyük harfli hex karakter. Başka bir protokol küçük harf isterse explicit format seçeriz. `"abc\n"u8` başka girdidir. SHA-256 dosyanın **kimden geldiğini** veya değiştirilmediğini tek başına kanıtlamaz; saldırgan hem dosyayı hem yanındaki özeti değiştirebilir. Salt cache lookup/partition için kripto şart değil; hızlı hash'yı imza veya güvenlik doğrulamasına yükseltmeyiz. Yalnız hash için Wiaoj.Cryptography/Security yok.
+
+### 9.2 HMAC: bu baytları paylaşılan anahtarı bilen taraf mı üretti?
+
+**Bugün · Wiaoj.Primitives + BCL.** [RFC 4231 test vektörü 1](https://www.rfc-editor.org/rfc/rfc4231) sadece örnek: 20 adet `0B` anahtar baytı; mesaj `48 69 20 54 68 65 72 65` (`Hi There`). Bu public anahtar **yalnız test içindir**.
+
+~~~csharp
+using System;
+using System.Security.Cryptography;
+using Wiaoj.Primitives.Cryptography.Hashing;
+
+Span<byte> dummyKey = stackalloc byte[20];
+dummyKey.Fill(0x0B);
+HmacSha256Hash expected = HmacSha256Hash.Compute(dummyKey, "Hi There"u8);
+byte[] supplied = Convert.FromHexString(
+    "B0344C61D8DB38535CA8AFCEAF0BF12B881DC200C9833DA726E9376C2E32CFF7");
+
+bool ok = supplied.Length == HmacSha256Hash.SizeInBytes &&
+    CryptographicOperations.FixedTimeEquals(expected.AsSpan(), supplied); // true
+~~~
+
+Çıktı 32 baytlık tag; payload hâlâ okunabilir. Mesajın, anahtarın veya tag'in değişmesi doğrulamayı başarısız kılar. Dış başlıktan okunan malformed hex/base64 ve yanlış uzunluk format reddi; örnekte `Convert.FromHexString` yalnız sabit fixture okur. Protokolün beklediği encoding ve bayt sırası değişmez. `HMAC_SHA256(key, payload)` geçerli olsa bile çağrının taze veya yetkili olduğunu göstermez; timestamp/id yönetimi protokolde. HMAC için yeni paket yok; asimetrik trust modeli gerekiyorsa HMAC uygun değil.
+
+### 9.3 AEAD: veriyi okuyabilen taraf aynı zamanda bütünlüğünü doğrulasın
+
+**Bugün · Mevcut AesGcmKey.** Taban koddaki namespace aşağıdaki gibidir. **Taslak paket geçişinde** aynı public operasyon ve ilk sürümde aynı namespace, yeni assembly/NuGet referansı; çağrı şekli, packet ve hata davranışı ilk PR'da değişmez.
+
+~~~csharp
+using System;
+using Wiaoj.Primitives.Cryptography.Symmetric;
+
+using var key = AesGcmKey.Generate256();          // örneğe özel geçici anahtar
+byte[] input = "test-secret"u8.ToArray();        // 11 örnek bayt, gerçek secret değil
+byte[] aad = "catalog:fixture:v1"u8.ToArray();
+
+byte[] packet = key.Encrypt(input, aad);
+using var clear = key.Decrypt(packet, aad);
+bool restored = clear.Expose(bytes => bytes.SequenceEqual("test-secret"u8)); // true
+int encodedByteCount = packet.Length;                                   // 39
+~~~
+
+Paket `nonce[12] | tag[16] | ciphertext[11]`; üst katman gerekiyorsa mevcut encoding'i uygular. 39 yalnız ham byte uzunluğudur. **Nonce her çağrıda rastgele üretildiğinden** sabit ciphertext veya Base64 metni vaat edilmez. AAD packet'e eklenmez; decrypt aynı dış baytları almalıdır. Farklı key/AAD veya değiştirilmiş paket doğrulamadan plaintext döndürmez. Kırpılmış paket biçim/uzunluk hatası, doğrulama uyuşmazlığı auth hatası; düşük seviyedeki exception ayrıntısı HTTP istemcisine verilmez. Sahip olunan Secret dispose edilir; örnek olmayan gerçek plaintext string'e dönüştürülmez veya loglanmaz. İmzaya, parola saklamaya veya kullanıcıya şifreleme için nonce seçtirmeye gerekçe değil. Kalıcı kayıt ve rotasyonda aşağıdaki Security yolu tercih edilir.
+
+### 9.4 Asimetrik imza, public PEM ve farklı uygulamayla doğrulama
+
+**Bugün · BCL örneği, Wiaoj API taahhüdü değil.** Nesnenin sonradan yeniden serileştirilen hâlini değil, protokolün önceden seçtiği **tam baytları** imzala. Bu örnekte bir UTF-8 satır, P-256 + SHA-256 ve P1363 `r || s` sözleşmesi var. ECDSA ile [Microsoft signature-format belgeleri](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.dsasignatureformat) DER ve P1363 kodlamalarını ayrı tanımlar.
+
+~~~csharp
+using System.Security.Cryptography;
+
+using ECDsa sender = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+byte[] payload = "event=v1;id=demo-17"u8.ToArray();
+var encoding = DSASignatureFormat.IeeeP1363FixedFieldConcatenation;
+byte[] signature = sender.SignData(payload, HashAlgorithmName.SHA256, encoding);
+string publicPem = sender.ExportSubjectPublicKeyInfoPem(); // BEGIN PUBLIC KEY
+
+using ECDsa verifier = ECDsa.Create();
+verifier.ImportFromPem(publicPem);
+bool valid = verifier.VerifyData(payload, signature, HashAlgorithmName.SHA256, encoding); // true
+bool changed = verifier.VerifyData("event=v1;id=demo-18"u8, signature,
+    HashAlgorithmName.SHA256, encoding);                                                   // false
+~~~
+
+P-256 P1363 imza 64 bayt; DER ayrı, değişken uzunluktadır ve doğrudan değiştirilemez. İmza metnine gerekirse protokol Base64/Base64Url uygular; örnekte işlenmemiş imza baytları var. Public PEM, SPKI'dir; private key dağıtılmaz. Consumer karşı taraftan güvenilmeyen key header'ını alıp onunla kendini doğrulamaz; kabul edilen anahtar ve algoritma önceden belirlenir. Başka bir kütüphane DER bekliyorsa aynı semantik imzanın kabulünü **açıkça seçilmiş, test edilen kodlamayla** iki yönde doğrularız. Diğer eğri, yanlış anahtar, kötü/truncated PEM, farklı payload ve key rotation sınırları kabul testidir. Salt HTTPS kullanmak için bu kütüphaneyi kurmayız, doğrulayıcısı zaten bütün işi yapan bir token/JWS profiline ikinci bir doğrulayıcı yazmayız.
+
+### 9.5 Tüketiciler: neyi olduğu gibi bırakıyoruz?
+
+| Nerede? | Kullanım ve gözlenebilir sonuç | Reddedilmesi / değişmemesi gereken |
+|---|---|---|
+| **Bugün · Wiaoj.Security** | Kayıt katmanı sentetik `"fixture"` baytlarını `ISecretProtector<IntegrationSecretContext>.Protect(...)` ile korur; `EncryptedSecret<IntegrationSecretContext>` döner. Depo mevcut `Blob` + `KeyVersion` sözleşmesini korur. `Unprotect(in encrypted)` caller-owned `Secret<byte>` döndürür; kullanıp dispose edin. Context uygulamada tanımlanır ve protector DI'dan gelir. | Yanlış domain/key sürümü veya bozuk kayıt kabul edilmez; store/provider arızası plaintext ile devam etmez. Tag/paket düzeni, eski sürümü okuma ve key-ring rotasyonu değişmez. Elle AES nonce, master-key scope veya tablo yazılmaz. |
+| **Bugün · Pagination** | Mevcut `KeysetCursorSigning` policy, örneğin `catalog.assets.v1` amacıyla sayfa başında `BeginPage()` yakalar; `page.Sign(sortKeyBytes)` signed cursor üretir. `TryVerify(cursor, out verifiedPayload)` sonra endpoint, filtre, sıralama ve yetki uygulamanın işi. Örnek iş girdisi `LastId = 42`; bu bir cursor biçimi tarifi değil, mevcut serializer'ın domain değeri. | Cursor okunabilir olabilir, şifreleme varsayılmaz. İmza bozuk/format uyumsuzsa imzasız parse'a düşülmez. Baytlar, eski doğrulayıcının kabulü ve key rollover korunur; salt cursor için yeni bağımlılık yok. |
+| **Bugün · Webhooks** | Mevcut Webhooks signer/receiver. Örneğin sentetik `{"id":42}` gövdesi göndericinin ürettiği **aynı UTF-8 baytlar**; Standard Webhooks gibi bir profil seçildiğinde mevcut id/timestamp, signature header ve bağlama aynen kullanılır. Asimetrik imza isteyen host mevcut `UseEcdsaSigning(EcdsaAlgorithm.ES256)` seçeneğini kullanabilir. | Receiver JSON'u yeniden serialize edip doğrulamaz. Raw gövde veya profil kapsamındaki id/timestamp değişirse reddeder; idempotency/replay/retry kuralları Webhooks'ta kalır. Profil yazdığı encoding, key ve header değişmez. |
+| **Kullanmam · erişim token'ı, parola veya yüksek hacimli küçük lookup** | Token için ayrı validator ve issuer/audience/ömür politikası; parola için denetlenmiş Argon2id/parola hasher veya mevcut Identity; masum bir lookup için BCL/Primitives non-crypto hashing. | Genel `Crypto.Verify` ile user authentication, ham SHA/HMAC ile parola deposu, xxHash ile isteğin sahteciliğini önleme yok. |
+
+Örneğin aşağıdaki **bugünkü API parçaları**, Secret sahibi ve cursor formatının kim olduğunu gösterir. Tip, servis kaydı ve kullanıcıya dönen sonuç uygulamanıza aittir:
+
+~~~csharp
+// Wiaoj.Security: IntegrationSecretContext, uygulamanın ISecretContext tipi.
+static bool ProtectFixture(ISecretProtector<IntegrationSecretContext> protector)
+{
+    EncryptedSecret<IntegrationSecretContext> row = protector.Protect("fixture"u8);
+    // Üretimde mevcut Blob + KeyVersion şemasını ve yaşam döngüsünü koruyun.
+    using var plaintext = protector.Unprotect(in row);
+    return plaintext.Expose(bytes => bytes.SequenceEqual("fixture"u8)); // true
+}
+
+// Wiaoj.Pagination.Signing: policy profil/DI'dan, encodedSortKey mevcut serializer'dan.
+var page = policy.BeginPage();
+var cursor = page.Sign(encodedSortKey);
+if (policy.TryVerify(cursor, out var verifiedPayload))
+{
+    // Mevcut decoder + ilgili endpoint, filtre ve yetki kontrollerine devam edin.
+}
+~~~
+
+Bu iki örnekte de yeni encryption/signing wire tasarlamıyoruz. Webhook için doğrulama, seçilen profile ait receiver API'sinde kalır; 9.2'deki ham HMAC vektörünü HTTP header protokolü diye kullanmayın.
+
+### 9.6 Opsiyonel PQC: algoritma var mı, bu dağıtım onu gerçekten çalıştırıyor mu?
+
+**Bugün · .NET yetenek modeli, paket örneği değil.** Microsoft [PQC platform matrisinde](https://learn.microsoft.com/en-us/dotnet/standard/security/cross-platform-cryptography#post-quantum-cryptography) built-in tiplerin `IsSupported` özelliğini ve OS/provider kısıtlarını listeler. Örneğin ML-KEM-768 istendiğinde kavramsal akış:
+
+~~~text
+Host explicit ML-KEM-768 profile selects it
+  → check runtime/provider and exact parameter-set support
+  → run approved interoperability probe on that target
+  → if unsupported: startup configuration error, no key generation/network fallback
+  → if supported: perform explicitly configured KEM operation
+  → hand shared secret to the already standardized suite; do not log/export it
+~~~
+
+ML-KEM çıktısı veri imzası değil, encapsulation ciphertext ve ortak sırdır; AEAD operasyonundan ayrı. ML-DSA/SLH-DSA imza/verify'dır. Buna göre başarılı capability check dahi deployment interop garantisi vermez. **Bugünkü paket planında** herhangi bir PQC varsayılanı/registrasyonu yok. Legacy packet'i yeni sağlayıcıyla yorumlama, unsupported durumda görünmezce ECDSA/AES'e düşme ve elle hibrit şema yazma yok.
+
+### 9.7 Uygulama PR'ına bırakılan tek API kararı
+
+**Taslak · yeni API yok, mevcut operasyonlar taşınır.** Hedef kullanıcının zihinsel modeli: değeri isteyen `Sha256Hash`/HMAC için Primitives; anahtar işlemi gereken uygun tip (ör. `AesGcmKey` veya mevcut RSA/ECDSA taşıyıcısı) için Cryptography; kalıcı sır için `ISecretProtector<TContext>`; token için protokol doğrulayıcısı. İlk PR'da genel `ICryptoProvider`, ortak `Encrypt/Sign/Hash` enum'u ve ikinci paralel AEAD facade yok.
+
+Sonraki daha düşük allocation isteği için **aynı key-tipi yüzeyini** genişletmek tek aday: sadece gerçek kullanım kanıtı varsa, çağıranın tamponuna yazan bir seal/open çifti; nonce içerde, AAD explicit, kapasite hatası ile paket hatası ayrıdır. **C# tasarım pseudocode'u, derlenebilir API değil:**
+
+~~~csharp
+// Mevcut AesGcmKey üzerinde ancak ayrı kabul kararıyla:
+int GetPacketSize(int plaintextLength);
+int Seal(ReadOnlySpan<byte> plaintext, ReadOnlySpan<byte> associatedData, Span<byte> packet);
+PacketOpenStatus TryOpen(ReadOnlySpan<byte> packet, ReadOnlySpan<byte> associatedData,
+                         Span<byte> destination, out int written);
+~~~
+
+Başarıda yazılan byte sayısı; yetersiz tampon ve kimliği doğrulanamayan pakette `written == 0`, plaintext çıkışı yok. Bu aday wire veya paket geçişi için ön koşul değil. Provider/IO arızası bu sonuçlara sessizce çevrilmez. HSM anahtarına lokal span API dayatılmaz. BCL ile çözülen yeni tekil kullanımda bu yüzey hiç eklenmeyebilir.
+
+## 10. Çıkış kararı
 
 İlk PR'ın kilidi: kesin bağımlılık grafiği, çıkarılan assembly tiplerinin listesi, eski/yeni paket smoke ve golden kanıt, tüketici migration örneği, gerçek platform sonuçları, bağımsız güvenlik incelemesi. Yeni algoritma sayısı ilk PR başarı metriği değil. Plan tek başına #265'i kapatmaz; yayın ve package compatibility politikasına ayrıca karar verilir.
