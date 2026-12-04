@@ -270,7 +270,7 @@ Unlike other libraries that force a specific JSON library, **Wiaoj.Ddd** leverag
 ### DbContext Registration Modes
 
 The Outbox and Domain Event infrastructure (interceptors, dispatcher, background
-processor) is registered as stateless singletons and works identically across
+processor) is registered as singletons and works identically across
 **all** EF Core DbContext registration modes — `AddDbContext` (scoped),
 `AddDbContextPool` (pooled), and `AddDbContextFactory`.
 
@@ -292,6 +292,20 @@ There is one constraint to be aware of:
 > **Rule of thumb:** if you use repositories or the Unit of Work, register your
 > `DbContext` with `AddDbContext`. If you only need the Outbox/event dispatching,
 > any registration mode works.
+
+### Retrying after a pre-commit failure
+
+A failure or cancellation in the EF pre-commit domain event pipeline invalidates that
+DbContext lease for further saves. The first save still throws the original error.
+The interceptor rejects any subsequent save on that lease rather than allowing cleared
+event queues or partially changed tracked objects to persist without their outbox rows.
+
+If you own an explicit database transaction, roll it back and dispose it yourself. Dispose
+the failed context/scope, then reload state and reapply the command in a fresh scope and
+context. A new checkout from the pool is a fresh lease, even if EF reuses the same object.
+Pre-commit handlers may be invoked again on retry. Stage changes in the live context and
+keep external side effects out of pre-commit handlers. The outbox does not promise
+exactly-once handler delivery.
 
 ### ⚠️ Known Limitations
 

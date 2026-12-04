@@ -25,6 +25,9 @@ public sealed class Invoice : Aggregate<InvoiceId> {
     public string Reference { get; private set; } = string.Empty;
 
     public void Raise(DateTimeOffset at) => RaiseDomainEvent(new InvoiceRaised(Guid.CreateVersion7(), this.Id.Value, at));
+
+    public void RaiseRetryEvent(DateTimeOffset at, bool child = false) =>
+        RaiseDomainEvent(new InvoiceRetryEvent(Guid.CreateVersion7(), this.Id.Value, at, child));
 }
 
 /// <summary>Records what ran, so a test can assert a failing handler did not replay its siblings.</summary>
@@ -108,11 +111,12 @@ public sealed class OutboxHarness : IAsyncDisposable {
         this._connection = connection;
     }
 
-    public static OutboxHarness Sqlite(TimeProvider timeProvider) {
+    public static OutboxHarness Sqlite(TimeProvider timeProvider, Action<IServiceCollection>? configure = null,
+        bool pooled = false) {
         SqliteConnection connection = new("DataSource=:memory:");
         connection.Open();
 
-        return Build(timeProvider, connection, options => options.UseSqlite(connection), ensureCreated: true);
+        return Build(timeProvider, connection, options => options.UseSqlite(connection), ensureCreated: true, configure, pooled);
     }
 
     public static OutboxHarness InMemory(TimeProvider timeProvider) {
@@ -124,7 +128,7 @@ public sealed class OutboxHarness : IAsyncDisposable {
         TimeProvider timeProvider,
         SqliteConnection? connection,
         Action<DbContextOptionsBuilder> configureProvider,
-        bool ensureCreated) {
+        bool ensureCreated, Action<IServiceCollection>? configure = null, bool pooled = false) {
 
         HandlerLog log = new();
 
@@ -147,10 +151,17 @@ public sealed class OutboxHarness : IAsyncDisposable {
         services.AddSingleton<OutboxSignal<OutboxTestContext>>();
         services.AddSingleton<DomainEventDispatcherInterceptor<OutboxTestContext>>();
 
-        services.AddDbContext<OutboxTestContext>((sp, options) => {
+        configure?.Invoke(services);
+        void ConfigureContext(IServiceProvider sp, DbContextOptionsBuilder options) {
             configureProvider(options);
             options.AddInterceptors(sp.GetRequiredService<DomainEventDispatcherInterceptor<OutboxTestContext>>());
-        });
+        }
+
+        if(pooled) {
+            services.AddDbContextPool<OutboxTestContext>(ConfigureContext, poolSize: 1);
+        } else {
+            services.AddDbContext<OutboxTestContext>(ConfigureContext);
+        }
 
         ServiceProvider provider = services.BuildServiceProvider();
 

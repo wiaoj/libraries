@@ -20,10 +20,9 @@ namespace Wiaoj.Ddd.EntityFrameworkCore.Internal;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Pre-commit handlers run inside the caller's transaction: if they throw, the whole save rolls back with
-/// them. Post-commit work is written to the outbox in that same transaction, so it is durable exactly when
-/// the state change it describes is durable — no dual write, and nothing published for a transaction that
-/// later rolled back.
+/// Pre-commit handlers stage changes in the context being saved. EF writes those changes and the
+/// post-commit outbox rows in the same database transaction. An explicit transaction and its rollback
+/// remain the caller's responsibility. If pre-save dispatch fails, the context lease cannot be saved again.
 /// </para>
 /// <para>
 /// <b>One row per (event, handler).</b> The handler set is resolved here, at enqueue time, and each handler
@@ -31,7 +30,7 @@ namespace Wiaoj.Ddd.EntityFrameworkCore.Internal;
 /// them.
 /// </para>
 /// <para>
-/// Registered as a stateless singleton so it works uniformly across scoped, pooled and
+/// Registered as a singleton with weak, lease-scoped state so it works across scoped, pooled and
 /// <c>IDbContextFactory</c> registrations.
 /// </para>
 /// </remarks>
@@ -50,6 +49,14 @@ internal sealed class DomainEventDispatcherInterceptor<TContext>(
     /// <summary>Contexts whose pending save enqueued rows, so the commit can wake the processor.</summary>
     private static readonly ConditionalWeakTable<DbContext, object> _enqueued = new();
 
+    private static readonly ConditionalWeakTable<DbContext, FailedLease> _failedPreCommit = new();
+    private sealed record FailedLease(DbContextId Id);
+
+    public override InterceptionResult<int> SavingChanges(DbContextEventData eventData, InterceptionResult<int> result) {
+        ThrowIfFailedLease(eventData.Context);
+        return base.SavingChanges(eventData, result);
+    }
+
     public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
        DbContextEventData eventData,
        InterceptionResult<int> result,
@@ -59,27 +66,48 @@ internal sealed class DomainEventDispatcherInterceptor<TContext>(
             return await base.SavingChangesAsync(eventData, result, cancellationToken);
         }
 
-        await using AsyncServiceScope scope = rootServiceProvider.CreateAsyncScope();
-        scope.ServiceProvider.GetRequiredService<DddAmbientUnitOfWork>().Current = context as IUnitOfWork;
-        IDomainEventDispatcher dispatcher = scope.ServiceProvider.GetRequiredService<IDomainEventDispatcher>();
+        ThrowIfFailedLease(context);
+        try {
+            await using AsyncServiceScope scope = rootServiceProvider.CreateAsyncScope();
+            scope.ServiceProvider.GetRequiredService<DddAmbientUnitOfWork>().Current = context as IUnitOfWork;
+            IDomainEventDispatcher dispatcher = scope.ServiceProvider.GetRequiredService<IDomainEventDispatcher>();
 
-        List<IDomainEvent> processedEvents = await ProcessDomainEventsRecursivelyAsync(dispatcher, context, cancellationToken);
+            List<IDomainEvent> processedEvents = await ProcessDomainEventsRecursivelyAsync(dispatcher, context, cancellationToken);
 
-        if(processedEvents.Count == 0) {
+            if(processedEvents.Count == 0) {
+                return await base.SavingChangesAsync(eventData, result, cancellationToken);
+            }
+
+            logger.LogDomainEventsProcessed(processedEvents.Count);
+
+            List<OutboxMessage> outboxMessages = FanOut(scope.ServiceProvider, processedEvents);
+
+            if(outboxMessages.Count > 0) {
+                await context.Set<OutboxMessage>().AddRangeAsync(outboxMessages, cancellationToken);
+                _enqueued.AddOrUpdate(context, new object());
+                logger.LogOutboxMessagesPersisted(outboxMessages.Count);
+            }
+
             return await base.SavingChangesAsync(eventData, result, cancellationToken);
+        } catch {
+            // The dispatcher drains event queues and handlers can change tracked state. EF
+            // rollback cannot reconstruct either of these in memory. Do not save this lease.
+            _failedPreCommit.AddOrUpdate(context, new FailedLease(context.ContextId));
+            _enqueued.Remove(context);
+            throw;
         }
+    }
 
-        logger.LogDomainEventsProcessed(processedEvents.Count);
+    private static void ThrowIfFailedLease(DbContext? context) {
+        if(context is not null && _failedPreCommit.TryGetValue(context, out FailedLease? failed)) {
+            if(failed.Id.Equals(context.ContextId)) {
+                throw new InvalidOperationException(
+                    "The pre-commit domain event pipeline failed for this DbContext. Roll back any caller-owned transaction and retry the unit of work in a fresh DbContext.");
+            }
 
-        List<OutboxMessage> outboxMessages = FanOut(scope.ServiceProvider, processedEvents);
-
-        if(outboxMessages.Count > 0) {
-            await context.Set<OutboxMessage>().AddRangeAsync(outboxMessages, cancellationToken);
-            _enqueued.AddOrUpdate(context, new object());
-            logger.LogOutboxMessagesPersisted(outboxMessages.Count);
+            // The same pooled object can legitimately be checked out again as a fresh lease.
+            _failedPreCommit.Remove(context);
         }
-
-        return await base.SavingChangesAsync(eventData, result, cancellationToken);
     }
 
     /// <summary>The commit succeeded, so the rows are durable: wake the processor rather than making it wait
