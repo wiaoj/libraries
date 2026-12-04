@@ -1,6 +1,15 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 using Wiaoj.Http;
 using Wiaoj.WellKnown;
+
+const string resourceUrl = "https://api.example.test";
+ServiceCollection services = new();
+services.AddWellKnown(builder => builder.AddOAuthProtectedResource(options => options.Resource = resourceUrl));
+using ServiceProvider provider = services.BuildServiceProvider();
+if (provider.GetRequiredService<IOptions<OAuthProtectedResourceOptions>>().Value.Resource != resourceUrl)
+    return 1;
 
 const string metadataUrl = "https://api.example.test/metadata";
 StringValues edited = ProtectedResourceChallenge.AddParameter(

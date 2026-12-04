@@ -46,7 +46,8 @@ if (args.Length == 2 && args[1] == "--wellknown")
 {
     foreach (string wellKnownPackage in new[] { "Wiaoj.WellKnown.Discovery", "Wiaoj.WellKnown" })
     {
-        string[] packages = ["Wiaoj.Preconditions", "Wiaoj.Primitives", "Wiaoj.Http", wellKnownPackage];
+        const string neutralBuilder = "Wiaoj.WellKnown.DependencyInjection";
+        string[] packages = ["Wiaoj.Preconditions", "Wiaoj.Primitives", "Wiaoj.Http", neutralBuilder, wellKnownPackage];
         var packageVersions = packages.ToDictionary(id => id, id => ReadCandidateVersion(feed, id), StringComparer.Ordinal);
         bool discovery = wellKnownPackage.EndsWith(".Discovery", StringComparison.Ordinal);
         InTemporaryDirectory(root =>
@@ -72,6 +73,8 @@ if (args.Length == 2 && args[1] == "--wellknown")
             string assetsPath = Path.Combine(root, "obj", "project.assets.json");
             VerifyAssets(assetsPath, currentFramework, packageVersions);
             VerifyPackageDependency(assetsPath, currentFramework, wellKnownPackage, packageVersions[wellKnownPackage], "Wiaoj.Http");
+            VerifyPackageDependency(assetsPath, currentFramework, wellKnownPackage, packageVersions[wellKnownPackage], neutralBuilder);
+            RequireMissingPackage(assetsPath, currentFramework, discovery ? "Wiaoj.WellKnown" : "Wiaoj.WellKnown.Discovery");
             if (discovery)
                 VerifyClientGraph(assetsPath, currentFramework);
 
@@ -259,6 +262,14 @@ static void VerifyPackageDependency(string assetsPath, string framework, string 
     if (!target.GetProperty($"{package}/{version}").TryGetProperty("dependencies", out var dependencies) ||
         !dependencies.TryGetProperty(dependency, out _))
         throw new InvalidOperationException($"Expected {package}/{version} to depend on {dependency}.");
+}
+
+static void RequireMissingPackage(string assetsPath, string framework, string package)
+{
+    using var assets = JsonDocument.Parse(File.ReadAllBytes(assetsPath));
+    var target = assets.RootElement.GetProperty("targets").GetProperty(framework);
+    if (target.EnumerateObject().Any(item => string.Equals(item.Name.Split('/')[0], package, StringComparison.OrdinalIgnoreCase)))
+        throw new InvalidOperationException($"Unexpected dependency in isolated package graph: {package}.");
 }
 
 static void VerifyClientGraph(string assetsPath, string framework)

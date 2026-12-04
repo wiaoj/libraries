@@ -4,6 +4,19 @@ Finds out, from a protected API itself, which authorization server issues its to
 
 It depends only on `Microsoft.Extensions.Http`, not on ASP.NET Core or a token library, so it works in a service, a worker or a CLI. It is Native AOT compatible.
 
+## Register with the WellKnown builder
+
+~~~csharp
+services.AddWellKnown(wellKnown => wellKnown.AddDiscovery(discovery => {
+    discovery.Options.Configure(options =>
+        options.TrustedAuthorizationServers.Add("https://auth.example.com"));
+    discovery.HttpClient.ConfigureHttpClient(client => client.Timeout = TimeSpan.FromSeconds(15));
+}));
+~~~
+
+Inject `OAuthDiscoveryClient` where needed. `AddWellKnown()` alone does not register it. The standalone `services.AddOAuthDiscoveryClient(...)` method configures the same named HTTP client and shared document cache. The default primary handler disables automatic redirects and response draining. If replacing it via `ConfigurePrimaryHttpMessageHandler`, preserve both settings: rejecting an already-followed redirect does not undo the outbound request.
+
+
 ## Installation
 
 ```bash

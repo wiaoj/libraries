@@ -2,6 +2,11 @@
 
 Publishes `/.well-known/*` documents: **RFC 9728 OAuth 2.0 Protected Resource Metadata** for an API, and **RFC 8414 OAuth 2.0 Authorization Server Metadata** for an authorization server such as Vaultex, and **RFC 9116 `security.txt`** for any site. A client that gets a 401 from your API reads this document to find out which authorization server issues tokens for it, and with which scopes. MCP clients follow this flow.
 
+## Optional builder registration
+
+Use `services.AddWellKnown(wellKnown => wellKnown.AddOAuthProtectedResource(options => { /* configure the resource */ }));` instead of the standalone registration if the host composes several WellKnown features. Named resources can use the same builder overload with a resource name. Mapping remains explicit through `app.MapOAuthProtectedResource()`. The server package does not install or configure the Discovery client.
+
+
 ## Installation
 
 ```bash

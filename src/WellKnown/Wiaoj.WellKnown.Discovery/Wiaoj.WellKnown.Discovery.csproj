@@ -27,6 +27,7 @@
 	</ItemGroup>
 
 	<ItemGroup>
+		<ProjectReference Include="..\Wiaoj.WellKnown.DependencyInjection\Wiaoj.WellKnown.DependencyInjection.csproj" />
 		<ProjectReference Include="..\..\Http\Wiaoj.Http\Wiaoj.Http.csproj" />
 		<ProjectReference Include="..\..\Preconditions\Wiaoj.Preconditions\Wiaoj.Preconditions.csproj" />
 	</ItemGroup>

@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Wiaoj.Preconditions;
+using Wiaoj.WellKnown;
 using Wiaoj.WellKnown.Discovery;
 
 #pragma warning disable IDE0130 // Namespace does not match folder structure
@@ -19,8 +20,9 @@ public static class OAuthDiscoveryServiceExtensions {
     /// <returns>The HttpClient builder, to add handlers or configure the client further.</returns>
     /// <remarks>
     /// The primary handler does not follow redirects, so the client can refuse one to another origin before it is
-    /// followed. A primary handler configured on the returned builder replaces it; a response such a handler reached
-    /// through another origin is still refused.
+    /// followed. Replacing the primary handler is explicit and should preserve disabled automatic redirects and
+    /// zero response draining. The client still refuses outcomes reached through another origin, but that cannot
+    /// undo a request already sent by an automatically redirecting handler.
     /// </remarks>
     /// <example>
     /// <code>
@@ -34,21 +36,52 @@ public static class OAuthDiscoveryServiceExtensions {
     public static IHttpClientBuilder AddOAuthDiscoveryClient(this IServiceCollection services, Action<OAuthDiscoveryOptions>? configure = null) {
         Preca.ThrowIfNull(services);
 
-        OptionsBuilder<OAuthDiscoveryOptions> options = services.AddOptions<OAuthDiscoveryOptions>();
+        IWellKnownDiscoveryBuilder discovery = RegisterDiscovery(services);
         if(configure is not null) {
-            options.Configure(configure);
+            discovery.Options.Configure(configure);
         }
+        return discovery.HttpClient;
+    }
 
-        services.TryAddSingleton(provider => new DiscoveryDocumentCache(
-            provider.GetRequiredService<IOptions<OAuthDiscoveryOptions>>().Value,
-            provider.GetService<TimeProvider>() ?? TimeProvider.System));
+    /// <summary>Registers discovery using its default options and HTTP handler.</summary>
+    public static IWellKnownBuilder AddDiscovery(this IWellKnownBuilder builder) {
+        Preca.ThrowIfNull(builder);
+        RegisterDiscovery(builder.Services);
+        return builder;
+    }
 
-        return services.AddHttpClient(nameof(OAuthDiscoveryClient))
-            .ConfigurePrimaryHttpMessageHandler(static () => new SocketsHttpHandler {
+    /// <summary>Registers discovery and configures its options or HTTP client.</summary>
+    public static IWellKnownBuilder AddDiscovery(this IWellKnownBuilder builder, Action<IWellKnownDiscoveryBuilder> configure) {
+        Preca.ThrowIfNull(builder);
+        Preca.ThrowIfNull(configure);
+        configure(RegisterDiscovery(builder.Services));
+        return builder;
+    }
+
+    private static IWellKnownDiscoveryBuilder RegisterDiscovery(IServiceCollection services) {
+        OptionsBuilder<OAuthDiscoveryOptions> options = services.AddOptions<OAuthDiscoveryOptions>();
+        IHttpClientBuilder http = services.AddHttpClient(nameof(OAuthDiscoveryClient));
+        if(!services.Any(static service => service.ServiceType == typeof(DiscoveryRegistration))) {
+            services.AddSingleton(new DiscoveryRegistration());
+            services.TryAddSingleton(provider => new DiscoveryDocumentCache(
+                provider.GetRequiredService<IOptions<OAuthDiscoveryOptions>>().Value,
+                provider.GetService<TimeProvider>() ?? TimeProvider.System));
+
+            http.ConfigurePrimaryHttpMessageHandler(static () => new SocketsHttpHandler {
                 AllowAutoRedirect = false,
                 // An abandoned body must not keep doing background socket work after a refresh releases its slot.
                 MaxResponseDrainSize = 0
-            })
-            .AddTypedClient(static (http, provider) => new OAuthDiscoveryClient(http, provider.GetRequiredService<DiscoveryDocumentCache>()));
+            }).AddTypedClient(static (client, provider) =>
+                new OAuthDiscoveryClient(client, provider.GetRequiredService<DiscoveryDocumentCache>()));
+        }
+        return new DiscoveryBuilder(options, http);
+    }
+
+    private sealed class DiscoveryRegistration;
+
+    private sealed class DiscoveryBuilder(OptionsBuilder<OAuthDiscoveryOptions> options, IHttpClientBuilder httpClient)
+        : IWellKnownDiscoveryBuilder {
+        public OptionsBuilder<OAuthDiscoveryOptions> Options { get; } = options;
+        public IHttpClientBuilder HttpClient { get; } = httpClient;
     }
 }

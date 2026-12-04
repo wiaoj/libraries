@@ -8,6 +8,28 @@ Serves `/.well-known/*` documents for ASP.NET Core applications, and discovers t
 | **`Wiaoj.WellKnown.JwtBearer`** | Adds `resource_metadata` to JwtBearer's 401 challenge without dropping its error |
 | **`Wiaoj.WellKnown.Discovery`** | The client: from a 401 or a resource identifier to validated resource and authorization server metadata. No ASP.NET Core dependency. |
 
+## Compose only what the application needs
+
+`services.AddWellKnown()` does not register a client, configure server metadata, or map routes. Add Discovery from the client package, protected-resource metadata from the server package, or both in the same host:
+
+~~~csharp
+services.AddWellKnown(wellKnown => wellKnown
+    .AddDiscovery(discovery => {
+        discovery.Options.Configure(options =>
+            options.TrustedAuthorizationServers.Add("https://auth.example.com"));
+        discovery.HttpClient.ConfigureHttpClient(http => http.Timeout = TimeSpan.FromSeconds(15));
+    })
+    .AddOAuthProtectedResource(resource => {
+        resource.Resource = "https://api.example.com";
+        resource.AuthorizationServers.Add("https://auth.example.com");
+    }));
+
+// Only server applications map their configured metadata.
+app.MapOAuthProtectedResource();
+~~~
+
+Install only the feature packages you need. Both depend on the small `Wiaoj.WellKnown.DependencyInjection` assembly for the shared builder identity. Keeping it separate avoids pulling the ASP.NET Core server assembly into standalone discovery, or the discovery client into a server-only host. The existing `AddOAuthDiscoveryClient(...)` and `AddOAuthProtectedResource(...)` registrations are still supported.
+
 ## How the pieces meet
 
 ```

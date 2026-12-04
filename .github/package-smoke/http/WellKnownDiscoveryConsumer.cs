@@ -1,4 +1,11 @@
+using Microsoft.Extensions.DependencyInjection;
 using Wiaoj.WellKnown.Discovery;
+
+ServiceCollection services = new();
+services.AddWellKnown(builder => builder.AddDiscovery(discovery =>
+    discovery.Options.Configure(options => options.MaxRedirects = 1)));
+using ServiceProvider provider = services.BuildServiceProvider();
+_ = provider.GetRequiredService<OAuthDiscoveryClient>();
 
 const string metadataUrl = "https://api.example.test/metadata";
 string? advertised = ResourceMetadataChallenge.Find([
