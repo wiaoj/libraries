@@ -1,8 +1,8 @@
 # Wiaoj.Resilience
 
-[![.NET 10.0](https://img.shields.io/badge/.NET-10.0-512BD4?style=flat&logo=dotnet)](https://dotnet.microsoft.com/) [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![.NET 11](https://img.shields.io/badge/.NET-11-512BD4?style=flat&logo=dotnet)](https://dotnet.microsoft.com/) [![License](https://img.shields.io/badge/License-MIT-blue.svg)](../../LICENSE)
 
-An ultra-high-throughput, distributed resilience and fault-tolerance engine built for modern **.NET 10** cloud architectures.
+An ultra-high-throughput, distributed resilience and fault-tolerance engine built for modern **.NET 11** cloud architectures.
 
 Engineered with state-machine-backed circuit breakers, concurrency bulkheads, speculative hedging, timeout cancellation, and adaptive traffic shaping powered by `Wiaoj.DistributedCounter` for transparent in-memory and Redis cluster synchronization.
 
@@ -264,7 +264,7 @@ builder.Services.AddOpenTelemetry()
 | **`Wiaoj.DistributedCounter`** | High-performance atomic CAS counter and Redis Lua engine backing resilience state. | [README](../DistributedCounter/Wiaoj.DistributedCounter/README.md) |
 | **`Wiaoj.RateLimiting`** | Comprehensive rate limiting algorithm suite (GCRA, Token Bucket, Sliding Window). | [README](../RateLimiting/Wiaoj.RateLimiting/README.md) |
 | **`Wiaoj.Webhooks`** | Enterprise webhook delivery engine with sharded FIFO concurrency and SSRF defense. | [README](../Webhooks/Wiaoj.Webhooks/README.md) |
-| **`Wiaoj.Webhooks.Resilience`** | Satellite adapter connecting `Wiaoj.Resilience` to the outbound webhook pipeline. | [README](../Webhooks/Wiaoj.Webhooks.Resilience/README.md) |
+| **`Wiaoj.Webhooks.Resilience`** | Satellite adapter connecting `Wiaoj.Resilience` to the outbound webhook pipeline. | [Source](../Webhooks/Wiaoj.Webhooks.Resilience) |
 
 ---
 

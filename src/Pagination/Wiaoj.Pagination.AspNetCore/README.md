@@ -19,7 +19,7 @@ This deliberately corrects the old multi-value/escaping behavior; safe single-va
 semantically equivalent. Page numbers and Link callbacks use Int64, including next/last values beyond Int32.
 At long.MaxValue the metadata has no next page, so incrementing cannot wrap.
 
-Run the HTTP and pagination regression solution with SDK 11 and .NET 10/11 runtimes:
+Run the HTTP and pagination regression solution with the .NET 11 SDK:
 `dotnet test --solution .github/test-filters/http-pagination.slnf -c Release`. Existing pagination/OpenAPI tests remain separate;
 real HTTP/1.1 and HTTP/2 tests follow generated links including repeated/reserved query data.
 

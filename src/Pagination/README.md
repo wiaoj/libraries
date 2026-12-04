@@ -170,13 +170,14 @@ Pagination/
 -->
 ## Building and Testing
 
-```bash
-# Build solution
-dotnet build
+From the repository root with the SDK pinned in [global.json](../../global.json):
 
-# Run all unit and integration tests
-dotnet test
+```bash
+dotnet test --solution .github/test-filters/http-pagination.slnf -c Release -p:GeneratePackageOnBuild=false
 ```
+
+This filter selects the HTTP/Pagination regression projects. Use the
+[repository test guide](../../README.md#build-and-test) for the full test suite.
 
 ---
 

@@ -77,9 +77,9 @@ A modular, policy-driven, and RFC-compliant rate limiting library for .NET appli
 
 | Package | Description | Target |
 | :--- | :--- | :--- |
-| **`Wiaoj.RateLimiting.Abstractions`** | Core contracts (`IRateLimiter`, `IRateLimitAlgorithm`, `RateLimitDecision`, `IRateLimitPolicyBuilder`). | `.NET 10.0+` |
-| **`Wiaoj.RateLimiting`** | Runtime engine, all 7 algorithms, policy builder, resilience decorators, and diagnostics. | `.NET 10.0+` |
-| **`Wiaoj.RateLimiting.AspNetCore`** | ASP.NET Core middleware, key selectors, RFC headers, endpoint conventions, and `ProblemDetails`. | `.NET 10.0+` |
+| **`Wiaoj.RateLimiting.Abstractions`** | Core contracts (`IRateLimiter`, `IRateLimitAlgorithm`, `RateLimitDecision`, `IRateLimitPolicyBuilder`). | `.NET 11` |
+| **`Wiaoj.RateLimiting`** | Runtime engine, all 7 algorithms, policy builder, resilience decorators, and diagnostics. | `.NET 11` |
+| **`Wiaoj.RateLimiting.AspNetCore`** | ASP.NET Core middleware, key selectors, RFC headers, endpoint conventions, and `ProblemDetails`. | `.NET 11` |
 
 ---
 

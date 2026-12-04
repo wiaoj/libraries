@@ -1,7 +1,7 @@
 # Wiaoj.Webhooks.Abstractions
 
-[![.NET 10.0](https://img.shields.io/badge/.NET-10.0-512BD4?style=flat&logo=dotnet)](https://dotnet.microsoft.com/)
-[![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![.NET 11](https://img.shields.io/badge/.NET-11-512BD4?style=flat&logo=dotnet)](https://dotnet.microsoft.com/)
+[![License](https://img.shields.io/badge/License-MIT-blue.svg)](../../../LICENSE)
 
 Pure contracts, zero-allocation value objects, polymorphic delivery outcomes, and abstraction layer for the **Wiaoj.Webhooks** ecosystem with **zero 3rd-party dependencies**.
 

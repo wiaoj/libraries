@@ -9,6 +9,18 @@ services.AddDdd()
     .ScanDomainEventHandlers(ServiceLifetime.Scoped, typeof(Program).Assembly);
 ~~~
 
+Use the callback when you want to group DDD registrations:
+
+~~~csharp
+services.AddDdd(ddd => {
+    ddd.ScanDomainEventHandlers(ServiceLifetime.Scoped, typeof(Program).Assembly);
+});
+~~~
+
+Both forms configure the same builder for the service collection.
+The parameterless overload returns `IDddBuilder`; the callback overload returns
+`IServiceCollection` so registration can continue on the host.
+
 You can also register `IPreDomainEventHandler<T>` and
 `IPostDomainEventHandler<T>` directly in DI. The dispatcher invokes handlers
 when asked; this package alone does **not** hook EF saves, start a transaction,
