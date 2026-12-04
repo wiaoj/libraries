@@ -19,6 +19,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\Http\Wiaoj.Http\Wiaoj.Http.csproj" />
     <ProjectReference Include="..\Wiaoj.Querying.Abstractions\Wiaoj.Querying.Abstractions.csproj" />
   </ItemGroup>
 

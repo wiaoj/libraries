@@ -303,6 +303,22 @@ A `QueryRequest` serialises through System.Text.Json as the same body a `QUERY` 
 
 ---
 
+### Send a built request as a GET URL
+
+```csharp
+var request = QueryRequest.CreateBuilder()
+    .Search("a+b & c")
+    .Equal("language", "tr")
+    .Build();
+
+string path = "/items" + request.ToQueryString();
+```
+
+`ToQueryString()` is an extension in `Wiaoj.Querying`. It emits a leading `?` only when there are parameters and uses
+`Wiaoj.Http.HttpQuery` for percent-encoding. Its output is for a path with no existing query or fragment.
+`QueryRequest.ToString()` remains a diagnostic summary. Repeated filter keys and values that the GET grammar cannot
+preserve are rejected rather than silently rewritten. This does not validate a server's field or operator policy.
+
 ## Custom Payload Parsers (`IQueryPayloadParser`)
 
 Extend the engine to support custom request body formats (e.g. XML, YAML) via the strategy pattern:
