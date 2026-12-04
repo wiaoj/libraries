@@ -67,7 +67,7 @@ public sealed class BsonSerializer<TKey>(
         if(data is null or { Length: 0 }) return default;
         try {
             using RecyclableMemoryStream stream = streamManager.GetStream(data);
-            using BsonBinaryReader reader = new(new BsonCallerReadStream(stream));
+            using BsonBinaryReader reader = new(stream);
             return BsonSerializer.Deserialize<TValue>(reader, deserializationConfigurator);
         }
         catch(Exception ex) when(ex is BsonException or FormatException or IndexOutOfRangeException or IOException) {
@@ -81,7 +81,7 @@ public sealed class BsonSerializer<TKey>(
         if(data is null or { Length: 0 }) return null;
         try {
             using RecyclableMemoryStream stream = streamManager.GetStream(data);
-            using BsonBinaryReader reader = new(new BsonCallerReadStream(stream));
+            using BsonBinaryReader reader = new(stream);
             return BsonSerializer.Deserialize(reader, type, deserializationConfigurator);
         }
         catch(Exception ex) when(ex is BsonException or FormatException or IndexOutOfRangeException or IOException) {
