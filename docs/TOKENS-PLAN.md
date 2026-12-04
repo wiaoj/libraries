@@ -8,8 +8,8 @@
 
 | Takip | Gerçekte ne istiyor? | Karar |
 | --- | --- | --- |
-| [#260](https://github.com/wiaoj/libraries/issues/260) | Querying’in serbest metin sonucunu sıralayan match-rank ve olası normalizasyon. Almanac ilk tüketici. | Token özelliği değil. Karar bekliyor; çalışma kuyruğunda değil. İhtiyaç sonra doğrulanırsa önce README netliği, ikinci gerçek tüketiciyle yalnızca rank yüzeyi. |
-| [#252](https://github.com/wiaoj/libraries/issues/252) | Aynı HTTP rotasında GET/HEAD’i kota dışında bırakmak, QUERY’yi saymak. | Token özelliği değil. İptal edildi; Tokens planına ve çalışma kuyruğuna dahil değil. |
+| [#260](https://github.com/wiaoj/libraries/issues/260) | Querying’in serbest metin sonucunu sıralayan match-rank ve olası normalizasyon. Almanac ilk tüketici. | Token özelliği değil. Planlanmadı olarak kapatıldı. İkinci gerçek tüketici aynı ihtiyacı gösterirse yeniden değerlendirilebilir. |
+| [#252](https://github.com/wiaoj/libraries/issues/252) | Aynı HTTP rotasında GET/HEAD’i kota dışında bırakmak, QUERY’yi saymak. | Token özelliği değil. Planlanmadı olarak kapatıldı; Tokens çalışma kuyruğuna dahil değil. İkinci gerçek tüketici veya mevcut workaround bakım yükü gösterirse yeniden değerlendirilebilir. |
 | Tokens | İhraç eden/verifier arasındaki uygulama içi geçici handle sözleşmesi. | Ayrı plan/paket. #260/#252 Tokens’ın önkoşulu değildir. |
 
 [#265](https://github.com/wiaoj/libraries/issues/265) kriptografik anahtar ve işlem tiplerinin hangi pakette yaşayacağına ait, token politikasına değil. Kripto ayrımı gerçekleşirse Tokens bundan doğru katmandan yararlanır; mevcut kodu kopyalamaz. Plan #265’e aday bir **tüketici** kazandırır, kriptografi geçişinin sırasını dayatmaz.
@@ -98,7 +98,7 @@ Bu örnek indirme izni olarak bearer değerini kabul eden bir **iş profiline** 
 | Rapor/dosya, davet, job resume host’ları | İş nesnesi, authorization, audit ve revocation’a sahip. | Gerçek aday üretici ve tüketici bunlar. Tenant/iş durumu host’ta; token kitaplığı DB’yi bilmez. Davet tek kullanımlıysa önce sunucu referansı. |
 | Serialization, DDD/Outbox, Resilience, Polling/Tyto | Format motoru, event/outbox, dayanıklılık, job zamanlama. | İş token’ı üretmeye veya taşımaya zorlanmaz. Gereksinimi olmayan paketlerin transitif bağımlılığı artırılmaz. |
 
-## 6. #252: iptal edilen HTTP seçeneği (bağlam)
+## 6. #252: kapatılan HTTP seçeneği (bağlam)
 
 [Mevcut middleware](https://github.com/wiaoj/libraries/blob/cf00d5d303609c0c1f8b201e024af723d21e74a4/src/RateLimiting/Wiaoj.RateLimiting.AspNetCore/Middleware/RateLimitingMiddleware.cs) önce endpoint-wide devre dışı durumunu, sonra cost’u çözüyor; dinamik/default değer en az 1. Konu gelecekte bağımsız biçimde tekrar açılırsa tercihim **isteğin değerlendirileceği açık bir predicate/metot seçimi**, cost=0’ın anlamını genişletmek değil. Öneri endpoint opt-in; global sürüm ancak bir hizmette gerçekten tüm rotalara aynı politikanın uygulanacağı kanıtlanırsa açık opt-in ve belgelenmiş override ile. Global kural açıksa route’un tekrar korumaya alınabilmesi ya da sabit öncelik tasarlanmalı; sessiz muafiyet yok. Mevcut endpoint-wide Disable davranışı korunur; exemption seçildiğinde cost resolver, key selector ve limiter/counter çağrılmadan pipeline’a geçilir. Var olan harici IP/auth kontrolü veya servis çapında DoS koruması devre dışı kalmaz.
 
@@ -110,7 +110,7 @@ app.MapMethods("/catalog", [HttpMethods.Get, HttpMethods.Head, HttpMethods.Query
 
 [Böyle bir QUERY rota yöntemi](https://www.rfc-editor.org/rfc/rfc10008.html) state değiştiren bir işlem diye varsayılmaz; kotanın gerekçesi body parse/projection maliyeti. GET/HEAD genel olarak pahalı olabilir, o yüzden tüm servisler adına muaf değil. Örnek cache avantajı bir ürün kararıdır. 429 hâlâ Retry-After + mevcut problem formatı; muaf istek bu middleware’den RateLimit başlığı almaz. Test: aynı gerçek route GET/HEAD M kez, sonra tam Q başarılı QUERY, Q+1 429, diğer policy değişmemiş, counter ve resolver spy hiçbir muaf çağrıyı görmemiş; no-predicate response/header byte davranışı korunmuş. Bu geçtiğinde Almanac eski endpoint filter’ı karşılıklı test sonrası kaldırabilir; iki limiter ile aynı istek iki kez sayılmaz. PR, project reference/serializer/token şeması veya repo-genel headers overhaul içermez.
 
-## 7. #260: duraklatılmış Querying kararı (bağlam)
+## 7. #260: kapatılan Querying seçeneği (bağlam)
 
 [Issue #260](https://github.com/wiaoj/libraries/issues/260) Boolean SearchIn ile “hangi eşleşme daha iyi?” sorusunu ayırır. Bugünkü davranış “q sadece filtreler; sıra sıralama parametresi/ürün politikasındadır”. Çalışma tekrar açılırsa ilk, en küçük seçenek bunu README’de netleştirmek. Almanac’ta Exact > Prefix > WordStart > Contains ve kısa identity aramasını DB/ürün sözleşmesinde bırak; ikinci tüketici geldiyse yalnızca değişmeyen ladder’ı, normalize edilmiş anahtarları alan yüzey olarak çek. Türkçe İ/ı, Unicode/diacritics ve kısa sorgu policy’si v1’de katı global default olmasın. Veritabanında provider/collation farkı ölçülmeden LINQ SQL çevirisi vaat edilmesin.
 
@@ -144,7 +144,7 @@ Testler: rank opt-in değilken SearchIn ve filter/cursor çıktısı aynı; eşi
 
 ## 10. Uygulama sırası ve durma koşulları
 
-1. **Kapsamı sabitle.** #252 iptal, #260 karar bekliyor. İkisi de bu uygulama sırasının parçası veya Tokens bağımlılığı değil.
+1. **Kapsamı sabitle.** #252 ve #260 planlanmadı olarak kapatıldı. İkisi de bu uygulama sırasının parçası veya Tokens bağımlılığı değil.
 2. **Tokens ADR kapısı.** İki gerçek akış, gizlilik ve revocation gereksinimleri, issuer/verifier güven tablosu, host key store, max TTL ve gerçek boyut bütçesini adlandır. Hesap verilebilir DB referansı tek akışı daha iyi karşılıyorsa, yeni genel paket çıkarmadan onu seç.
 3. **İlk dikey dilim.** Bir v1 profil, açık builder, source-owned key, gerçek test host'u ve bitmiş negatif test matrisi; wire ve minimal paket grafiği gözden geçirilir. İkinci mevcut consumer eklendiği koşulda ortak soyutlamanın maliyetini ve paket isimlerini doğrula.
 4. **Göç ve opsiyonlar.** Approval olmadan Pagination, Webhooks, Identifiers, WellKnown ve önceden yayımlanmış paketleri değiştirme. Yeni çözüm gerçek ikinci ihtiyaçtan sonra sürüm/pack/upgrade, varsa opsiyonel Security/adaptor dilimini ölçerek alır. Anahtar migrasyonu geçişte çift okuyucu/tek yazıcı ve kayıt metrikleri ister.
