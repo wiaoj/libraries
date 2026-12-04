@@ -30,7 +30,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "dotnet failed: $LASTEXITCODE" }
           }
           $folder = ".github/diagnostics/http-allocation-308"
-          Invoke-Dotnet build "$folder/Actual/Wiaoj.Http.AllocationProbe.csproj" -c Release -p:GeneratePackageOnBuild=false
+          Invoke-Dotnet build "$folder/Actual/Wiaoj.Http.AllocationProbe.csproj" -c Release '-p:GeneratePackageOnBuild=false'
           Invoke-Dotnet build "$folder/Minimal/Minimal.csproj" -c Release
           $actual = "$folder/Actual/bin/Release/net11.0/Wiaoj.Http.AllocationProbe.dll"
           $minimal = "$folder/Minimal/bin/Release/net10.0/Minimal.dll"
