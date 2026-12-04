@@ -13,7 +13,7 @@ internal static class IdentifierEmitter {
         bool isGuid = target.Kind != IdentifierValueKind.Snowflake;
         bool isStrict = target.Kind == IdentifierValueKind.GuidV7;
         string valueType = isStrict ? guidV7 : isGuid ? guid : snowflake;
-        string interfaceName = isGuid ? "IGuidIdentifier" : "IIdentifier";
+        string interfaceName = isGuid ? "IGuidIdentifier" : "ISnowflakeIdentifier";
         string codecSuffix = isGuid ? "Guid" : "";
         string codecValue = isStrict ? "this.Value.ToGuid()" : "this.Value";
         string comparisonValue = isGuid ? "Value" : "Value.Value";
