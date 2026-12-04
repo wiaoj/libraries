@@ -93,19 +93,19 @@ public sealed class LoopDetectionIntegrationTests : IAsyncLifetime {
         LoopTestEvent @event = new("EVT-100");
 
         // Act
-        WebhookDeliveryHandle handle = await this._dispatcher.DispatchAsync(endpointId, @event, cancellationToken: TestContext.Current.CancellationToken);
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        WebhookDeliveryHandle handle = await this._dispatcher.DispatchAsync(endpointId, @event, cancellationToken: ct);
 
-        // Assert - wait for delivery to receiver
-        await Task.Delay(250, TestContext.Current.CancellationToken);
+        // The receiver observes the request before the worker records its response.
+        WebhookJobRecord? record = await JobStatusWaiter.WaitForJobStatusAsync(
+            this._store, handle.JobId, WebhookJobStatus.Delivered, TimeSpan.FromSeconds(5), ct);
+        Assert.NotNull(record);
+        Assert.Equal(WebhookJobStatus.Delivered, record.Status);
 
         Assert.True(this._receivedWebhooks.TryDequeue(out var received));
         Assert.Equal("ep_loop_01", received.EndpointId);
         Assert.Equal(1, received.HopCount);
         Assert.Equal("node-integration-test", received.CausalChain);
-
-        WebhookJobRecord? record = await this._store.GetJobAsync(handle.JobId, TestContext.Current.CancellationToken);
-        Assert.NotNull(record);
-        Assert.Equal(WebhookJobStatus.Delivered, record.Status);
     }
 
     public sealed record LoopTestEvent(string Id) : IWebhookEvent;

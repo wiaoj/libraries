@@ -123,8 +123,8 @@ public sealed class DistributedRateLimitingIntegrationTests : IAsyncLifetime {
         WebhookDeliveryHandle handle1 = await this._dispatcher.DispatchAsync(endpoint.Id, event1, ct);
         WebhookDeliveryHandle handle2 = await this._dispatcher.DispatchAsync(endpoint.Id, event2, ct);
 
-        WebhookJobRecord? job1 = await WaitForJobStatusAsync(this._store, handle1.JobId, WebhookJobStatus.Delivered, TimeSpan.FromSeconds(5), ct);
-        WebhookJobRecord? job2 = await WaitForJobStatusAsync(this._store, handle2.JobId, WebhookJobStatus.Delivered, TimeSpan.FromSeconds(5), ct);
+        WebhookJobRecord? job1 = await JobStatusWaiter.WaitForJobStatusAsync(this._store, handle1.JobId, WebhookJobStatus.Delivered, TimeSpan.FromSeconds(5), ct);
+        WebhookJobRecord? job2 = await JobStatusWaiter.WaitForJobStatusAsync(this._store, handle2.JobId, WebhookJobStatus.Delivered, TimeSpan.FromSeconds(5), ct);
 
         Assert.NotNull(job1);
         Assert.NotNull(job2);
@@ -148,13 +148,13 @@ public sealed class DistributedRateLimitingIntegrationTests : IAsyncLifetime {
         WebhookDeliveryHandle handle2 = await this._dispatcher.DispatchAsync(endpoint.Id, event2, ct);
         WebhookDeliveryHandle handle3 = await this._dispatcher.DispatchAsync(endpoint.Id, event3, ct);
 
-        WebhookJobRecord? job1 = await WaitForJobStatusAsync(this._store, handle1.JobId, WebhookJobStatus.Delivered, TimeSpan.FromSeconds(5), ct);
-        WebhookJobRecord? job2 = await WaitForJobStatusAsync(this._store, handle2.JobId, WebhookJobStatus.Delivered, TimeSpan.FromSeconds(5), ct);
+        WebhookJobRecord? job1 = await JobStatusWaiter.WaitForJobStatusAsync(this._store, handle1.JobId, WebhookJobStatus.Delivered, TimeSpan.FromSeconds(5), ct);
+        WebhookJobRecord? job2 = await JobStatusWaiter.WaitForJobStatusAsync(this._store, handle2.JobId, WebhookJobStatus.Delivered, TimeSpan.FromSeconds(5), ct);
 
         Assert.NotNull(job1);
         Assert.NotNull(job2);
 
-        WebhookJobRecord? job3 = await WaitForJobStatusAsync(this._store, handle3.JobId, WebhookJobStatus.Delivered, TimeSpan.FromSeconds(8), ct);
+        WebhookJobRecord? job3 = await JobStatusWaiter.WaitForJobStatusAsync(this._store, handle3.JobId, WebhookJobStatus.Delivered, TimeSpan.FromSeconds(8), ct);
 
         Assert.NotNull(job3);
         // Consumers can dequeue the three dispatched jobs in a different order.
@@ -180,7 +180,7 @@ public sealed class DistributedRateLimitingIntegrationTests : IAsyncLifetime {
         await this._dispatcher.DispatchAsync(endpointA.Id, new RateLimitTestEvent("A-2", 20.0m), ct);
 
         WebhookDeliveryHandle handleB = await this._dispatcher.DispatchAsync(endpointB.Id, new RateLimitTestEvent("B-1", 50.0m), ct);
-        WebhookJobRecord? jobB = await WaitForJobStatusAsync(this._store, handleB.JobId, WebhookJobStatus.Delivered, TimeSpan.FromSeconds(5), ct);
+        WebhookJobRecord? jobB = await JobStatusWaiter.WaitForJobStatusAsync(this._store, handleB.JobId, WebhookJobStatus.Delivered, TimeSpan.FromSeconds(5), ct);
 
         Assert.NotNull(jobB);
         Assert.Single(jobB.Attempts);
@@ -203,29 +203,6 @@ public sealed class DistributedRateLimitingIntegrationTests : IAsyncLifetime {
         this._secretRegistry[endpoint.Id.Value] = rawSecret;
 
         return (endpoint, rawSecret);
-    }
-
-    private static async Task<WebhookJobRecord?> WaitForJobStatusAsync(
-        IWebhookStore store,
-        WebhookJobId jobId,
-        WebhookJobStatus targetStatus,
-        TimeSpan timeout,
-        CancellationToken testCancellation) {
-        using CancellationTokenSource cts = CancellationTokenSource.CreateLinkedTokenSource(testCancellation);
-        cts.CancelAfter(timeout);
-
-        try {
-            while(!cts.IsCancellationRequested) {
-                WebhookJobRecord? job = await store.GetJobAsync(jobId, testCancellation);
-                if(job is not null && job.Status == targetStatus) {
-                    return job;
-                }
-                await Task.Delay(25, cts.Token);
-            }
-        }
-        catch(OperationCanceledException) when(!testCancellation.IsCancellationRequested) { }
-
-        return await store.GetJobAsync(jobId, testCancellation);
     }
 
     // Public accessibility for clean serialization

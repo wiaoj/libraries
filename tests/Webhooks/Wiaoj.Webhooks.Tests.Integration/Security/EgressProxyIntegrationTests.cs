@@ -106,7 +106,7 @@ public sealed class EgressProxyIntegrationTests : IAsyncLifetime {
         ProxyTestEvent @event = new("PROXY-REQ-1", 500.0m);
 
         WebhookDeliveryHandle handle = await this._dispatcher.DispatchAsync(endpoint.Id, @event, ct);
-        WebhookJobRecord? job = await WaitForJobStatusAsync(this._store, handle.JobId, WebhookJobStatus.Delivered, TimeSpan.FromSeconds(5), ct);
+        WebhookJobRecord? job = await JobStatusWaiter.WaitForJobStatusAsync(this._store, handle.JobId, WebhookJobStatus.Delivered, TimeSpan.FromSeconds(5), ct);
 
         Assert.NotNull(job);
         Assert.Equal(WebhookJobStatus.Delivered, job.Status);
@@ -127,29 +127,6 @@ public sealed class EgressProxyIntegrationTests : IAsyncLifetime {
         this._secretRegistry[endpoint.Id.Value] = rawSecret;
 
         return (endpoint, rawSecret);
-    }
-
-    private static async Task<WebhookJobRecord?> WaitForJobStatusAsync(
-        IWebhookStore store,
-        WebhookJobId jobId,
-        WebhookJobStatus targetStatus,
-        TimeSpan timeout,
-        CancellationToken testCancellation) {
-        using CancellationTokenSource cts = CancellationTokenSource.CreateLinkedTokenSource(testCancellation);
-        cts.CancelAfter(timeout);
-
-        try {
-            while(!cts.IsCancellationRequested) {
-                WebhookJobRecord? job = await store.GetJobAsync(jobId, testCancellation);
-                if(job is not null && job.Status == targetStatus) {
-                    return job;
-                }
-                await Task.Delay(25, cts.Token);
-            }
-        }
-        catch(OperationCanceledException) when(!testCancellation.IsCancellationRequested) { }
-
-        return await store.GetJobAsync(jobId, testCancellation);
     }
 
     private sealed record ProxyTestEvent(string PaymentId, decimal Amount) : IWebhookEvent {
