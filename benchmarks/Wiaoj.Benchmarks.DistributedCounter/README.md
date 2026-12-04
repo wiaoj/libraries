@@ -3,8 +3,9 @@
 Use the .NET SDK pinned by the repository. The project is not packaged.
 This project pins the published BenchmarkDotNet 0.16.0-preview.1, which
 [adds .NET 11 support](https://github.com/dotnet/BenchmarkDotNet/releases/tag/v0.16.0-preview.1).
-The override is local to this non-packable project; other benchmark versions
-and the target framework are unchanged.
+Local package versions also follow the preview's Roslyn analyzer dependency.
+They apply only to this non-packable project and its generated benchmark
+project. Other benchmark versions and the target framework are unchanged.
 
 ```shell
 dotnet run --project benchmarks/Wiaoj.Benchmarks.DistributedCounter -c Release -- --list flat
