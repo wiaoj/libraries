@@ -230,5 +230,5 @@ internal sealed class PaginationEndpointFilter : IEndpointFilter {
     // spelling that its query parser accepts. Parse only the encoded path and keep the decoded pairs individually.
     private static HttpUriReference GetPagingReference(HttpRequest request) =>
         HttpUriReference.ParseEncoded(request.PathBase.Add(request.Path).ToUriComponent())
-            .WithQuery(request.Query.ReadQuery());
+            .WithQuery(request.ReadDecodedQuery());
 }

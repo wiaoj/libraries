@@ -5,14 +5,14 @@ Adapters for ASP.NET Core 11. Use [Wiaoj.Http](https://github.com/wiaoj/librarie
 ## Package and framework
 
 This package targets `net11.0` and is included in the libraries release train. It requires ASP.NET Core
-and depends on the Wiaoj.Http core package. Pagination.AspNetCore uses its `ReadQuery()` adapter so that
+and depends on the Wiaoj.Http core package. Pagination.AspNetCore uses its `ReadDecodedQuery()` adapter so that
 paging links preserve decoded repeated query values before re-encoding the URL.
 
 ## Choose an entry point
 
 | API | Purpose |
 | --- | --- |
-| HttpContext.TryHandleConditionalRead | Recommended for an existing, selected GET/HEAD representation; applies one cache policy to the final 200 and to 304 |
+| HttpContext.TryHandleConditionalGetOrHead | Recommended for an existing, selected GET/HEAD representation; applies one cache policy to the final 200 and to 304 |
 | HttpRequest.TryNegotiateLanguage | Select a supported language without changing culture, status, or headers |
 | ConditionalRequest.TryHandle | Explicit existence, wildcard, GET/HEAD and write preconditions (304/412) |
 | ConditionalGetPolicy | Immutable preformatted headers reusable across requests for the same representation |
@@ -43,7 +43,7 @@ var policy = new ConditionalGetPolicy(tag, cache);
 
 app.MapGet("/greeting", (HttpContext context) =>
 {
-    if (context.TryHandleConditionalRead(policy))
+    if (context.TryHandleConditionalGetOrHead(policy))
         return Results.Empty; // The helper already set the response status.
 
     return Results.Text("Hello");
@@ -75,7 +75,7 @@ cache policy. Their materialized output allocations are separate from prepared b
 
 `HttpRequest.GetRelativeUriReference` includes PathBase, Path and the raw QueryString without using Host
 or forwarded headers. It preserves encoded wire spelling; its query view follows RFC URI plus semantics.
-For ASP.NET form-decoded values use `IQueryCollection.ReadQuery`: it retains each StringValues element,
+For ASP.NET form-decoded values use `IQueryCollection.ReadDecodedQuery`: it retains each StringValues element,
 encodes decoded names/values once, and uses ordinal-ignore-case key lookup. Empty StringValues maps to a
 key-only pair. Both adapters accept explicit limits; neither performs canonical sorting or route selection.
 
@@ -181,7 +181,7 @@ For `?tag=red&tag=blue&q=a+b`, choose one path rather than feeding an already de
 
 | Intent | Use | Meaning of the example |
 | --- | --- | --- |
-| Edit decoded values in an ASP.NET Core request | `request.Query.ReadQuery()` | Keeps both tag values. ASP.NET Core has already decoded `q` as `a b`. |
+| Edit decoded values in an ASP.NET Core request | `request.ReadDecodedQuery()` | Keeps both tag values. ASP.NET Core has already decoded `q` as `a b`. |
 | Read an encoded URI query with URI-component semantics | `HttpQuery.ReadEncoded("tag=red&tag=blue&q=a+b")` | Pass the query component without the leading `?`. Keeps both tag values; the literal plus in `a+b` is not a space. Match the result to distinguish invalid encoding from a limit violation. |
 | Produce a specified canonical string from decoded values | `request.Query.ToCanonicalQuery(options)` | Use only when your protocol specifies normalization. It is not a raw-wire round trip; the decoded space is encoded as `%20`. |
 
@@ -221,3 +221,17 @@ request.Query.ToCanonicalQuery(QueryCanonicalOptions.CaseInsensitiveSorted, limi
 
 When passing target-typed new to an overloaded configuration position, use the explicit type or a typed
 local to distinguish policy/options/limits. Empty queries validate configuration without allocating an iterator.
+
+## Migration and query input
+
+- Replace `context.TryHandleConditionalRead(policy)` with
+  `context.TryHandleConditionalGetOrHead(policy)`. A true result means the
+  response was handled and the endpoint must not write its normal body.
+- Replace `request.Query.ReadQuery()` with `request.ReadDecodedQuery()`.
+  Pass explicit `HttpInputLimits` at an untrusted boundary. If you already
+  have the collection, use `query.ReadDecodedQuery(limits)`.
+- Use `request.ReadRawQuery(limits)` for the encoded query, with URI-component
+  semantics. On `?q=a+b&flag&empty=`, the raw read has a literal plus,
+  a key-only flag, and an empty value. With ASP.NET's decoded form, the plus
+  becomes a space and a key-only flag may normalize to an empty value.
+  Use canonical sorting only when the consuming protocol calls for it.

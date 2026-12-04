@@ -282,7 +282,7 @@ public sealed class KestrelRegressionTests(ITestOutputHelper output) {
             app.Run(async context => {
                 if(context.Request.Path == "/quick-start" || context.Request.Path == "/quick-start-error") {
                     context.Response.Headers.Vary = "X-Existing";
-                    if(context.TryHandleConditionalRead(policy)) return;
+                    if(context.TryHandleConditionalGetOrHead(policy)) return;
                     if(context.Request.Path == "/quick-start-error") {
                         context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
                         return;

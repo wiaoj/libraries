@@ -17,7 +17,7 @@ app.MapMethods("/greeting", [HttpMethods.Get, HttpMethods.Head], (HttpContext co
     }
 
     var greeting = greetings[language];
-    if(context.TryHandleConditionalRead(greeting.Policy)) return Results.Empty;
+    if(context.TryHandleConditionalGetOrHead(greeting.Policy)) return Results.Empty;
 
     context.Response.Headers.ContentLanguage = language;
     return Results.Text(greeting.Text);

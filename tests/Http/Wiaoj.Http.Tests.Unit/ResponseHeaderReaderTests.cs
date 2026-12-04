@@ -5,6 +5,7 @@ public sealed class ResponseHeaderReaderTests {
     public void Missing_empty_invalid_unsupported_and_limit_exceeded_are_distinct() {
         using var response = new HttpResponseMessage();
         var absent = response.Headers.ReadEntityTag(); Assert.False(absent.IsPresent); Assert.False(absent.HasValue);
+        Assert.Equal(HttpValueParseStatus.Absent, absent.Status);
         Assert.Throws<InvalidOperationException>(() => absent.Value); Assert.False(absent.TryGetValue(out _));
         response.Headers.TryAddWithoutValidation("ETag", "");
         var empty = response.Headers.ReadEntityTag(); Assert.True(empty.IsPresent); Assert.Equal(HttpValueParseStatus.Invalid, empty.Status);

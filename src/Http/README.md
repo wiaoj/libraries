@@ -13,7 +13,7 @@ Both projects target `net11.0` and are included in the repository’s [publishin
 
 | Task | Start here |
 | --- | --- |
-| Revalidate an existing GET/HEAD representation | `context.TryHandleConditionalRead(policy)` in ASP.NET Core |
+| Revalidate an existing GET/HEAD representation | `context.TryHandleConditionalGetOrHead(policy)` in ASP.NET Core |
 | Evaluate write preconditions or supply detailed representation facts | `PreconditionEvaluator` in the core; `ConditionalRequest.TryHandle` in ASP.NET Core |
 | Prepare a cache policy, entity tag, or variant metadata | `CacheControl`, `EntityTag`, `VaryList`; apply them with the typed header writers |
 | Inspect upstream caching or link metadata | `HttpResponseHeaders.ReadEntityTag`, `ReadCacheControl`, `ReadVary`, and `ReadLinks`; inspect presence and status before using a value |

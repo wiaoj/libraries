@@ -12,9 +12,31 @@ public static class HttpRequestUriExtensions {
         if(!limits.Allows(rawLength, 0)) throw new ArgumentException("URI input exceeds configured limits.", nameof(request));
         return HttpUriReference.ParseEncoded(request.PathBase.Add(request.Path).ToUriComponent() + request.QueryString.ToUriComponent(), limits);
     }
+    /// <summary>Reads the original URI query as encoded pairs without interpreting '+' as a space.</summary>
+    public static HttpQueryReadResult ReadRawQuery(this HttpRequest request, HttpInputLimits limits) {
+        ArgumentNullException.ThrowIfNull(request);
+        ReadOnlySpan<char> query = request.QueryString.Value.AsSpan();
+        return HttpQuery.ReadEncoded((query.Length > 0 && query[0] == '?') ? query[1..] : query, limits);
+    }
+
+    /// <summary>Reads the values ASP.NET has already decoded from the query string.</summary>
+    public static HttpQuery ReadDecodedQuery(this HttpRequest request) => ReadDecodedQuery(request, HttpInputLimits.Unlimited);
+
+    /// <inheritdoc cref="ReadDecodedQuery(HttpRequest)"/>
+    public static HttpQuery ReadDecodedQuery(this HttpRequest request, HttpInputLimits limits) {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(limits);
+        ReadOnlySpan<char> query = request.QueryString.Value.AsSpan();
+        if(!limits.Allows((query.Length > 0 && query[0] == '?') ? query.Length - 1 : query.Length, 0)) {
+            throw new ArgumentException("Query input exceeds configured limits.", nameof(request));
+        }
+
+        return request.Query.ReadDecodedQuery(limits);
+    }
+
     /// <summary>Creates ordinary query pairs from ASP.NET's decoded values, preserving each repeated value separately.</summary>
-    public static HttpQuery ReadQuery(this IQueryCollection query) => ReadQuery(query, HttpInputLimits.Unlimited);
-    public static HttpQuery ReadQuery(this IQueryCollection query, HttpInputLimits limits) {
+    public static HttpQuery ReadDecodedQuery(this IQueryCollection query) => ReadDecodedQuery(query, HttpInputLimits.Unlimited);
+    public static HttpQuery ReadDecodedQuery(this IQueryCollection query, HttpInputLimits limits) {
         Preca.ThrowIfNull(query, static () => new ArgumentNullException(nameof(query))); Preca.ThrowIfNull(limits, static () => new ArgumentNullException(nameof(limits)));
         return HttpQuery.FromPairs(Pairs(query), limits, QueryKeyComparison.OrdinalIgnoreCase);
     }

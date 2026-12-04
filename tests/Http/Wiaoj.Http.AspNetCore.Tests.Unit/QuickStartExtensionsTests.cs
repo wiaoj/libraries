@@ -10,7 +10,7 @@ public sealed class QuickStartExtensionsTests {
         context.Request.Method = HttpMethods.Put;
         var policy = new ConditionalGetPolicy(EntityTag.Strong("v1"), CacheControl.NeverStore);
 
-        Assert.Throws<InvalidOperationException>(() => context.TryHandleConditionalRead(policy));
+        Assert.Throws<InvalidOperationException>(() => context.TryHandleConditionalGetOrHead(policy));
         Assert.Empty(context.Response.Headers);
     }
 
@@ -22,7 +22,7 @@ public sealed class QuickStartExtensionsTests {
         var policy = new ConditionalGetPolicy(EntityTag.Strong("v1"), CacheControl.NeverStore);
         var options = new PreconditionEvaluationOptions { Limits = new HttpInputLimits(1, 1) };
 
-        Assert.True(context.TryHandleConditionalRead(policy, options));
+        Assert.True(context.TryHandleConditionalGetOrHead(policy, options));
         Assert.Equal(StatusCodes.Status431RequestHeaderFieldsTooLarge, context.Response.StatusCode);
         Assert.Empty(context.Response.Headers);
     }
