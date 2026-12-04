@@ -39,7 +39,7 @@ public sealed class CustomerProfile {
 /// <summary>
 /// Implements the identifier interface for another type. Scanning must skip it: it is not an identifier of itself.
 /// </summary>
-public readonly struct NotAnIdentifier : IIdentifier<CustomerId> {
+public readonly struct NotAnIdentifier : ISnowflakeIdentifier<CustomerId> {
     public static string Prefix => "nope";
 
     public SnowflakeId Value => default;
@@ -277,7 +277,7 @@ public sealed class IdentifierConversionTests : IAsyncLifetime {
 
     [Fact]
     public void Should_Skip_A_Type_That_Implements_The_Interface_For_Another_Type() {
-        // NotAnIdentifier implements IIdentifier<CustomerId>; registering it would fail AddIdentifier's constraint.
+        // NotAnIdentifier implements ISnowflakeIdentifier<CustomerId>; registering it would fail AddIdentifier's constraint.
         using ShopContext context = this.Context(builder => builder.AddIdentifiersFromAssemblies(typeof(NotAnIdentifier).Assembly));
 
         Assert.NotNull(context.Model.FindEntityType(typeof(Customer)));

@@ -52,6 +52,31 @@ public sealed class GeneratorDiagnosticsTests {
     }
 
     [Fact]
+    public void Should_Generate_Both_Guid_Kinds_Without_Changing_The_Default() {
+        var (diagnostics, errors, files) = Run("""
+            using Wiaoj.Identifiers;
+            [Identifier("snow")] public readonly partial record struct SnowId;
+            [Identifier("external", Kind = IdentifierKind.Guid)] public readonly partial record struct ExternalId;
+            [Identifier("versioned", Kind = IdentifierKind.GuidV7)] public readonly partial record struct VersionedId;
+            """);
+
+        Assert.Empty(diagnostics);
+        Assert.Empty(errors);
+        Assert.Equal(3, files);
+    }
+
+    [Fact]
+    public void Should_Refuse_An_Unknown_Identifier_Kind() {
+        var (diagnostics, _, files) = Run("""
+            using Wiaoj.Identifiers;
+            [Identifier("bad", Kind = (IdentifierKind)99)] public readonly partial record struct BadId;
+            """);
+
+        Assert.Equal(["WIAOJID005"], Ids(diagnostics));
+        Assert.Equal(0, files);
+    }
+
+    [Fact]
     public void Should_Generate_For_An_Identifier_In_The_Global_Namespace() {
         (ImmutableArray<Diagnostic> diagnostics, ImmutableArray<Diagnostic> errors, int files) = Run("""
             [Wiaoj.Identifiers.Identifier("g")] public readonly partial record struct GlobalId;

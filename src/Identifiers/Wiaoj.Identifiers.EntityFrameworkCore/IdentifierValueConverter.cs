@@ -13,7 +13,7 @@ namespace Wiaoj.Identifiers.EntityFrameworkCore;
 /// application uses, and changing the key changes nothing stored.
 /// </remarks>
 /// <typeparam name="TId">The identifier type.</typeparam>
-public sealed class IdentifierValueConverter<TId> : ValueConverter<TId, long> where TId : struct, IIdentifier<TId> {
+public sealed class IdentifierValueConverter<TId> : ValueConverter<TId, long> where TId : struct, ISnowflakeIdentifier<TId> {
     /// <summary>Creates the converter.</summary>
     public IdentifierValueConverter()
         : base(id => id.Value.Value, value => FromValue(value)) {
@@ -25,7 +25,7 @@ public sealed class IdentifierValueConverter<TId> : ValueConverter<TId, long> wh
 
 /// <summary>Generates a new identifier with <c>TId.New()</c> for a key that has none when it is added.</summary>
 /// <typeparam name="TId">The identifier type.</typeparam>
-public sealed class IdentifierValueGenerator<TId> : ValueGenerator<TId> where TId : struct, IIdentifier<TId> {
+public sealed class IdentifierValueGenerator<TId> : ValueGenerator<TId> where TId : struct, ISnowflakeIdentifier<TId> {
     /// <summary>Gets <see langword="false"/>: the value is final and saved as it is.</summary>
     public override bool GeneratesTemporaryValues => false;
 

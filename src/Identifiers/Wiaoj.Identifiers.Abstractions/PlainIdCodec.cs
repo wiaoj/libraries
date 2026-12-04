@@ -19,6 +19,8 @@ namespace Wiaoj.Identifiers;
 /// </para>
 /// </remarks>
 public sealed class PlainIdCodec : IdCodec {
+    private const int GuidPayloadLength = 32;
+
     /// <summary>Gets the shared instance; the codec holds no state.</summary>
     public static PlainIdCodec Instance { get; } = new();
 
@@ -60,5 +62,43 @@ public sealed class PlainIdCodec : IdCodec {
 
         value = default;
         return false;
+    }
+
+    /// <inheritdoc/>
+    public override int GetMaxEncodedGuidLength(string prefix) {
+        Preca.ThrowIfNull(prefix);
+        return prefix.Length + 1 + GuidPayloadLength;
+    }
+
+    /// <inheritdoc/>
+    public override bool TryEncodeGuid(string prefix, Guid value, Span<char> destination, out int charsWritten) {
+        Preca.ThrowIfNull(prefix);
+        if(value == Guid.Empty || destination.Length < this.GetMaxEncodedGuidLength(prefix)
+           || !TryWritePrefix(prefix, destination, out Span<char> payload)
+           || !value.TryFormat(payload, out int written, "N")) {
+            charsWritten = 0;
+            return false;
+        }
+
+        charsWritten = prefix.Length + 1 + written;
+        return true;
+    }
+
+    /// <inheritdoc/>
+    public override bool TryDecodeGuid(string prefix, ReadOnlySpan<char> text, out Guid value) {
+        Preca.ThrowIfNull(prefix);
+        value = default;
+        ReadOnlySpan<char> payload = PayloadAfterPrefix(prefix, text, out bool matched);
+        if(!matched || payload.Length != GuidPayloadLength) {
+            return false;
+        }
+
+        foreach(char digit in payload) {
+            if(digit is not (>= '0' and <= '9' or >= 'a' and <= 'f')) {
+                return false;
+            }
+        }
+
+        return Guid.TryParseExact(payload, "N", out value) && value != Guid.Empty;
     }
 }
