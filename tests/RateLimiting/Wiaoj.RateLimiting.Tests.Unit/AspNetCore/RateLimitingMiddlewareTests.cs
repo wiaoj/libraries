@@ -54,7 +54,6 @@ public sealed class RateLimitingMiddlewareTests {
             MockRateLimiter limiter = new(RateLimitDecision.Denied(TimeSpan.FromTicks(ticks), remaining: 0));
 
             RateLimiterAspNetCoreOptions options = new() {
-                UseProblemDetails = true,
                 EnableIetfHeaders = true
             };
 
@@ -75,6 +74,7 @@ public sealed class RateLimitingMiddlewareTests {
             Assert.Equal(expectedHeader, context.Response.Headers[RateLimitConstants.Headers.RateLimitReset]);
             Assert.Equal("0", context.Response.Headers[RateLimitConstants.Headers.RateLimitRemaining]);
             Assert.Equal(RateLimitConstants.ContentTypes.ProblemJson, context.Response.ContentType);
+            Assert.Equal("no-store", context.Response.Headers.CacheControl.ToString());
 
             // Assert: RFC 7807/9457 ProblemDetails Payload
             context.Response.Body.Seek(0, SeekOrigin.Begin);
@@ -96,8 +96,7 @@ public sealed class RateLimitingMiddlewareTests {
             // Arrange
             MockRateLimiter limiter = new(RateLimitDecision.Denied(TimeSpan.FromSeconds(10)));
             RateLimiterAspNetCoreOptions options = new() {
-                StatusCode = StatusCodes.Status503ServiceUnavailable,
-                UseProblemDetails = false
+                StatusCode = StatusCodes.Status503ServiceUnavailable
             };
 
             RateLimitingMiddleware middleware = new(
@@ -120,7 +119,6 @@ public sealed class RateLimitingMiddlewareTests {
             // Arrange
             MockRateLimiter limiter = new(RateLimitDecision.Denied(TimeSpan.FromSeconds(10)));
             RateLimiterAspNetCoreOptions options = new() {
-                UseProblemDetails = true,
                 ProblemDetailsCustomizer = (problem, _, _) => {
                     problem.Extensions["securityViolation"] = true;
                     problem.Extensions["traceId"] = "trace_abc_999";
@@ -302,7 +300,6 @@ public sealed class RateLimitingMiddlewareTests {
                 new("organization", "org-b")
             ],
             DefaultCostResolver = static _ => 2,
-            UseProblemDetails = false
         };
         int next = 0;
         RateLimitingMiddleware middleware = new(_ => {

@@ -100,13 +100,8 @@ internal sealed class RateLimitingMiddleware {
             return;
         }
 
-        if(options.UseProblemDetails) {
-            await WriteProblemDetailsResponseAsync(context, options, decision, retryAfterSeconds).ConfigureAwait(false);
-            return;
-        }
-
-        context.Response.ContentType = RateLimitConstants.ContentTypes.PlainText;
-        await context.Response.WriteAsync("Too Many Requests. Please try again later.", context.RequestAborted).ConfigureAwait(false);
+        context.Response.Headers.CacheControl = "no-store";
+        await WriteProblemDetailsResponseAsync(context, options, decision, retryAfterSeconds).ConfigureAwait(false);
     }
 
     private async ValueTask<RateLimitDecision> AcquireAsync(
@@ -119,27 +114,9 @@ internal sealed class RateLimitingMiddleware {
                 : await this._rateLimiter.TryAcquireAsync(key, cost, context.RequestAborted).ConfigureAwait(false);
         }
 
-        // Treat malformed configuration as an error before any valid tier spends quota.
-        if(tiers.Count == 0) {
-            throw new InvalidOperationException("Return null for the default policy or configure at least one rate limit tier.");
-        }
-
-        foreach(RateLimitTier tier in tiers) {
-            Preca.ThrowIfNullOrWhiteSpace(tier.PolicyName);
-            Preca.ThrowIfNullOrWhiteSpace(tier.Key);
-        }
-
-        RateLimitDecision decision = RateLimitDecision.Allowed();
-        foreach(RateLimitTier tier in tiers) {
-            context.RequestAborted.ThrowIfCancellationRequested();
-            decision = await this._rateLimiter.TryAcquireAsync(tier.PolicyName, tier.Key, cost, context.RequestAborted).ConfigureAwait(false);
-            if(!decision.IsAllowed) {
-                return decision;
-            }
-        }
-
-        // Remaining capacity, if any, describes the final tier, not a combined counter.
-        return decision;
+        RateLimitTierDecision result = await this._rateLimiter.TryAcquireTiersAsync(
+            tiers, cost, context.RequestAborted).ConfigureAwait(false);
+        return result.Decision;
     }
 
     private static async Task WriteProblemDetailsResponseAsync(

@@ -40,5 +40,9 @@ public sealed class EdgeTierHttpTests {
         Assert.Equal(HttpStatusCode.OK, otherClient.StatusCode);
         Assert.Equal(HttpStatusCode.TooManyRequests, organizationRejected.StatusCode);
         Assert.NotNull(organizationRejected.Headers.RetryAfter);
+        Assert.Equal("application/problem+json", clientRejected.Content.Headers.ContentType?.MediaType);
+        Assert.Equal("application/problem+json", organizationRejected.Content.Headers.ContentType?.MediaType);
+        Assert.True(organizationRejected.Headers.CacheControl?.NoStore);
+
     }
 }

@@ -191,3 +191,23 @@ late count is not a quota guarantee. Cancellation of a timed-out backend
 operation is best effort and the guard does not retry it. Caller cancellation
 still propagates. Observe `rate_limit.store.fail_open`, tagged by policy and
 cause, before opting a policy into this availability tradeoff.
+
+
+### Ordered policies with different keys
+
+A worker can call the same ordered tier API as ASP.NET Core:
+
+```csharp
+RateLimitTierDecision result = await limiter.TryAcquireTiersAsync(
+    [new("client", clientId), new("organization", organizationId)],
+    cost: 1,
+    cancellationToken);
+
+if (!result.Decision.IsAllowed) {
+    // Handle denial using this worker's retry or queue policy.
+}
+```
+
+The first denial ends evaluation. Earlier successful tiers are not rolled
+back. The result identifies the denying policy, not the counter key, and
+contains the deciding tier's remaining quota rather than a combined quota.

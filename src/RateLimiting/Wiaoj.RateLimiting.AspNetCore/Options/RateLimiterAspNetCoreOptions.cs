@@ -34,11 +34,6 @@ public sealed class RateLimiterAspNetCoreOptions {
     public bool EnableIetfHeaders { get; set; } = true;
 
     /// <summary>
-    /// Gets or sets whether to return an RFC 7807/9457 ProblemDetails JSON payload on 429 rejections.
-    /// </summary>
-    public bool UseProblemDetails { get; set; } = true;
-
-    /// <summary>
     /// Custom delegate to enrich or modify the generated <see cref="ProblemDetails"/> before it is serialized.
     /// </summary>
     public Action<ProblemDetails, HttpContext, RateLimitDecision>? ProblemDetailsCustomizer { get; set; }

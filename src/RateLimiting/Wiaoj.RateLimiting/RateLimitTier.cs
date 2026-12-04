@@ -1,4 +1,4 @@
-namespace Wiaoj.RateLimiting.AspNetCore;
+namespace Wiaoj.RateLimiting;
 
 /// <summary>A named rate limit policy and its request-specific counter key.</summary>
 /// <param name="PolicyName">The registered policy name.</param>

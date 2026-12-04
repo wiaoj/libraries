@@ -12,6 +12,12 @@ Versions below are NuGet package versions. The release train publishes every pac
 
 ### Public API boundary changes
 
+- Wiaoj.RateLimiting.AspNetCore: remove `UseProblemDetails`. The built-in
+  rate-limit rejection always returns RFC 9457 `application/problem+json`.
+  Remove explicit `UseProblemDetails = true` assignments. Replace an explicit
+  `false` with `OnRejectedAsync` only if an application must keep its
+  custom response format. HTTP status and Retry-After options are unchanged.
+
 - Wiaoj.Ddd.EntityFrameworkCore: import Wiaoj.Ddd.EntityFrameworkCore when using
   AuditInterceptor directly. UseDddInterceptors is unchanged. OutboxInstanceInfo
   is now internal; configure worker identity with UseInstanceId on the EF Core builder.
