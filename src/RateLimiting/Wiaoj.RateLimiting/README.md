@@ -171,3 +171,9 @@ Source-generated structured log messages are emitted under the `Wiaoj.RateLimiti
 ## License
 
 This project is licensed under the MIT License.
+### Sliding-window log retention
+
+The in-process sliding-window log prunes idle keys automatically, including keys that only received denied requests.
+Maintenance examines up to 256 tracked keys per tick, with a tick interval of one quarter of the window clamped to
+1–30 seconds. Larger key sets can need multiple ticks; this is not a hard cap on keys that still have live quota state.
+A timestamp exactly at the rolling-window boundary still counts, even during cleanup. No Redis or policy changes apply.

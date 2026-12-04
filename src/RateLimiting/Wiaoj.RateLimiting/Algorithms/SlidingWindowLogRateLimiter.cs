@@ -9,6 +9,7 @@ namespace Wiaoj.RateLimiting;
 
 /// <summary>
 /// An exact sliding-window log <see cref="IRateLimitAlgorithm"/> that tracks individual request timestamps.
+/// Idle logs are removed in bounded batches as their last timestamps expire.
 /// </summary>
 public sealed class SlidingWindowLogRateLimiter : IRateLimitAlgorithm {
     private const string AlgorithmName = "SlidingWindowLog";
@@ -17,6 +18,12 @@ public sealed class SlidingWindowLogRateLimiter : IRateLimitAlgorithm {
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<SlidingWindowLogRateLimiter> _logger;
     private readonly ConcurrentDictionary<string, KeyLog> _state = new(StringComparer.Ordinal);
+    private readonly SweepMaintenance _maintenance;
+
+    private static readonly TimeSpan MinimumSweepInterval = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan MaximumSweepInterval = TimeSpan.FromSeconds(30);
+
+    internal int TrackedKeyCount => this._state.Count;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SlidingWindowLogRateLimiter"/> class.
@@ -61,6 +68,9 @@ public sealed class SlidingWindowLogRateLimiter : IRateLimitAlgorithm {
         this._window = window;
         this._timeProvider = timeProvider;
         this._logger = logger;
+        this._maintenance = new SweepMaintenance(this);
+        this._maintenance.Start(timeProvider,
+            TimeSpan.FromTicks(Math.Clamp(window.Ticks / 4, MinimumSweepInterval.Ticks, MaximumSweepInterval.Ticks)));
     }
 
     /// <inheritdoc/>
@@ -71,13 +81,18 @@ public sealed class SlidingWindowLogRateLimiter : IRateLimitAlgorithm {
         Preca.ThrowIfNullOrEmpty(key);
         Preca.ThrowIfNegativeOrZero(cost);
 
-        cancellationToken.ThrowIfCancellationRequested();
+        MonotonicTimestamp now;
+        (bool allowed, long totalCost, MonotonicTimestamp? oldestExisting) result;
+        while(true) {
+            cancellationToken.ThrowIfCancellationRequested();
+            KeyLog log = this._state.GetOrAdd(key, static _ => new KeyLog());
+            now = this._timeProvider.GetMonotonicTimestamp();
+            if(log.TryAdd(now, now - this._window, cost, this._limit, out result)) {
+                break;
+            }
+        }
 
-        MonotonicTimestamp now = this._timeProvider.GetMonotonicTimestamp();
-        MonotonicTimestamp windowStart = now - this._window;
-
-        KeyLog log = this._state.GetOrAdd(key, static _ => new KeyLog());
-        (bool allowed, long totalCost, MonotonicTimestamp? oldestExisting) = log.TryAdd(now, windowStart, cost, this._limit);
+        (bool allowed, long totalCost, MonotonicTimestamp? oldestExisting) = result;
 
         if(!allowed) {
             TimeSpan retryAfter = oldestExisting is { } oldest ? (oldest + this._window) - now : this._window;
@@ -100,7 +115,79 @@ public sealed class SlidingWindowLogRateLimiter : IRateLimitAlgorithm {
     /// Clears all tracked in-memory timestamp log state.
     /// </summary>
     public void Reset() {
-        this._state.Clear();
+        this._maintenance.Reset(this._state);
+    }
+
+    private sealed class SweepMaintenance(SlidingWindowLogRateLimiter owner) {
+        private const int EntriesPerTick = 256;
+        private readonly WeakReference<SlidingWindowLogRateLimiter> _owner = new(owner);
+        private readonly object _gate = new();
+        private ITimer? _timer;
+        private IEnumerator<KeyValuePair<string, KeyLog>>? _cursor;
+
+        public void Start(TimeProvider timeProvider, TimeSpan interval) {
+            // A composed limiter has no disposal contract. Neither the timer nor a captured
+            // ambient execution context should root the limiter after its wrapper is dropped.
+            if(ExecutionContext.IsFlowSuppressed()) {
+                this.StartTimer(timeProvider, interval);
+            } else {
+                using(ExecutionContext.SuppressFlow()) {
+                    this.StartTimer(timeProvider, interval);
+                }
+            }
+        }
+
+        private void StartTimer(TimeProvider timeProvider, TimeSpan interval) {
+            this._timer = timeProvider.CreateTimer(static state => ((SweepMaintenance)state!).Tick(),
+                this, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            this._timer.Change(interval, interval);
+        }
+
+        private void Tick() {
+            if(!this._owner.TryGetTarget(out SlidingWindowLogRateLimiter? limiter)) {
+                Interlocked.Exchange(ref this._timer, null)?.Dispose();
+                this.ClearCursor();
+                return;
+            }
+
+            if(!Monitor.TryEnter(this._gate)) {
+                return;
+            }
+
+            try {
+                MonotonicTimestamp windowStart = limiter._timeProvider.GetMonotonicTimestamp() - limiter._window;
+                this._cursor ??= limiter._state.GetEnumerator();
+                for(int count = 0; count < EntriesPerTick; count++) {
+                    if(!this._cursor.MoveNext()) {
+                        this.DisposeCursor();
+                        break;
+                    }
+
+                    KeyValuePair<string, KeyLog> entry = this._cursor.Current;
+                    entry.Value.TryRetire(windowStart, limiter._state, entry);
+                }
+            } finally {
+                Monitor.Exit(this._gate);
+            }
+        }
+
+        private void ClearCursor() {
+            lock(this._gate) {
+                this.DisposeCursor();
+            }
+        }
+
+        private void DisposeCursor() {
+            this._cursor?.Dispose();
+            this._cursor = null;
+        }
+
+        public void Reset(ConcurrentDictionary<string, KeyLog> state) {
+            lock(this._gate) {
+                state.Clear();
+                this.DisposeCursor();
+            }
+        }
     }
 
     private readonly record struct LogEntry(MonotonicTimestamp Timestamp, int Cost);
@@ -108,10 +195,16 @@ public sealed class SlidingWindowLogRateLimiter : IRateLimitAlgorithm {
     private sealed class KeyLog {
         private readonly List<LogEntry> _entries = [];
         private readonly object _gate = new();
+        private bool _retired;
 
-        public (bool Allowed, long TotalCost, MonotonicTimestamp? OldestExisting) TryAdd(
-            MonotonicTimestamp now, MonotonicTimestamp windowStart, int cost, int limit) {
+        public bool TryAdd(MonotonicTimestamp now, MonotonicTimestamp windowStart, int cost, int limit,
+            out (bool Allowed, long TotalCost, MonotonicTimestamp? OldestExisting) result) {
             lock(this._gate) {
+                if(this._retired) {
+                    result = default;
+                    return false;
+                }
+
                 this._entries.RemoveAll(entry => entry.Timestamp < windowStart);
 
                 MonotonicTimestamp? oldestExisting = null;
@@ -125,11 +218,31 @@ public sealed class SlidingWindowLogRateLimiter : IRateLimitAlgorithm {
 
                 long total = existingCost + cost;
                 if(total > limit) {
-                    return (false, total, oldestExisting);
+                    result = (false, total, oldestExisting);
+                    return true;
                 }
 
                 this._entries.Add(new LogEntry(now, cost));
-                return (true, total, oldestExisting);
+                result = (true, total, oldestExisting);
+                return true;
+            }
+        }
+
+        public void TryRetire(MonotonicTimestamp windowStart, ConcurrentDictionary<string, KeyLog> state,
+            KeyValuePair<string, KeyLog> ownEntry) {
+            lock(this._gate) {
+                foreach(LogEntry entry in this._entries) {
+                    // Exactly on the boundary still counts, as it does on admission.
+                    if(!(entry.Timestamp < windowStart)) {
+                        return;
+                    }
+                }
+
+                // The dictionary cannot remove a replacement holder, and this holder cannot
+                // admit after removal: an admission must first acquire this same gate.
+                if(state.TryRemove(ownEntry)) {
+                    this._retired = true;
+                }
             }
         }
     }

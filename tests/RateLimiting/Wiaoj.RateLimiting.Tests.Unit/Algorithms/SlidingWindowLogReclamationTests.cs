@@ -1,0 +1,122 @@
+using Microsoft.Extensions.Time.Testing;
+
+namespace Wiaoj.RateLimiting.Tests.Unit.Algorithms;
+
+public sealed class SlidingWindowLogReclamationTests {
+    private static readonly TimeSpan Window = TimeSpan.FromSeconds(10);
+
+    [Fact]
+    public async Task Maintenance_reclaims_quiet_and_denied_only_keys_but_not_active_weight() {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        FakeTimeProvider clock = new();
+        SlidingWindowLogRateLimiter limiter = new(3, Window, clock);
+
+        for(int index = 0; index < 160; index++) {
+            Assert.True((await limiter.TryAcquireAsync($"idle-{index}", 1, ct)).IsAllowed);
+            Assert.False((await limiter.TryAcquireAsync($"denied-{index}", 4, ct)).IsAllowed);
+        }
+        Assert.Equal(320, limiter.TrackedKeyCount);
+
+        clock.Advance(TimeSpan.FromSeconds(9));
+        Assert.True((await limiter.TryAcquireAsync("active", 3, ct)).IsAllowed);
+
+        // Do not touch any quiet key or call Reset. Successive timer ticks complete a sweep.
+        for(int second = 0; second < 8; second++) {
+            clock.Advance(TimeSpan.FromSeconds(1));
+        }
+        Assert.Equal(1, limiter.TrackedKeyCount);
+        RateLimitDecision denied = await limiter.TryAcquireAsync("active", 1, ct);
+        Assert.False(denied.IsAllowed);
+        Assert.Equal(TimeSpan.FromSeconds(2), denied.RetryAfter);
+        RateLimitDecision returning = await limiter.TryAcquireAsync("idle-0", 2, ct);
+        Assert.True(returning.IsAllowed);
+        Assert.Equal(1, returning.Remaining);
+    }
+
+    [Fact]
+    public async Task Maintenance_does_not_expire_an_entry_at_exact_window_boundary() {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        FakeTimeProvider clock = new();
+        SlidingWindowLogRateLimiter limiter = new(2, Window, clock);
+        Assert.True((await limiter.TryAcquireAsync("key", 2, ct)).IsAllowed);
+
+        clock.Advance(Window);
+        Assert.Equal(1, limiter.TrackedKeyCount);
+        RateLimitDecision boundary = await limiter.TryAcquireAsync("key", 1, ct);
+        Assert.False(boundary.IsAllowed);
+        Assert.Equal(TimeSpan.Zero, boundary.RetryAfter);
+
+        clock.Advance(TimeSpan.FromTicks(1));
+        Assert.True((await limiter.TryAcquireAsync("key", 2, ct)).IsAllowed);
+    }
+
+    [Fact]
+    public async Task Retired_holder_cannot_admit_alongside_its_replacement() {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        for(int iteration = 0; iteration < 64; iteration++) {
+            var clock = new GatedClock();
+            SlidingWindowLogRateLimiter limiter = new(1, Window, clock);
+            // A denied-only request publishes an empty holder. The delayed admission
+            // selects it, then the sweep can retire it while a replacement fills quota.
+            Assert.False((await limiter.TryAcquireAsync("race", 2, ct)).IsAllowed);
+
+            Task<RateLimitDecision> delayed = Task.Run(async () => {
+                clock.PauseNextSample();
+                return await limiter.TryAcquireAsync("race", 1, ct);
+            }, ct);
+
+            try {
+                await clock.Paused.WaitAsync(TimeSpan.FromSeconds(5), ct);
+                clock.Advance(TimeSpan.FromSeconds(3));
+                Assert.Equal(0, limiter.TrackedKeyCount);
+                Assert.True((await limiter.TryAcquireAsync("race", 1, ct)).IsAllowed);
+            } finally {
+                clock.Resume();
+            }
+
+            RateLimitDecision afterRetire = await delayed.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            Assert.False(afterRetire.IsAllowed);
+            Assert.Equal(Window, afterRetire.RetryAfter);
+            Assert.Equal(1, limiter.TrackedKeyCount);
+        }
+    }
+
+    [Fact]
+    public async Task Composite_owner_keeps_maintenance_running_without_special_disposal() {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        FakeTimeProvider clock = new();
+        SlidingWindowLogRateLimiter limiter = new(1, Window, clock);
+        CompositeRateLimiter composite = new(limiter);
+        Assert.True((await composite.TryAcquireAsync("old", 1, ct)).IsAllowed);
+
+        clock.Advance(Window + TimeSpan.FromSeconds(1));
+        Assert.Equal(0, limiter.TrackedKeyCount);
+        Assert.True((await composite.TryAcquireAsync("old", 1, ct)).IsAllowed);
+    }
+
+    private sealed class GatedClock : TimeProvider {
+        private readonly FakeTimeProvider _clock = new();
+        private readonly AsyncLocal<bool> _pauseNext = new();
+        private readonly TaskCompletionSource _paused = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _resume = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task Paused => this._paused.Task;
+        public void PauseNextSample() => this._pauseNext.Value = true;
+        public void Resume() => this._resume.TrySetResult();
+        public void Advance(TimeSpan amount) => this._clock.Advance(amount);
+        public override long TimestampFrequency => this._clock.TimestampFrequency;
+
+        public override long GetTimestamp() {
+            long time = this._clock.GetTimestamp();
+            if(this._pauseNext.Value) {
+                this._pauseNext.Value = false;
+                this._paused.TrySetResult();
+                this._resume.Task.WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+            }
+            return time;
+        }
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
+            this._clock.CreateTimer(callback, state, dueTime, period);
+    }
+}
