@@ -316,8 +316,12 @@ string path = "/items" + request.ToQueryString();
 
 `ToQueryString()` is an extension in `Wiaoj.Querying`. It emits a leading `?` only when there are parameters and uses
 `Wiaoj.Http.HttpQuery` for percent-encoding. Its output is for a path with no existing query or fragment.
-`QueryRequest.ToString()` remains a diagnostic summary. Repeated filter keys and values that the GET grammar cannot
-preserve are rejected rather than silently rewritten. This does not validate a server's field or operator policy.
+`QueryRequest.ToString()` remains a diagnostic summary. Repeated filter keys must be adjacent with identical spelling; values the GET grammar cannot preserve are rejected.
+This does not validate a server's field or operator policy.
+
+A server may opt a field into repetition with `schema.Property(x => x.Name).AllowFilter(QueryOperator.Contains).AllowRepeated()`.
+Each occurrence is validated and must match; `in` still means any item in that individual list. Non-opted-in fields retain duplicate rejection.
+OpenAPI describes repeated operators as flat query arrays (`form`, `explode: true`), including when other fields use deep-object parameters.
 
 ## Custom Payload Parsers (`IQueryPayloadParser`)
 
