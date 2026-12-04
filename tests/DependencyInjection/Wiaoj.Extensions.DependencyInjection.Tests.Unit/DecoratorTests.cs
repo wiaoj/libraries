@@ -105,6 +105,51 @@ public sealed class DecoratorTests {
         Assert.Equal("Base", provider.GetRequiredKeyedService<IService>("B").GetValue());
     }
 
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Decorate_KeyedSingletonInstance_PreservesIdentityAndOwnership(bool useFactory) {
+        const string key = "chosen";
+        var services = new ServiceCollection();
+        using var supplied = new CallerOwnedService();
+        var other = new BaseService();
+        var unkeyed = new BaseService();
+        services.AddKeyedSingleton<IService>(key, supplied);
+        services.AddKeyedSingleton<IService>("other", other);
+        services.AddSingleton<IService>(unkeyed);
+
+        if(useFactory) {
+            services.Decorate<IService>((inner, _) => ReferenceEquals(inner, supplied) ? new TrackingDecorator(inner) : inner);
+        } else {
+            services.Decorate(typeof(IService), typeof(TrackingDecorator), d => Equals(d.ServiceKey, key));
+        }
+
+        TrackingDecorator decorator;
+        using(var provider = services.BuildServiceProvider()) {
+            decorator = Assert.IsType<TrackingDecorator>(provider.GetRequiredKeyedService<IService>(key));
+            Assert.Same(supplied, decorator.Inner);
+            Assert.Same(decorator, provider.GetRequiredKeyedService<IService>(key));
+            Assert.Same(other, provider.GetRequiredKeyedService<IService>("other"));
+            Assert.Same(unkeyed, provider.GetRequiredService<IService>());
+        }
+        Assert.True(decorator.Disposed);
+        Assert.False(supplied.Disposed);
+    }
+
+    public sealed class TrackingDecorator(IService inner) : IService, IDisposable {
+        public IService Inner { get; } = inner;
+        public bool Disposed { get; private set; }
+        public string GetValue() => this.Inner.GetValue();
+        public void Dispose() => this.Disposed = true;
+    }
+
+    private sealed class CallerOwnedService : IService, IDisposable {
+        public bool Disposed { get; private set; }
+        public string GetValue() => "caller-owned";
+        public void Dispose() => this.Disposed = true;
+    }
+
     [Fact]
     [Trait("Category", "ErrorHandling")]
     public void Decorate_ThrowsException_IfServiceNotFound() {

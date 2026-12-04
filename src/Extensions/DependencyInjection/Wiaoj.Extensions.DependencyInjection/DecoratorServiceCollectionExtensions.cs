@@ -169,8 +169,9 @@ public static class DecoratorServiceCollectionExtensions {
     /// </summary>
     private static Func<IServiceProvider, object?, object> CompileBaseFactory(ServiceDescriptor descriptor) {
         // 1. If it's a singleton instance
-        if(descriptor.ImplementationInstance != null) {
-            return (sp, key) => descriptor.ImplementationInstance;
+        object? instance = descriptor.IsKeyedService ? descriptor.KeyedImplementationInstance : descriptor.ImplementationInstance;
+        if(instance is not null) {
+            return (_, _) => instance;
         }
 
         // 2. If it's a keyed factory
