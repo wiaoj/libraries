@@ -56,12 +56,12 @@ public sealed class LocalConcurrencyLimiterTests {
     [Fact]
     public void Operation_exception_disposes_and_releases_the_reservation() {
         LocalConcurrencyLimiter limiter = new(1, 1);
-        Assert.Throws<InvalidOperationException>(() => {
+        Assert.Throws<InvalidOperationException>((Action)(() => {
             Assert.True(limiter.TryAcquire("a", CancellationToken.None, out var lease));
             using(lease) {
                 throw new InvalidOperationException();
             }
-        });
+        }));
         Assert.True(limiter.TryAcquire("b", CancellationToken.None, out var next));
         next.Dispose();
     }
