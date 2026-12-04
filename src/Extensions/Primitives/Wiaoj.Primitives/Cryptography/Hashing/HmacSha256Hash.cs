@@ -125,6 +125,21 @@ public unsafe struct HmacSha256Hash
         return new HmacSha256Hash(hashBuffer);
     }
 
+    /// <summary>Computes the HMAC-SHA-256 hash of two consecutive data spans without concatenating them.</summary>
+    /// <param name="key">The cryptographic key.</param>
+    /// <param name="first">The first data segment.</param>
+    /// <param name="second">The second data segment.</param>
+    /// <returns>The hash of the concatenated bytes. Segment boundaries are not encoded.</returns>
+    [SkipLocalsInit]
+    public static HmacSha256Hash Compute(ReadOnlySpan<byte> key, ReadOnlySpan<byte> first, ReadOnlySpan<byte> second) {
+        using IncrementalHash hash = IncrementalHash.CreateHMAC(HashAlgorithmName.SHA256, key);
+        hash.AppendData(first);
+        hash.AppendData(second);
+        Span<byte> result = stackalloc byte[HashSizeInBytes];
+        hash.GetHashAndReset(result);
+        return new HmacSha256Hash(result);
+    }
+
     /// <summary>
     /// Computes the HMAC-SHA256 hash of a string using the specified key and encoding.
     /// </summary>

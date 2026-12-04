@@ -86,4 +86,45 @@ Behind `WithQueryValidation`, a `QueryValidationException` thrown from the handl
 
 **Cursor keys.** Built-in codecs cover strings, integers, `decimal`, floating point, `bool`, `Guid`, `DateTime`, `DateTimeOffset`, `DateOnly`, `TimeOnly`, `TimeSpan` and enums. A strongly-typed id needs a codec. A nullable value type cannot be a cursor key.
 
-**The cursor itself.** Version 2 records null keys distinctly from empty strings. Earlier cursor versions are rejected with `InvalidCursor`; request the first page without a cursor. A cursor records the sort it was issued for as a fingerprint. That fingerprint detects a changed sort; it is not a signature. If callers must not be able to forge a cursor, sign it with `SignedCursorToken`.
+**The cursor itself.** Version 2 records null keys distinctly from empty strings. Earlier cursor versions are rejected with `InvalidCursor`; request the first page without a cursor. A cursor records the sort it was issued for as a fingerprint. That fingerprint detects a changed sort; it is not a signature. If the endpoint should accept only cursors it issued, opt in below.
+
+### Opt in to signed keyset cursors
+
+Pass a reusable signing policy explicitly for an endpoint that should accept only cursors it issued. Keep independent endpoint scopes on distinct purpose names, and put the same policy on every replica of a given endpoint. Leave other endpoints unchanged.
+
+~~~csharp
+// Create once at startup from application secret-store material.
+var activeKey = new KeysetCursorSigningKey("2026-12", activeSecretBytes);
+var signing = new KeysetCursorSigning("catalog.assets.v1", activeKey);
+
+// The authorization predicate is still required.
+CursorResult<AssetSummaryResponse> page = await db.Assets
+    .Where(a => a.ApplicationId == appId)
+    .ToCursorResultAsync(query, schema, cursorRequest, signing, ct);
+~~~
+
+- **Format:** the signed wire token is still a single base64url string. Its versioned envelope carries a public key ID, the existing v2 keyset bytes (bounded to 8 KiB), and a full HMAC-SHA256 tag. Header and payload are authenticated with the endpoint purpose. This is not the separate timestamped SignedCursorToken format. Applications should treat it as opaque. Bound the encoded sizes of the cursor keys to fit your HTTP infrastructure; page size does not limit the size of an individual cursor. Allow room for the envelope fields and base64url expansion (roughly 4/3 of the binary length).
+- **Stable pages:** there is no timestamp or expiration. The same page, endpoint purpose and active key produce identical cursors, so links and ETags do not change merely with time. Activating another key will change representations that include their cursors.
+- **Validation:** incomplete, unsigned, mis-signed, retired-key or other-purpose cursors return InvalidCursor before any cursor keys are interpreted. A valid signature does not bypass the existing sort fingerprint check.
+- **Activation:** enabling or disabling signing is a deliberate cutover. Previously issued cursors from the other mode do not work. Deploy one mode consistently for an endpoint; tell clients to restart pagination without a cursor. There is no unsigned fallback.
+- **Rotation:** first deploy the new ID and key to every replica as a verification-only key. Next promote it to active everywhere, retaining the old key in verificationKeys. Once the application is ready to retire outstanding cursors for the old ID, remove that key. Never assign different material to an existing key ID. Restart clients from the first page if their old key is retired.
+- **Security scope:** use separate randomly generated keys (at least 32 bytes) from a secret store. The key type copies and retains material in managed memory and does not expose it as a public property. Signing neither encrypts key values nor establishes permission to see rows; always enforce tenant, principal and visibility predicates before paging. A signature does not bind changing filters, enforce freshness or stop replay within its configured purpose.
+- **Coverage:** this opt-in is for the Querying EF keyset adapter only; separate Pagination EF keyset overloads and offset pagination are unchanged. No key or implicit global policy is added to QueryOptions.
+
+### Use Wiaoj.Security-managed keys
+
+If the application already uses Wiaoj.Security, prefer deriving a signing key rather than supplying raw key material. Configure your application's existing master-key provider and key store as described in the [Security setup](../../Extensions/Security/README.md), then register a dedicated cursor context and the policy:
+
+~~~csharp
+services.AddWiaojSecurity()
+    // Register the application's master-key provider and key store here.
+    .AddManagedProtector<AssetCursorContext>();
+
+services.AddSingleton(sp => KeysetCursorSigning.FromSecurity(
+    "catalog.assets.v1",
+    sp.GetRequiredService<ISubkeyDeriver<AssetCursorContext>>()));
+~~~
+
+Declare `AssetCursorContext` as a sealed class implementing `ISecretContext`. Inject the policy into the endpoint and pass it to the signed paging overload shown above. Keep the context and purpose stable across replicas. No concrete key store is required by the adapter, which only references the Security abstraction. The managed protector must be initialized before serving requests.
+
+The current Security version signs both cursors of a page. A retained older key verifies cursors it issued but is not used for new pages. Removing it makes its outstanding cursors invalid. The adapter derives a 32-byte purpose-specific subkey only when needed and clears the temporary buffer; it never receives the Security master key. Moving between directly configured keys and Security-derived keys is a key-source cutover: tell clients to restart pagination without a cursor.

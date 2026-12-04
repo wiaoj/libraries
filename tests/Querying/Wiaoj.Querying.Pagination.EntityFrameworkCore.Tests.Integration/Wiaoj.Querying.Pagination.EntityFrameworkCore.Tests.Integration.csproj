@@ -14,6 +14,9 @@
     <ProjectReference Include="..\..\..\src\Pagination\Wiaoj.Pagination.Client\Wiaoj.Pagination.Client.csproj" />
     <ProjectReference Include="..\..\..\src\Querying\Wiaoj.Querying.AspNetCore\Wiaoj.Querying.AspNetCore.csproj" />
     <ProjectReference Include="..\..\..\src\Querying\Wiaoj.Querying.Pagination.EntityFrameworkCore\Wiaoj.Querying.Pagination.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="..\..\..\src\Extensions\Security\Wiaoj.Security.DependencyInjection\Wiaoj.Security.DependencyInjection.csproj" />
+    <ProjectReference Include="..\..\..\src\Extensions\Security\Wiaoj.Security.Rotation\Wiaoj.Security.Rotation.csproj" />
+    <ProjectReference Include="..\..\..\src\Extensions\Security\Wiaoj.Security.Testing\Wiaoj.Security.Testing.csproj" />
   </ItemGroup>
 
   <ItemGroup>
