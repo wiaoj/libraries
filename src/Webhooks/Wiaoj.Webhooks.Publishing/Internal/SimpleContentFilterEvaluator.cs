@@ -104,15 +104,28 @@ internal sealed class SimpleContentFilterEvaluator : IWebhookContentFilterEvalua
             return true;
         }
         if(value is double db) {
-            result = (decimal)db;
+            result = TryReadRoundedDecimal(db, "G15", out decimal rounded) ? rounded : (decimal)db;
             return true;
         }
         if(value is float f) {
-            result = (decimal)f;
+            result = TryReadRoundedDecimal(f, "G7", out decimal rounded) ? rounded : (decimal)f;
             return true;
         }
 
         return decimal.TryParse(value.ToString(), NumberStyles.Any, CultureInfo.InvariantCulture, out result);
+    }
+
+    // Before .NET 11, casts rounded Double/Single to 15/7 significant digits.
+    // Keep the existing filter's equality and boundary semantics on newer runtimes.
+    private static bool TryReadRoundedDecimal<T>(T value, ReadOnlySpan<char> format, out decimal result)
+        where T : struct, ISpanFormattable {
+        Span<char> buffer = stackalloc char[32];
+        if(value.TryFormat(buffer, out int written, format, CultureInfo.InvariantCulture)) {
+            return decimal.TryParse(buffer[..written], NumberStyles.Float, CultureInfo.InvariantCulture, out result);
+        }
+
+        result = default;
+        return false;
     }
 
     private static ParsedClause[]? ParseExpression(string expression) {

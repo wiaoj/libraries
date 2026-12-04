@@ -26,7 +26,7 @@ namespace Wiaoj.Pagination;
 /// <b>Security Guarantees:</b>
 /// <list type="bullet">
 ///   <item><description><b>Tamper Resistance:</b> Modifying the token payload or timestamp invalidates the HMAC signature.</description></item>
-///   <item><description><b>Timing-Attack Resistance:</b> Verification uses constant-time comparisons (<see cref="CryptographicOperations.FixedTimeEquals"/>).</description></item>
+///   <item><description><b>Timing-Attack Resistance:</b> Verification uses constant-time comparisons (<see cref="CryptographicOperations.FixedTimeEquals(ReadOnlySpan{byte}, ReadOnlySpan{byte})"/>).</description></item>
 ///   <item><description><b>Replay &amp; Stale Data Defense:</b> Issuance timestamps allow optional time-to-live (TTL) expiration enforcement via <c>maxAge</c>.</description></item>
 /// </list>
 /// </para>

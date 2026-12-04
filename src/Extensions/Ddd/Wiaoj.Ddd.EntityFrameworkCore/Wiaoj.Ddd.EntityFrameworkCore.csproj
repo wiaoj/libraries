@@ -2,8 +2,7 @@
 
 	<PropertyGroup>
 		<EnablePackageValidation>true</EnablePackageValidation>
-		<PackageValidationBaselineVersion>0.3.0-alpha.1</PackageValidationBaselineVersion>
-		<TargetFramework>net10.0</TargetFramework>
+		<PackageValidationBaselineVersion>$(WiaojDefaultPackageValidationBaselineVersion)</PackageValidationBaselineVersion>
 
 		<PackageId>Wiaoj.Ddd.EntityFrameworkCore</PackageId>
 		<RootNamespace>Wiaoj.Ddd.EntityFrameworkCore</RootNamespace>
@@ -26,7 +25,6 @@
 	<ItemGroup>
 		<PackageReference Include="Microsoft.EntityFrameworkCore" />
 		<PackageReference Include="Microsoft.EntityFrameworkCore.Relational" />
-		<PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" />
 	</ItemGroup>
 
 	<ItemGroup>

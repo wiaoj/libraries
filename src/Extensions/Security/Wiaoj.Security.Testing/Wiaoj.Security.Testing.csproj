@@ -2,8 +2,7 @@
 
   <PropertyGroup>
     <EnablePackageValidation>true</EnablePackageValidation>
-    <PackageValidationBaselineVersion>0.3.0-alpha.1</PackageValidationBaselineVersion>
-    <TargetFramework>net10.0</TargetFramework>
+    <PackageValidationBaselineVersion>$(WiaojDefaultPackageValidationBaselineVersion)</PackageValidationBaselineVersion>
     <RootNamespace>Wiaoj.Security.Testing</RootNamespace>
     <AssemblyName>Wiaoj.Security.Testing</AssemblyName>
     <PackageId>Wiaoj.Security.Testing</PackageId>
@@ -14,7 +13,6 @@
   
   <ItemGroup>
     <ProjectReference Include="..\Wiaoj.Security\Wiaoj.Security.csproj" />
-    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
   </ItemGroup>
 
   <ItemGroup>

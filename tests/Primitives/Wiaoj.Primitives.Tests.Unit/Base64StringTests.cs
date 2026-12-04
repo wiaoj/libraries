@@ -186,8 +186,8 @@ public sealed class Base64StringTests {
 
     [Fact]
     public void ToString_ShouldReturnValue() {
-        Base64String b64 = Base64String.Parse("ABC=");
-        Assert.Equal("ABC=", b64.ToString());
+        Base64String b64 = Base64String.Parse("AQI=");
+        Assert.Equal("AQI=", b64.ToString());
     }
 
     #endregion
@@ -207,16 +207,16 @@ public sealed class Base64StringTests {
 
     [Fact]
     public void ImplicitOperator_ToString_ShouldWork() {
-        Base64String b64 = Base64String.Parse("ABC=");
+        Base64String b64 = Base64String.Parse("AQI=");
         string s = b64;
-        Assert.Equal("ABC=", s);
+        Assert.Equal("AQI=", s);
     }
 
     [Fact]
     public void ExplicitOperator_FromString_ShouldParse() {
-        string input = "ABC=";
+        string input = "AQI=";
         Base64String b64 = (Base64String)input;
-        Assert.Equal("ABC=", b64.Value);
+        Assert.Equal("AQI=", b64.Value);
     }
 
     [Fact]

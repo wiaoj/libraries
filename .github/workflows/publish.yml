@@ -31,9 +31,7 @@ jobs:
     - name: Setup .NET
       uses: actions/setup-dotnet@v4
       with:
-        dotnet-version: |
-          10.0.x
-          11.0.x
+        global-json-file: global.json
 
     - name: Compute Versions
       id: versioning

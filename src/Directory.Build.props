@@ -1,4 +1,5 @@
 <Project>
+  <Import Project="../Directory.Build.props" />
 
   <!--
     One place for the metadata every Wiaoj.* package should carry.
@@ -26,6 +27,8 @@
       Bump it here when the release train moves, nowhere else.
     -->
     <Version>0.4.1-alpha.1</Version>
+    <!-- Projects opt into the shared released baseline explicitly. -->
+    <WiaojDefaultPackageValidationBaselineVersion>0.3.0-alpha.1</WiaojDefaultPackageValidationBaselineVersion>
 
     <Authors>wiaoj</Authors>
     <PackageProjectUrl>https://github.com/wiaoj/libraries</PackageProjectUrl>

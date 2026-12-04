@@ -2,8 +2,7 @@
 
   <PropertyGroup>
     <EnablePackageValidation>true</EnablePackageValidation>
-    <PackageValidationBaselineVersion>0.3.0-alpha.1</PackageValidationBaselineVersion>
-    <TargetFramework>net10.0</TargetFramework>
+    <PackageValidationBaselineVersion>$(WiaojDefaultPackageValidationBaselineVersion)</PackageValidationBaselineVersion>
 	<RootNamespace>Wiaoj.BloomFilter</RootNamespace>
 	<AssemblyName>Wiaoj.BloomFilter.Abstractions</AssemblyName>
 	  <PackageId>Wiaoj.BloomFilter.Abstractions</PackageId>

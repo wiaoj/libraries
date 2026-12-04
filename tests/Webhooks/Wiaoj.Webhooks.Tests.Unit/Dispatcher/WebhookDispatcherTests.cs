@@ -1,6 +1,5 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
-using Microsoft.VisualStudio.TestPlatform.ObjectModel;
 using Wiaoj.Serialization.SystemTextJson;
 using Wiaoj.Webhooks.Internal;
 using Wiaoj.Webhooks.Tests.Unit.Fakes;

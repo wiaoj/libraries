@@ -1,7 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
 	<PropertyGroup>
-		<TargetFramework>net10.0</TargetFramework>
 		<RootNamespace>Wiaoj.Webhooks.Testing</RootNamespace>
 		<AssemblyName>Wiaoj.Webhooks.Testing</AssemblyName>
 		<PackageId>Wiaoj.Webhooks.Testing</PackageId>
@@ -23,7 +22,6 @@
 	</ItemGroup>
 
 	<ItemGroup>
-		<PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
 		<PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
 	</ItemGroup>
 

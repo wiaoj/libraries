@@ -15,7 +15,9 @@ internal static class WellKnownValidation {
             return;
         }
 
-        if(!Uri.TryCreate(identifier, UriKind.Absolute, out Uri? uri)) {
+        // System.Uri can interpret an unqualified filesystem path as an absolute file URI.
+        if(!Uri.TryCreate(identifier, UriKind.Absolute, out Uri? uri) ||
+           (uri.IsFile && !identifier.AsSpan().TrimStart().StartsWith("file:", StringComparison.OrdinalIgnoreCase))) {
             failures.Add($"{label} {property} '{identifier}' is not an absolute URL.");
             return;
         }

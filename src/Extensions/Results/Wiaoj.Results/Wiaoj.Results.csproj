@@ -1,7 +1,6 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
 	<PropertyGroup>
-		<TargetFramework>net10.0</TargetFramework>
 		<RootNamespace>Wiaoj.Results</RootNamespace> 
 		<AssemblyName>Wiaoj.Results</AssemblyName>
  
@@ -22,7 +21,7 @@
 
 		<!-- API break detection against the last published version -->
 		<EnablePackageValidation>true</EnablePackageValidation>
-		<PackageValidationBaselineVersion>0.3.0-alpha.1</PackageValidationBaselineVersion>
+		<PackageValidationBaselineVersion>$(WiaojDefaultPackageValidationBaselineVersion)</PackageValidationBaselineVersion>
 
 		<!-- Optimization & AOT -->
 		<IsAotCompatible>true</IsAotCompatible>

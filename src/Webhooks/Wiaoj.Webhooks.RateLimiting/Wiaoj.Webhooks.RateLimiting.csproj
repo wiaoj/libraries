@@ -1,7 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
 	<PropertyGroup>
-		<TargetFramework>net10.0</TargetFramework>
 		<RootNamespace>Wiaoj.Webhooks.RateLimiting</RootNamespace>
 		<AssemblyName>Wiaoj.Webhooks.RateLimiting</AssemblyName>
 		<PackageId>Wiaoj.Webhooks.RateLimiting</PackageId>
@@ -19,11 +18,6 @@
 		<ProjectReference Include="..\..\RateLimiting\Wiaoj.RateLimiting\Wiaoj.RateLimiting.csproj" />
 		<ProjectReference Include="..\Wiaoj.Webhooks.Abstractions\Wiaoj.Webhooks.Abstractions.csproj" />
 		<ProjectReference Include="..\Wiaoj.Webhooks\Wiaoj.Webhooks.csproj" />
-	</ItemGroup>
-
-	<ItemGroup>
-		<PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
-		<PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
 	</ItemGroup>
 
   <ItemGroup>

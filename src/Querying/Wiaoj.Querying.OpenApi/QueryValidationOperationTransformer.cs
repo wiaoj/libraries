@@ -316,14 +316,14 @@ internal sealed class QueryValidationOperationTransformer(QueryOpenApiOptions op
             // The query string still works when the body is empty, so the body is never required.
             Required = false,
             Description = "The query, as an alternative to the query string. An empty body falls back to the query string.",
-            Content = new Dictionary<string, OpenApiMediaType>(StringComparer.OrdinalIgnoreCase)
+            Content = new Dictionary<string, IOpenApiMediaType>(StringComparer.OrdinalIgnoreCase)
         };
 
         if(operation.RequestBody is not OpenApiRequestBody body) {
             return;
         }
 
-        body.Content ??= new Dictionary<string, OpenApiMediaType>(StringComparer.OrdinalIgnoreCase);
+        body.Content ??= new Dictionary<string, IOpenApiMediaType>(StringComparer.OrdinalIgnoreCase);
 
         foreach(string mediaType in mediaTypes) {
             if(body.Content.ContainsKey(mediaType)) {

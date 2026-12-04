@@ -8,8 +8,7 @@ Link page factories now receive `long` and metadata page schemas are int64; size
 
 Paging builds links and ETags without shipping a dependency on the temporarily unpublished HTTP packages. See the repository migration note for provenance.
 Pagination retains metadata, relation selection, page/cursor parameter names and directional decisions.
-Rfc8288LinkHeaderBuilder remains a public compatibility facade. Both HTTP packages support net10.0
-and net11.0, so this package retains its net10.0 target. No canonical sorting is applied.
+Rfc8288LinkHeaderBuilder remains a public compatibility facade. This package now targets net11.0. It still does not depend on the unpublished Wiaoj.Http packages; removal of the temporary compatibility code is tracked in #301. No canonical sorting is applied.
 
 Generated links include PathBase and preserve repeated filter values individually. Reserved component
 data (&, =, #, +, %) is encoded rather than becoming URI syntax or being joined into one comma-separated

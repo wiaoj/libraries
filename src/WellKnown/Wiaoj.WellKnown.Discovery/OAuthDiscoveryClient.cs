@@ -98,7 +98,9 @@ public sealed class OAuthDiscoveryClient {
             return null;
         }
 
-        if(!Uri.TryCreate(advertised, UriKind.Absolute, out Uri? url)) {
+        // System.Uri can interpret an unqualified filesystem path as an absolute file URI.
+        if(!Uri.TryCreate(advertised, UriKind.Absolute, out Uri? url) ||
+           (url.IsFile && !advertised.AsSpan().TrimStart().StartsWith("file:", StringComparison.OrdinalIgnoreCase))) {
             throw new OAuthDiscoveryException(OAuthDiscoveryFailure.InvalidUrl, $"The resource_metadata URL '{advertised}' is not an absolute URL.");
         }
 

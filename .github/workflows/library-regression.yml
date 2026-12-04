@@ -1,0 +1,135 @@
+name: Library regression
+on:
+  pull_request:
+    paths:
+      - '**/*.csproj'
+      - 'Directory.Build.props'
+      - '**/Directory.Build.props'
+      - '**/Directory.Build.targets'
+      - 'Wiaoj.Publish.slnf'
+      - 'Directory.Packages.props'
+      - 'global.json'
+      - 'Wiaoj.Libs.slnx'
+      - '.github/workflows/library-regression.yml'
+  push:
+    branches: [main]
+    paths:
+      - '**/*.csproj'
+      - 'Directory.Build.props'
+      - '**/Directory.Build.props'
+      - '**/Directory.Build.targets'
+      - 'Wiaoj.Publish.slnf'
+      - 'Directory.Packages.props'
+      - 'global.json'
+      - 'Wiaoj.Libs.slnx'
+      - '.github/workflows/library-regression.yml'
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          global-json-file: global.json
+      - run: dotnet --info
+      - name: Verify inherited and overridden project settings
+        shell: pwsh
+        run: |
+          function Assert-ProjectProperty($project, $property, $expected, $options = @()) {
+            $actual = dotnet msbuild $project -nologo "-getProperty:$property" @options
+            if ($LASTEXITCODE -ne 0 -or ($actual -join "`n").Trim() -cne $expected) {
+              throw "$project expected $property = '$expected'; got '$actual'."
+            }
+          }
+          Assert-ProjectProperty 'src/Http/Wiaoj.Http/Wiaoj.Http.csproj' 'TargetFramework' 'net11.0'
+          Assert-ProjectProperty 'tests/Http/Wiaoj.Http.Tests.Unit/Wiaoj.Http.Tests.Unit.csproj' 'OutputType' 'Exe'
+          Assert-ProjectProperty 'samples/Wiaoj.Samples.Http.AspNetCore/Wiaoj.Samples.Http.AspNetCore.csproj' 'TargetFramework' 'net11.0'
+          Assert-ProjectProperty 'samples/Wiaoj.Samples.Http.AspNetCore/Wiaoj.Samples.Http.AspNetCore.csproj' 'TargetFramework' 'net10.0' @('-p:TargetFramework=net10.0')
+          Assert-ProjectProperty 'benchmarks/Wiaoj.Benchmarks.Http/Wiaoj.Benchmarks.Http.csproj' 'OutputType' 'Exe'
+          Assert-ProjectProperty 'benchmarks/Wiaoj.Benchmarks.Results/Wiaoj.Benchmarks.Results.csproj' 'IsCrossTargetingBuild' 'true'
+          Assert-ProjectProperty 'src/Preconditions/Wiaoj.Preconditions/Wiaoj.Preconditions.csproj' 'IsCrossTargetingBuild' 'true'
+          Assert-ProjectProperty 'src/Identifiers/Wiaoj.Identifiers.Generators/Wiaoj.Identifiers.Generators.csproj' 'TargetFramework' 'netstandard2.0'
+          Assert-ProjectProperty 'src/Pagination/Wiaoj.Pagination/Wiaoj.Pagination.csproj' 'PackageValidationBaselineVersion' '0.3.0-alpha.1'
+      - name: Build without generating packages so package validation cannot mask test results
+        run: dotnet build Wiaoj.Libs.slnx -c Release -p:GeneratePackageOnBuild=false
+      - name: Run all suites, including Redis containers, on Linux
+        if: runner.os == 'Linux'
+        run: dotnet test --solution Wiaoj.Libs.slnx -c Release --no-build --minimum-expected-tests 1
+      - name: Run all non-container suites on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          [xml] $solution = Get-Content Wiaoj.Libs.slnx -Raw
+          $projects = @($solution.SelectNodes('//Project') |
+            ForEach-Object { $_.GetAttribute('Path') } |
+            Where-Object { $_.StartsWith('tests/') -and $_ -notlike '*.Redis.Tests.Integration.csproj' })
+          if ($projects.Count -ne 42) { throw "Expected 42 non-container test projects, found $($projects.Count)." }
+          @{
+            solution = @{
+              path = '../../Wiaoj.Libs.slnx'
+              projects = $projects
+            }
+          } | ConvertTo-Json -Depth 4 | Set-Content .github/test-filters/windows-libraries.slnf
+          dotnet test --solution .github/test-filters/windows-libraries.slnf -c Release --no-build --minimum-expected-tests 1
+      - name: Rerun the original Snowflake throughput tests in isolation
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        shell: bash
+        run: |
+          for round in 1 2 3; do
+            printf 'Isolated Snowflake round %s\n' "$round"
+            dotnet test --project tests/Primitives/Wiaoj.Primitives.Tests.Unit/Wiaoj.Primitives.Tests.Unit.csproj -c Release --no-build --minimum-expected-tests 5 --filter-class Wiaoj.Primitives.Tests.Unit.Snowflake.SnowflakePerformanceTests
+          done
+      - name: Smoke-test native MTP coverage
+        run: dotnet test --project tests/DependencyInjection/Wiaoj.Extensions.DependencyInjection.Tests.Unit/Wiaoj.Extensions.DependencyInjection.Tests.Unit.csproj -c Release --no-build --coverlet
+      - name: Validate packages against their published baselines
+        if: ${{ !cancelled() }}
+        run: dotnet build Wiaoj.Libs.slnx -c Release
+  pack-all:
+    name: Validate all release packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          global-json-file: global.json
+      - name: Validate every packable project without rebuilding its dependencies
+        shell: pwsh
+        run: |
+          dotnet build Wiaoj.Publish.slnf -c Release '-p:GeneratePackageOnBuild=false'
+          if ($LASTEXITCODE -ne 0) { throw "Release-filter build failed." }
+          $projects = @((Get-Content Wiaoj.Publish.slnf -Raw | ConvertFrom-Json).solution.projects)
+          if ($projects.Count -eq 0) { throw "Empty publish filter." }
+          $output = [IO.Directory]::CreateTempSubdirectory('wiaoj-packs-')
+          $failures = [Collections.Generic.List[string]]::new()
+          $passed = 0
+          $nonPackable = 0
+          try {
+            foreach ($entry in $projects) {
+              $project = $entry.Replace('\', '/')
+              $packable = dotnet msbuild $project -nologo '-p:Configuration=Release' '-getProperty:IsPackable'
+              if ($LASTEXITCODE -ne 0) { $failures.Add($project); continue }
+              if ($packable -eq 'false') { $nonPackable++; Write-Host "Not packable: $project"; continue }
+              if ($packable -ne 'true') { $failures.Add($project); continue }
+              Write-Host "::group::Validate $project"
+              dotnet pack $project -c Release --no-build --no-restore -o $output.FullName
+              $result = $LASTEXITCODE
+              Write-Host '::endgroup::'
+              if ($result -ne 0) { $failures.Add($project) } else { $passed++ }
+            }
+            Write-Host "Release packages: $passed passed, $($failures.Count) failed, $nonPackable not packable."
+            if ($failures.Count) { throw "Package validation failed: $($failures -join ', ')" }
+          } finally {
+            $output.Delete($true)
+          }
