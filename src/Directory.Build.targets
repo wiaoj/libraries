@@ -5,7 +5,13 @@
        validation enabled for every other target and check. -->
   <ItemGroup Condition="('$(TargetFramework)' == 'net11.0' or
                          ('$(TargetFramework)' == '' and '$(TargetFrameworks)' == 'net11.0')) and
-                         ('$(MSBuildProjectName)' == 'Wiaoj.Abstractions' or
+                         ('$(MSBuildProjectName)' == 'Wiaoj.Ddd' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Serialization.MemoryPack' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Serialization.MessagePack' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Serialization.SystemTextJson' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Serialization.Transcoding' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Serialization.YamlDotNet' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Abstractions' or
                           '$(MSBuildProjectName)' == 'Wiaoj.Ddd.Abstractions' or
                           '$(MSBuildProjectName)' == 'Wiaoj.Extensions' or
                           '$(MSBuildProjectName)' == 'Wiaoj.Extensions.DependencyInjection' or
