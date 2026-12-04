@@ -7,9 +7,10 @@ namespace Wiaoj.Http;
 
 public readonly struct HttpHeaderReadResult<T> where T : notnull {
     private readonly T? _value;
-    internal HttpHeaderReadResult(HttpValueParseStatus status, T value) { IsPresent = true; Status = status; _value = value; }
+    private readonly HttpValueParseStatus _status;
+    internal HttpHeaderReadResult(HttpValueParseStatus status, T value) { IsPresent = true; _status = status; _value = value; }
     public bool IsPresent { get; }
-    public HttpValueParseStatus Status { get; }
+    public HttpValueParseStatus Status => IsPresent ? _status : HttpValueParseStatus.Absent;
     public bool HasValue => IsPresent && Status == HttpValueParseStatus.Success;
     public T Value => HasValue ? _value! : throw new InvalidOperationException("The header is absent or was not read successfully.");
     public bool TryGetValue([MaybeNullWhen(false)] out T value) { value = HasValue ? _value! : default!; return HasValue; }

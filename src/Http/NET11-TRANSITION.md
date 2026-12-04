@@ -15,5 +15,5 @@ The package smoke exercises this dependency chain from a clean NuGet consumer wi
 For shared source consumers, use HttpQuery.ReadEncoded for an explicit HTTP
 query outcome. Its C# 15 union separates successful queries, invalid encoding
 and configured limit failures. ASP.NET Core consumers can use
-request.Query.ReadQuery() to preserve already form-decoded values. Reserve
+request.ReadDecodedQuery() to preserve already form-decoded values. Reserve
 ToCanonicalQuery for protocols that explicitly require canonical form.

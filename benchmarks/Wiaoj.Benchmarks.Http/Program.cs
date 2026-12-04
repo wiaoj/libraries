@@ -17,9 +17,9 @@ foreach(int count in new[] { 3, 40 }) {
     var before = Measure(() => Legacy(query)); var after = Measure(() => Current(query));
     Console.WriteLine($"pairs={count}: legacy {before.Ns:F1} ns {before.Bytes:F0} B; shared HTTP {after.Ns:F1} ns {after.Bytes:F0} B");
     if(args.Contains("--profile")) {
-        var prepared = query.ReadQuery(); var reference = HttpUriReference.ParseEncoded("/items").WithQuery(prepared);
+        var prepared = query.ReadDecodedQuery(); var reference = HttpUriReference.ParseEncoded("/items").WithQuery(prepared);
         foreach(var scenario in new (string Name, Func<string> Action)[] {
-            ("query", () => query.ReadQuery().ToString()), ("path", () => HttpUriReference.ParseEncoded("/items").ToString()),
+            ("query", () => query.ReadDecodedQuery().ToString()), ("path", () => HttpUriReference.ParseEncoded("/items").ToString()),
             ("write1", () => reference.FormatWithQueryParameters(new QueryParameter("page", "2"))) }) {
             var diagnostic = Measure(scenario.Action); Console.WriteLine($"  {scenario.Name}: {diagnostic.Ns:F1} ns {diagnostic.Bytes:F0} B");
         }
@@ -30,7 +30,7 @@ static string Current(IQueryCollection query) {
     var context = new DefaultHttpContext(); context.Request.Path = "/items"; context.Request.Query = query;
     HttpRequest request = context.Request;
     var reference = HttpUriReference.ParseEncoded(request.PathBase.Add(request.Path).ToUriComponent())
-        .WithQuery(request.Query.ReadQuery());
+        .WithQuery(request.ReadDecodedQuery());
     return Rfc8288LinkHeaderBuilder.Build(new PageMetadata(100, 3, 10), page =>
         reference.FormatWithQueryParameters(new QueryParameter("page", page.ToString(CultureInfo.InvariantCulture))));
 }
