@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Mime;
 using System.Text;
 using Wiaoj.Webhooks.Diagnostics;
@@ -13,7 +14,7 @@ namespace Wiaoj.Webhooks.Internal;
 /// </summary>
 /// <remarks>
 /// This type is intentionally narrow: it knows nothing about <see cref="WebhookDeliveryContext"/>,
-/// signing, retries, or the pipeline. It only knows how to POST a string payload to a URL and
+/// signing, retries, or the pipeline. It only knows how to POST an encoded payload to a URL and
 /// return the raw <see cref="HttpResponseMessage"/>. <see cref="HttpWebhookDeliverer"/> builds on
 /// top of it to satisfy the <see cref="IWebhookDeliverer"/> contract.
 /// </remarks>
@@ -42,11 +43,10 @@ internal sealed class HttpWebhookSender {
     /// <param name="cancellationToken">A token to observe for cancellation requests.</param>
     /// <returns>The raw <see cref="HttpResponseMessage"/> returned by the target.</returns>
     public async Task<HttpResponseMessage> SendAsync(Uri targetUrl,
-                                                     string payload,
+                                                     ReadOnlyMemory<byte> payload,
                                                      IReadOnlyDictionary<string, string> headers,
                                                      CancellationToken cancellationToken) {
         Preca.ThrowIfNull(targetUrl);
-        Preca.ThrowIfNull(payload);
         Preca.ThrowIfNull(headers);
 
         this._logger.LogHttpRequestIssuing(targetUrl, payload.Length);
@@ -56,7 +56,10 @@ internal sealed class HttpWebhookSender {
         HttpRequestMessage request = new(HttpMethod.Post, targetUrl) {
             Version = HttpVersion.Version20,
             VersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
-            Content = new StringContent(payload, Encoding.UTF8, MediaTypeNames.Application.Json)
+            Content = new ReadOnlyMemoryContent(payload)
+        };
+        request.Content.Headers.ContentType = new MediaTypeHeaderValue(MediaTypeNames.Application.Json) {
+            CharSet = Encoding.UTF8.WebName
         };
 
         foreach(KeyValuePair<string, string> header in headers) {

@@ -7,7 +7,7 @@ namespace Wiaoj.Webhooks.Internal;
 
 /// <summary>
 /// Default <see cref="IWebhookJobHandler"/> implementation. Resolves the job's endpoint,
-/// serializes the payload, runs the pipeline, and updates the persistent store.
+/// uses the stored payload, runs the pipeline, and updates the persistent store.
 /// </summary>
 internal sealed class WebhookJobHandler : IWebhookJobHandler {
     private readonly IWebhookStore _store;
@@ -113,9 +113,11 @@ internal sealed class WebhookJobHandler : IWebhookJobHandler {
 
         this._logger.LogEndpointResolved(job.EndpointId, endpoint.TargetUrl);
 
-        string serializedPayload = this._serializer.SerializeToString(job.Payload, job.Payload.GetType());
-
         WebhookJobRecord? existingJob = await this._store.GetJobAsync(job.Id, cancellationToken);
+        // Tracked deliveries use the original dispatch snapshot, not a fresh serialization of the
+        // transport's typed event. Custom transports can still submit untracked jobs.
+        string serializedPayload = existingJob?.SerializedPayload
+            ?? this._serializer.SerializeToString(job.Payload, job.Payload.GetType());
         List<WebhookDeliveryAttempt> priorAttempts = existingJob is not null ? [.. existingJob.Attempts] : [];
 
         WebhookDeliveryContext context = new() {

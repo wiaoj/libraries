@@ -56,7 +56,7 @@ internal sealed class HttpWebhookDeliverer : IWebhookDeliverer {
         try {
             using HttpResponseMessage response = await this._sender.SendAsync(
                 context.TargetUrl,
-                context.SerializedPayload,
+                context.Utf8Payload,
                 headers,
                 cancellationToken).ConfigureAwait(false);
 

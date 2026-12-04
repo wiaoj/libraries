@@ -32,7 +32,7 @@ public sealed class ContentDigestMiddleware : IWebhookMiddleware {
         Preca.ThrowIfNull(next);
 
         if(this._options.Algorithm != ContentDigestAlgorithm.None) {
-            string digestValue = ComputeDigest(this._options.Algorithm, context.SerializedPayload);
+            string digestValue = ComputeDigest(this._options.Algorithm, context.Utf8Payload.Span);
 
             context.SetHeader(this._options.HeaderName, digestValue);
 
@@ -44,7 +44,7 @@ public sealed class ContentDigestMiddleware : IWebhookMiddleware {
         await next(context, cancellationToken).ConfigureAwait(false);
     }
 
-    private static string ComputeDigest(ContentDigestAlgorithm algorithm, string payload) {
+    private static string ComputeDigest(ContentDigestAlgorithm algorithm, ReadOnlySpan<byte> payload) {
         return algorithm switch {
             ContentDigestAlgorithm.XxHash128 => $"{ContentDigestPrefixes.XxHash128}{XxHash128.Compute(payload)}",
             ContentDigestAlgorithm.XxHash3 => $"{ContentDigestPrefixes.XxHash3}{XxHash3.Compute(payload)}",
