@@ -72,7 +72,7 @@ public sealed class SamplingWindowCircuitBreaker : ICircuitBreaker, IRevertibleC
             if(generation.Value <= 0) {
                 CircuitExecutionDecision allowed = CircuitExecutionDecision.Allowed();
                 ResilienceDiagnostics.RecordDecision(this._logger, StrategyName, key, allowed);
-                return new(allowed);
+                return new(allowed, Reservation: null);
             }
 
             DateTimeOffset now = this._timeProvider.GetUtcNow();
@@ -80,7 +80,7 @@ public sealed class SamplingWindowCircuitBreaker : ICircuitBreaker, IRevertibleC
             if(blockedUntil > now) {
                 var denied = CircuitExecutionDecision.Denied(blockedUntil - now);
                 ResilienceDiagnostics.RecordDecision(this._logger, StrategyName, key, denied);
-                return new(denied);
+                return new(denied, Reservation: null);
             }
 
             IProbeReservation? reservation = await CircuitProbeReservations.TryReserveAsync(this._counterFactory,
@@ -89,7 +89,7 @@ public sealed class SamplingWindowCircuitBreaker : ICircuitBreaker, IRevertibleC
             if(reservation is null) {
                 var deniedProbe = CircuitExecutionDecision.Denied(TimeSpan.FromSeconds(1));
                 ResilienceDiagnostics.RecordDecision(this._logger, StrategyName, key, deniedProbe);
-                return new(deniedProbe);
+                return new(deniedProbe, Reservation: null);
             }
 
             bool keep = false;

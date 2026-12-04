@@ -67,7 +67,7 @@ public sealed class CompositeCircuitBreaker : ICircuitBreaker, IRevertibleCircui
                 if(!admission.Decision.IsAllowed) {
                     var denied = CircuitExecutionDecision.Denied(admission.Decision.RetryAfter ?? TimeSpan.FromSeconds(1));
                     ResilienceDiagnostics.RecordDecision(this._logger, StrategyName, key, denied);
-                    return new(denied);
+                    return new(denied, Reservation: null);
                 }
 
                 isHalfOpenProbe |= admission.Decision.State == CircuitState.HalfOpen;
