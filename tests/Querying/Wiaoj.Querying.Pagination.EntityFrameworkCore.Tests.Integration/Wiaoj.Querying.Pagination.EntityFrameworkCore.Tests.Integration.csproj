@@ -21,7 +21,6 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
-    <Compile Include="..\..\..\samples\Wiaoj.Samples.Querying.CursorSigning\CursorSigningProfiles.cs" Link="Samples\CursorSigningProfiles.cs" />
     <None Include="..\..\..\samples\Wiaoj.Samples.Querying.CursorSigning\appsettings.json" Link="CursorSigningExample.appsettings.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

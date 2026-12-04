@@ -129,4 +129,4 @@ Declare `AssetCursorContext` as a sealed class implementing `ISecretContext`. In
 
 The current Security version signs both cursors of a page. A retained older key verifies cursors it issued but is not used for new pages. Removing it makes its outstanding cursors invalid. The adapter derives a 32-byte purpose-specific subkey only when needed and clears the temporary buffer; it never receives the Security master key. Moving between directly configured keys and Security-derived keys is a key-source cutover: tell clients to restart pagination without a cursor.
 
-For startup-validated appsettings and explicit per-endpoint profile selection, see the [host composition sample](../../../samples/Wiaoj.Samples.Querying.CursorSigning/README.md). It does not change the adapter API or add a dependency.
+For startup-validated appsettings and explicit per-endpoint profile selection, use `AddKeysetCursorSigning<TContext>` on the `AddQuerying` builder. See the [host composition sample](../../../samples/Wiaoj.Samples.Querying.CursorSigning/README.md). This optional extension is provided by the Querying EF integration, not Querying Core.

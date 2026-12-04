@@ -14,7 +14,7 @@ public sealed class KeysetCursorSigning {
     private const byte Marker = 0x53;
     private const byte EnvelopeVersion = 1;
     private const int HeaderLength = 3;
-    private const int MaxPurposeLength = 256;
+    internal const int MaxPurposeLength = 256;
     private const int MaxPayloadLength = 8192;
     private const int TagLength = 32;
     private const int MaxEnvelopeLength = HeaderLength + KeysetCursorSigningKey.MaxIdLength + MaxPayloadLength + TagLength;
@@ -51,7 +51,7 @@ public sealed class KeysetCursorSigning {
     private KeysetCursorSigning(string purpose, IKeySource keys) {
         Preca.ThrowIfNull(purpose, exceptionFactory: static () => new ArgumentNullException(nameof(purpose)));
         Preca.ThrowIf<string, ArgumentException>(
-            condition: purpose.Length is < 1 or > MaxPurposeLength || purpose.Any(c => c is < '!' or > '~'),
+            condition: !IsValidPurpose(purpose),
             exceptionFactory: static name => new ArgumentException("A cursor signing purpose must be 1 to 256 visible ASCII characters.", name),
             state: nameof(purpose));
 
@@ -59,6 +59,9 @@ public sealed class KeysetCursorSigning {
         this._domain = Encoding.ASCII.GetBytes($"Wiaoj.Querying.EF.KeysetCursor\0{purpose}\0");
         this._keys = keys;
     }
+
+    internal static bool IsValidPurpose(string purpose) =>
+        purpose.Length is >= 1 and <= MaxPurposeLength && purpose.All(static c => c is >= '!' and <= '~');
 
     internal PageSigner BeginPage() => new(this, this._keys.CurrentId);
 

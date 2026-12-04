@@ -13,7 +13,6 @@ using Wiaoj.Pagination;
 using Wiaoj.Pagination.AspNetCore;
 using Wiaoj.Querying.AspNetCore;
 using Wiaoj.Querying.Pagination.EntityFrameworkCore.Tests.Integration.Fixtures;
-using Wiaoj.Samples.Querying.CursorSigning;
 using Wiaoj.Security;
 using Wiaoj.Security.Testing;
 
@@ -23,6 +22,8 @@ namespace Wiaoj.Querying.Pagination.EntityFrameworkCore.Tests.Integration;
 public sealed class ConfiguredCursorSigningTests {
     private const string CatalogProfile = "CatalogAssets";
     private const string ExportProfile = "ExportAssets";
+    private const string CatalogSection = "CursorSigning:CatalogAssets";
+    private const string ExportSection = "CursorSigning:ExportAssets";
     private const string CatalogPurposeKey = "CursorSigning:CatalogAssets:Purpose";
     private const string CatalogPurpose = "catalog-assets.v1";
     private const string QueryString = "sort=-Priority&limit=2";
@@ -31,6 +32,7 @@ public sealed class ConfiguredCursorSigningTests {
     [InlineData(null)]
     [InlineData("")]
     [InlineData("contains spaces")]
+    [InlineData(" catalog-assets.v1")]
     [InlineData("contrôle")]
     public async Task Invalid_or_missing_purpose_prevents_signed_host_startup(string? purpose) {
         CancellationToken ct = TestContext.Current.CancellationToken;
@@ -38,7 +40,7 @@ public sealed class ConfiguredCursorSigningTests {
         if(purpose is not null) {
             builder.Configuration[CatalogPurposeKey] = purpose;
         }
-        builder.Services.AddCursorSigningProfile<CursorContext>(CatalogProfile);
+        builder.Services.AddQuerying().AddKeysetCursorSigning<CursorContext>(CatalogProfile, builder.Configuration.GetSection(CatalogSection));
         await using WebApplication app = builder.Build();
 
         OptionsValidationException exception = await Assert.ThrowsAsync<OptionsValidationException>(() => app.StartAsync(ct));
@@ -51,12 +53,25 @@ public sealed class ConfiguredCursorSigningTests {
         CancellationToken ct = TestContext.Current.CancellationToken;
         WebApplicationBuilder builder = CreateBuilder();
         builder.Configuration[CatalogPurposeKey] = CatalogPurpose;
-        builder.Services.AddCursorSigningProfile<CursorContext>(CatalogProfile);
+        builder.Services.AddQuerying().AddKeysetCursorSigning<CursorContext>(CatalogProfile, builder.Configuration.GetSection(CatalogSection));
         await using WebApplication app = builder.Build();
 
         OptionsValidationException exception = await Assert.ThrowsAsync<OptionsValidationException>(() => app.StartAsync(ct));
         Assert.Equal(CatalogProfile, exception.OptionsName);
         Assert.Contains("registered Wiaoj.Security deriver", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Registering_the_same_profile_twice_never_replaces_its_policy() {
+        WebApplicationBuilder builder = CreateBuilder();
+        IQueryingBuilder querying = builder.Services.AddQuerying();
+        IConfigurationSection section = builder.Configuration.GetSection(CatalogSection);
+
+        Assert.Same(querying, querying.AddKeysetCursorSigning<CursorContext>(CatalogProfile, section));
+        InvalidOperationException error = Assert.Throws<InvalidOperationException>(() =>
+            querying.AddKeysetCursorSigning<CursorContext>(CatalogProfile, builder.Configuration.GetSection(ExportSection)));
+        Assert.Contains(CatalogProfile, error.Message, StringComparison.Ordinal);
+        Assert.Single(builder.Services, descriptor => descriptor.ServiceType == typeof(KeysetCursorSigning));
     }
 
     [Fact]
@@ -75,8 +90,9 @@ public sealed class ConfiguredCursorSigningTests {
         builder.Services.AddWiaojSecurity().AddManagedProtector<CursorContext>();
         builder.Services.Replace(ServiceDescriptor.Singleton<IMasterKeyProvider, FakeMasterKeyProvider>());
         builder.Services.Replace(ServiceDescriptor.Singleton<IEncryptionKeyStore, InMemoryEncryptionKeyStore>());
-        builder.Services.AddCursorSigningProfile<CursorContext>(CatalogProfile);
-        builder.Services.AddCursorSigningProfile<CursorContext>(ExportProfile);
+        builder.Services.AddQuerying(querying => querying
+            .AddKeysetCursorSigning<CursorContext>(CatalogProfile, builder.Configuration.GetSection(CatalogSection))
+            .AddKeysetCursorSigning<CursorContext>(ExportProfile, builder.Configuration.GetSection(ExportSection)));
         KeysetAssetSchema schema = new();
         builder.Services.AddSingleton(schema);
         await using WebApplication app = builder.Build();
