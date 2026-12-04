@@ -11,17 +11,28 @@ namespace Wiaoj.WellKnown.Discovery;
 /// </para>
 /// <para>
 /// The shared fetch does not observe any one caller's cancellation — one caller giving up must not fail the others —
-/// but each caller stops waiting when its own token is cancelled. The fetch is bounded by the HttpClient's timeout.
-/// The retention limit applies to completed documents, not to distinct URLs currently being fetched.
+/// but each caller stops waiting when its own token is cancelled. A shared refresh has an independent whole-document
+/// deadline and holds one local admission slot until the producer actually stops, even if its waiters already timed out.
 /// </para>
 /// </remarks>
-internal sealed class DiscoveryDocumentCache(OAuthDiscoveryOptions options, TimeProvider timeProvider) {
+internal sealed class DiscoveryDocumentCache {
     private readonly Dictionary<CacheKey, Entry> _entries = new();
+    private readonly int _maxConcurrentRefreshes;
+    private readonly TimeSpan _refreshTimeout;
     private int _retainedCount;
+    private int _activeRefreshes;
 
-    public OAuthDiscoveryOptions Options { get; } = options;
+    public DiscoveryDocumentCache(OAuthDiscoveryOptions options, TimeProvider timeProvider) {
+        options.Validate();
+        this.Options = options;
+        this.TimeProvider = timeProvider;
+        this._maxConcurrentRefreshes = options.MaxConcurrentRefreshes;
+        this._refreshTimeout = options.RefreshTimeout;
+    }
 
-    public TimeProvider TimeProvider { get; } = timeProvider;
+    public OAuthDiscoveryOptions Options { get; }
+
+    public TimeProvider TimeProvider { get; }
 
     internal int Count {
         get {
@@ -53,26 +64,29 @@ internal sealed class DiscoveryDocumentCache(OAuthDiscoveryOptions options, Time
         TimeSpan? refreshIfOlderThan,
         CancellationToken cancellationToken) where T : class {
 
+        cancellationToken.ThrowIfCancellationRequested();
         CacheKey key = new(url.AbsoluteUri, typeof(T), expectedIdentifier);
         DateTimeOffset now = this.TimeProvider.GetUtcNow();
         Entry entry;
-        bool ownsFetch = false;
+        bool ownsFetch;
 
         lock(this._entries) {
-            if(this._entries.TryGetValue(key, out Entry? existing)) {
-                if(existing.Cached is not { } cached) {
-                    entry = existing;
-                } else if(now < cached.ExpiresAt && (refreshIfOlderThan is not { } age || now - cached.FetchedAt < age)) {
-                    return (T)cached.Document;
-                } else {
-                    entry = new();
-                    this._entries[key] = entry;
-                    this._retainedCount--;
-                    ownsFetch = true;
-                }
+            if(this._entries.TryGetValue(key, out Entry? existing) && existing.Cached is null) {
+                entry = existing;
+                ownsFetch = false;
+            } else if(existing?.Cached is { } cached && now < cached.ExpiresAt &&
+                      (refreshIfOlderThan is not { } age || now - cached.FetchedAt < age)) {
+                return (T)cached.Document;
             } else {
+                if(this._activeRefreshes >= this._maxConcurrentRefreshes) {
+                    throw new OAuthDiscoveryException(OAuthDiscoveryFailure.RefreshSaturated,
+                        "The local metadata refresh limit is reached. No additional request was started.");
+                }
+
                 entry = new();
-                this._entries.Add(key, entry);
+                this._entries[key] = entry;
+                if(existing is not null) this._retainedCount--;
+                this._activeRefreshes++;
                 ownsFetch = true;
             }
         }
@@ -90,6 +104,7 @@ internal sealed class DiscoveryDocumentCache(OAuthDiscoveryOptions options, Time
         lock(this._entries) {
             this._entries.Clear();
             this._retainedCount = 0;
+            // Producers still own their slots until they finish, even across a cache clear.
         }
     }
 
@@ -98,24 +113,56 @@ internal sealed class DiscoveryDocumentCache(OAuthDiscoveryOptions options, Time
 
         Fetched fetched;
         try {
-            (T document, TimeSpan freshness) = await fetch(CancellationToken.None).ConfigureAwait(false);
-            DateTimeOffset fetchedAt = this.TimeProvider.GetUtcNow();
-            TimeSpan lifetime = freshness > this.Options.MaxCacheDuration ? this.Options.MaxCacheDuration : freshness;
-            fetched = new Fetched(document, fetchedAt, fetchedAt + lifetime);
+            long started = this.TimeProvider.GetTimestamp();
+            using CancellationTokenSource workCancellation = new();
+            using CancellationTokenSource deadlineCancellation = new();
+            Task deadline = Task.Delay(this._refreshTimeout, this.TimeProvider, deadlineCancellation.Token);
+            Task<Fetched> work = Task.Run(async () => {
+                // Do not run user/HTTP code inline on the first waiter's thread.
+                CancellationToken token = workCancellation.Token;
+                token.ThrowIfCancellationRequested();
+                T document;
+                TimeSpan freshness;
+                try {
+                    (document, freshness) = await fetch(token).ConfigureAwait(false);
+                } catch(Exception error) when(this.TimeProvider.GetElapsedTime(started) >= this._refreshTimeout) {
+                    // A delayed timer callback must not let any late producer outcome win the deadline.
+                    throw TimeoutError(error);
+                }
+                if(this.TimeProvider.GetElapsedTime(started) >= this._refreshTimeout) throw TimeoutError();
+
+                DateTimeOffset fetchedAt = this.TimeProvider.GetUtcNow();
+                TimeSpan lifetime = freshness > this.Options.MaxCacheDuration ? this.Options.MaxCacheDuration : freshness;
+                return new Fetched(document, fetchedAt, fetchedAt + lifetime);
+            });
+
+            if(await Task.WhenAny(work, deadline).ConfigureAwait(false) == deadline) {
+                // Wake waiters before dispatching cancellation, which custom handlers can ignore or delay.
+                PublishError(entry, TimeoutError());
+                Task cancel = workCancellation.CancelAsync();
+                try {
+                    await Task.WhenAll(cancel, work).ConfigureAwait(false);
+                } catch(Exception) {
+                    // The shared deadline was already published. Observe both producer and cancellation failures.
+                }
+                this.ForgetInFlight(key, entry);
+                return;
+            }
+
+            deadlineCancellation.Cancel();
+            fetched = await work.ConfigureAwait(false);
         } catch(OperationCanceledException error) {
             this.ForgetInFlight(key, entry);
-            entry.Completion.SetCanceled(error.CancellationToken);
+            entry.Completion.TrySetCanceled(error.CancellationToken);
             return;
         } catch(Exception error) {
             this.ForgetInFlight(key, entry);
-            entry.Completion.SetException(error);
-            // All waiters may have independently abandoned the shared task.
-            // Observe the error without changing what a surviving waiter receives.
-            _ = entry.Completion.Task.Exception;
+            PublishError(entry, error);
             return;
         }
 
         lock(this._entries) {
+            this._activeRefreshes--;
             if(this.IsCurrent(key, entry)) {
                 if(fetched.ExpiresAt <= fetched.FetchedAt) {
                     this._entries.Remove(key);
@@ -127,11 +174,25 @@ internal sealed class DiscoveryDocumentCache(OAuthDiscoveryOptions options, Time
             }
         }
 
-        entry.Completion.SetResult(fetched);
+        entry.Completion.TrySetResult(fetched);
+    }
+
+    private static OAuthDiscoveryException TimeoutError() =>
+        TimeoutError(innerException: null);
+
+    private static OAuthDiscoveryException TimeoutError(Exception? innerException) =>
+        new(OAuthDiscoveryFailure.RefreshTimedOut, "The metadata refresh exceeded its whole-document deadline.", innerException);
+
+    private static void PublishError(Entry entry, Exception error) {
+        if(entry.Completion.TrySetException(error)) {
+            // Every caller may have abandoned its wait. Always observe the shared failure.
+            _ = entry.Completion.Task.Exception;
+        }
     }
 
     private void ForgetInFlight(CacheKey key, Entry entry) {
         lock(this._entries) {
+            this._activeRefreshes--;
             if(this.IsCurrent(key, entry)) {
                 this._entries.Remove(key);
             }
