@@ -49,46 +49,84 @@ public sealed class IdempotencyMiddleware : IWebhookMiddleware {
         context.SetIdempotencyKey(key);
         Activity.Current?.SetTag("webhook.idempotency_key", key.Value);
 
-        bool shouldCheckDeduplication = !(this._options.BypassOnReplay && context.IsReplay());
-
-        // 1. Atomically reserve the key *before* running the downstream pipeline.
-        //    This closes the check-then-act race that existed when ContainsAsync (check)
-        //    and MarkProcessedAsync (commit) were two separate, non-atomic steps: two
-        //    concurrent deliveries carrying the same key could both observe "not yet
-        //    processed" and both reach the downstream pipeline. TryMarkProcessedAsync
-        //    performs the check-and-reserve as a single atomic operation on the store.
-        if(shouldCheckDeduplication) {
-            bool reserved = await this._store.TryMarkProcessedAsync(key, this._options.Window, cancellationToken).ConfigureAwait(false);
-            if(!reserved) {
-                this._logger.LogPipelineShortCircuited(context.Endpoint.Id, $"Duplicate event intercepted by IdempotencyStore with key '{key.Value}'.");
-                
-                Activity? activity = Activity.Current;
-                if(activity is not null) {
-                    activity.SetTag("webhook.deduplicated", true);
-                    activity.AddEvent(new ActivityEvent("webhook.deduplicated", tags: new ActivityTagsCollection {
-                        { "webhook.idempotency_key", key.Value },
-                        { "webhook.endpoint_id", context.Endpoint.Id.Value }
-                    }));
-                }
-
-                TagList tags = new() {
-                    { "webhook.endpoint_id", context.Endpoint.Id.Value },
-                    { "webhook.source", "IdempotencyStore" }
-                };
-                WebhookMeter.DeduplicatedCount.Add(1, tags);
-
-                context.SetResult(WebhookDeliveryResult.Duplicate(key.Value));
-                return;
-            }
+        if(this._options.BypassOnReplay && context.IsReplay()) {
+            await next(context, cancellationToken).ConfigureAwait(false);
+            return;
         }
 
-        // 2. Execute downstream pipeline
-        await next(context, cancellationToken).ConfigureAwait(false);
+        IOwnedIdempotencyStore? owned = this._store as IOwnedIdempotencyStore;
+        Guid owner = Guid.NewGuid();
+        IdempotencyReservationStatus reservation = owned is not null
+            ? await owned.TryReserveAsync(key, owner, this._options.Window, cancellationToken).ConfigureAwait(false)
+            : await this._store.TryMarkProcessedAsync(key, this._options.Window, cancellationToken).ConfigureAwait(false)
+                ? IdempotencyReservationStatus.Acquired
+                : IdempotencyReservationStatus.Pending;
 
-        // 3. If the delivery did not succeed, release the reservation so a legitimate
-        //    retry for the same key is not rejected as a false-positive duplicate.
-        if(shouldCheckDeduplication && !context.HasSuccessResult()) {
-            await this._store.RemoveAsync(key, cancellationToken).ConfigureAwait(false);
+        if(reservation is not (IdempotencyReservationStatus.Acquired or IdempotencyReservationStatus.Processed)) {
+            context.SetResult(IdempotencyDeliveryBoundary.Unknown());
+            return;
+        }
+        if(reservation == IdempotencyReservationStatus.Processed) {
+            this._logger.LogPipelineShortCircuited(context.Endpoint.Id, $"Duplicate event intercepted by IdempotencyStore with key '{key.Value}'.");
+
+            Activity? activity = Activity.Current;
+            if(activity is not null) {
+                activity.SetTag("webhook.deduplicated", true);
+                activity.AddEvent(new ActivityEvent("webhook.deduplicated", tags: new ActivityTagsCollection {
+                    { "webhook.idempotency_key", key.Value },
+                    { "webhook.endpoint_id", context.Endpoint.Id.Value }
+                }));
+            }
+
+            TagList tags = new() {
+                { "webhook.endpoint_id", context.Endpoint.Id.Value },
+                { "webhook.source", "IdempotencyStore" }
+            };
+            WebhookMeter.DeduplicatedCount.Add(1, tags);
+
+            context.SetResult(WebhookDeliveryResult.Duplicate(key.Value));
+            return;
+        }
+
+        IdempotencyDeliveryBoundary? boundary = IdempotencyDeliveryBoundary.Get(context);
+        if(boundary is not null) {
+            boundary.Protected = true;
+        }
+        try {
+            await next(context, cancellationToken).ConfigureAwait(false);
+        }
+        catch {
+            // The request token cannot cancel cleanup. Do not mask the original pipeline failure.
+            if(owned is not null && context.HasSuccessResult()) {
+                await this.UpdateOwnedAsync(owned, key, owner, complete: true).ConfigureAwait(false);
+            }
+            else if(owned is not null && boundary is { Started: false }) {
+                await this.UpdateOwnedAsync(owned, key, owner, complete: false).ConfigureAwait(false);
+            }
+            throw;
+        }
+
+        if(owned is not null && context.HasSuccessResult()) {
+            await this.UpdateOwnedAsync(owned, key, owner, complete: true).ConfigureAwait(false);
+        }
+        else if(owned is not null && (boundary is { Started: false }
+            || (context.TryGetResult(out WebhookDeliveryResult? result) && IdempotencyDeliveryBoundary.IsExplicitRejection(result)))) {
+            await this.UpdateOwnedAsync(owned, key, owner, complete: false).ConfigureAwait(false);
         }
     }
+
+    private async Task UpdateOwnedAsync(IOwnedIdempotencyStore store, IdempotencyKey key, Guid owner, bool complete) {
+        try {
+            _ = complete
+                ? await store.TryCompleteAsync(key, owner, CancellationToken.None).ConfigureAwait(false)
+                : await store.TryReleaseAsync(key, owner, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch(Exception error) {
+            LogReservationUpdateFailed(this._logger, error);
+        }
+    }
+
+    private static readonly Action<ILogger, Exception?> LogReservationUpdateFailed =
+        LoggerMessage.Define(LogLevel.Warning, new EventId(5603, nameof(LogReservationUpdateFailed)),
+            "Could not finalize a webhook idempotency reservation; its expiry remains in force.");
 }
