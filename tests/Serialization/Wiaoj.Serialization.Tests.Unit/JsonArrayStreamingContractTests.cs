@@ -6,6 +6,7 @@ using Wiaoj.Serialization.SystemTextJson;
 namespace Wiaoj.Serialization.Tests.Unit;
 
 public sealed class JsonArrayStreamingContractTests {
+    private static readonly TimeSpan WatchdogTimeout = TimeSpan.FromSeconds(10);
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
@@ -49,22 +50,33 @@ public sealed class JsonArrayStreamingContractTests {
         IAsyncEnumerableSerializer streaming = CreateSerializer();
         using var source = new GatedArraySource(rejectTail: false);
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(Ct);
-        // Fails the test cleanly even if a regression tries to read the tail before yielding.
-        cancellation.CancelAfter(TimeSpan.FromSeconds(30));
         await using (IAsyncEnumerator<int> enumerator = streaming.DeserializeAsyncEnumerable<int>(source)
             .GetAsyncEnumerator(cancellation.Token)) {
-            Assert.True(await enumerator.MoveNextAsync());
-            Assert.Equal(1, enumerator.Current);
-            Task<bool> readingTail = enumerator.MoveNextAsync().AsTask();
+            Task<bool> move = enumerator.MoveNextAsync().AsTask();
             try {
-                await source.TailReadStarted.WaitAsync(TimeSpan.FromSeconds(10), Ct);
-                Assert.False(readingTail.IsCompleted);
+                Assert.True(await move.WaitAsync(WatchdogTimeout, Ct));
+                Assert.Equal(1, enumerator.Current);
+                move = enumerator.MoveNextAsync().AsTask();
+                await source.TailReadStarted.WaitAsync(WatchdogTimeout, Ct);
+                Assert.False(move.IsCompleted);
+
+                await cancellation.CancelAsync();
+                // Only the caller token can satisfy the expected cancellation. A watchdog
+                // expiration is a TimeoutException (even if the enumerator lost its token).
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                    move.WaitAsync(WatchdogTimeout, CancellationToken.None));
             }
             finally {
-                await cancellation.CancelAsync();
+                // Release the fixture independently of the token forwarded by the codec.
+                // Settle even a broken MoveNext before disposing its async enumerator.
+                source.ReleaseTail();
+                try {
+                    await move;
+                }
+                catch {
+                    // Cleanup only: the assertion or watchdog owns the test outcome.
+                }
             }
-
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => readingTail);
         }
         Assert.True(source.CanRead);
     }
@@ -97,10 +109,12 @@ public sealed class JsonArrayStreamingContractTests {
     private sealed class GatedArraySource(bool rejectTail) : Stream {
         private readonly byte[] _prefix = "[1,"u8.ToArray();
         private readonly TaskCompletionSource _tailReadStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _releaseTail = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private int _offset;
         private bool _disposed;
 
         public Task TailReadStarted => this._tailReadStarted.Task;
+        public void ReleaseTail() => this._releaseTail.TrySetResult();
         public override bool CanRead => !this._disposed;
         public override bool CanSeek => false;
         public override bool CanWrite => false;
@@ -128,8 +142,8 @@ public sealed class JsonArrayStreamingContractTests {
                 throw new InvalidOperationException("The unseen tail must not be read after breaking.");
             }
 
-            await Task.Delay(Timeout.Infinite, cancellationToken);
-            return 0;
+            await this._releaseTail.Task.WaitAsync(cancellationToken);
+            throw new TimeoutException("The gated tail was released for cleanup, not canceled by the caller.");
         }
 
         protected override void Dispose(bool disposing) {
