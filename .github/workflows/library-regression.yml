@@ -12,6 +12,7 @@ on:
       - 'Directory.Packages.props'
       - 'global.json'
       - 'Wiaoj.Libs.slnx'
+      - '.github/test-filters/all-tests.slnf'
       - '.github/workflows/library-regression.yml'
   push:
     branches: [main]
@@ -26,6 +27,7 @@ on:
       - 'Directory.Packages.props'
       - 'global.json'
       - 'Wiaoj.Libs.slnx'
+      - '.github/test-filters/all-tests.slnf'
       - '.github/workflows/library-regression.yml'
 permissions:
   contents: read
@@ -63,23 +65,36 @@ jobs:
           Assert-ProjectProperty 'src/Preconditions/Wiaoj.Preconditions/Wiaoj.Preconditions.csproj' 'IsCrossTargetingBuild' 'true'
           Assert-ProjectProperty 'src/Identifiers/Wiaoj.Identifiers.Generators/Wiaoj.Identifiers.Generators.csproj' 'TargetFramework' 'netstandard2.0'
           Assert-ProjectProperty 'src/Pagination/Wiaoj.Pagination/Wiaoj.Pagination.csproj' 'PackageValidationBaselineVersion' '0.3.0-alpha.1'
-      - name: Build without generating packages so package validation cannot mask test results
-        run: dotnet build Wiaoj.Libs.slnx -c Release -p:GeneratePackageOnBuild=false
+      - name: Verify the all-tests filter matches the repository and solution
+        shell: pwsh
+        run: |
+          [xml] $solution = Get-Content Wiaoj.Libs.slnx -Raw
+          $filter = (Get-Content .github/test-filters/all-tests.slnf -Raw | ConvertFrom-Json).solution
+          if ($filter.path -cne '../../Wiaoj.Libs.slnx') { throw 'The test filter must use Wiaoj.Libs.slnx.' }
+          $projects = @($solution.SelectNodes('//Project') |
+            ForEach-Object { $_.GetAttribute('Path').Replace('\', '/') } |
+            Where-Object { $_.StartsWith('tests/', [StringComparison]::Ordinal) })
+          $tracked = @(git ls-files -- 'tests/*.csproj')
+          if ($LASTEXITCODE -ne 0) { throw 'Could not enumerate test projects.' }
+          if ($projects.Count -eq 0 -or
+              (Compare-Object $projects @($filter.projects) -CaseSensitive) -or
+              (Compare-Object $projects $tracked -CaseSensitive)) {
+            throw 'Test projects must appear exactly once in Wiaoj.Libs.slnx and all-tests.slnf.'
+          }
+      - name: Build test projects without generating packages
+        run: dotnet build .github/test-filters/all-tests.slnf -c Release -p:GeneratePackageOnBuild=false
       - name: Run all suites, including Redis containers, on Linux
         if: runner.os == 'Linux'
-        run: dotnet test --solution Wiaoj.Libs.slnx -c Release --no-build --minimum-expected-tests 1
+        run: dotnet test --solution .github/test-filters/all-tests.slnf -c Release --no-build --minimum-expected-tests 1
       - name: Run all non-container suites on Windows
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          [xml] $solution = Get-Content Wiaoj.Libs.slnx -Raw
-          $projects = @($solution.SelectNodes('//Project') |
-            ForEach-Object { $_.GetAttribute('Path') } |
-            Where-Object { $_.StartsWith('tests/') -and $_ -notlike '*.Redis.Tests.Integration.csproj' })
-          if ($projects.Count -ne 42) { throw "Expected 42 non-container test projects, found $($projects.Count)." }
+          $filter = (Get-Content .github/test-filters/all-tests.slnf -Raw | ConvertFrom-Json).solution
+          $projects = @($filter.projects | Where-Object { $_ -notlike '*.Redis.Tests.Integration.csproj' })
           @{
             solution = @{
-              path = '../../Wiaoj.Libs.slnx'
+              path = $filter.path
               projects = $projects
             }
           } | ConvertTo-Json -Depth 4 | Set-Content .github/test-filters/windows-libraries.slnf
