@@ -4,7 +4,7 @@
     <RootNamespace>Wiaoj.Http</RootNamespace>
     <AssemblyName>Wiaoj.Http</AssemblyName>
     <PackageId>Wiaoj.Http</PackageId>
-    <IsPackable>false</IsPackable>
+    <EnablePackageValidation>true</EnablePackageValidation>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <Description>RFC-level HTTP primitives: BCP 47 language tags, Accept-Language, RFC 4647 lookup, entity-tags, Cache-Control, Vary, Link.</Description>
   </PropertyGroup>

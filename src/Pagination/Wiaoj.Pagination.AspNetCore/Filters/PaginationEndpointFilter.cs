@@ -1,5 +1,6 @@
 using System.Globalization;
-using Wiaoj.Pagination.AspNetCore.Compatibility;
+using Wiaoj.Http;
+using Wiaoj.Http.AspNetCore;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using System.Runtime.CompilerServices;
@@ -201,10 +202,10 @@ internal sealed class PaginationEndpointFilter : IEndpointFilter {
     private static void ApplyOffsetHeaders(HttpContext httpContext, PageMetadata metadata, PaginationOptions options) {
         if(metadata.IsEmpty || !options.EnableLinkHeaders) return;
 
-        var reference = PagingUri.FromRequest(httpContext.Request);
+        HttpUriReference reference = GetPagingReference(httpContext.Request);
 
         string linkHeader = Rfc8288LinkHeaderBuilder.Build(metadata, page =>
-            reference.Format(PaginationParameters.Page, page.ToString(CultureInfo.InvariantCulture)));
+            reference.FormatWithQueryParameters(new QueryParameter(PaginationParameters.Page, page.ToString(CultureInfo.InvariantCulture))));
 
         if(!string.IsNullOrEmpty(linkHeader)) {
             httpContext.Response.Headers.Link = linkHeader;
@@ -214,14 +215,20 @@ internal sealed class PaginationEndpointFilter : IEndpointFilter {
     private static void ApplyCursorHeaders(HttpContext httpContext, CursorMetadata metadata, PaginationOptions options) {
         if(metadata.IsEmpty || !options.EnableLinkHeaders) return;
 
-        var reference = PagingUri.FromRequest(httpContext.Request);
+        HttpUriReference reference = GetPagingReference(httpContext.Request);
 
         string linkHeader = Rfc8288LinkHeaderBuilder.Build(metadata, (cursor, direction) =>
-            reference.Format(PaginationParameters.Cursor, cursor.Value, PaginationParameters.Direction, direction.ToString()));
+            reference.FormatWithQueryParameters(
+                new QueryParameter(PaginationParameters.Cursor, cursor.Value),
+                new QueryParameter(PaginationParameters.Direction, direction.ToString())));
 
         if(!string.IsNullOrEmpty(linkHeader)) {
             httpContext.Response.Headers.Link = linkHeader;
         }
     }
-
+    // ASP.NET already decoded the query. Parsing the raw URI again would change how the server handles input
+    // spelling that its query parser accepts. Parse only the encoded path and keep the decoded pairs individually.
+    private static HttpUriReference GetPagingReference(HttpRequest request) =>
+        HttpUriReference.ParseEncoded(request.PathBase.Add(request.Path).ToUriComponent())
+            .WithQuery(request.Query.ReadQuery());
 }

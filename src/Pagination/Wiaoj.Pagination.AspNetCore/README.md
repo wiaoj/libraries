@@ -6,9 +6,11 @@ PageRequest. Do not annotate this custom binder with AsParameters. The explicit 
 constructor binds required fields; OpenAPI describes required fields without claiming they have defaults.
 Link page factories now receive `long` and metadata page schemas are int64; size remains int32.
 
-Paging builds links and ETags without shipping a dependency on the temporarily unpublished HTTP packages. See the repository migration note for provenance.
-Pagination retains metadata, relation selection, page/cursor parameter names and directional decisions.
-Rfc8288LinkHeaderBuilder remains a public compatibility facade. This package now targets net11.0. It still does not depend on the unpublished Wiaoj.Http packages; removal of the temporary compatibility code is tracked in #301. No canonical sorting is applied.
+Pagination selects the relations, page/cursor parameters and directions; `Rfc8288LinkHeaderBuilder` remains the public
+facade and delegates header formatting to `Wiaoj.Http.LinkHeader.BuildPaging`. No canonical sorting is applied.
+The request's decoded query pairs use `Wiaoj.Http.AspNetCore.ReadQuery` and the core package's URI query replacement.
+Only the separate ETag compatibility code remains tracked in #301.
+Both HTTP packages are .NET 11 dependencies included in the same libraries release train.
 
 Generated links include PathBase and preserve repeated filter values individually. Reserved component
 data (&, =, #, +, %) is encoded rather than becoming URI syntax or being joined into one comma-separated
