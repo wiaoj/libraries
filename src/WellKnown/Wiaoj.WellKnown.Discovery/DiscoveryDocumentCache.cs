@@ -121,7 +121,14 @@ internal sealed class DiscoveryDocumentCache {
                 // Do not run user/HTTP code inline on the first waiter's thread.
                 CancellationToken token = workCancellation.Token;
                 token.ThrowIfCancellationRequested();
-                (T document, TimeSpan freshness) = await fetch(token).ConfigureAwait(false);
+                T document;
+                TimeSpan freshness;
+                try {
+                    (document, freshness) = await fetch(token).ConfigureAwait(false);
+                } catch(Exception error) when(this.TimeProvider.GetElapsedTime(started) >= this._refreshTimeout) {
+                    // A delayed timer callback must not let any late producer outcome win the deadline.
+                    throw TimeoutError(error);
+                }
                 if(this.TimeProvider.GetElapsedTime(started) >= this._refreshTimeout) throw TimeoutError();
 
                 DateTimeOffset fetchedAt = this.TimeProvider.GetUtcNow();
@@ -171,7 +178,10 @@ internal sealed class DiscoveryDocumentCache {
     }
 
     private static OAuthDiscoveryException TimeoutError() =>
-        new(OAuthDiscoveryFailure.RefreshTimedOut, "The metadata refresh exceeded its whole-document deadline.");
+        TimeoutError(innerException: null);
+
+    private static OAuthDiscoveryException TimeoutError(Exception? innerException) =>
+        new(OAuthDiscoveryFailure.RefreshTimedOut, "The metadata refresh exceeded its whole-document deadline.", innerException);
 
     private static void PublishError(Entry entry, Exception error) {
         if(entry.Completion.TrySetException(error)) {

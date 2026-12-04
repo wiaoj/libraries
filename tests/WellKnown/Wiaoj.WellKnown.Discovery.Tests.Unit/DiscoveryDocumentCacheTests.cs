@@ -242,6 +242,48 @@ public sealed class DiscoveryDocumentCacheTests {
         Assert.Same(fresh, await cache.GetAsync(Key, _ => Task.FromResult((fresh, Freshness)), null, ct));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_late_failure_or_cancellation_is_a_timeout_before_the_timer_callback(bool cancelled) {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        var clock = new SkewedTimestampProvider();
+        TimeSpan budget = TimeSpan.FromHours(1);
+        var cache = new DiscoveryDocumentCache(new() { MaxConcurrentRefreshes = 1, RefreshTimeout = budget }, clock);
+        var terminal = new TaskCompletionSource<(object, TimeSpan)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<object> pending = cache.GetAsync(Key, _ => {
+            entered.SetResult();
+            return terminal.Task;
+        }, null, ct);
+
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        clock.AdvanceTimestamp(budget);
+        if(cancelled) terminal.SetCanceled();
+        else terminal.SetException(new InvalidOperationException("Controlled late transport failure."));
+
+        OAuthDiscoveryException timeout = await Assert.ThrowsAsync<OAuthDiscoveryException>(
+            () => pending.WaitAsync(TimeSpan.FromSeconds(5), ct));
+        Assert.Equal(OAuthDiscoveryFailure.RefreshTimedOut, timeout.Failure);
+        if(cancelled) Assert.IsAssignableFrom<OperationCanceledException>(timeout.InnerException);
+        else Assert.IsType<InvalidOperationException>(timeout.InnerException);
+
+        Assert.Equal(0, cache.Count);
+        object next = new();
+        Assert.Same(next, await cache.GetAsync(Key, _ => Task.FromResult((next, Freshness)), null, ct));
+    }
+
+    private sealed class SkewedTimestampProvider : TimeProvider {
+        private long _timestamp;
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp() => Volatile.Read(ref this._timestamp);
+
+        // The inherited timer tracks real time, so advancing timestamps does not fire it.
+        public void AdvanceTimestamp(TimeSpan delta) => Interlocked.Add(ref this._timestamp, delta.Ticks);
+    }
+
     // Force the old Task.Yield-before-publication path to make both candidates
     // before either can publish. A cache that does not yield here never enters this gate.
     private sealed class YieldGate : SynchronizationContext, IDisposable {
