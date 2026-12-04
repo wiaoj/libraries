@@ -321,3 +321,31 @@ dotnet run --project .\LoadBalancing.Console -c Release --no-build -- telemetry
 ```
 
 Use the official [Collector v0.148.0 Windows amd64 archive and published digest](https://github.com/open-telemetry/opentelemetry-collector-releases/releases/expanded_assets/v0.148.0): `otelcol_0.148.0_windows_amd64.tar.gz`, SHA-256 `0f2bc858339635d87ec3c2ee9ee3880ddc2933c509445383efb002aa03ec0655`. Check the archive with `Get-FileHash -Algorithm SHA256` before extracting it. No service installation is needed. The script uses the explicit executable, binds only its loopback receiver through the included configuration, saves synthetic output in a unique temporary directory, and stops only its own Collector. It verifies all three signals, a log-to-span link, warning and recovery, five reservations and releases, and a gauge of one held lease followed by zero. Do not use the detailed debug exporter configuration for production data.
+
+### Standalone checks and a two-backend pilot
+
+Run from this directory with the repository's pinned SDK: restore and build
+`LoadBalancing.slnx` (Release), then run
+`dotnet test --solution LoadBalancing.slnx -c Release --no-build --no-restore`.
+No main solution or native workload is required. The scoped Windows/Linux job
+also packs five candidates and runs an independent package consumer with a
+fresh cache outside the repository. That check is not publication.
+
+A custom probe is awaited serially. Cooperative timeout, transient failure,
+configuration errors and unexpected probe exceptions make only that backend
+unready; subsequent probes still run. The optional monitor logger emits a
+bounded reason, not the original exception or backend address. Caller
+cancellation stops monitoring and resets readiness. A probe that ignores
+cancellation still owns its turn until it actually returns; the monitor does
+not detach it or run overlapping probes.
+
+`TwoBackendPilotTests` demonstrates opt-in composition with exactly two owned
+loopback services. Use the existing RateLimiting adapter to acquire and hold
+the lease until a buffered HTTP response completes. Wiaoj.Net restricts that
+named transport to the two approved loopback ports (no redirect, proxy or
+cookies). Wiaoj.Http only interprets/rounds Retry-After; it does not schedule
+a retry. The sample maps exhausted local quota to 429 and no eligible endpoint
+to 503 without Retry-After, independently of any upstream HTTP status. Both
+outcomes are local and send zero requests. Retry, operation deadlines and
+fallback remain the caller's Resilience policy, not an implicit balancer action.
+The pilot does not add Net or Http dependencies to the incubation packages.
