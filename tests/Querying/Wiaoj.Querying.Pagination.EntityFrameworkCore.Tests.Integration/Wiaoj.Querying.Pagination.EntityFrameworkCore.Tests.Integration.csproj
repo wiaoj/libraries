@@ -1,12 +1,17 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="coverlet.MTP" />
+    <PackageReference Include="Microsoft.AspNetCore.TestHost" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
     <PackageReference Include="xunit.v3" />
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\..\src\Pagination\Wiaoj.Pagination.AspNetCore\Wiaoj.Pagination.AspNetCore.csproj" />
+    <ProjectReference Include="..\..\..\src\Pagination\Wiaoj.Pagination.Client\Wiaoj.Pagination.Client.csproj" />
+    <ProjectReference Include="..\..\..\src\Querying\Wiaoj.Querying.AspNetCore\Wiaoj.Querying.AspNetCore.csproj" />
     <ProjectReference Include="..\..\..\src\Querying\Wiaoj.Querying.Pagination.EntityFrameworkCore\Wiaoj.Querying.Pagination.EntityFrameworkCore.csproj" />
   </ItemGroup>
 
