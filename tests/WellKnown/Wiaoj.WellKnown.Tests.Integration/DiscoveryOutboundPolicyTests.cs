@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Wiaoj.Net;
 using Wiaoj.WellKnown.Discovery;
+using DnsResolver = Wiaoj.Net.DnsResolver;
 
 namespace Wiaoj.WellKnown.Tests.Integration;
 
