@@ -12,6 +12,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\..\src\Pagination\Wiaoj.Pagination.OpenApi\Wiaoj.Pagination.OpenApi.csproj" />
+    <ProjectReference Include="..\..\..\src\Querying\Wiaoj.Querying.OpenApi\Wiaoj.Querying.OpenApi.csproj" />
   </ItemGroup>
 
   <ItemGroup>
