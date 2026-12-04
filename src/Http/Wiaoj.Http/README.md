@@ -321,3 +321,20 @@ The helper doesn't sleep, choose eligible responses, add jitter, cap a
 consumer's wait budget or schedule a retry. For writing a relative field,
 `RetryAfter.ToDeltaSeconds(delay)` rounds up to whole seconds and caps the
 result to the platform typed header's nonnegative 32-bit range.
+
+## Authentication challenge fields
+
+Use the platform's `AuthenticationHeaderValue` for a single scheme and opaque credentials.
+When reading multiple `WWW-Authenticate` field values or editing named challenge parameters,
+`AuthenticationChallenges` preserves each scheme's boundaries, credential form, and
+parameter order. Pass the response's raw/non-validated field values to avoid any
+normalization before calling `TryParse`. Unlike `token68`, named values may be quoted and
+can include escaped quote or backslash characters.
+
+`TryAddParameter` adds a quoted value to matching parameter-capable challenges and
+matches names exactly, ignoring case. Other field text remains unchanged; a malformed
+list is not repaired, and `token68` credentials are not changed into named parameters.
+Repeated names are recognizable by readers and left untouched by the editor. The helper
+does not validate credentials, choose a scheme, or interpret application parameters.
+
+See [RFC 9110 §11](https://www.rfc-editor.org/rfc/rfc9110.html#section-11).

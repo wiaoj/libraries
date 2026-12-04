@@ -60,7 +60,8 @@ Each failure throws `OAuthDiscoveryException`, and its `Failure` says why.
 | At most `MaxRedirects` same-origin redirects | `TooManyRedirects` | |
 | `200`, `application/json`, a JSON object, known parameters of the right type, at most `MaxDocumentBytes` | `HttpError`, `InvalidDocument`, `DocumentTooLarge` | RFC 9728 §3.2, RFC 8414 §3.2 |
 | The resource lists an authorization server, and a trusted one when `TrustedAuthorizationServers` is set | `NoAuthorizationServer`, `UntrustedAuthorizationServer` | RFC 9728 §7.6, §7.7 |
-| Challenges don't advertise two different metadata URLs | `AmbiguousChallenge` | |
+| The parameter occurs at most once per challenge; usable challenges do not advertise different metadata URLs | `AmbiguousChallenge` | Identical URLs across distinct challenges are accepted. |
+| The challenge list uses valid RFC 9110 HTTP syntax | `MalformedChallenge` | Quote absolute URLs: an unquoted `https://…` value is no longer accepted. No candidate is used from a malformed list. |
 
 The checks run on every call, whether the document comes from the network or from the cache.
 

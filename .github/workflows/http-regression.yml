@@ -40,11 +40,14 @@ jobs:
             src/Pagination/Wiaoj.Pagination.AspNetCore/Wiaoj.Pagination.AspNetCore.csproj \
             src/Pagination/Wiaoj.Pagination.Client/Wiaoj.Pagination.Client.csproj \
             src/Querying/Wiaoj.Querying.Abstractions/Wiaoj.Querying.Abstractions.csproj \
-            src/Querying/Wiaoj.Querying/Wiaoj.Querying.csproj; do
+            src/Querying/Wiaoj.Querying/Wiaoj.Querying.csproj \
+            src/WellKnown/Wiaoj.WellKnown.Discovery/Wiaoj.WellKnown.Discovery.csproj \
+            src/WellKnown/Wiaoj.WellKnown/Wiaoj.WellKnown.csproj; do
             dotnet pack "$project" -c Release -o "$feed" -p:GeneratePackageOnBuild=false -p:EnablePackageValidation=false
           done
           dotnet run --file .github/package-smoke/http/Smoke.cs -- "$feed"
           dotnet run --file .github/package-smoke/http/Smoke.cs -- "$feed" --client
+          dotnet run --file .github/package-smoke/http/Smoke.cs -- "$feed" --wellknown
       - name: Prove signing-only and EF adapter consumption from NuGet packages
         if: ${{ !cancelled() }}
         shell: bash

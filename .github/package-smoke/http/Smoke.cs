@@ -11,9 +11,9 @@ string[] candidatePackages = [
     "Wiaoj.Preconditions", "Wiaoj.Primitives", "Wiaoj.Http", "Wiaoj.Http.AspNetCore", "Wiaoj.Pagination", entryPackage
 ];
 
-if (args.Length < 1 || args.Length > 2 || (args.Length == 2 && args[1] is not ("--client" or "--signing")))
+if (args.Length < 1 || args.Length > 2 || (args.Length == 2 && args[1] is not ("--client" or "--wellknown" or "--signing")))
 {
-    Console.Error.WriteLine("Usage: dotnet run --file .github/package-smoke/http/Smoke.cs -- <package-directory [--client|--signing]|--self-test>");
+    Console.Error.WriteLine("Usage: dotnet run --file .github/package-smoke/http/Smoke.cs -- <package-directory [--client|--wellknown|--signing]|--self-test>");
     return 2;
 }
 
@@ -42,6 +42,47 @@ if (args.Length == 1 && args[0] == "--self-test")
 var feed = Path.GetFullPath(args[0]);
 var source = Path.GetDirectoryName(SourcePath())!;
 var sdkConfiguration = Path.GetFullPath(Path.Combine(source, "..", "..", "..", "global.json"));
+if (args.Length == 2 && args[1] == "--wellknown")
+{
+    foreach (string wellKnownPackage in new[] { "Wiaoj.WellKnown.Discovery", "Wiaoj.WellKnown" })
+    {
+        string[] packages = ["Wiaoj.Preconditions", "Wiaoj.Primitives", "Wiaoj.Http", wellKnownPackage];
+        var packageVersions = packages.ToDictionary(id => id, id => ReadCandidateVersion(feed, id), StringComparer.Ordinal);
+        bool discovery = wellKnownPackage.EndsWith(".Discovery", StringComparison.Ordinal);
+        InTemporaryDirectory(root =>
+        {
+            const string project = "WellKnownPackageSmoke.csproj";
+            string consumer = discovery ? "WellKnownDiscoveryConsumer.cs" : "WellKnownServerConsumer.cs";
+            File.Copy(Path.Combine(source, project + ".in"), Path.Combine(root, project));
+            File.Copy(Path.Combine(source, consumer), Path.Combine(root, "Program.cs"));
+            File.Copy(sdkConfiguration, Path.Combine(root, "global.json"));
+            string configPath = Path.Combine(root, "NuGet.Config");
+            WriteNuGetConfig(configPath, feed, packages);
+
+            var environment = new Dictionary<string, string>
+            {
+                ["SmokeWellKnownPackage"] = wellKnownPackage,
+                ["SmokeWellKnownVersion"] = packageVersions[wellKnownPackage],
+                ["SmokePreconditionsVersion"] = packageVersions["Wiaoj.Preconditions"],
+                ["SmokePrimitivesVersion"] = packageVersions["Wiaoj.Primitives"],
+                ["NUGET_HTTP_CACHE_PATH"] = Path.Combine(root, "http-cache"),
+            };
+            RequireSuccess(root, environment, ["restore", project, "--configfile", configPath,
+                "--packages", Path.Combine(root, "packages"), "--disable-build-servers", "-m:1"]);
+            string assetsPath = Path.Combine(root, "obj", "project.assets.json");
+            VerifyAssets(assetsPath, currentFramework, packageVersions);
+            VerifyPackageDependency(assetsPath, currentFramework, wellKnownPackage, packageVersions[wellKnownPackage], "Wiaoj.Http");
+            if (discovery)
+                VerifyClientGraph(assetsPath, currentFramework);
+
+            RequireSuccess(root, environment,
+                ["build", project, "--no-restore", "-c", "Release", "--disable-build-servers", "-m:1"]);
+            RequireSuccess(root, environment, [Path.Combine(root, "bin", "Release", currentFramework, "WellKnownPackageSmoke.dll")]);
+        }, "wiaoj-wellknown-smoke-");
+    }
+    return 0;
+}
+
 if (args.Length == 2 && args[1] == "--signing")
 {
     const string signing = "Wiaoj.Pagination.Signing";
@@ -185,11 +226,12 @@ static string ReadCandidateVersion(string feed, string package)
 
 static void WriteNuGetConfig(string path, string feed, string[] packageIds)
 {
+    string upstream = Environment.GetEnvironmentVariable("WIAOJ_SMOKE_UPSTREAM_FEED") ?? "https://api.nuget.org/v3/index.json";
     new XDocument(new XElement("configuration",
         new XElement("packageSources",
             new XElement("clear"),
             new XElement("add", new XAttribute("key", "candidate"), new XAttribute("value", feed)),
-            new XElement("add", new XAttribute("key", "nuget.org"), new XAttribute("value", "https://api.nuget.org/v3/index.json"))),
+            new XElement("add", new XAttribute("key", "nuget.org"), new XAttribute("value", upstream))),
         new XElement("packageSourceMapping",
             new XElement("packageSource", new XAttribute("key", "candidate"),
                 packageIds.Select(id => new XElement("package", new XAttribute("pattern", id)))),
@@ -208,6 +250,15 @@ static void VerifyAssets(string assetsPath, string framework, Dictionary<string,
             item.GetProperty("type").GetString() != "package")
             throw new InvalidOperationException($"{framework} did not restore {id}/{version} as a package.");
     }
+}
+
+static void VerifyPackageDependency(string assetsPath, string framework, string package, string version, string dependency)
+{
+    using var assets = JsonDocument.Parse(File.ReadAllBytes(assetsPath));
+    var target = assets.RootElement.GetProperty("targets").GetProperty(framework);
+    if (!target.GetProperty($"{package}/{version}").TryGetProperty("dependencies", out var dependencies) ||
+        !dependencies.TryGetProperty(dependency, out _))
+        throw new InvalidOperationException($"Expected {package}/{version} to depend on {dependency}.");
 }
 
 static void VerifyClientGraph(string assetsPath, string framework)
