@@ -26,7 +26,8 @@ namespace Microsoft.EntityFrameworkCore;
 /// </para>
 /// </remarks>
 public static class QueryKeysetExtensions {
-    private const byte FormatVersion = 1;
+    private const byte FormatVersion = 2;
+    private const int NullKeyLength = -1;
 
     /// <summary>
     /// Validates and applies <paramref name="query"/> through <paramref name="schema"/>, projects each row to
@@ -46,11 +47,12 @@ public static class QueryKeysetExtensions {
     /// </exception>
     /// <exception cref="InvalidOperationException">
     /// The schema cannot page with a cursor — no tie-breaker, no codec for it, a default sort field not declared
-    /// <c>AsCursor()</c> — or a row on a page boundary has a null key.
+    /// <c>AsCursor()</c>.
     /// </exception>
     /// <remarks>
     /// The ordering is the caller's sort, or the schema's default sort, followed by the tie-breaker; with neither sort,
-    /// the tie-breaker alone. An ordering applied to <paramref name="source"/> before this call is replaced.
+    /// the tie-breaker alone. Null reference keys are sorted last regardless of direction.
+    /// An ordering applied to <paramref name="source"/> before this call is replaced.
     /// </remarks>
     /// <example>
     /// <code>
@@ -81,7 +83,7 @@ public static class QueryKeysetExtensions {
         ulong fingerprint = Fingerprint(keys);
 
         if(seeking) {
-            object[] pivot = ReadCursor(request.Cursor, fingerprint, keys);
+            object?[] pivot = ReadCursor(request.Cursor, fingerprint, keys);
             filtered = filtered.Where(Expression.Lambda<Func<TEntity, bool>>(SeekPredicate(keys, keyBodies, pivot, forward), entity));
         }
 
@@ -144,32 +146,45 @@ public static class QueryKeysetExtensions {
         bool reverse) {
 
         Expression expression = query.Expression;
+        bool first = true;
         for(int i = 0; i < keys.Count; i++) {
-            bool descending = keys[i].IsDescending != reverse;
-            string method = (i == 0, descending) switch {
-                (true, false) => nameof(Queryable.OrderBy),
-                (true, true) => nameof(Queryable.OrderByDescending),
-                (false, false) => nameof(Queryable.ThenBy),
-                (false, true) => nameof(Queryable.ThenByDescending)
-            };
+            Expression key = keyBodies[i];
+            if(!key.Type.IsValueType) {
+                // false (non-null) before true (null) in the public order, regardless of the key direction.
+                // Reverse both levels when seeking backwards so taking a window returns the nearest rows.
+                expression = OrderLevel<TEntity>(expression, IsNull(key), entity, first, reverse);
+                first = false;
+            }
 
-            LambdaExpression selector = Expression.Lambda(keyBodies[i], entity);
-            expression = Expression.Call(typeof(Queryable), method, [typeof(TEntity), keyBodies[i].Type], expression, Expression.Quote(selector));
+            expression = OrderLevel<TEntity>(expression, key, entity, first, keys[i].IsDescending != reverse);
+            first = false;
         }
 
         return query.Provider.CreateQuery<TEntity>(expression);
     }
 
+    private static Expression OrderLevel<TEntity>(Expression source, Expression key, ParameterExpression entity,
+        bool first, bool descending) {
+        string method = (first, descending) switch {
+            (true, false) => nameof(Queryable.OrderBy),
+            (true, true) => nameof(Queryable.OrderByDescending),
+            (false, false) => nameof(Queryable.ThenBy),
+            (false, true) => nameof(Queryable.ThenByDescending)
+        };
+        return Expression.Call(typeof(Queryable), method, [typeof(TEntity), key.Type], source,
+            Expression.Quote(Expression.Lambda(key, entity)));
+    }
+
     /// <summary>
     /// <c>(k0 ▷ p0) OR (k0 = p0 AND k1 ▷ p1) OR …</c>, where ▷ is the direction each key continues in.
     /// </summary>
-    private static Expression SeekPredicate(IReadOnlyList<QueryCursorKey> keys, Expression[] keyBodies, object[] pivot, bool forward) {
+    private static Expression SeekPredicate(IReadOnlyList<QueryCursorKey> keys, Expression[] keyBodies, object?[] pivot, bool forward) {
         Expression? predicate = null;
         Expression? equalSoFar = null;
 
         for(int i = 0; i < keys.Count; i++) {
             bool greaterThan = keys[i].IsDescending != forward;
-            Expression step = Compare(keyBodies[i], pivot[i], greaterThan);
+            Expression step = SeekStep(keyBodies[i], pivot[i], greaterThan, forward);
             Expression term = equalSoFar is null ? step : Expression.AndAlso(equalSoFar, step);
 
             predicate = predicate is null ? term : Expression.OrElse(predicate, term);
@@ -180,6 +195,28 @@ public static class QueryKeysetExtensions {
 
         return predicate!;
     }
+
+    private static Expression SeekStep(Expression key, object? pivot, bool greaterThan, bool forward) {
+        if(pivot is null) {
+            // A null pivot can only move into non-null keys in the reverse direction;
+            // ties among nulls are handled by the following key in SeekPredicate.
+            return forward ? Expression.Constant(false) : Expression.Not(IsNull(key));
+        }
+
+        Expression compare = Compare(key, pivot, greaterThan);
+        if(key.Type.IsValueType) {
+            return compare;
+        }
+
+        Expression isNull = IsNull(key);
+        return forward ? Expression.OrElse(isNull, compare) : Expression.AndAlso(Expression.Not(isNull), compare);
+    }
+
+    private static BinaryExpression IsNull(Expression key) =>
+        Expression.ReferenceEqual(key, Expression.Constant(null, key.Type));
+
+    private static MethodCallExpression CursorParameter(Type type, object value) =>
+        Expression.Call(typeof(EF), nameof(EF.Parameter), [type], Expression.Constant(value, type));
 
     /// <summary>
     /// <c>key &gt; pivot</c> or <c>key &lt; pivot</c>, in the form each type translates correctly.
@@ -196,34 +233,39 @@ public static class QueryKeysetExtensions {
 
         if(type == typeof(string)) {
             MethodInfo compare = typeof(string).GetMethod(nameof(string.Compare), [typeof(string), typeof(string)])!;
-            return Relational(Expression.Call(compare, key, Expression.Constant(value, type)), Expression.Constant(0), greaterThan);
+            return Relational(Expression.Call(compare, key, CursorParameter(type, value)), Expression.Constant(0), greaterThan);
         }
 
         if(type.IsEnum) {
             Type underlying = Enum.GetUnderlyingType(type);
-            return Relational(Expression.Convert(key, underlying), Expression.Constant(Convert.ChangeType(value, underlying, System.Globalization.CultureInfo.InvariantCulture), underlying), greaterThan);
+            return Relational(Expression.Convert(key, underlying), CursorParameter(underlying, Convert.ChangeType(value, underlying, System.Globalization.CultureInfo.InvariantCulture)), greaterThan);
         }
 
         if(type.IsPrimitive || DeclaresOperator(type, greaterThan ? "op_GreaterThan" : "op_LessThan")) {
-            return Relational(key, Expression.Constant(value, type), greaterThan);
+            return Relational(key, CursorParameter(type, value), greaterThan);
         }
 
         return Relational(CompareTo(key, value), Expression.Constant(0), greaterThan);
     }
 
-    private static Expression EqualTo(Expression key, object value) {
+    private static Expression EqualTo(Expression key, object? value) {
+        if(value is null) {
+            return IsNull(key);
+        }
+
         Type type = key.Type;
 
         if(type.IsEnum) {
             Type underlying = Enum.GetUnderlyingType(type);
-            return Expression.Equal(Expression.Convert(key, underlying), Expression.Constant(Convert.ChangeType(value, underlying, System.Globalization.CultureInfo.InvariantCulture), underlying));
+            return Expression.Equal(Expression.Convert(key, underlying), CursorParameter(underlying, Convert.ChangeType(value, underlying, System.Globalization.CultureInfo.InvariantCulture)));
         }
 
         if(type.IsPrimitive || type == typeof(string) || DeclaresOperator(type, "op_Equality")) {
-            return Expression.Equal(key, Expression.Constant(value, type));
+            return Expression.Equal(key, CursorParameter(type, value));
         }
 
-        return Expression.Equal(CompareTo(key, value), Expression.Constant(0));
+        Expression equal = Expression.Equal(CompareTo(key, value), Expression.Constant(0));
+        return type.IsValueType ? equal : Expression.AndAlso(Expression.Not(IsNull(key)), equal);
     }
 
     private static MethodCallExpression CompareTo(Expression key, object value) {
@@ -235,7 +277,7 @@ public static class QueryKeysetExtensions {
                 $"IComparable<{key.Type.Name}>, so a seek cannot compare it.");
         }
 
-        return Expression.Call(key, comparable.GetMethod(nameof(IComparable<object>.CompareTo))!, Expression.Constant(value, key.Type));
+        return Expression.Call(key, comparable.GetMethod(nameof(IComparable<object>.CompareTo))!, CursorParameter(key.Type, value));
     }
 
     private static BinaryExpression Relational(Expression left, Expression right, bool greaterThan) {
@@ -269,34 +311,32 @@ public static class QueryKeysetExtensions {
         return hash;
     }
 
-    /// <summary>Version, fingerprint, key count, then each key as a length-prefixed UTF-8 string.</summary>
+    /// <summary>Version, fingerprint, key count, then each key as length-prefixed UTF-8 or a null marker.</summary>
     private static CursorToken WriteCursor(object?[] values, ulong fingerprint, IReadOnlyList<QueryCursorKey> keys) {
-        byte[][] encoded = new byte[keys.Count][];
+        byte[]?[] encoded = new byte[keys.Count][];
         for(int i = 0; i < keys.Count; i++) {
-            object value = values[i] ?? throw new InvalidOperationException(
-                $"The cursor key '{keys[i].Name}' is null on a page boundary. SQL compares NULL with nothing, so a seek from " +
-                "this row would end the traversal early. A cursor key column must not contain nulls; filter them out or " +
-                "sort by another field.");
-
-            encoded[i] = Encoding.UTF8.GetBytes(keys[i].Codec.Encode(value));
+            encoded[i] = values[i] is { } value ? Encoding.UTF8.GetBytes(keys[i].Codec.Encode(value)) : null;
         }
 
-        byte[] buffer = new byte[1 + sizeof(ulong) + 1 + encoded.Sum(bytes => sizeof(int) + bytes.Length)];
+        byte[] buffer = new byte[1 + sizeof(ulong) + 1 + encoded.Sum(bytes => sizeof(int) + (bytes?.Length ?? 0))];
         buffer[0] = FormatVersion;
         BinaryPrimitives.WriteUInt64BigEndian(buffer.AsSpan(1), fingerprint);
         buffer[1 + sizeof(ulong)] = (byte)keys.Count;
 
         int offset = 1 + sizeof(ulong) + 1;
-        foreach(byte[] bytes in encoded) {
-            BinaryPrimitives.WriteInt32BigEndian(buffer.AsSpan(offset), bytes.Length);
-            bytes.CopyTo(buffer, offset + sizeof(int));
-            offset += sizeof(int) + bytes.Length;
+        foreach(byte[]? bytes in encoded) {
+            BinaryPrimitives.WriteInt32BigEndian(buffer.AsSpan(offset), bytes?.Length ?? NullKeyLength);
+            offset += sizeof(int);
+            if(bytes is not null) {
+                bytes.CopyTo(buffer, offset);
+                offset += bytes.Length;
+            }
         }
 
         return CursorToken.FromBytes(buffer);
     }
 
-    private static object[] ReadCursor(CursorToken token, ulong fingerprint, IReadOnlyList<QueryCursorKey> keys) {
+    private static object?[] ReadCursor(CursorToken token, ulong fingerprint, IReadOnlyList<QueryCursorKey> keys) {
         byte[] buffer;
         try {
             buffer = token.ToBytes();
@@ -306,8 +346,13 @@ public static class QueryKeysetExtensions {
         }
 
         const int header = 1 + sizeof(ulong) + 1;
-        if(buffer.Length < header || buffer[0] != FormatVersion) {
+        if(buffer.Length < header) {
             throw CursorError(QueryValidationErrorCode.InvalidCursor, "The cursor is not a valid cursor.");
+        }
+
+        if(buffer[0] != FormatVersion) {
+            throw CursorError(QueryValidationErrorCode.InvalidCursor,
+                "This cursor format is no longer supported; request the first page again without a cursor.");
         }
 
         if(BinaryPrimitives.ReadUInt64BigEndian(buffer.AsSpan(1)) != fingerprint || buffer[1 + sizeof(ulong)] != keys.Count) {
@@ -316,17 +361,21 @@ public static class QueryKeysetExtensions {
                 "request the first page again without a cursor.");
         }
 
-        object[] values = new object[keys.Count];
+        object?[] values = new object?[keys.Count];
         int offset = header;
         for(int i = 0; i < keys.Count; i++) {
-            if(offset + sizeof(int) > buffer.Length) {
+            if(buffer.Length - offset < sizeof(int)) {
                 throw CursorError(QueryValidationErrorCode.InvalidCursor, "The cursor is not a valid cursor.");
             }
 
             int length = BinaryPrimitives.ReadInt32BigEndian(buffer.AsSpan(offset));
             offset += sizeof(int);
 
-            if(length < 0 || offset + length > buffer.Length) {
+            if(length == NullKeyLength && !keys[i].Selector.ReturnType.IsValueType) {
+                continue;
+            }
+
+            if(length < 0 || length > buffer.Length - offset) {
                 throw CursorError(QueryValidationErrorCode.InvalidCursor, "The cursor is not a valid cursor.");
             }
 

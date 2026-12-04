@@ -1527,13 +1527,12 @@ public sealed class PropertyRuleBuilder<T, TProperty> {
     /// <see cref="TimeOnly"/>, <see cref="TimeSpan"/> and enums. Other types — a strongly-typed id — take a codec.
     /// </para>
     /// <para>
-    /// A key must not be null: SQL comparisons with <c>NULL</c> match nothing, so a page boundary on a null value would
-    /// silently end the traversal. Nullable value types are refused here; a null in a reference-typed column throws
-    /// when it lands on a page boundary.
+    /// A null reference key sorts after all non-null values in forward order. The cursor encodes it separately
+    /// from an empty string and continues through ties using the remaining keys. Nullable value types are not supported.
     /// </para>
     /// </remarks>
     public PropertyRuleBuilder<T, TProperty> AsCursor() {
-        // Checked before looking for a codec, which a nullable type never has: the reason to give is the null.
+        // Nullable value-type selectors are not supported by the keyset expression contract.
         this.EnsureNotNullable();
 
         IQueryKeyCodec codec = BuiltInQueryKeyCodecs.For<TProperty>()
@@ -1565,8 +1564,7 @@ public sealed class PropertyRuleBuilder<T, TProperty> {
     private void EnsureNotNullable() {
         if(Nullable.GetUnderlyingType(typeof(TProperty)) is not null) {
             throw new InvalidOperationException(
-                $"'{this._property.ExposedName}' is nullable. A cursor cannot seek past a null key — SQL compares NULL " +
-                "with nothing — so a nullable column cannot be a cursor key.");
+                $"'{this._property.ExposedName}' uses a nullable value type, which is not supported as a cursor key.");
         }
     }
 

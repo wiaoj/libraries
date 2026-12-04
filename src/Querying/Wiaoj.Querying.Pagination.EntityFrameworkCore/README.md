@@ -80,10 +80,10 @@ CursorResult<AssetSummaryResponse> page = await db.Assets
 | The cursor cannot be read | `QueryValidationException` (`InvalidCursor`) → 400 |
 | No `sort=` | The schema's default sort, whose fields must be `AsCursor()`. With no default sort, the tie-breaker alone. |
 | The schema has no tie-breaker, or no codec for it | `InvalidOperationException`: a server configuration error |
-| A cursor key is null on a page boundary | `InvalidOperationException`: a keyset seek cannot move past `NULL` |
+| A reference-typed cursor key is null | Null values sort last in both forward sort directions, with ties ordered by the remaining keys |
 
 Behind `WithQueryValidation`, a `QueryValidationException` thrown from the handler becomes the same 400 `ValidationProblem` that an invalid query string gets.
 
 **Cursor keys.** Built-in codecs cover strings, integers, `decimal`, floating point, `bool`, `Guid`, `DateTime`, `DateTimeOffset`, `DateOnly`, `TimeOnly`, `TimeSpan` and enums. A strongly-typed id needs a codec. A nullable value type cannot be a cursor key.
 
-**The cursor itself.** It records the sort it was issued for as a fingerprint. That fingerprint detects a changed sort; it is not a signature. If callers must not be able to forge a cursor, sign it with `SignedCursorToken`.
+**The cursor itself.** Version 2 records null keys distinctly from empty strings. Earlier cursor versions are rejected with `InvalidCursor`; request the first page without a cursor. A cursor records the sort it was issued for as a fingerprint. That fingerprint detects a changed sort; it is not a signature. If callers must not be able to forge a cursor, sign it with `SignedCursorToken`.

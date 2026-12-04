@@ -314,13 +314,14 @@ public sealed class ToCursorResultAsyncTests : IAsyncLifetime {
         }
 
         [Fact]
-        public async Task Should_Throw_When_A_Page_Boundary_Has_A_Null_Key() {
-            // Ascending by title puts the null first; seeking past it would compare NULL and end the traversal.
-            InvalidOperationException error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                fixture._db.Documents.ToCursorResultAsync(QueryRequest.Parse("sort=Title"), new DocumentSchema(),
-                    new CursorRequest(CursorToken.Empty, 2), TestContext.Current.CancellationToken));
+        public async Task Should_Page_Past_A_Null_Reference_Key() {
+            (List<long> forward, List<long> backward) = await TraverseAsync(
+                request => fixture._db.Documents.ToCursorResultAsync(QueryRequest.Parse("sort=Title"),
+                    new DocumentSchema(), request, TestContext.Current.CancellationToken), x => x.Id, limit: 2);
 
-            Assert.Contains("'Title' is null", error.Message, StringComparison.Ordinal);
+            Assert.Equal([1L, 2L, 3L, 4L, 5L], forward);
+            Assert.Equal(forward, backward);
         }
+
     }
 }
