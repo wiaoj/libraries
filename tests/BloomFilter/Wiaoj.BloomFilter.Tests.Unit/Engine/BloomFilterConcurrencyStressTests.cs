@@ -153,6 +153,7 @@ public class BloomFilterConcurrencyStressTests {
             BloomFilterContext context = CreateContext(storage: storage);
             BloomFilterConfiguration config = this._configFactory.Create(FilterName.Parse("stress-save-race"), 20_000, 0.01);
             using InMemoryBloomFilter filter = new(config, context);
+            filter.Add("present-in-every-snapshot");
 
             const int writerThreads = 8;
             const int itemsPerThread = 1_000;
@@ -171,6 +172,10 @@ public class BloomFilterConcurrencyStressTests {
                 barrier.SignalAndWait(ct);
                 for(int i = 0; i < 5; i++) {
                     await filter.SaveAsync(ct);
+                    // Reject a corrupt intermediate commit even if a later save would replace it.
+                    using InMemoryBloomFilter checkpoint = new(config, context);
+                    await checkpoint.ReloadAsync(ct);
+                    Assert.True(checkpoint.Contains("present-in-every-snapshot"));
                     await Task.Delay(5, ct);
                 }
             }, ct);
@@ -185,8 +190,9 @@ public class BloomFilterConcurrencyStressTests {
             await reloaded.ReloadAsync(ct);
 
             for(int w = 0; w < writerThreads; w++) {
-                Assert.True(reloaded.Contains($"writer-{w}-item-0"));
-                Assert.True(reloaded.Contains($"writer-{w}-item-500"));
+                for(int i = 0; i < itemsPerThread; i++) {
+                    Assert.True(reloaded.Contains($"writer-{w}-item-{i}"));
+                }
             }
         }
     }
