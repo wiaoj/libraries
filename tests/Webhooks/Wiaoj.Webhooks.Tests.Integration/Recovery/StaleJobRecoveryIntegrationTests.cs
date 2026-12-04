@@ -22,6 +22,7 @@ namespace Wiaoj.Webhooks.Tests.Integration.Recovery;
 public sealed class StaleJobRecoveryIntegrationTests {
     private readonly FakeSecretProtector<WebhookSigningContext> _secretProtector = new();
     private readonly ConcurrentDictionary<string, int> _endpointAttemptCounters = new();
+    private readonly ConcurrentQueue<string> _receivedJobIds = new();
 
     [Fact]
     public async Task SweepAndRecoverAsync_RecoversOrphanedRetryingJob_AfterPodCrashAndRestart() {
@@ -105,6 +106,8 @@ public sealed class StaleJobRecoveryIntegrationTests {
         Assert.NotNull(deliveredJob);
         Assert.Equal(WebhookJobStatus.Delivered, deliveredJob.Status);
         Assert.Equal(2, deliveredJob.Attempts.Count);
+        string expectedJobId = handle.JobId.ToString();
+        Assert.Equal([expectedJobId, expectedJobId], this._receivedJobIds.ToArray());
 
         // Attempt 1 was the 503 transient failure on Pod 1
         Assert.False(deliveredJob.Attempts[0].IsSuccess);
@@ -206,6 +209,7 @@ public sealed class StaleJobRecoveryIntegrationTests {
                         options.Concurrency = 1;
                     })
                     .AllowPrivateNetworks()
+                    .UseStandardHeaders()
                     .UseExponentialBackoffRetry(new ExponentialBackoffOptions {
                         MaxAttempts = 3,
                         InitialDelay = ScheduledRetryDelay,
@@ -229,6 +233,7 @@ public sealed class StaleJobRecoveryIntegrationTests {
         WebApplication app = builder.Build();
 
         app.MapPost("/api/sim-receiver/{endpointId}", async (string endpointId, HttpRequest request) => {
+            this._receivedJobIds.Enqueue(request.Headers[WebhookHeaderNames.WebhookId].ToString());
             int attemptCount = this._endpointAttemptCounters.AddOrUpdate(endpointId, 1, (_, current) => current + 1);
 
             // Attempt 1 fails with HTTP 503 Transient Failure

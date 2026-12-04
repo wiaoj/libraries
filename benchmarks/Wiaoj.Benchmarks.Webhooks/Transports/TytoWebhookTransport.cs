@@ -64,7 +64,7 @@ public sealed class TytoWebhookTransport(IBus bus, ISerializer<WebhookSerializer
         string serializedPayload = this._serializer.SerializeToString(job.Payload, job.Payload.GetType());
 
         TytoWebhookJobEnvelope envelope = new(
-            job.Id.Value,
+            job.Id.ToString(),
             job.EndpointId.Value,
             job.PartitionKey.Value,
             job.EventType,

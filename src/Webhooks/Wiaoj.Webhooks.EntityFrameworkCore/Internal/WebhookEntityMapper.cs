@@ -34,9 +34,9 @@ internal static class WebhookEntityMapper {
 
     // ── Jobs ─────────────────────────────────────────────────────────────────
 
-    public static WebhookJobEntity ToEntity(WebhookJobRecord record) {
+    public static WebhookJobEntity ToEntity(WebhookJobRecord record, string id) {
         WebhookJobEntity entity = new() {
-            Id = record.Id.Value,
+            Id = id,
             EndpointId = record.EndpointId.Value,
             PartitionKey = record.PartitionKey,
             EventType = record.EventType,
@@ -69,7 +69,7 @@ internal static class WebhookEntityMapper {
 
     public static WebhookJobRecord ToRecord(WebhookJobEntity entity) {
         WebhookJobRecord record = new(
-            new WebhookJobId(entity.Id),
+            WebhookJobId.Parse(entity.Id),
             new WebhookEndpointId(entity.EndpointId),
             entity.PartitionKey,
             entity.EventType,
@@ -97,7 +97,7 @@ internal static class WebhookEntityMapper {
 
     public static WebhookDeliveryAttemptEntity ToEntity(WebhookJobId jobId, WebhookDeliveryAttempt attempt) {
         WebhookDeliveryAttemptEntity entity = new() {
-            JobId = jobId.Value,
+            JobId = jobId.ToString(),
             EndpointId = attempt.EndpointId.Value,
             AttemptNumber = attempt.AttemptNumber,
             AttemptedAtUnixMilliseconds = attempt.AttemptedAt.TotalMilliseconds,
@@ -165,7 +165,7 @@ internal static class WebhookEntityMapper {
 
     public static WebhookSubscriptionEntity ToEntity(WebhookSubscription subscription) {
         WebhookSubscriptionEntity entity = new() {
-            Id = subscription.Id.Value,
+            Id = subscription.Id.ToString(),
             CreatedAtTicks = ToTicks(subscription.CreatedAt)
         };
 
@@ -184,7 +184,7 @@ internal static class WebhookEntityMapper {
 
     public static WebhookSubscription ToSubscription(WebhookSubscriptionEntity entity) {
         return new WebhookSubscription(
-            new WebhookSubscriptionId(entity.Id),
+            WebhookSubscriptionId.Parse(entity.Id),
             new WebhookNamespace(entity.Namespace),
             new WebhookEndpointId(entity.EndpointId),
             entity.EventTypePattern,
@@ -204,7 +204,7 @@ internal static class WebhookEntityMapper {
         }
 
         WebhookPublishBatchEntity entity = new() {
-            Id = batch.Id.Value,
+            Id = batch.Id.ToString(),
             Namespace = batch.Namespace.Value,
             EventName = batch.EventName,
             SerializedPayload = batch.SerializedPayload,
@@ -232,7 +232,7 @@ internal static class WebhookEntityMapper {
         }
 
         return new WebhookPublishBatchRecord(
-            new WebhookBatchId(entity.Id),
+            WebhookBatchId.Parse(entity.Id),
             new WebhookNamespace(entity.Namespace),
             entity.EventName,
             entity.SerializedPayload,

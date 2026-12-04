@@ -502,7 +502,7 @@ public sealed class UnchainedTytoHandler(IWebhookJobHandler jobHandler) : IEvent
 public sealed class UnchainedTytoTransport(Tyto.IBus bus) : IWebhookTransport {
     public Task EnqueueAsync(WebhookDeliveryJob job, CancellationToken cancellationToken = default) {
         UnchainedTytoEnvelope env = new(
-            job.Id.Value,
+            job.Id.ToString(),
             job.EndpointId.Value,
             job.PartitionKey.Value,
             job.EventType,
@@ -583,7 +583,7 @@ public static class WolverineUnchainedHandler {
 public sealed class WolverineUnchainedTransport(IMessageBus bus) : IWebhookTransport {
     public Task EnqueueAsync(WebhookDeliveryJob job, CancellationToken cancellationToken = default) {
         WolverineUnchainedEnvelope env = new(
-            job.Id.Value,
+            job.Id.ToString(),
             job.EndpointId.Value,
             job.PartitionKey.Value,
             job.EventType,

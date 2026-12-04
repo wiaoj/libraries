@@ -18,7 +18,7 @@ public abstract class EfCoreStoreTests : StoreTestBase {
     [Fact]
     public async Task EveryPublicPropertyOfWebhookJobRecord_SurvivesTheStore() {
         WebhookJobRecord job = new(
-            WebhookJobId.NewJobId(),
+            WebhookJobId.New(),
             new WebhookEndpointId("ep-mapping"),
             "partition-mapping",
             "event.mapping",
@@ -93,7 +93,7 @@ public abstract class EfCoreStoreTests : StoreTestBase {
 
     [Fact]
     public async Task StoredState_SurvivesARestart() {
-        WebhookJobRecord job = new(WebhookJobId.NewJobId(), new WebhookEndpointId("ep-1"), "order.created", "{}", this.Time.GetUtcNow());
+        WebhookJobRecord job = new(WebhookJobId.New(), new WebhookEndpointId("ep-1"), "order.created", "{}", this.Time.GetUtcNow());
         await this.JobStore.SaveAsync(job, TestContext.Current.CancellationToken);
         Assert.True(await this.JobStore.TryClaimLeaseAsync(job.Id, "worker-a", TimeSpan.FromMinutes(5), TestContext.Current.CancellationToken));
         await this.JobStore.UpdateStatusAsync(job.Id, WebhookJobStatus.Retrying, this.Time.GetUtcNow().AddMinutes(1), TestContext.Current.CancellationToken);
@@ -101,7 +101,7 @@ public abstract class EfCoreStoreTests : StoreTestBase {
         WebhookSubscription subscription = new(new WebhookEndpointId("ep-1"), "order.*");
         await this.SubscriptionStore.SaveSubscriptionAsync(subscription, TestContext.Current.CancellationToken);
 
-        WebhookPublishBatchRecord batch = new(WebhookBatchId.NewId(), WebhookNamespace.Default, "order.created", "{}", [new WebhookEndpointId("ep-1")], this.Time.GetUtcNow());
+        WebhookPublishBatchRecord batch = new(WebhookBatchId.New(), WebhookNamespace.Default, "order.created", "{}", [new WebhookEndpointId("ep-1")], this.Time.GetUtcNow());
         await this.BatchStore.SaveBatchAsync(batch, TestContext.Current.CancellationToken);
 
         await RestartAsync();
@@ -116,7 +116,7 @@ public abstract class EfCoreStoreTests : StoreTestBase {
 
     [Fact]
     public async Task SaveAsync_ExistingJob_ReplacesItsStateAndAttempts() {
-        WebhookJobRecord job = new(WebhookJobId.NewJobId(), new WebhookEndpointId("ep-1"), "order.created", "{}", this.Time.GetUtcNow());
+        WebhookJobRecord job = new(WebhookJobId.New(), new WebhookEndpointId("ep-1"), "order.created", "{}", this.Time.GetUtcNow());
         job.AddAttempt(WebhookDeliveryAttempt.Create(job.EndpointId, 1, UnixTimestamp.From(this.Time.GetUtcNow()), TimeSpan.Zero, WebhookDeliveryResult.Transient("boom")));
         await this.JobStore.SaveAsync(job, TestContext.Current.CancellationToken);
 

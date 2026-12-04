@@ -14,6 +14,9 @@
 
 
 	<ItemGroup>
+    <ProjectReference Include="..\..\Identifiers\Wiaoj.Identifiers.Abstractions\Wiaoj.Identifiers.Abstractions.csproj" />
+    <ProjectReference Include="..\..\Identifiers\Wiaoj.Identifiers.Generators\Wiaoj.Identifiers.Generators.csproj"
+                      ReferenceOutputAssembly="false" OutputItemType="Analyzer" PrivateAssets="all" />
     <ProjectReference Include="..\Wiaoj.Webhooks.Abstractions\Wiaoj.Webhooks.Abstractions.csproj" />
     <ProjectReference Include="..\Wiaoj.Webhooks\Wiaoj.Webhooks.csproj" />
   </ItemGroup>

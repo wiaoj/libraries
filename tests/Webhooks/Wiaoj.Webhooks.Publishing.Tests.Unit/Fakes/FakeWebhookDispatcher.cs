@@ -25,7 +25,7 @@ internal sealed class FakeWebhookDispatcher : IWebhookDispatcher {
         CancellationToken cancellationToken = default)
         where TEvent : IWebhookEvent {
 
-        WebhookJobId jobId = WebhookJobId.NewJobId();
+        WebhookJobId jobId = WebhookJobId.New();
         DispatchedCall call = new(endpointId, payload!, partitionKey, jobId);
 
         lock(this._gate) {
@@ -56,7 +56,7 @@ internal sealed class FakeWebhookDispatcher : IWebhookDispatcher {
         List<WebhookDeliveryHandle> handles = [];
 
         foreach(TEvent payload in payloads) {
-            WebhookJobId jobId = WebhookJobId.NewJobId();
+            WebhookJobId jobId = WebhookJobId.New();
             WebhookPartitionKey partitionKey = partitionKeySelector?.Invoke(payload) ?? WebhookPartitionKey.From(endpointId);
             DispatchedCall call = new(endpointId, payload!, partitionKey, jobId);
 

@@ -51,7 +51,7 @@ public sealed class RegistrationTests {
 
         IWebhookStore store = provider.GetRequiredService<IWebhookStore>();
         InvalidOperationException error = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => store.GetJobAsync(WebhookJobId.NewJobId(), TestContext.Current.CancellationToken));
+            () => store.GetJobAsync(WebhookJobId.New(), TestContext.Current.CancellationToken));
 
         Assert.Contains("ApplyWebhooks", error.Message);
     }

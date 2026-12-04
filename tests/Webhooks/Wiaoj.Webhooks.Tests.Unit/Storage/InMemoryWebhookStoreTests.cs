@@ -8,7 +8,7 @@ public sealed class InMemoryWebhookStoreTests {
 
     [Fact]
     public async Task SaveAsync_And_GetJobAsync_ReturnsSavedRecord() {
-        WebhookJobId jobId = WebhookJobId.NewJobId();
+        WebhookJobId jobId = WebhookJobId.New();
         WebhookEndpointId endpointId = WebhookTestFactory.CreateEndpointId("customer-1");
         WebhookJobRecord record = new(jobId, endpointId, "OrderCreated", """{"amount":99}""", DateTimeOffset.UtcNow);
 
@@ -30,7 +30,7 @@ public sealed class InMemoryWebhookStoreTests {
 
     [Fact]
     public async Task GetJobAsync_ReturnsNull_WhenJobNotFound() {
-        WebhookJobRecord? retrieved = await this._store.GetJobAsync(WebhookJobId.NewJobId(), TestContext.Current.CancellationToken);
+        WebhookJobRecord? retrieved = await this._store.GetJobAsync(WebhookJobId.New(), TestContext.Current.CancellationToken);
         Assert.Null(retrieved);
     }
 
@@ -39,9 +39,9 @@ public sealed class InMemoryWebhookStoreTests {
         WebhookEndpointId targetEndpoint = WebhookTestFactory.CreateEndpointId("endpoint-history");
         WebhookEndpointId otherEndpoint = WebhookTestFactory.CreateEndpointId("endpoint-other");
 
-        WebhookJobRecord job1 = new(WebhookJobId.NewJobId(), targetEndpoint, "E1", "{}", DateTimeOffset.UtcNow);
-        WebhookJobRecord job2 = new(WebhookJobId.NewJobId(), otherEndpoint, "E2", "{}", DateTimeOffset.UtcNow);
-        WebhookJobRecord job3 = new(WebhookJobId.NewJobId(), targetEndpoint, "E3", "{}", DateTimeOffset.UtcNow);
+        WebhookJobRecord job1 = new(WebhookJobId.New(), targetEndpoint, "E1", "{}", DateTimeOffset.UtcNow);
+        WebhookJobRecord job2 = new(WebhookJobId.New(), otherEndpoint, "E2", "{}", DateTimeOffset.UtcNow);
+        WebhookJobRecord job3 = new(WebhookJobId.New(), targetEndpoint, "E3", "{}", DateTimeOffset.UtcNow);
 
         await this._store.SaveAsync(job1, TestContext.Current.CancellationToken);
         await this._store.SaveAsync(job2, TestContext.Current.CancellationToken);
@@ -62,7 +62,7 @@ public sealed class InMemoryWebhookStoreTests {
 
     [Fact]
     public async Task UpdateStatusAsync_ChangesStatusCorrectly() {
-        WebhookJobId jobId = WebhookJobId.NewJobId();
+        WebhookJobId jobId = WebhookJobId.New();
         WebhookJobRecord record = new(jobId, WebhookTestFactory.CreateEndpointId(), "E", "{}", DateTimeOffset.UtcNow);
         await this._store.SaveAsync(record, TestContext.Current.CancellationToken);
 
@@ -79,7 +79,7 @@ public sealed class InMemoryWebhookStoreTests {
 
     [Fact]
     public async Task TryClaimLeaseAsync_AllowsOnlyOneInstanceToClaimActiveLease() {
-        WebhookJobId jobId = WebhookJobId.NewJobId();
+        WebhookJobId jobId = WebhookJobId.New();
         WebhookJobRecord record = new(jobId, WebhookTestFactory.CreateEndpointId(), "E", "{}", DateTimeOffset.UtcNow);
         await this._store.SaveAsync(record, TestContext.Current.CancellationToken);
 
@@ -98,7 +98,7 @@ public sealed class InMemoryWebhookStoreTests {
 
     [Fact]
     public async Task TryClaimLeaseAsync_AllowsAnotherInstanceToClaim_WhenLeaseExpires() {
-        WebhookJobId jobId = WebhookJobId.NewJobId();
+        WebhookJobId jobId = WebhookJobId.New();
         WebhookJobRecord record = new(jobId, WebhookTestFactory.CreateEndpointId(), "E", "{}", DateTimeOffset.UtcNow);
         await this._store.SaveAsync(record, TestContext.Current.CancellationToken);
 
@@ -112,20 +112,20 @@ public sealed class InMemoryWebhookStoreTests {
 
     [Fact]
     public async Task TryClaimLeaseAsync_ThrowsWhenParametersInvalid() {
-        WebhookJobId jobId = WebhookJobId.NewJobId();
+        WebhookJobId jobId = WebhookJobId.New();
         await Assert.ThrowsAnyAsync<ArgumentException>(() => this._store.TryClaimLeaseAsync(jobId, "", TimeSpan.FromMinutes(1), TestContext.Current.CancellationToken));
         await Assert.ThrowsAnyAsync<ArgumentOutOfRangeException>(() => this._store.TryClaimLeaseAsync(jobId, "pod", TimeSpan.FromMinutes(-1), TestContext.Current.CancellationToken));
     }
 
     [Fact]
     public async Task TryClaimLeaseAsync_ReturnsFalse_WhenJobNotFound() {
-        bool claimed = await this._store.TryClaimLeaseAsync(WebhookJobId.NewJobId(), "pod-1", TimeSpan.FromMinutes(1), TestContext.Current.CancellationToken);
+        bool claimed = await this._store.TryClaimLeaseAsync(WebhookJobId.New(), "pod-1", TimeSpan.FromMinutes(1), TestContext.Current.CancellationToken);
         Assert.False(claimed);
     }
 
     [Fact]
     public async Task RecordAttemptAsync_AppendsAttemptsChronologically() {
-        WebhookJobId jobId = WebhookJobId.NewJobId();
+        WebhookJobId jobId = WebhookJobId.New();
         WebhookEndpointId endpointId = WebhookTestFactory.CreateEndpointId();
         WebhookJobRecord record = new(jobId, endpointId, "E", "{}", DateTimeOffset.UtcNow);
         await this._store.SaveAsync(record, TestContext.Current.CancellationToken);
@@ -157,19 +157,19 @@ public sealed class InMemoryWebhookStoreTests {
     [Fact]
     public async Task GetStaleInFlightJobsAsync_ReturnsOnlyExpiredInFlightJobs() {
         DateTimeOffset now = DateTimeOffset.UtcNow;
-        WebhookJobRecord staleJob1 = new(WebhookJobId.NewJobId(), WebhookTestFactory.CreateEndpointId(), "E", "{}", now) {
+        WebhookJobRecord staleJob1 = new(WebhookJobId.New(), WebhookTestFactory.CreateEndpointId(), "E", "{}", now) {
             Status = WebhookJobStatus.InFlight,
             LockExpiresAt = now.AddMinutes(-5)
         };
-        WebhookJobRecord staleJob2 = new(WebhookJobId.NewJobId(), WebhookTestFactory.CreateEndpointId(), "E", "{}", now) {
+        WebhookJobRecord staleJob2 = new(WebhookJobId.New(), WebhookTestFactory.CreateEndpointId(), "E", "{}", now) {
             Status = WebhookJobStatus.InFlight,
             LockExpiresAt = now.AddMinutes(-2)
         };
-        WebhookJobRecord activeJob = new(WebhookJobId.NewJobId(), WebhookTestFactory.CreateEndpointId(), "E", "{}", now) {
+        WebhookJobRecord activeJob = new(WebhookJobId.New(), WebhookTestFactory.CreateEndpointId(), "E", "{}", now) {
             Status = WebhookJobStatus.InFlight,
             LockExpiresAt = now.AddMinutes(5)
         };
-        WebhookJobRecord completedJob = new(WebhookJobId.NewJobId(), WebhookTestFactory.CreateEndpointId(), "E", "{}", now) {
+        WebhookJobRecord completedJob = new(WebhookJobId.New(), WebhookTestFactory.CreateEndpointId(), "E", "{}", now) {
             Status = WebhookJobStatus.Delivered,
             LockExpiresAt = now.AddMinutes(-5)
         };
@@ -188,7 +188,7 @@ public sealed class InMemoryWebhookStoreTests {
     [Fact]
     public async Task NullWebhookStore_ReturnsSafeDefaults() {
         NullWebhookStore nullStore = NullWebhookStore.Instance;
-        WebhookJobId jobId = WebhookJobId.NewJobId();
+        WebhookJobId jobId = WebhookJobId.New();
         WebhookJobRecord record = new(jobId, WebhookTestFactory.CreateEndpointId(), "E", "{}", DateTimeOffset.UtcNow);
 
         await nullStore.SaveAsync(record, TestContext.Current.CancellationToken);

@@ -18,7 +18,7 @@ public sealed class MultiWorkerLeaseContentionTests {
         public async Task TryClaimLeaseAsync_UnderMassive50PodContention_AllowsExactlyOnePodToWin() {
             // Arrange: 50 pods compete simultaneously to claim a single stale job
             InMemoryWebhookStore store = new();
-            WebhookJobId jobId = WebhookJobId.NewJobId();
+            WebhookJobId jobId = WebhookJobId.New();
             WebhookEndpointId endpointId = WebhookTestFactory.CreateEndpointId("customer-alpha");
 
             WebhookJobRecord staleRecord = new(
@@ -74,7 +74,7 @@ public sealed class MultiWorkerLeaseContentionTests {
             List<WebhookJobId> jobIds = [];
 
             for(int i = 0; i < 50; i++) {
-                WebhookJobId jobId = WebhookJobId.NewJobId();
+                WebhookJobId jobId = WebhookJobId.New();
                 jobIds.Add(jobId);
                 WebhookJobRecord record = new(jobId, endpointId, $"event.{i}", "{}", DateTimeOffset.UtcNow.AddMinutes(-10)) {
                     Status = WebhookJobStatus.InFlight,
@@ -118,7 +118,7 @@ public sealed class MultiWorkerLeaseContentionTests {
         [Fact]
         public async Task TryClaimLeaseAsync_AllowsSamePodToRenew_WhileBlockingOthers() {
             InMemoryWebhookStore store = new();
-            WebhookJobId jobId = WebhookJobId.NewJobId();
+            WebhookJobId jobId = WebhookJobId.New();
             WebhookJobRecord record = new(jobId, WebhookTestFactory.CreateEndpointId(), "order.paid", "{}", DateTimeOffset.UtcNow);
             await store.SaveAsync(record, TestContext.Current.CancellationToken);
 
@@ -140,7 +140,7 @@ public sealed class MultiWorkerLeaseContentionTests {
         [Fact]
         public async Task TryClaimLeaseAsync_WhenLeaseExpires_AllowsAnotherPodToTakeOver() {
             InMemoryWebhookStore store = new();
-            WebhookJobId jobId = WebhookJobId.NewJobId();
+            WebhookJobId jobId = WebhookJobId.New();
             WebhookJobRecord record = new(jobId, WebhookTestFactory.CreateEndpointId(), "order.paid", "{}", DateTimeOffset.UtcNow);
             await store.SaveAsync(record, TestContext.Current.CancellationToken);
 
@@ -167,7 +167,7 @@ public sealed class MultiWorkerLeaseContentionTests {
         [Fact]
         public async Task TryClaimLeaseAsync_ReturnsFalse_WhenJobDoesNotExist() {
             InMemoryWebhookStore store = new();
-            WebhookJobId ghostJobId = WebhookJobId.NewJobId();
+            WebhookJobId ghostJobId = WebhookJobId.New();
 
             bool claimed = await store.TryClaimLeaseAsync(ghostJobId, "pod-1", TimeSpan.FromMinutes(1), TestContext.Current.CancellationToken);
 
@@ -180,7 +180,7 @@ public sealed class MultiWorkerLeaseContentionTests {
         [InlineData("   ")]
         public async Task TryClaimLeaseAsync_Throws_WhenInstanceIdIsInvalid(string? invalidInstanceId) {
             InMemoryWebhookStore store = new();
-            WebhookJobId jobId = WebhookJobId.NewJobId();
+            WebhookJobId jobId = WebhookJobId.New();
 
             await Assert.ThrowsAnyAsync<ArgumentException>(() =>
                 store.TryClaimLeaseAsync(jobId, invalidInstanceId!, TimeSpan.FromMinutes(1), TestContext.Current.CancellationToken));
@@ -189,7 +189,7 @@ public sealed class MultiWorkerLeaseContentionTests {
         [Fact]
         public async Task TryClaimLeaseAsync_Throws_WhenDurationIsNegative() {
             InMemoryWebhookStore store = new();
-            WebhookJobId jobId = WebhookJobId.NewJobId();
+            WebhookJobId jobId = WebhookJobId.New();
 
             await Assert.ThrowsAnyAsync<ArgumentOutOfRangeException>(() =>
                 store.TryClaimLeaseAsync(jobId, "pod-1", TimeSpan.FromSeconds(-1), TestContext.Current.CancellationToken));
@@ -209,25 +209,25 @@ public sealed class MultiWorkerLeaseContentionTests {
             DateTimeOffset now = DateTimeOffset.UtcNow;
 
             // 1. Truly stale job (InFlight + expired 5 minutes ago)
-            WebhookJobRecord stale = new(WebhookJobId.NewJobId(), endpointId, "e.stale", "{}", now) {
+            WebhookJobRecord stale = new(WebhookJobId.New(), endpointId, "e.stale", "{}", now) {
                 Status = WebhookJobStatus.InFlight,
                 LockExpiresAt = now.AddMinutes(-5)
             };
 
             // 2. Active in-flight job (InFlight + expires in 5 minutes) -> EXCLUDED
-            WebhookJobRecord activeInFlight = new(WebhookJobId.NewJobId(), endpointId, "e.active", "{}", now) {
+            WebhookJobRecord activeInFlight = new(WebhookJobId.New(), endpointId, "e.active", "{}", now) {
                 Status = WebhookJobStatus.InFlight,
                 LockExpiresAt = now.AddMinutes(5)
             };
 
             // 3. Delivered job -> EXCLUDED
-            WebhookJobRecord delivered = new(WebhookJobId.NewJobId(), endpointId, "e.delivered", "{}", now) {
+            WebhookJobRecord delivered = new(WebhookJobId.New(), endpointId, "e.delivered", "{}", now) {
                 Status = WebhookJobStatus.Delivered,
                 LockExpiresAt = now.AddMinutes(-5)
             };
 
             // 4. Queued job -> EXCLUDED
-            WebhookJobRecord queued = new(WebhookJobId.NewJobId(), endpointId, "e.queued", "{}", now) {
+            WebhookJobRecord queued = new(WebhookJobId.New(), endpointId, "e.queued", "{}", now) {
                 Status = WebhookJobStatus.Queued,
                 LockExpiresAt = now.AddMinutes(-5)
             };

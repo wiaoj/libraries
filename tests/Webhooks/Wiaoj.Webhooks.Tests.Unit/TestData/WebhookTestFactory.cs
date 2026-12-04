@@ -128,15 +128,15 @@ internal static class WebhookTestFactory {
 
     // ── Jobs ──
     public static WebhookDeliveryJob CreateJob() {
-        return new(WebhookJobId.NewJobId(), CreateEndpointId(), CreatePartitionKey(), WebhookTestConstants.EventTypeValue, CreateEvent());
+        return new(WebhookJobId.New(), CreateEndpointId(), CreatePartitionKey(), WebhookTestConstants.EventTypeValue, CreateEvent());
     }
 
     public static WebhookDeliveryJob CreateJob(WebhookEndpointId endpointId) {
-        return new(WebhookJobId.NewJobId(), endpointId, WebhookPartitionKey.From(endpointId), WebhookTestConstants.EventTypeValue, CreateEvent());
+        return new(WebhookJobId.New(), endpointId, WebhookPartitionKey.From(endpointId), WebhookTestConstants.EventTypeValue, CreateEvent());
     }
 
     public static WebhookDeliveryJob CreateJob(WebhookEndpointId endpointId, IWebhookEvent payload) {
-        return new(WebhookJobId.NewJobId(), endpointId, WebhookPartitionKey.From(endpointId), WebhookTestConstants.EventTypeValue, payload);
+        return new(WebhookJobId.New(), endpointId, WebhookPartitionKey.From(endpointId), WebhookTestConstants.EventTypeValue, payload);
     }
 
     public static WebhookDeliveryJob CreateJob(WebhookJobId jobId, WebhookEndpointId endpointId) {
@@ -166,7 +166,7 @@ internal static class WebhookTestFactory {
         IReadOnlyList<WebhookDeliveryAttempt>? attemptHistory = null) {
         WebhookEndpoint ep = endpoint ?? CreateEndpoint();
         return new() {
-            JobId = jobId ?? WebhookJobId.NewJobId(),
+            JobId = jobId ?? WebhookJobId.New(),
             Endpoint = ep,
             PartitionKey = partitionKey ?? WebhookPartitionKey.From(ep.Id),
             EventType = eventType ?? WebhookTestConstants.EventTypeValue,

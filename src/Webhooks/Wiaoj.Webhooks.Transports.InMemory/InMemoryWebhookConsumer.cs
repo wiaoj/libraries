@@ -106,7 +106,7 @@ public sealed class InMemoryWebhookConsumer : BackgroundService {
                 break;
             }
 
-            this._logger.LogWorkerDequeuedJob(workerId, job.Id.Value, job.EndpointId.Value);
+            this._logger.LogWorkerDequeuedJob(workerId, job.Id.ToString(), job.EndpointId.Value);
 
             try {
                 await using AsyncServiceScope scope = this._scopeFactory.CreateAsyncScope();
@@ -117,7 +117,7 @@ public sealed class InMemoryWebhookConsumer : BackgroundService {
                 break;
             }
             catch(Exception ex) {
-                this._logger.LogConsumerJobError(ex, workerId, job.Id.Value, job.EndpointId.Value);
+                this._logger.LogConsumerJobError(ex, workerId, job.Id.ToString(), job.EndpointId.Value);
             }
         }
     }

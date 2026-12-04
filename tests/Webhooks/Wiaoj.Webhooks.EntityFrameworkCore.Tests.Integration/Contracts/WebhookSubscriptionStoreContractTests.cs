@@ -9,7 +9,7 @@ namespace Wiaoj.Webhooks.EntityFrameworkCore.Tests.Integration.Contracts;
 public abstract class WebhookSubscriptionStoreContractTests : StoreTestBase {
     private WebhookSubscription NewSubscription(string @namespace = "default", string endpoint = "ep-1", string pattern = "order.*") {
         return new WebhookSubscription(
-            WebhookSubscriptionId.NewId(),
+            WebhookSubscriptionId.New(),
             new WebhookNamespace(@namespace),
             new WebhookEndpointId(endpoint),
             pattern,
@@ -39,7 +39,7 @@ public abstract class WebhookSubscriptionStoreContractTests : StoreTestBase {
 
     [Fact]
     public async Task GetSubscriptionAsync_Unknown_ReturnsNull() {
-        Assert.Null(await this.SubscriptionStore.GetSubscriptionAsync(WebhookSubscriptionId.NewId(), TestContext.Current.CancellationToken));
+        Assert.Null(await this.SubscriptionStore.GetSubscriptionAsync(WebhookSubscriptionId.New(), TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -93,7 +93,7 @@ public abstract class WebhookSubscriptionStoreContractTests : StoreTestBase {
         await this.SubscriptionStore.SaveSubscriptionAsync(subscription, TestContext.Current.CancellationToken);
 
         await this.SubscriptionStore.DeleteSubscriptionAsync(subscription.Id, TestContext.Current.CancellationToken);
-        await this.SubscriptionStore.DeleteSubscriptionAsync(WebhookSubscriptionId.NewId(), TestContext.Current.CancellationToken);
+        await this.SubscriptionStore.DeleteSubscriptionAsync(WebhookSubscriptionId.New(), TestContext.Current.CancellationToken);
 
         Assert.Null(await this.SubscriptionStore.GetSubscriptionAsync(subscription.Id, TestContext.Current.CancellationToken));
         Assert.Empty(await this.SubscriptionStore.GetActiveSubscriptionsAsync(TestContext.Current.CancellationToken));

@@ -19,7 +19,7 @@ public sealed class WebhookRetentionCleanerServiceTests {
 
     private async Task<WebhookJobId> SaveFinishedJobAsync(WebhookJobStatus status, DateTimeOffset completedAt) {
         WebhookJobRecord record = new(
-            WebhookJobId.NewJobId(),
+            WebhookJobId.New(),
             WebhookTestFactory.CreateEndpointId("retention"),
             "order.created",
             "{}",
@@ -38,7 +38,7 @@ public sealed class WebhookRetentionCleanerServiceTests {
         WebhookJobId expiredDeadLettered = await SaveFinishedJobAsync(WebhookJobStatus.DeadLettered, Now.AddDays(-31));
         WebhookJobId keptDeadLettered = await SaveFinishedJobAsync(WebhookJobStatus.DeadLettered, Now.AddDays(-29));
 
-        WebhookJobId activeJob = WebhookJobId.NewJobId();
+        WebhookJobId activeJob = WebhookJobId.New();
         await this._store.SaveAsync(new WebhookJobRecord(
             activeJob,
             WebhookTestFactory.CreateEndpointId("retention"),

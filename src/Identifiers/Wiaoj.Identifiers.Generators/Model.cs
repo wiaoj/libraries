@@ -13,6 +13,7 @@ internal sealed record IdentifierTarget(
     string Accessibility,
     string Prefix,
     IdentifierValueKind Kind,
+    IdentifierCodecKind Codec,
     LocationInfo Location,
     EquatableArray<DiagnosticInfo> Diagnostics) {
     public string FullName => this.Namespace.Length == 0 ? this.Name : $"{this.Namespace}.{this.Name}";
@@ -23,6 +24,12 @@ internal enum IdentifierValueKind {
     Snowflake = 0,
     Guid = 1,
     GuidV7 = 2
+}
+
+// Mirrors the public IdentifierCodec enum without a runtime package reference.
+internal enum IdentifierCodecKind {
+    Current = 0,
+    Plain = 1
 }
 
 internal sealed record LocationInfo(string FilePath, TextSpan Span, LinePositionSpan LineSpan) {
@@ -71,6 +78,14 @@ internal static class Diagnostics {
         "Unsupported identifier kind",
         "The identifier kind of '{0}' is not supported",
         "Wiaoj.Identifiers",
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor InvalidCodec = new(
+        "WIAOJID006",
+        "Unsupported identifier codec",
+        "The identifier codec of '{0}' is not supported",
+        Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true);
 

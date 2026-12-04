@@ -68,7 +68,7 @@ public sealed class WebhookDispatcherTests {
             WebhookDeliveryHandle handle = await dispatcher.DispatchAsync(endpointId, @event, TestContext.Current.CancellationToken);
 
             // Assert: Handle is valid
-            Assert.False(string.IsNullOrWhiteSpace(handle.JobId.Value));
+            Assert.False(handle.JobId.IsEmpty);
 
             // Assert: Store persistence verification
             WebhookJobRecord? storedJob = await store.GetJobAsync(handle.JobId, TestContext.Current.CancellationToken);
@@ -120,7 +120,7 @@ public sealed class WebhookDispatcherTests {
                 transport: transport,
                 eventRegistry: eventRegistry);
 
-            WebhookJobId jobId = WebhookJobId.NewJobId();
+            WebhookJobId jobId = WebhookJobId.New();
             WebhookEndpointId endpointId = WebhookTestFactory.CreateEndpointId("customer-456");
             const string originalJson = "{\"OrderId\":\"ORD-999\",\"Amount\":150.00}";
 
@@ -158,7 +158,7 @@ public sealed class WebhookDispatcherTests {
         public async Task ReplayAsync_ThrowsInvalidOperationException_WhenJobDoesNotExist() {
             WebhookDispatcher dispatcher = WebhookTestFactory.CreateDispatcher();
 
-            WebhookJobId nonExistentJobId = WebhookJobId.NewJobId();
+            WebhookJobId nonExistentJobId = WebhookJobId.New();
 
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 dispatcher.ReplayAsync(nonExistentJobId, TestContext.Current.CancellationToken));

@@ -27,7 +27,7 @@ public sealed class StaleJobRecoveryServiceTests {
         };
 
         // Stale Job: InFlight and lease expired 5 minutes ago -> Must be recovered
-        WebhookJobId staleJobId = WebhookJobId.NewJobId();
+        WebhookJobId staleJobId = WebhookJobId.New();
         WebhookEndpointId endpointId = WebhookTestFactory.CreateEndpointId("customer-1");
         WebhookJobRecord staleRecord = new(
             staleJobId,
@@ -42,7 +42,7 @@ public sealed class StaleJobRecoveryServiceTests {
         await store.SaveAsync(staleRecord, TestContext.Current.CancellationToken);
 
         // Active Job: InFlight but lease is active for 5 more minutes -> Must remain untouched
-        WebhookJobId activeJobId = WebhookJobId.NewJobId();
+        WebhookJobId activeJobId = WebhookJobId.New();
         WebhookJobRecord activeRecord = new(
             activeJobId,
             endpointId,
@@ -140,7 +140,7 @@ public sealed class StaleJobRecoveryServiceTests {
         };
 
         // 1. Zombie Queued Job: Created 10 minutes ago and never processed
-        WebhookJobId zombieJobId = WebhookJobId.NewJobId();
+        WebhookJobId zombieJobId = WebhookJobId.New();
         WebhookEndpointId endpointId = WebhookTestFactory.CreateEndpointId("customer-1");
         WebhookJobRecord zombieRecord = new(
             zombieJobId,
@@ -153,7 +153,7 @@ public sealed class StaleJobRecoveryServiceTests {
         await store.SaveAsync(zombieRecord, TestContext.Current.CancellationToken);
 
         // 2. Fresh Queued Job: Created 30 seconds ago (must NOT be treated as zombie)
-        WebhookJobId freshJobId = WebhookJobId.NewJobId();
+        WebhookJobId freshJobId = WebhookJobId.New();
         WebhookJobRecord freshRecord = new(
             freshJobId,
             endpointId,
@@ -208,7 +208,7 @@ public sealed class StaleJobRecoveryServiceTests {
             RecoveryLeaseDuration = TimeSpan.FromMinutes(3)
         };
 
-        WebhookJobId staleJobId = WebhookJobId.NewJobId();
+        WebhookJobId staleJobId = WebhookJobId.New();
         WebhookEndpointId endpointId = WebhookTestFactory.CreateEndpointId("customer-1");
         WebhookJobRecord staleRecord = new(
             staleJobId,
@@ -256,7 +256,7 @@ public sealed class StaleJobRecoveryServiceTests {
             RecoveryLeaseDuration = TimeSpan.FromMinutes(1)
         };
 
-        WebhookJobId retryingJobId = WebhookJobId.NewJobId();
+        WebhookJobId retryingJobId = WebhookJobId.New();
         WebhookEndpointId endpointId = WebhookTestFactory.CreateEndpointId("customer-1");
         WebhookJobRecord retryingRecord = new(
             retryingJobId,
@@ -305,7 +305,7 @@ public sealed class StaleJobRecoveryServiceTests {
             RecoveryLeaseDuration = TimeSpan.FromMinutes(1)
         };
 
-        WebhookJobId futureRetryJobId = WebhookJobId.NewJobId();
+        WebhookJobId futureRetryJobId = WebhookJobId.New();
         WebhookEndpointId endpointId = WebhookTestFactory.CreateEndpointId("customer-1");
         WebhookJobRecord futureRetryRecord = new(
             futureRetryJobId,
@@ -352,7 +352,7 @@ public sealed class StaleJobRecoveryServiceTests {
             RecoveryLeaseDuration = TimeSpan.FromMinutes(1)
         };
 
-        WebhookJobId retryJobId = WebhookJobId.NewJobId();
+        WebhookJobId retryJobId = WebhookJobId.New();
         WebhookEndpointId endpointId = WebhookTestFactory.CreateEndpointId("customer-1");
         WebhookJobRecord retryRecord = new(
             retryJobId,
@@ -409,7 +409,7 @@ public sealed class StaleJobRecoveryServiceTests {
         InMemoryWebhookStore store = new(timeProvider);
         FakeWebhookTransport transport = new();
 
-        WebhookJobId jobId = WebhookJobId.NewJobId();
+        WebhookJobId jobId = WebhookJobId.New();
         WebhookEndpointId endpointId = WebhookTestFactory.CreateEndpointId("customer-null-next");
         WebhookJobRecord record = new(
             jobId,
@@ -455,7 +455,7 @@ public sealed class StaleJobRecoveryServiceTests {
         InMemoryWebhookStore store = new(timeProvider);
         FakeWebhookTransport transport = new();
 
-        WebhookJobId jobId = WebhookJobId.NewJobId();
+        WebhookJobId jobId = WebhookJobId.New();
         WebhookEndpointId endpointId = WebhookTestFactory.CreateEndpointId("customer-lock-test");
         WebhookJobRecord record = new(
             jobId,
@@ -505,7 +505,7 @@ public sealed class StaleJobRecoveryServiceTests {
         InMemoryWebhookStore store = new(timeProvider);
         FakeWebhookTransport transport = new();
 
-        WebhookJobId jobId = WebhookJobId.NewJobId();
+        WebhookJobId jobId = WebhookJobId.New();
         WebhookEndpointId endpointId = WebhookTestFactory.CreateEndpointId("customer-active-lease");
         WebhookJobRecord record = new(
             jobId,
@@ -547,7 +547,7 @@ public sealed class StaleJobRecoveryServiceTests {
         InMemoryWebhookStore store = new(timeProvider);
         FakeWebhookTransport transport = new();
 
-        WebhookJobId jobId = WebhookJobId.NewJobId();
+        WebhookJobId jobId = WebhookJobId.New();
         WebhookEndpointId endpointId = WebhookTestFactory.CreateEndpointId("customer-race");
         WebhookJobRecord record = new(
             jobId,
@@ -605,7 +605,7 @@ public sealed class StaleJobRecoveryServiceTests {
         InMemoryWebhookStore store = new(timeProvider);
         FakeWebhookTransport transport = new();
 
-        WebhookJobId jobId = WebhookJobId.NewJobId();
+        WebhookJobId jobId = WebhookJobId.New();
         WebhookEndpointId endpointId = WebhookTestFactory.CreateEndpointId("customer-unknown-event");
         WebhookJobRecord record = new(
             jobId,
@@ -645,7 +645,7 @@ public sealed class StaleJobRecoveryServiceTests {
         InMemoryWebhookStore store = new(timeProvider);
         FakeWebhookTransport transport = new();
 
-        WebhookJobId jobId = WebhookJobId.NewJobId();
+        WebhookJobId jobId = WebhookJobId.New();
         WebhookEndpointId endpointId = WebhookTestFactory.CreateEndpointId("customer-corrupt-payload");
         WebhookJobRecord record = new(
             jobId,
@@ -697,7 +697,7 @@ public sealed class StaleJobRecoveryServiceTests {
         WebhookEndpointId endpointId = WebhookTestFactory.CreateEndpointId("customer-batch-paging");
 
         for(int i = 1; i <= 25; i++) {
-            WebhookJobId jobId = WebhookJobId.NewJobId();
+            WebhookJobId jobId = WebhookJobId.New();
             WebhookJobRecord record = new(
                 jobId,
                 endpointId,

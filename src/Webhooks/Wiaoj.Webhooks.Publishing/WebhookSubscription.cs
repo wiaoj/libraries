@@ -50,7 +50,7 @@ public sealed class WebhookSubscription {
     /// <param name="endpointId">The target destination endpoint identifier.</param>
     /// <param name="eventTypePattern">The event discriminator pattern to match against.</param>
     public WebhookSubscription(WebhookEndpointId endpointId, string eventTypePattern)
-        : this(WebhookSubscriptionId.NewId(), WebhookNamespace.Default, endpointId, eventTypePattern, DateTimeOffset.UtcNow) {
+        : this(WebhookSubscriptionId.New(), WebhookNamespace.Default, endpointId, eventTypePattern, DateTimeOffset.UtcNow) {
     }
 
     /// <summary>
@@ -60,7 +60,7 @@ public sealed class WebhookSubscription {
     /// <param name="endpointId">The target destination endpoint identifier.</param>
     /// <param name="eventTypePattern">The event discriminator pattern to match against.</param>
     public WebhookSubscription(WebhookNamespace @namespace, WebhookEndpointId endpointId, string eventTypePattern)
-        : this(WebhookSubscriptionId.NewId(), @namespace, endpointId, eventTypePattern, DateTimeOffset.UtcNow) {
+        : this(WebhookSubscriptionId.New(), @namespace, endpointId, eventTypePattern, DateTimeOffset.UtcNow) {
     }
 
     /// <summary>

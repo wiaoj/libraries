@@ -108,7 +108,7 @@ internal sealed class WebhookPublisher : IWebhookPublisher {
 
         this._logger.LogInformation("Fanning out event '{EventName}' to {SubscriberCount} matching subscribers in namespace '{Namespace}'.", eventName, matchedSubscriptions.Count, @namespace.Value);
 
-        WebhookBatchId batchId = WebhookBatchId.NewId();
+        WebhookBatchId batchId = WebhookBatchId.New();
         string serializedPayload = this._serializer.SerializeToString(payload, payload.GetType());
         List<WebhookEndpointId> targetEndpoints = matchedSubscriptions.Select(s => s.EndpointId).ToList();
 
