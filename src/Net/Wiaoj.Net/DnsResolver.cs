@@ -26,7 +26,7 @@ public abstract class DnsResolver {
     /// </summary>
     /// <param name="host">A host name; never an IP literal.</param>
     /// <param name="cancellationToken">Cancels the resolution.</param>
-    /// <returns>The addresses, in the order connections should be attempted.</returns>
+    /// <returns>The addresses, in the order connections should be attempted, or an empty array if none were returned.</returns>
     /// <exception cref="System.Net.Sockets.SocketException">The host does not exist or cannot be resolved.</exception>
     /// <remarks>
     /// Report a host that cannot be resolved with <see cref="System.Net.Sockets.SocketException"/>, as the system resolver
@@ -46,7 +46,7 @@ public abstract class DnsResolver {
         long started = OutboundNetworkMeter.StartResolution();
         try {
             IPAddress[] addresses = await resolver.ResolveAsync(host, cancellationToken).ConfigureAwait(false);
-            OutboundNetworkMeter.RecordResolution(started, "success");
+            OutboundNetworkMeter.RecordResolution(started, addresses.Length == 0 ? "failure" : "success");
             return addresses;
         }
         catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested) {

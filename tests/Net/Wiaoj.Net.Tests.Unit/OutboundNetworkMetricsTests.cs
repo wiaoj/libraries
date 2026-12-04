@@ -59,6 +59,7 @@ public sealed class OutboundNetworkMetricsTests : IDisposable {
 
     private static FakeDnsResolver Resolver() => new(new Dictionary<string, IPAddress[]>(StringComparer.OrdinalIgnoreCase) {
         ["loopback.test"] = [IPAddress.Loopback],
+        ["empty.test"] = [],
         ["metadata.test"] = [IPAddress.Parse("169.254.169.254"), IPAddress.Parse("10.0.0.5")],
         ["mixed-blocked.test"] = [IPAddress.Parse("10.0.0.5"), IPAddress.Parse("8.8.8.8")]
     });
@@ -105,6 +106,7 @@ public sealed class OutboundNetworkMetricsTests : IDisposable {
         Measurement measurement = Assert.Single(this.Refusals());
         Assert.Equal("port", measurement.Tags["reason"]);
         Assert.False(measurement.Tags.ContainsKey("scope"));
+        Assert.Empty(this.Resolutions());
     }
 
     [Fact]
@@ -163,15 +165,33 @@ public sealed class OutboundNetworkMetricsTests : IDisposable {
         Assert.Null(partly.RefusalReason);
     }
     [Theory]
-    [InlineData("loopback.test", "success")]
-    [InlineData("unknown.test", "failure")]
-    public async Task Should_Time_A_Resolution_With_Its_Outcome(string host, string outcome) {
-        await OutboundNetworkPolicy.PublicOnly.CheckHostAsync(host, Resolver(), Ct);
+    [InlineData("loopback.test", "success", OutboundHostStatus.Refused)]
+    [InlineData("unknown.test", "failure", OutboundHostStatus.Unresolvable)]
+    [InlineData("empty.test", "failure", OutboundHostStatus.Unresolvable)]
+    public async Task Should_Time_A_Resolution_With_Its_Outcome(string host, string outcome, OutboundHostStatus expectedStatus) {
+        OutboundHostCheck check = await OutboundNetworkPolicy.PublicOnly.CheckHostAsync(host, Resolver(), Ct);
 
+        Assert.Equal(expectedStatus, check.Status);
         Measurement measurement = Assert.Single(this.Resolutions());
         Assert.Equal(outcome, measurement.Tags["outcome"]);
         Assert.Equal(["outcome"], measurement.Tags.Keys);
         Assert.InRange(measurement.Value, 0, 60);
+    }
+
+    [Fact]
+    public async Task Should_Report_An_Empty_Answer_As_Resolution_Failure_Without_Dialling() {
+        HappyEyeballsConnector connector = new(HappyEyeballsConnector.DefaultAttemptDelay, TimeProvider.System,
+            static (_, _) => throw new InvalidOperationException("An empty answer must not reach the connector."));
+        using HttpClient client = new(new SocketsHttpHandler().UseOutboundNetworkPolicy(
+            OutboundNetworkPolicy.PublicOnly, Resolver(), connector));
+
+        HttpRequestException error = await Assert.ThrowsAsync<HttpRequestException>(() => client.GetAsync("http://empty.test/", Ct));
+
+        SocketException resolution = Assert.IsType<SocketException>(error.InnerException);
+        Assert.Equal(SocketError.NoData, resolution.SocketErrorCode);
+        Assert.Contains("DNS returned no addresses", error.Message, StringComparison.Ordinal);
+        Assert.Empty(this.Refusals());
+        Assert.Equal("failure", Assert.Single(this.Resolutions()).Tags["outcome"]);
     }
 
     [Fact]
