@@ -80,6 +80,14 @@ jobs:
             }
           } | ConvertTo-Json -Depth 4 | Set-Content .github/test-filters/windows-libraries.slnf
           dotnet test --solution .github/test-filters/windows-libraries.slnf -c Release --no-build --minimum-expected-tests 1
+      - name: Rerun the original Snowflake throughput tests in isolation
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        shell: bash
+        run: |
+          for round in 1 2 3; do
+            printf 'Isolated Snowflake round %s\n' "$round"
+            dotnet test --project tests/Primitives/Wiaoj.Primitives.Tests.Unit/Wiaoj.Primitives.Tests.Unit.csproj -c Release --no-build --minimum-expected-tests 5 --filter-class Wiaoj.Primitives.Tests.Unit.Snowflake.SnowflakePerformanceTests
+          done
       - name: Smoke-test native MTP coverage
         run: dotnet test --project tests/DependencyInjection/Wiaoj.Extensions.DependencyInjection.Tests.Unit/Wiaoj.Extensions.DependencyInjection.Tests.Unit.csproj -c Release --no-build --coverlet
       - name: Validate packages against their published baselines
