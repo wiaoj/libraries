@@ -345,11 +345,11 @@ public sealed class ShardedWebhookTransportTests {
             // Immediately: Job is buffered by scheduler, not yet readable
             Assert.False(targetShard.Reader.TryRead(out _));
 
-            // Wait for timer flush
-            await Task.Delay(100, TestContext.Current.CancellationToken);
-
-            // Assert: Job flushes into the exact intended shard
-            Assert.True(targetShard.Reader.TryRead(out WebhookDeliveryJob? dequeued));
+            // Wait for the channel to publish the job, not for an assumed
+            // wall-clock time when the scheduler ought to have run.
+            using var receiveDeadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+            receiveDeadline.CancelAfter(TimeSpan.FromSeconds(5));
+            WebhookDeliveryJob dequeued = await targetShard.Reader.ReadAsync(receiveDeadline.Token);
             Assert.Same(job, dequeued);
         }
     }
