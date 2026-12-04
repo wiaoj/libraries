@@ -44,11 +44,15 @@ public readonly record struct CounterKey :
     /// <summary>
     /// Gets a default equality comparer for <see cref="CounterKey"/> using ordinal comparison with zero-allocation span lookup support.
     /// </summary>
+    /// <remarks>Alternate span lookup uses the supplied text as-is. For new keys that require normalization,
+    /// call <see cref="Parse(ReadOnlySpan{Char})"/> and insert the resulting typed key.</remarks>
     public static IEqualityComparer<CounterKey> OrdinalComparer { get; } = new OrdinalEqualityComparer();
 
     /// <summary>
     /// Gets an equality comparer for <see cref="CounterKey"/> using case-insensitive ordinal comparison with zero-allocation span lookup support.
     /// </summary>
+    /// <remarks>Alternate span lookup uses the supplied text as-is. For new keys that require normalization,
+    /// call <see cref="Parse(ReadOnlySpan{Char})"/> and insert the resulting typed key.</remarks>
     public static IEqualityComparer<CounterKey> OrdinalIgnoreCaseComparer { get; } = new OrdinalIgnoreCaseEqualityComparer();
 
     /// <summary>
@@ -229,6 +233,15 @@ public readonly record struct CounterKey :
     /// </summary>
     public static implicit operator string(CounterKey k) => k.Value;
 
+    private static CounterKey CreateAlternateKey(ReadOnlySpan<char> alternate) {
+        CounterKey key = Parse(alternate);
+        if(!alternate.SequenceEqual(key.Value.AsSpan())) {
+            throw new ArgumentException("Alternate insertion requires unchanged key text. Parse and insert a CounterKey to normalize input.", nameof(alternate));
+        }
+
+        return key;
+    }
+
     private sealed class OrdinalEqualityComparer :
         IEqualityComparer<CounterKey>,
         IAlternateEqualityComparer<ReadOnlySpan<char>, CounterKey> {
@@ -245,7 +258,7 @@ public readonly record struct CounterKey :
             string.GetHashCode(alternate, StringComparison.Ordinal);
 
         public CounterKey Create(ReadOnlySpan<char> alternate) =>
-            CounterKey.Parse(alternate);
+            CreateAlternateKey(alternate);
     }
 
     private sealed class OrdinalIgnoreCaseEqualityComparer :
@@ -264,7 +277,7 @@ public readonly record struct CounterKey :
             string.GetHashCode(alternate, StringComparison.OrdinalIgnoreCase);
 
         public CounterKey Create(ReadOnlySpan<char> alternate) =>
-            CounterKey.Parse(alternate);
+            CreateAlternateKey(alternate);
     }
 }
 
