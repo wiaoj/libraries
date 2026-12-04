@@ -2,6 +2,8 @@
 
 Durum: Tasarım önerisi, uygulama veya yayın kararı değil. [#265](https://github.com/wiaoj/libraries/issues/265). Kod envanteri: [main/cf00d5d3](https://github.com/wiaoj/libraries/tree/cf00d5d303609c0c1f8b201e024af723d21e74a4). Kamu belgelerinde platform desteği ayrıca belirtilmiştir; bunlar kendi CI doğrulamamız değildir.
 
+Anahtarsız özetler, hızlı checksum'lar ve mevcut Primitives/HTTP kullanımları için ayrı [Hashing planına](hashing.tr.md) bakın. MAC, KDF, AEAD ve imza sınırları bu dokümanda kalır.
+
 ## 1. Önerilen karar
 
 **İlk değişiklik ayrıştırma ve uyumluluk; yeni algoritma değil.** Değerleri ve mevcut küçük BCL hash girişlerini Primitives'te bırak, anahtarla işlem yapan mevcut sınıfları yeni Wiaoj.Cryptography'ye taşı. Wiaoj.Security aynı amaç, sürüm ve anahtar deposu davranışıyla yeni paketi kullanır. HMAC sonucun sabit boyutlu bir değer olması onu anahtarsız özet yapmaz; dokümantasyonda bu ayrım net olacak. Yeni tüketiciler sırf SHA-256 veya HMAC hesaplamak için ikinci paket kurmamalı.
