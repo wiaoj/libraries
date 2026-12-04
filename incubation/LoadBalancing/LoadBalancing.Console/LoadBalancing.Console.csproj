@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="11.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Logging" Version="11.0.0" />
+    <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.15.3" />
+    <ProjectReference Include="..\Wiaoj.LoadBalancing.HealthChecks\Wiaoj.LoadBalancing.HealthChecks.csproj" />
+    <ProjectReference Include="..\Wiaoj.LoadBalancing.Http\Wiaoj.LoadBalancing.Http.csproj" />
+    <ProjectReference Include="..\Wiaoj.LoadBalancing\Wiaoj.LoadBalancing.csproj" />
+    <ProjectReference Include="..\Wiaoj.LoadBalancing.Testing\Wiaoj.LoadBalancing.Testing.csproj" />
+  </ItemGroup>
+
+</Project>

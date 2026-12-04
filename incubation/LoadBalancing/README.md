@@ -1,0 +1,323 @@
+# Wiaoj.LoadBalancing
+
+An in-process backend selector for .NET 11. It ranks eligible backends, reserves one with a disposable lease, and tracks activity across selectors that share a pool. Use it to route work to backends you configure. It does not discover backends, retry application requests, coordinate across processes, or act as a network trust boundary.
+
+| Project | Responsibility |
+| --- | --- |
+| `Wiaoj.LoadBalancing.Abstractions` | Endpoint definitions, IDs, and contracts for policies, selectors, leases, and observations. |
+| `Wiaoj.LoadBalancing` | The pool, selectors, built-in policies, optional coalescing, and opt-in DI registration. |
+| `Wiaoj.LoadBalancing.Http` | An asynchronous HTTP adapter for configured application backends. |
+| `Wiaoj.LoadBalancing.HealthChecks` | An optional, explicitly started readiness monitor and a fixed-path HTTP probe. |
+
+## Run and debug the examples
+
+From the solution directory, with the .NET 11 SDK:
+
+```powershell
+dotnet build .\LoadBalancing.slnx -c Release
+dotnet test .\LoadBalancing.slnx -c Release --no-build --no-restore
+dotnet run --project .\LoadBalancing.Console -c Release --no-build --no-restore
+```
+
+The console runs all five scenarios without prompts, production configuration, or network calls. Pass one name after `--` to isolate it; for example, `dotnet run --project .\LoadBalancing.Console -c Release --no-build --no-restore -- coalescing`. For debugger stepping, launch the console project in **Debug**, optionally with a scenario name, and put a breakpoint in its `RunAsync` method.
+
+| Argument | Source | What to inspect |
+| --- | --- | --- |
+| `manual` | [ManualPoolDemo.cs](LoadBalancing.Console/ManualPoolDemo.cs) | Two selectors share a pool. A held lease influences another policy, and disabling a backend affects the next selection. |
+| `http` | [HttpEchoDemo.cs](LoadBalancing.Console/HttpEchoDemo.cs) | An in-memory handler receives the selected backend URI. The original request keeps its logical URI and records the selected ID. |
+| `di` | [DependencyInjectionDemo.cs](LoadBalancing.Console/DependencyInjectionDemo.cs) | Resolve the management, selection, and executor interfaces from one provider. The provider owns async disposal. |
+| `coalescing` | [CoalescingDemo.cs](LoadBalancing.Console/CoalescingDemo.cs) | Three callers submit two distinct typed keys. Explicit gates keep both operations active, then let the distinct key finish first. |
+| `readiness` | [ReadinessDemo.cs](LoadBalancing.Console/ReadinessDemo.cs) | Start a monitor with a fake probe. The backend is unready before start, selectable after the probe, and unready again after shutdown. |
+
+## Configure, select, and release
+
+Use the constructor that takes endpoint definitions for a standalone selector. When several selectors must share registrations and active lease counts, give them the same `EndpointPool<T>`. `IEndpointPool<T>` owns management; `ILoadBalancer<T>` handles selection.
+
+The shared-pool setup below is from [the manual scenario](LoadBalancing.Console/ManualPoolDemo.cs).
+
+```csharp
+EndpointId primary = EndpointId.From("primary");
+EndpointId secondary = EndpointId.From("secondary");
+var pool = new EndpointPool<string>([
+    new(primary, "worker-a"),
+    new(secondary, "worker-b"),
+]);
+IEndpointPool<string> management = pool;
+ILoadBalancer<string> roundRobin = new LoadBalancer<string>(pool, new RoundRobinPolicy<string>());
+ILoadBalancer<string> leastBusy = new LoadBalancer<string>(pool, new LeastInFlightPolicy<string>());
+```
+
+```mermaid
+flowchart TD
+    A["TryAcquire with request context"] --> B["Check registrations and eligibility"]
+    B --> C{"Eligible candidates remain?"}
+    C -->|No| D["Return false with no lease"]
+    C -->|Yes| E["Policy selects from eligible candidates"]
+    E --> F{"Valid and still available?"}
+    F -->|No| D
+    F -->|Yes| G["Reserve one backend and return its lease"]
+    G --> H["Use the selected endpoint"]
+    H --> I["Dispose or Complete to release once"]
+```
+
+- A registration needs a unique endpoint ID and positive weight. Disabled, draining, saturated, cooling, unready, or application-filtered candidates are not offered to the policy.
+- `TryAcquire(in context, out lease)` returns `false` with no lease if nothing can be reserved. The concrete `LoadBalancer<T>` also offers an overload that returns `LoadBalancingDecision` with a reason, optional selected ID and eligibility counts. It does not report backend addresses or request keys.
+- Keep the lease for the work it represents. Dispose it, or call `Complete()` to release it and also read elapsed time since acquisition. Repeated completion/disposal does not release a second time. It does not report success or failure; when enabled, an adapter or caller can record one actual observation via `IEndpointObservation` before release.
+- The pool serializes selection and reservation. An observation can change eligibility while a policy runs, so reservation rechecks the selected backend. Preview never reserves work or promises what a later request will select.
+
+### Capacity, refresh, and drain
+
+`MaxInFlight` limits active leases for one registration. Weight is a policy input, not a capacity limit. Lowering the cap does not cancel existing work. A refresh preserves active counts and drain state for the same ID and equal endpoint value. A different backend starts independently, and old leases retain their original endpoint. An equal replacement instance can restart policy-local scheduling state.
+
+`DrainAsync(id, cancellationToken)` stops new leases for the current registration and waits for existing ones. Cancelling the wait does not cancel the drain or release somebody else's lease. After the registration is idle, call `SetEnabled(id, true)` to resume it. The optional readiness gate still requires it to pass a new probe.
+
+## Choose a policy
+
+All eight built-in policies live in `Wiaoj.LoadBalancing.Policies`. They rank eligible candidates; the pool is responsible for reserving one.
+
+| Policy | Selection and ties |
+| --- | --- |
+| `RoundRobinPolicy<T>` | Advances a policy-local cursor modulo the eligible count, in pool order. Membership changes can change the rotation. |
+| `SmoothWeightedRoundRobinPolicy<T>` | Adds weight to each eligible candidate's score, picks the highest score (first candidate on ties), and subtracts the total eligible weight from the winner. New candidate instances start at zero; existing scores can survive temporary ineligibility. |
+| `LeastInFlightPolicy<T>` | Picks the smallest active lease count; a rotating scan start breaks ties. |
+| `WeightedLeastInFlightPolicy<T>` | Minimizes `(inFlight + 1) / weight` using integer cross-products, with ordinal endpoint ID as the tie break. |
+| `PowerOfTwoChoicesPolicy<T>` | Returns a lone candidate or samples two distinct candidates with `Random.Shared`. The smaller lease count wins, then the smaller ordinal ID. The pool still scans eligibility. |
+| `RendezvousHashPolicy<T>` | For a nonblank session key, chooses the largest deterministic hash of key and endpoint ID. |
+| `WeightedRendezvousHashPolicy<T>` | For a nonblank key, uses the upper 52 hash bits to compute `U = ((hash >> 12) + 0.5) / 2^52` and minimizes `-ln(U) / weight`. It can choose a different backend from the unweighted policy. |
+| `PeakEwmaPolicy<T>` | Minimizes estimated header latency times `(inFlight + 1)`, then ordinal endpoint ID. The configurable no-history estimate defaults to 100 ms. Enable `TrackLatency` to collect header samples. |
+
+```mermaid
+flowchart LR
+    A["Eligible candidates"] --> B["Round robin: advance cursor"]
+    B --> C["Choose cursor modulo candidate count"]
+    A --> D["Smooth weighted round robin: add weights to scores"]
+    D --> E["Choose largest score, first candidate on ties"]
+    E --> F["Subtract total eligible weight from winner"]
+```
+
+Both rendezvous policies break ties by ordinal ID. Reordering unchanged candidates does not change the keyed winner. If `SessionKey` is missing or blank, the fallback defaults to round robin. Affinity cannot override drain, capacity, or other eligibility rules.
+
+```mermaid
+flowchart TD
+    A["Eligible candidates and context"] --> B{"Nonblank session key?"}
+    B -->|No| C["Invoke configured fallback"]
+    B -->|Yes| D["Hash the key with each candidate ID"]
+    D --> E["Rendezvous: choose largest hash"]
+    D --> F["Weighted rendezvous: choose smallest exponential score"]
+    E --> G["Resolve ties by ordinal ID"]
+    F --> G
+```
+
+`Preview` on the concrete selector is read-only. Weighted least in-flight and Peak EWMA support it. Rendezvous policies support keyed preview and may delegate keyless preview to a capable fallback. Round robin, smooth weighted round robin, least in-flight, and power of two choices do not support it. A selector with a custom filter returns `PreviewUnsupported` without calling the filter.
+
+## Use the HTTP adapter
+
+Configure an absolute HTTP(S) backend base URI without credentials, query, or fragment. Its path is a mount: a backend at `/v1` or `/v1/` receives logical `/users` or `users` at `/v1/users`. A relative reference cannot change the configured origin, and a query-only reference preserves the exact backend path. `HttpClient` resolves its own `BaseAddress` before the adapter sees the request. With no `BaseAddress`, `HttpClient` rejects a relative request with `InvalidOperationException` before selection or sending; an absolute logical URI still works. For a raw relative URI passed directly to the adapter, use `HttpMessageInvoker`.
+
+- `LoadBalancedHttpMessageHandler` uses asynchronous sends only. Synchronous `Send` throws `NotSupportedException` before forwarding. An unsuccessful acquisition throws `HttpRequestException`; invalid backend or relative-origin configuration throws `ArgumentException`.
+- Set `LoadBalancedHttpOptions.ContextFactory` to supply selection context from the original request. `TryGetSelectedEndpointId` reads the latest validated selection on that request. The marker is not sent as an HTTP header and does not prove a response arrived. The handler restores the original URI.
+- The lease normally ends at response headers. Set `HoldLeaseThroughResponseBody` to hold it through buffering, copying, or reading the body to EOF. Disposing the body or response, or a body read/copy failure or cancellation, releases it. HEAD, 204, 205, 304, and known zero-length responses do not transfer accounting to the body. Always dispose unread responses.
+- Configure the underlying transport separately. For example, disable its automatic redirects if requests must remain with the selected backend. The adapter itself does not retry or start checks.
+
+### Passive health and latency
+
+`EndpointPoolOptions.PassiveHealth` opts into cooldown after a failure streak. A recorded response resets the streak; a gap of at least `FailureWindow` breaks it. After cooldown and once idle, one normal request can test recovery. Another classified failure restarts cooldown.
+
+The HTTP adapter records statuses below 500 as a response, including **429**. It preserves `Retry-After` and does not open a passive cooldown for 429. It classifies 502, 503, 504 and identified connection errors as backend failures; other 5xx responses and canceled attempts are not observations. If `TrackLatency` is enabled, successful observations sample response-header latency, not body duration. Earlier peaks decay toward the latest sample with the configured half-life. The pool's `TimeProvider` controls health/latency; the selector's `TimeProvider` controls elapsed lease timing.
+
+## Warm up a backend with slow start
+
+Slow start is off by default. Set `EndpointPoolOptions.SlowStart` on a pool used by `SmoothWeightedRoundRobinPolicy<T>`. Its duration must be positive and no longer than one day; its initial `Wiaoj.Primitives.Percentage` must be greater than 0% and at most 100%. `Percentage.FromInt(25)` starts a backend at one quarter of its configured weight, not at 25% of all requests. The pool clock advances the effective weight linearly to its configured value. Internal fractional weights let a configured weight of one also warm up; public `Weight` still reports the configured value.
+
+```csharp
+using Wiaoj.Primitives;
+
+services.AddLoadBalancing(builder => {
+    builder.AddKeyedPool("images", definitions, _ => new SmoothWeightedRoundRobinPolicy<string>(),
+        configure: options => options.Pool = new() { SlowStart = new(TimeSpan.FromSeconds(10), initialWeight: Percentage.FromInt(25)) });
+});
+```
+
+The same options work with an unkeyed `AddPool` or a manually constructed `EndpointPool<T>`. Other policies ignore slow start; Smooth Weighted Round Robin still does not support preview. Slow start neither opens eligibility nor limits absolute load, so one eligible backend can still receive all requests. Use `MaxInFlight` for a separate concurrency cap. The library adds no warm-up timer, probes or retries.
+
+```mermaid
+flowchart LR
+    A["New, replaced, or re-enabled backend"] --> B{"Existing rules admit it?"}
+    B -- No --> C["Disabled, draining, unready, or cooling"]
+    C -- "Readiness / administrative recovery" --> B
+    B -- "Normal eligibility" --> D["Start at initial relative weight"]
+    B -- "Passive recovery pending" --> E["One recovery lease at a time"]
+    E -- "Successful response observation" --> D
+    D --> F["Linear ramp on pool clock"]
+    F --> G["Configured weight"]
+    E -- "Backend failure" --> C
+    D -- "Admission lost" --> C
+    G -- "Admission lost" --> C
+```
+
+An equal registration refresh, a repeated successful readiness check, and temporary capacity saturation do not reset the ramp. If active readiness is required, a backend starts warming only after it becomes ready. With passive cooldown, the existing single recovery lease uses the initial weight; warm-up starts on its successful response observation rather than when the cooldown clock expires. Disabling, draining, losing readiness, or re-entering cooldown ends that phase. A later eligibility transition starts a new one.
+
+Run `dotnet run --project LoadBalancing.Console -- slow-start` and step through [SlowStartDemo.cs](LoadBalancing.Console/SlowStartDemo.cs). It uses two keyed pools, local fake endpoint values, and a manual clock without making network requests.
+
+## Register with dependency injection
+
+Registration is optional and lives in the main package. The application supplies a DI provider. Import `Microsoft.Extensions.DependencyInjection` for `AddLoadBalancing` and `Wiaoj.LoadBalancing` for the builder extensions. `AddLoadBalancing(configure)` invokes a callback once and returns the original collection. Call `AddPool` and, optionally, `AddCoalescingExecutor` on the builder. To customize a pool registration, pass a configuration callback and assign its `Pool` and/or `Selector` property to the corresponding options object. Unassigned properties retain their defaults. The callback runs only for a new registration, not a complete repeat, and its settings are captured before provider activation. An empty callback adds no services. Conflict checks apply per registration; the callback does not roll back earlier successful registrations. This registration and the complete provider example are in [DependencyInjectionDemo.cs](LoadBalancing.Console/DependencyInjectionDemo.cs):
+
+```csharp
+using Microsoft.Extensions.DependencyInjection;
+using Wiaoj.LoadBalancing;
+using Wiaoj.LoadBalancing.Policies;
+
+services.AddLoadBalancing(loadBalancing => {
+    loadBalancing.AddPool<string>(
+        [new(primary, "worker-a"), new(secondary, "worker-b")],
+        _ => new RoundRobinPolicy<string>());
+});
+```
+
+```mermaid
+flowchart LR
+    A["Explicit AddLoadBalancing callback"] --> B["One pool per provider and endpoint type"]
+    C["IEndpointPool manages registrations"] --> B
+    D["ILoadBalancer selects and acquires"] --> B
+    E["Optional provider-owned coalescing executor"] --> D
+```
+
+Inject `IEndpointPool<T>` for management and `ILoadBalancer<T>` for selection. The concrete pool is also available for explicit composition. Repeating a complete package registration is a no-op: the first configuration, operation, and singleton lifetimes win. Partial or competing unkeyed closed registrations throw before any descriptors are added. Keyed services and open-generic fallbacks can coexist; the package guarantees its single unkeyed closed resolution, not the contents of service enumerations. Do not append competing registrations afterwards. No registration starts readiness or adds an HTTP handler. For an executor, explicitly use `AddCoalescingExecutor` and inject `ICoalescingExecutor<TKey, TResult>`. Dispose the provider asynchronously when it owns an executor.
+
+### Separate pools with keyed DI
+
+Supply a DI service key when multiple pool/selector pairs use the same endpoint type. The key can be a string, an enum member such as `PoolKey.Orders`, or another non-null object with stable equality.
+
+```csharp
+using Microsoft.Extensions.DependencyInjection;
+using Wiaoj.LoadBalancing;
+using Wiaoj.LoadBalancing.Policies;
+
+services.AddLoadBalancing(loadBalancing => {
+    loadBalancing.AddKeyedPool<string>("orders",
+        [new(EndpointId.From("worker"), "orders-worker")], _ => new RoundRobinPolicy<string>());
+    loadBalancing.AddKeyedPool<string>("payments",
+        [new(EndpointId.From("worker"), "payments-worker")], _ => new RoundRobinPolicy<string>());
+});
+
+var ordersPool = provider.GetRequiredKeyedService<IEndpointPool<string>>("orders");
+var ordersSelector = provider.GetRequiredKeyedService<ILoadBalancer<string>>("orders");
+```
+
+Each key has its own pool and lease counts. The same key follows .NET DI key equality and retains the first complete registration; a partial or competing closed registration fails before the collection changes. Use a stable, non-null key, not KeyedService.AnyKey. Keyed registration does not replace unkeyed registration or start readiness. Keys select DI services; they do not enforce authorization or tenant isolation.
+
+To use `AddKeyedCoalescingExecutor`, register exactly one closed keyed selector of the endpoint type at the same DI key first. An unkeyed selector, wildcard, or open-generic fallback does not meet that requirement. Resolve the executor at the same DI key; its execution `TKey` still describes equivalent in-flight work and is separate from the DI key. When a policy needs selection context, pass an explicit non-null `contextFactory` from the work key; otherwise selection uses the default context. The executor measures its timeout using the system clock.
+
+## Share in-flight work by key
+
+The optional `CoalescingExecutor<TKey, TEndpoint, TResult>` uses an existing selector. You configure one delegate, a maximum number of active distinct keys, and a timeout. It does not change `ILoadBalancer<T>` and is not specific to HTTP or any other protocol.
+
+```mermaid
+flowchart TD
+    A["ExecuteAsync with a typed key"] --> B{"Key already active?"}
+    B -->|Yes| C["Join its existing outcome without a new lease"]
+    B -->|No| D{"Distinct-key capacity available?"}
+    D -->|No| E["Return CapacityReached"]
+    D -->|Yes| F["Start independent work and try to acquire one lease"]
+    F --> G{"Endpoint available?"}
+    G -->|No| H["Publish NoEligibleEndpoint and remove key"]
+    G -->|Yes| I["Run configured operation against selected endpoint"]
+    I --> J["Release lease and publish the shared outcome"]
+    J --> K["Next call for this key creates fresh work"]
+```
+
+- Key equality must represent equivalent work, including tenant and authorization scope where relevant. Keys should be immutable and bounded in size, with pure, nonblocking, nonthrowing equality/hash behavior. Only share values safe for every waiter. A disposable stream or per-request response object is not a share-safe result.
+- Existing keys may be joined even at capacity. New keys return `CapacityReached` when the active-key limit is full. `NoEligibleEndpoint` means no endpoint was reserved and the operation did not run. `Succeeded` may wrap `null` if `TResult` allows it. Check `Status` before reading `Value`. The executor does not bound waiter count or result size, cache completed work, or automatically retry.
+- A caller token cancels that caller's wait only. Owner timeout and shutdown request cooperative cancellation but leave the lease held until the operation exits. If it ignores cancellation and returns later, the value is discarded: pending waiters get `TimeoutException` or cancellation for shutdown. Shutdown wins when both are signaled before settlement; normal operation exceptions are shared.
+- `DisposeAsync` closes admission and waits for outstanding work. It cannot kill a delegate that never returns; never await the executor's own disposal or recursively await the same key from inside the operation.
+
+[CoalescingDemo.cs](LoadBalancing.Console/CoalescingDemo.cs) uses separate in-process gates to make the join and independent execution visible in a debugger.
+
+## Require active readiness when needed
+
+Opt in with `EndpointPoolOptions.RequireActiveReadiness = true` and explicitly run `EndpointReadinessMonitor<T>.RunAsync` with the application shutdown token. The core pool has no probe I/O or timers. The monitor checks configured backends sequentially, applies an individual timeout to each probe, and waits the configured interval after each round. Only one monitor runs per pool. A custom probe must honor cancellation; cancel and await the monitor before disposing the probe.
+
+```mermaid
+flowchart TD
+    A["New, re-enabled, or cooldown-invalidated backend"] --> B["Unready while waiting for a fresh probe"]
+    B --> C["Caller explicitly runs readiness monitor"]
+    C --> D{"Probe succeeds for current registration?"}
+    D -->|No| B
+    D -->|Yes| E["Ready for normal eligibility checks"]
+    E --> F["Disable, drain, passive cooldown, or monitor stop invalidates readiness"]
+    F --> B
+```
+
+`HttpEndpointReadinessProbe` checks one configured origin-root path, such as `/ready`, on each configured HTTP(S) backend. It accepts only 2xx, uses no redirects, proxies, cookies, or request credentials, and is not the HTTP request adapter. Use only operator-configured backends. Disable, drain, and passive cooldown still take priority. After a cooldown, a fresh successful probe is required before a normal request can test passive recovery; a successful probe is not proof that application traffic will succeed, and it does not clear the passive failure streak. Stopping the monitor clears readiness. The console example uses a fake callback, not the HTTP probe.
+
+See [synchronization and benchmark results](synchronization.md) for the active synchronization design and earlier experiments.
+
+## Benchmarks
+
+[The BenchmarkDotNet project](benchmarks/Wiaoj.LoadBalancing.Benchmarks) measures in-memory lease acquisition and disposal against 8 or 64 synthetic backends. It covers round robin, smooth weighted round robin, and power of two choices. It is part of the solution but runs separately from `dotnet test`. It does not exercise HTTP or check performance thresholds. The pinned 0.15.8 toolchain runs in the host .NET 11 process because its generated-project toolchain does not recognize .NET 11. Compare runs using the same toolchain and settings.
+
+From the solution directory, use a Release build and choose a job:
+
+```powershell
+# Quick smoke check; do not use the timings as performance evidence.
+dotnet run --project .\benchmarks\Wiaoj.LoadBalancing.Benchmarks -c Release -- --job Dry --filter '*WorkerLeaseBenchmarks*'
+
+# Short single-worker run, including allocation statistics.
+dotnet run --project .\benchmarks\Wiaoj.LoadBalancing.Benchmarks -c Release -- --job Short --filter '*SingleWorkerLeaseBenchmarks*'
+
+# Short run with six dedicated workers sharing one selector.
+dotnet run --project .\benchmarks\Wiaoj.LoadBalancing.Benchmarks -c Release -- --job Short --filter '*SixWorkerLeaseBenchmarks*'
+```
+
+One reported operation is one successful acquisition and disposal. The six-worker result divides elapsed batch time by all completed operations; it includes batch coordination and is not per-request latency. Worker threads are reused between batches. Allocation reporting is enabled only for the single-worker benchmark, where lease work runs on the benchmark's calling thread. [BenchmarkDotNet 0.15.8 uses process-wide allocated bytes on modern .NET](https://github.com/dotnet/BenchmarkDotNet/blob/v0.15.8/src/BenchmarkDotNet/Engines/GcStats.cs#L125-L143); it does not separately attribute allocations to the six workers. The parallel benchmark does not report bytes per operation.
+
+## Run focused tests
+
+Unit tests cover selection, ownership, and configuration. Integration tests cover routing, lifecycle, readiness, and DI; shared HTTP fixtures use ephemeral loopback ports and require no external service. The readiness cases are in their own folder and retain the Lifecycle test category.
+
+```powershell
+dotnet test --project .\Wiaoj.LoadBalancing.Tests.Integration\Wiaoj.LoadBalancing.Tests.Integration.csproj -c Release -- --filter-trait Category=Routing
+```
+
+## Observe load balancing
+
+The library does not configure an exporter or open a network connection. Provide an `ILoggerFactory` in DI to enable Core's structured logs for registered pools and executors. The HTTP handler also has an overload accepting an `ILoggerFactory`. Without a factory those paths use a no-op logger. Subscribe to `Wiaoj.LoadBalancing` for the Core meter and activity source and to `Wiaoj.LoadBalancing.Http` for the HTTP meter. The host owns sampling, filtering, batching, and exporter lifetime.
+
+| Event ID | Category | Level | Bounded fields |
+| --- | --- | --- | --- |
+| 2100 | `Wiaoj.LoadBalancing` | Debug | Selection reason and eligible count. Preview does not emit attempts. |
+| 2101 | `Wiaoj.LoadBalancing` | Information | Configuration applied, enable/disable, drain start, readiness established, cooldown recovery, or warm-up start. |
+| 2102 | `Wiaoj.LoadBalancing` | Warning | Ready → unready or entry into cooldown. Initial unready and repeated rejections do not warn. |
+| 2103 | `Wiaoj.LoadBalancing` | Debug | Owner start, join, capacity, waiter cancellation, success, no backend, owner timeout, stop, or operation failure. |
+| 2104 | `Wiaoj.LoadBalancing.Http` | Debug | Response, 429, backend failure, unobserved response, cancellation, denial, or local failure. |
+| 2105 | `Wiaoj.LoadBalancing` | Error | Unexpected invalid index from an internally indexed built-in policy; no external details. |
+
+Expected absence of a backend, upstream failures, timeouts, and cancellation are not library errors. Caller exceptions still reach the caller; library logs do not include the exception object or its raw message.
+
+| Instrument (prefix `wiaoj.load_balancing.`) | Type / unit | Attributes |
+| --- | --- | --- |
+| `selection.attempts` | Counter / attempts | `reason`: fixed selection outcome |
+| `selection.exclusions` | Counter / endpoints | `reason`: disabled, draining, saturated, cooling, unready, filtered |
+| `leases.active` | Gauge / leases | None; process-wide held library leases |
+| `leases.events` | Counter / leases | `event`: reserved or released, once per lease |
+| `leases.duration` | Histogram / seconds | None; lease acquisition to release (including body lifetime only when configured) |
+| `endpoint.transitions` | Counter / transitions | `transition`: the same fixed state changes listed above |
+| `coalescing.events` | Counter / events | `event`: the same fixed shared-work outcomes listed above |
+| `http.attempts` | Counter / attempts | `outcome`: the same fixed HTTP outcomes listed above |
+
+`load_balancing.select` is an internal decision span. Only the coalescing owner creates a `load_balancing.coalesced_work` span, and its selection is a child. Joining produces no additional backend attempt or span; a join log follows the caller's ambient context. The HTTP adapter does not duplicate the host's outbound HTTP span. Logs inherit trace and span identifiers when present. The library does not put endpoint IDs, URIs, query/body text, DI keys, work keys, tenant IDs, or credentials in its diagnostic events.
+
+### Verify local OTLP on Windows
+
+The debugger-first [TelemetryDemo.cs](LoadBalancing.Console/TelemetryDemo.cs) uses an in-process synthetic HTTP backend. The default example and `telemetry` scenario export nothing. Only `telemetry-otlp` starts all three OpenTelemetry exporters, pinned to `127.0.0.1:14318` over OTLP HTTP/protobuf, with no credentials, proxies, or redirects. Running enabled with no receiver leaves the same routing and lease outcomes; it does not prove delivery.
+
+```powershell
+dotnet build .\LoadBalancing.slnx -c Release
+dotnet run --project .\LoadBalancing.Console -c Release --no-build -- telemetry
+
+# After unpacking the verified official Collector executable into a scratch directory:
+.\LoadBalancing.Console\Telemetry\Verify-LoopbackCollector.ps1 -CollectorExe C:\path\to\otelcol.exe
+```
+
+Use the official [Collector v0.148.0 Windows amd64 archive and published digest](https://github.com/open-telemetry/opentelemetry-collector-releases/releases/expanded_assets/v0.148.0): `otelcol_0.148.0_windows_amd64.tar.gz`, SHA-256 `0f2bc858339635d87ec3c2ee9ee3880ddc2933c509445383efb002aa03ec0655`. Check the archive with `Get-FileHash -Algorithm SHA256` before extracting it. No service installation is needed. The script uses the explicit executable, binds only its loopback receiver through the included configuration, saves synthetic output in a unique temporary directory, and stops only its own Collector. It verifies all three signals, a log-to-span link, warning and recovery, five reservations and releases, and a gauge of one held lease followed by zero. Do not use the detailed debug exporter configuration for production data.

@@ -1,0 +1,15 @@
+<Solution>
+  <Folder Name="/benchmarks/">
+    <Project Path="benchmarks/Wiaoj.LoadBalancing.Benchmarks/Wiaoj.LoadBalancing.Benchmarks.csproj" />
+  </Folder>
+  <Project Path="LoadBalancing.Console/LoadBalancing.Console.csproj" />
+  <Project Path="Wiaoj.LoadBalancing.Abstractions/Wiaoj.LoadBalancing.Abstractions.csproj" Id="89c31e93-9e14-45f3-a2f7-d345731ddd4f" />
+  <Project Path="Wiaoj.LoadBalancing.HealthChecks/Wiaoj.LoadBalancing.HealthChecks.csproj" />
+  <Project Path="Wiaoj.LoadBalancing.RateLimiting/Wiaoj.LoadBalancing.RateLimiting.csproj" />
+  <Project Path="Wiaoj.LoadBalancing.Http/Wiaoj.LoadBalancing.Http.csproj" Id="5610e079-726f-4861-b8b2-0df82fb799dd" />
+  <Project Path="Wiaoj.LoadBalancing.Testing.Tests.Unit/Wiaoj.LoadBalancing.Testing.Tests.Unit.csproj" />
+  <Project Path="Wiaoj.LoadBalancing.Testing/Wiaoj.LoadBalancing.Testing.csproj" />
+  <Project Path="Wiaoj.LoadBalancing.Tests.Integration/Wiaoj.LoadBalancing.Tests.Integration.csproj" />
+  <Project Path="Wiaoj.LoadBalancing.Tests.Unit/Wiaoj.LoadBalancing.Tests.Unit.csproj" />
+  <Project Path="Wiaoj.LoadBalancing/Wiaoj.LoadBalancing.csproj" Id="0e6f8d6e-e979-4dbd-9d5c-34d6a17682eb" />
+</Solution>

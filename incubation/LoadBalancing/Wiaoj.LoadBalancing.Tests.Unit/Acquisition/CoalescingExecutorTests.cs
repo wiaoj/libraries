@@ -1,0 +1,319 @@
+using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
+using Wiaoj.LoadBalancing.Policies;
+using Xunit;
+
+namespace Wiaoj.LoadBalancing.Tests.Unit.Acquisition;
+
+[Trait("Category", "Acquisition")]
+public sealed class CoalescingExecutorTests {
+    private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
+    private static readonly TimeSpan LongTimeout = TimeSpan.FromMinutes(1);
+
+    [Fact]
+    public async Task ConcurrentHundredSameAndOneDistinctKeyUseExactlyTwoLeases() {
+        var load = new CountingBalancer();
+        TaskCompletionSource release = NewSignal();
+        TaskCompletionSource twoOperations = NewSignal();
+        int calls = 0;
+        await using var executor = new CoalescingExecutor<int, string, string>(load, async (endpoint, key, token) => {
+            if(Interlocked.Increment(ref calls) == 2)
+                twoOperations.TrySetResult();
+            await release.Task.WaitAsync(token);
+            return $"{endpoint}:{key}";
+        }, 2, LongTimeout);
+        try {
+            Task<Task<CoalescingResult<string>>>[] admissions = Enumerable.Range(0, 100).Select(_ =>
+                Task.Factory.StartNew(() => executor.ExecuteAsync(1, Cancellation), Cancellation,
+                    TaskCreationOptions.DenyChildAttach, TaskScheduler.Default)).ToArray();
+            Task<CoalescingResult<string>> different = executor.ExecuteAsync(2, Cancellation);
+            Task<CoalescingResult<string>>[] same = await Task.WhenAll(admissions).WaitAsync(Cancellation);
+            await twoOperations.Task.WaitAsync(Cancellation);
+            Assert.Equal(2, load.InFlight);
+            Assert.Equal(2, load.Acquired);
+            Assert.Equal(2, calls);
+            release.TrySetResult();
+
+            CoalescingResult<string>[] results = await Task.WhenAll(same).WaitAsync(Cancellation);
+            Assert.All(results, x => Assert.Equal("owned:1", x.Value));
+            Assert.Equal("owned:2", (await different.WaitAsync(Cancellation)).Value);
+            Assert.Equal(0, load.InFlight);
+        } finally {
+            release.TrySetResult();
+        }
+    }
+
+    [Fact]
+    public async Task ExistingKeyJoinsAtCapacityAndWaiterCancellationDoesNotCancelSharedWork() {
+        var load = new CountingBalancer();
+        TaskCompletionSource release = NewSignal();
+        TaskCompletionSource<CancellationToken> started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var executor = new CoalescingExecutor<string, string, string?>(load, async (_, _, token) => {
+            started.SetResult(token);
+            await release.Task.WaitAsync(token);
+            return null;
+        }, 1, LongTimeout);
+        using CancellationTokenSource caller = CancellationTokenSource.CreateLinkedTokenSource(Cancellation);
+        Task<CoalescingResult<string?>> first = executor.ExecuteAsync("same", caller.Token);
+        CancellationToken owner = await started.Task.WaitAsync(Cancellation);
+        Task<CoalescingResult<string?>> joined = executor.ExecuteAsync("same", Cancellation);
+        try {
+            caller.Cancel();
+            var cancellation = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+            Assert.Equal(caller.Token, cancellation.CancellationToken);
+            Assert.False(owner.IsCancellationRequested);
+            Assert.False(joined.IsCompleted);
+            Assert.Equal(1, load.InFlight);
+            Assert.Equal(CoalescingStatus.CapacityReached, (await executor.ExecuteAsync("different", Cancellation)).Status);
+            Assert.Equal(1, load.Acquired);
+            release.TrySetResult();
+            var result = await joined.WaitAsync(Cancellation);
+            Assert.Equal(CoalescingStatus.Succeeded, result.Status);
+            Assert.Null(result.Value);
+        } finally {
+            release.TrySetResult();
+        }
+    }
+
+    [Fact]
+    public async Task DistinctKeysCanCompleteIndependentlyAndEquivalenceUsesTheWholeTypedKey() {
+        var load = new CountingBalancer();
+        TaskCompletionSource release = NewSignal();
+        var key = new WorkKey("tenant-a", 9);
+        static LoadBalancingContext ContextFrom(WorkKey request) => new() { SessionKey = request.Tenant };
+        await using var executor = new CoalescingExecutor<WorkKey, string, string>(load, async (_, request, token) => {
+            if(request.Tenant == "tenant-a")
+                await release.Task.WaitAsync(token);
+            return request.Tenant;
+        }, 2, LongTimeout, ContextFrom);
+        Task<CoalescingResult<string>> first = executor.ExecuteAsync(key, Cancellation);
+        Task<CoalescingResult<string>> join = executor.ExecuteAsync(new WorkKey("tenant-a", 9), Cancellation);
+        try {
+            CoalescingResult<string> second = await executor.ExecuteAsync(new WorkKey("tenant-b", 9), Cancellation).WaitAsync(Cancellation);
+            Assert.Equal("tenant-b", second.Value);
+            Assert.False(first.IsCompleted);
+            Assert.Equal(1, load.InFlight);
+            Assert.Equal(2, load.Acquired);
+            Assert.Equal("tenant-b", load.LastSessionKey);
+            release.TrySetResult();
+            Assert.Equal("tenant-a", (await first.WaitAsync(Cancellation)).Value);
+            Assert.Equal("tenant-a", (await join.WaitAsync(Cancellation)).Value);
+        } finally {
+            release.TrySetResult();
+        }
+    }
+
+    [Fact]
+    public async Task FailureIsSharedAndTheNextCallCreatesNewWorkWithoutCaching() {
+        var load = new CountingBalancer();
+        TaskCompletionSource release = NewSignal();
+        var expected = new InvalidOperationException("owned fixture failure");
+        int calls = 0;
+        await using var executor = new CoalescingExecutor<int, string, int>(load, async (_, _, token) => {
+            int version = Interlocked.Increment(ref calls);
+            if(version == 1) {
+                await release.Task.WaitAsync(token);
+                throw expected;
+            }
+            return version;
+        }, 1, LongTimeout);
+        Task<CoalescingResult<int>> first = executor.ExecuteAsync(9, Cancellation);
+        Task<CoalescingResult<int>> joined = executor.ExecuteAsync(9, Cancellation);
+        try {
+            release.TrySetResult();
+            Assert.Same(expected, await Assert.ThrowsAsync<InvalidOperationException>(() => first.WaitAsync(Cancellation)));
+            Assert.Same(expected, await Assert.ThrowsAsync<InvalidOperationException>(() => joined.WaitAsync(Cancellation)));
+            Assert.Equal(0, load.InFlight);
+            Assert.Equal(2, (await executor.ExecuteAsync(9, Cancellation).WaitAsync(Cancellation)).Value);
+            Assert.Equal(3, (await executor.ExecuteAsync(9, Cancellation).WaitAsync(Cancellation)).Value);
+            Assert.Equal(3, load.Acquired);
+        } finally {
+            release.TrySetResult();
+        }
+    }
+
+    [Fact]
+    public async Task NoEndpointAndCallerPreCancellationDoNotRunOperationOrReserveCapacity() {
+        var load = new CountingBalancer();
+        load.Pool.SetEnabled(CountingBalancer.Endpoint, false);
+        int called = 0;
+        await using var executor = new CoalescingExecutor<int, string, int>(load, (_, key, _) => {
+            Interlocked.Increment(ref called);
+            return ValueTask.FromResult(key);
+        }, 1, LongTimeout);
+        CoalescingResult<int> absent = await executor.ExecuteAsync(1, Cancellation).WaitAsync(Cancellation);
+        Assert.Equal(CoalescingStatus.NoEligibleEndpoint, absent.Status);
+        Assert.Throws<InvalidOperationException>(() => absent.Value);
+        using CancellationTokenSource canceled = new();
+        canceled.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => executor.ExecuteAsync(2, canceled.Token));
+        Assert.Equal(0, called);
+        Assert.Equal(0, load.Acquired);
+        Assert.True(load.Pool.SetEnabled(CountingBalancer.Endpoint, true));
+        Assert.Equal(3, (await executor.ExecuteAsync(3, Cancellation)).Value);
+        Assert.Equal(1, load.Acquired);
+    }
+
+    [Fact]
+    public async Task WhenWorkIgnoresTimeoutAllWaitersGetTimeoutOnlyAfterItsLeaseIsReleased() {
+        using var parent = new Activity("deadline-test").SetIdFormat(ActivityIdFormat.W3C).Start();
+        var stopped = new TaskCompletionSource<Activity>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var activities = new ActivityListener {
+            ShouldListenTo = static source => source.Name == "Wiaoj.LoadBalancing",
+            Sample = (ref ActivityCreationOptions<ActivityContext> options) => options.Parent.TraceId == parent.TraceId
+                ? ActivitySamplingResult.AllData : ActivitySamplingResult.None,
+            ActivityStopped = activity => {
+                if(activity.TraceId == parent.TraceId && activity.OperationName == "load_balancing.coalesced_work")
+                    stopped.TrySetResult(activity);
+            }
+        };
+        ActivitySource.AddActivityListener(activities);
+        var load = new CountingBalancer();
+        var clock = new ManualClock();
+        TaskCompletionSource release = NewSignal();
+        TaskCompletionSource expired = NewSignal();
+        await using var executor = new CoalescingExecutor<int, string, int>(load, async (_, key, token) => {
+            using var registration = token.Register(() => expired.TrySetResult());
+            await release.Task;
+            return key;
+        }, 1, TimeSpan.FromSeconds(1), clock, static _ => default);
+        Task<CoalescingResult<int>> first = executor.ExecuteAsync(1, Cancellation);
+        Task<CoalescingResult<int>> joined = executor.ExecuteAsync(1, Cancellation);
+        try {
+            clock.Fire();
+            await expired.Task.WaitAsync(Cancellation);
+            Assert.False(first.IsCompleted);
+            Assert.False(joined.IsCompleted);
+            Assert.Equal(1, load.InFlight);
+            Assert.Equal(CoalescingStatus.CapacityReached, (await executor.ExecuteAsync(2, Cancellation)).Status);
+
+            release.TrySetResult();
+            TimeoutException failure = await Assert.ThrowsAsync<TimeoutException>(() => first.WaitAsync(Cancellation));
+            Assert.Same(failure, await Assert.ThrowsAsync<TimeoutException>(() => joined.WaitAsync(Cancellation)));
+            Assert.Equal(0, load.InFlight);
+            var work = await stopped.Task.WaitAsync(Cancellation);
+            Assert.Equal("TimedOut", work.GetTagItem("load_balancing.outcome"));
+        } finally {
+            release.TrySetResult();
+        }
+    }
+
+    [Fact]
+    public async Task ShutdownWinsOverAStartedTimeoutClosesAdmissionAndWaitsForOwnedLease() {
+        var load = new CountingBalancer();
+        var clock = new ManualClock();
+        TaskCompletionSource release = NewSignal();
+        TaskCompletionSource ownerCanceled = NewSignal();
+        var executor = new CoalescingExecutor<int, string, int>(load, async (_, key, token) => {
+            using var registration = token.Register(() => ownerCanceled.TrySetResult());
+            await release.Task;
+            return key;
+        }, 1, TimeSpan.FromSeconds(1), clock, static _ => default);
+        Task<CoalescingResult<int>> first = executor.ExecuteAsync(1, Cancellation);
+        Task<CoalescingResult<int>> joined = executor.ExecuteAsync(1, Cancellation);
+        try {
+            clock.Fire();
+            await ownerCanceled.Task.WaitAsync(Cancellation);
+            Task stopping = executor.DisposeAsync().AsTask();
+            Assert.Same(stopping, executor.DisposeAsync().AsTask());
+            Assert.Throws<ObjectDisposedException>(() => { _ = executor.ExecuteAsync(2, Cancellation); });
+            Assert.False(first.IsCompleted);
+            Assert.False(stopping.IsCompleted);
+            Assert.Equal(1, load.InFlight);
+            release.TrySetResult();
+
+            OperationCanceledException firstCancel = await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                () => first.WaitAsync(Cancellation));
+            OperationCanceledException secondCancel = await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                () => joined.WaitAsync(Cancellation));
+            Assert.Equal(firstCancel.CancellationToken, secondCancel.CancellationToken);
+            Assert.True(firstCancel.CancellationToken.IsCancellationRequested);
+            await stopping.WaitAsync(Cancellation);
+            Assert.Equal(0, load.InFlight);
+        } finally {
+            release.TrySetResult();
+            await executor.DisposeAsync().AsTask().WaitAsync(Cancellation);
+        }
+    }
+
+    [Fact]
+    public async Task CompletionAndConcurrentNewJoinersNeverOverlapLeasesForTheSameKey() {
+        var load = new CountingBalancer();
+        var barriers = System.Threading.Channels.Channel.CreateUnbounded<TaskCompletionSource>();
+        int active = 0;
+        int overlapped = 0;
+        await using var executor = new CoalescingExecutor<int, string, int>(load, async (_, key, token) => {
+            if(Interlocked.Increment(ref active) != 1)
+                Interlocked.Increment(ref overlapped);
+            TaskCompletionSource release = NewSignal();
+            Assert.True(barriers.Writer.TryWrite(release));
+            try {
+                await release.Task.WaitAsync(token);
+                return key;
+            } finally {
+                Interlocked.Decrement(ref active);
+            }
+        }, 1, LongTimeout);
+        // No caller token here: the exact shared task distinguishes join from a new flight.
+        for(int i = 0; i < 32; i++) {
+            Task<CoalescingResult<int>> old = executor.ExecuteAsync(1, CancellationToken.None);
+            TaskCompletionSource prior = await barriers.Reader.ReadAsync(Cancellation);
+            Task<Task<CoalescingResult<int>>> arriving = Task.Factory.StartNew(() => executor.ExecuteAsync(1, CancellationToken.None),
+                Cancellation, TaskCreationOptions.DenyChildAttach, TaskScheduler.Default);
+            prior.TrySetResult();
+            Task<CoalescingResult<int>> observed = await arriving.WaitAsync(Cancellation);
+            if(!ReferenceEquals(old, observed))
+                (await barriers.Reader.ReadAsync(Cancellation)).TrySetResult();
+            Assert.Equal(1, (await old.WaitAsync(Cancellation)).Value);
+            Assert.Equal(1, (await observed.WaitAsync(Cancellation)).Value);
+            Assert.Equal(0, load.InFlight);
+        }
+        Assert.Equal(0, overlapped);
+    }
+
+    private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private readonly record struct WorkKey(string Tenant, int Item);
+
+    private sealed class CountingBalancer : ILoadBalancer<string> {
+        internal static readonly EndpointId Endpoint = EndpointId.From("test");
+        private readonly LoadBalancer<string> _inner;
+        private int _acquired;
+        internal EndpointPool<string> Pool { get; } = new([new(Endpoint, "owned")]);
+        internal int Acquired => Volatile.Read(ref _acquired);
+        internal int InFlight => Assert.Single(Pool.Endpoints).InFlight;
+        internal string? LastSessionKey { get; private set; }
+
+        public CountingBalancer() => _inner = new(Pool, new RoundRobinPolicy<string>());
+        public string PolicyName => _inner.PolicyName;
+
+        public bool TryAcquire(in LoadBalancingContext context, [NotNullWhen(true)] out ILoadBalancerLease<string>? lease) {
+            LastSessionKey = context.SessionKey;
+            if(!_inner.TryAcquire(in context, out lease))
+                return false;
+
+            Interlocked.Increment(ref _acquired);
+            return true;
+        }
+    }
+
+    private sealed class ManualClock : TimeProvider {
+        private OneShot? _timer;
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) {
+            Assert.Equal(TimeSpan.FromSeconds(1), dueTime);
+            Assert.Equal(global::System.Threading.Timeout.InfiniteTimeSpan, period);
+            return _timer = new OneShot(() => callback(state));
+        }
+
+        public void Fire() => _timer!.Fire();
+
+        private sealed class OneShot(Action action) : ITimer {
+            private Action? _action = action;
+
+            public bool Change(TimeSpan dueTime, TimeSpan period) => throw new NotSupportedException();
+            public void Dispose() => Interlocked.Exchange(ref _action, null);
+            public ValueTask DisposeAsync() { Dispose(); return ValueTask.CompletedTask; }
+            internal void Fire() => Interlocked.Exchange(ref _action, null)?.Invoke();
+        }
+    }
+}
