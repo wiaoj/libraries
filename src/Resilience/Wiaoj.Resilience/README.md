@@ -172,6 +172,24 @@ builder.Services.AddOpenTelemetry()
 
 ---
 
+### Retry budgets
+
+A budget limits **extra attempts**, not requests. Share one budget per known dependency or traffic class; unrelated call keys passed to `ExecuteAsync` do not create new scopes.
+
+~~~csharp
+IRetryBudget catalogBudget = RetryBudget.Local(
+    capacity: 40, window: TimeSpan.FromSeconds(30), timeProvider: TimeProvider.System);
+
+IRetryStrategy retry = RetryPolicy.Create(options => {
+    options.MaxRetryAttempts = 2;
+    options.Budget = catalogBudget;
+});
+~~~
+
+For a budget shared by replicas, pass your host's Redis-backed DistributedCounter `ICounterStorage` to `RetryBudget.Distributed(storage, new CounterKey("retry:catalog:v1"), 40, TimeSpan.FromSeconds(30))`. Give every replica the same dedicated key, capacity, and window. Use a bounded set of stable, app-owned scope keys, not untrusted request values; this is not a tenant identity policy. It calls atomic storage directly, never a buffered increment. An uncertain or failed admission denies only the extra attempt; it does not block the initial request or switch to a local budget.
+
+The fixed window starts when the first retry is admitted. After backoff and cancellation checks, admission spends one allowance immediately before the retry strategy invokes its supplied operation. A retry cancelled during backoff consumes nothing. The `OnRetry` hook describes a scheduled candidate before the wait and may still be called for a later denial. Denial returns or rethrows the outcome that triggered the candidate. There are no refunds for races after admission or for downstream gates hidden inside the operation. Budget configuration does not make a side-effecting operation safe to retry.
+
 ### Fallback and cancellation
 
 Retry, timeout, circuit breaker, and composite pipeline all support a static
