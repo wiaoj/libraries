@@ -1,4 +1,5 @@
-﻿using Wiaoj.Abstractions;
+﻿using System.Text;
+using Wiaoj.Abstractions;
 
 namespace Wiaoj.Webhooks;
 
@@ -6,6 +7,11 @@ namespace Wiaoj.Webhooks;
 /// Carries all mutable state relevant to a single webhook delivery attempt through the outbound pipeline.
 /// </summary>
 public sealed class WebhookDeliveryContext : ICloneable<WebhookDeliveryContext> {
+    private byte[]? _utf8Payload;
+
+    // Keep the mutable backing array inside the delivery pipeline.
+    internal ReadOnlyMemory<byte> Utf8Payload => this._utf8Payload ??= Encoding.UTF8.GetBytes(this.SerializedPayload);
+
     /// <summary>Gets the unique identifier of the delivery job currently being executed.</summary>
     public required WebhookJobId JobId { get; init; }
 

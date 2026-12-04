@@ -1,4 +1,3 @@
-using Wiaoj.Extensions;
 using Wiaoj.Security;
 
 namespace Wiaoj.Webhooks.Signing;
@@ -31,7 +30,7 @@ public sealed class StandardWebhooksSigningMiddleware : IWebhookMiddleware {
 
         string id = context.JobId.ToString();
         long timestamp = this._timeProvider.GetUtcNow().ToUnixTimeSeconds();
-        byte[] body = context.SerializedPayload.ToUtf8Bytes();
+        ReadOnlyMemory<byte> body = context.Utf8Payload;
 
         string signature = this.SignWith(context.Endpoint.Secret, id, timestamp, body);
         if(context.Endpoint.SecondarySecret is EncryptedSecret<WebhookSigningContext> secondary) {
@@ -45,12 +44,12 @@ public sealed class StandardWebhooksSigningMiddleware : IWebhookMiddleware {
         await next(context, cancellationToken);
     }
 
-    private string SignWith(EncryptedSecret<WebhookSigningContext> encrypted, string id, long timestamp, byte[] body) {
+    private string SignWith(EncryptedSecret<WebhookSigningContext> encrypted, string id, long timestamp, ReadOnlyMemory<byte> body) {
         using Secret<byte> secret = this._secretProtector.Unprotect(encrypted);
         return secret.Expose((id, timestamp, body), static (state, secretBytes) => {
             byte[] key = StandardWebhooksSignature.KeyOf(secretBytes);
             try {
-                return StandardWebhooksSignature.Sign(state.id, state.timestamp, state.body, key);
+                return StandardWebhooksSignature.Sign(state.id, state.timestamp, state.body.Span, key);
             }
             finally {
                 System.Security.Cryptography.CryptographicOperations.ZeroMemory(key);

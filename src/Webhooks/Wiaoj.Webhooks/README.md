@@ -61,7 +61,8 @@ flowchart TD
 - **RFC 9530 & CNCF Metadata:** Computes SIMD-accelerated payload digests (`Content-Digest: xxh128=...`, `sha-256=:...:`) and standard diagnostic headers (`Webhook-Id`, `Webhook-Event`, `Webhook-Attempt`, `User-Agent`).
 - **Resilient Retry Policies:** Exponential, linear, and fixed backoff policies with full jitter desynchronization and transport-level delayed re-queuing.
 - **Self-Healing Stale Job Recovery:** Background worker (`StaleJobRecoveryService`) sweeping and re-enqueuing abandoned in-flight deliveries caused by node crashes or OOM kills using distributed lease locking.
-- **Zero-Reflection Replay Engine:** `dispatcher.ReplayAsync(jobId)` re-enqueues dead-lettered jobs using pre-serialized raw payloads with zero CLR type coupling.
+- **Stored Delivery Snapshot:** With a store that tracks the job, dispatch serializes the event to JSON and stores that text as the source of the HTTP body. Initial delivery, retry, and replay use that snapshot rather than re-serializing the transport event. Digest, signature, and HTTP send share its UTF-8 bytes within each attempt; time-dependent headers are computed again. Untracked jobs use the worker serializer.
+- **Manual Replay:** `dispatcher.ReplayAsync(jobId)` uses the event registry and configured serializer to restore the typed event for the transport and middleware. The outbound body still comes from the original stored JSON.
 
 ---
 

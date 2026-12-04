@@ -1,5 +1,4 @@
 using Microsoft.Extensions.Logging;
-using Wiaoj.Extensions;
 using Wiaoj.Security;
 using Wiaoj.Webhooks.Diagnostics;
 
@@ -48,7 +47,7 @@ public sealed class SigningMiddleware : IWebhookMiddleware {
         IWebhookSigner activeSigner = context.Endpoint.CustomSigner ?? this._signer;
 
         using Secret<byte> secretKey = this._secretProtector.Unprotect(context.Endpoint.Secret);
-        byte[] payloadBytes = context.SerializedPayload.ToUtf8Bytes();
+        ReadOnlySpan<byte> payloadBytes = context.Utf8Payload.Span;
         UnixTimestamp now = this._timeProvider.GetUnixTimestamp();
 
         WebhookSignature signature = activeSigner.Sign(payloadBytes, secretKey, now);

@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using System.Collections.ObjectModel;
 using System.Net;
+using System.Text;
 using Wiaoj.Webhooks.Internal;
 using Wiaoj.Webhooks.Tests.Unit.Fakes;
 using Wiaoj.Webhooks.Tests.Unit.TestData;
@@ -44,15 +45,7 @@ public sealed class HttpWebhookSenderTests {
             HttpWebhookSender sender = CreateSender(new FakeHttpMessageHandler(HttpStatusCode.OK));
 
             await Assert.ThrowsAnyAsync<ArgumentException>(() =>
-                sender.SendAsync(null!, WebhookTestConstants.PayloadJson, EmptyHeaders, TestContext.Current.CancellationToken));
-        }
-
-        [Fact]
-        public async Task SendAsync_Throws_WhenPayloadIsNull() {
-            HttpWebhookSender sender = CreateSender(new FakeHttpMessageHandler(HttpStatusCode.OK));
-
-            await Assert.ThrowsAnyAsync<ArgumentException>(() =>
-                sender.SendAsync(WebhookTestFactory.CreateTargetUrl(), null!, EmptyHeaders, TestContext.Current.CancellationToken));
+                sender.SendAsync(null!, Encoding.UTF8.GetBytes(WebhookTestConstants.PayloadJson), EmptyHeaders, TestContext.Current.CancellationToken));
         }
 
         [Fact]
@@ -60,7 +53,7 @@ public sealed class HttpWebhookSenderTests {
             HttpWebhookSender sender = CreateSender(new FakeHttpMessageHandler(HttpStatusCode.OK));
 
             await Assert.ThrowsAnyAsync<ArgumentException>(() =>
-                sender.SendAsync(WebhookTestFactory.CreateTargetUrl(), WebhookTestConstants.PayloadJson, null!, TestContext.Current.CancellationToken));
+                sender.SendAsync(WebhookTestFactory.CreateTargetUrl(), Encoding.UTF8.GetBytes(WebhookTestConstants.PayloadJson), null!, TestContext.Current.CancellationToken));
         }
     }
 
@@ -70,11 +63,23 @@ public sealed class HttpWebhookSenderTests {
 
     public sealed class WhenSendingPayloads {
         [Fact]
+        public async Task SendAsync_AcceptsAnEmptyBody() {
+            FakeHttpMessageHandler handler = new(HttpStatusCode.OK);
+            HttpWebhookSender sender = CreateSender(handler);
+
+            using HttpResponseMessage response = await sender.SendAsync(WebhookTestFactory.CreateTargetUrl(),
+                ReadOnlyMemory<byte>.Empty, EmptyHeaders, TestContext.Current.CancellationToken);
+
+            Assert.Equal(string.Empty, handler.LastRequestBody);
+            Assert.Equal("application/json; charset=utf-8", handler.LastRequest?.Content?.Headers.ContentType?.ToString());
+        }
+
+        [Fact]
         public async Task SendAsync_IssuesHttpPostRequest_ToTargetUrl() {
             FakeHttpMessageHandler handler = new(HttpStatusCode.OK);
             HttpWebhookSender sender = CreateSender(handler);
 
-            await sender.SendAsync(WebhookTestFactory.CreateTargetUrl(), WebhookTestConstants.PayloadJson, EmptyHeaders, TestContext.Current.CancellationToken);
+            await sender.SendAsync(WebhookTestFactory.CreateTargetUrl(), Encoding.UTF8.GetBytes(WebhookTestConstants.PayloadJson), EmptyHeaders, TestContext.Current.CancellationToken);
 
             Assert.NotNull(handler.LastRequest);
             Assert.Equal(HttpMethod.Post, handler.LastRequest.Method);
@@ -86,7 +91,7 @@ public sealed class HttpWebhookSenderTests {
             FakeHttpMessageHandler handler = new(HttpStatusCode.OK);
             HttpWebhookSender sender = CreateSender(handler);
 
-            await sender.SendAsync(WebhookTestFactory.CreateTargetUrl(), WebhookTestConstants.PayloadJson, EmptyHeaders, TestContext.Current.CancellationToken);
+            await sender.SendAsync(WebhookTestFactory.CreateTargetUrl(), Encoding.UTF8.GetBytes(WebhookTestConstants.PayloadJson), EmptyHeaders, TestContext.Current.CancellationToken);
 
             Assert.NotNull(handler.LastRequest);
             Assert.Equal(WebhookTestConstants.PayloadJson, handler.LastRequestBody);
@@ -102,7 +107,7 @@ public sealed class HttpWebhookSenderTests {
                 { "X-Custom-Trace-Id", "trace-999" }
             };
 
-            await sender.SendAsync(WebhookTestFactory.CreateTargetUrl(), WebhookTestConstants.PayloadJson, customHeaders, TestContext.Current.CancellationToken);
+            await sender.SendAsync(WebhookTestFactory.CreateTargetUrl(), Encoding.UTF8.GetBytes(WebhookTestConstants.PayloadJson), customHeaders, TestContext.Current.CancellationToken);
 
             Assert.NotNull(handler.LastRequest);
             Assert.True(handler.LastRequest.Headers.Contains("Wiaoj-Signature"));
@@ -117,7 +122,7 @@ public sealed class HttpWebhookSenderTests {
 
             HttpResponseMessage response = await sender.SendAsync(
                 WebhookTestFactory.CreateTargetUrl(),
-                WebhookTestConstants.PayloadJson,
+                Encoding.UTF8.GetBytes(WebhookTestConstants.PayloadJson),
                 EmptyHeaders,
                 TestContext.Current.CancellationToken);
 
@@ -131,7 +136,7 @@ public sealed class HttpWebhookSenderTests {
             cts.Cancel();
 
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-                sender.SendAsync(WebhookTestFactory.CreateTargetUrl(), WebhookTestConstants.PayloadJson, EmptyHeaders, cts.Token));
+                sender.SendAsync(WebhookTestFactory.CreateTargetUrl(), Encoding.UTF8.GetBytes(WebhookTestConstants.PayloadJson), EmptyHeaders, cts.Token));
         }
     }
 }
