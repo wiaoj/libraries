@@ -3,6 +3,7 @@ using MongoDB.Bson;
 using MongoDB.Bson.IO;
 using MongoDB.Bson.Serialization;
 using System.Buffers;
+using System.Runtime.ExceptionServices;
 
 namespace Wiaoj.Serialization.Bson;
 
@@ -169,18 +170,17 @@ public sealed class BsonSerializer<TKey>(
         cancellationToken.ThrowIfCancellationRequested();
         if(value is null) return;
 
+        await using RecyclableMemoryStream tempStream = streamManager.GetStream();
         try {
-            await using RecyclableMemoryStream tempStream = streamManager.GetStream();
-            using(BsonBinaryWriter writer = new(tempStream)) {
-                // CORRECTED: Pass the type and value in the correct order.
-                BsonSerializer.Serialize(writer, typeof(TValue), value, serializationConfigurator, defaultSerializationArgs);
-            }
-            tempStream.Position = 0;
-            await tempStream.CopyToAsync(stream, cancellationToken).ConfigureAwait(false);
+            using BsonBinaryWriter writer = new(tempStream);
+            BsonSerializer.Serialize(writer, typeof(TValue), value, serializationConfigurator, defaultSerializationArgs);
         }
         catch(Exception ex) when(ex is BsonException or InvalidOperationException) {
             throw new UnsupportedTypeException($"The type '{value?.GetType().FullName ?? typeof(TValue).FullName}' could not be serialized to the stream as BSON.", ex);
         }
+
+        tempStream.Position = 0;
+        await tempStream.CopyToAsync(stream, cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -204,7 +204,8 @@ public sealed class BsonSerializer<TKey>(
             TValue? result = BsonSerializer.Deserialize<TValue>(reader, deserializationConfigurator);
             return new ValueTask<TValue?>(result);
         }
-        catch(Exception ex) when(ex is BsonException or FormatException or IOException) {
+        catch(Exception ex) when(ex is BsonException or FormatException or EndOfStreamException) {
+            RethrowNonFormatStreamFailure(ex);
             throw new DeserializationFormatException($"The input stream does not contain a valid BSON representation for the target type '{typeof(TValue).FullName}'.", ex);
         }
     }
@@ -219,7 +220,8 @@ public sealed class BsonSerializer<TKey>(
             object? result = BsonSerializer.Deserialize(reader, type, deserializationConfigurator);
             return new ValueTask<object?>(result);
         }
-        catch(Exception ex) when(ex is BsonException or FormatException or IOException) {
+        catch(Exception ex) when(ex is BsonException or FormatException or EndOfStreamException) {
+            RethrowNonFormatStreamFailure(ex);
             throw new DeserializationFormatException($"The input stream does not contain a valid BSON representation for the target type '{type.FullName}'.", ex);
         }
     }
@@ -227,11 +229,21 @@ public sealed class BsonSerializer<TKey>(
     /// <inheritdoc />
     public async ValueTask<(bool Success, TValue? Value)> TryDeserializeAsync<TValue>(Stream stream, CancellationToken cancellationToken) {
         try {
-            TValue? result = await DeserializeAsync<TValue>(stream, cancellationToken);
+            TValue? result = await DeserializeAsync<TValue>(stream, cancellationToken).ConfigureAwait(false);
             return (true, result);
         }
         catch(WiaojSerializationException) {
             return (false, default);
+        }
+    }
+
+    private static void RethrowNonFormatStreamFailure(Exception error) {
+        // The driver can wrap errors raised while reading a mapped property. A short BSON
+        // document is a format failure; unrelated I/O failure and cancellation are not.
+        for(Exception? cause = error.InnerException; cause is not null; cause = cause.InnerException) {
+            if(cause is OperationCanceledException || cause is IOException and not EndOfStreamException) {
+                ExceptionDispatchInfo.Throw(cause);
+            }
         }
     }
 }
