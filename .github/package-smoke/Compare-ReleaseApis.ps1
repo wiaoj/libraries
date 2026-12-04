@@ -89,7 +89,7 @@ function Compare-PublishedPackages($Pairs, [string] $WorkPath) {
         if ($id -notmatch '^[a-zA-Z0-9_.-]+$' -or $version -notmatch '^[0-9][a-zA-Z0-9.+-]*$') {
             throw "Invalid baseline identity for $($entry.Project)."
         }
-        $node = [System.Xml.Linq.XElement]::new('PackageDownload')
+        $node = [System.Xml.Linq.XElement]::new([System.Xml.Linq.XName]::Get('PackageDownload'))
         $node.SetAttributeValue('Include', $id)
         $node.SetAttributeValue('Version', "[$version]")
         $items.Add($node)
