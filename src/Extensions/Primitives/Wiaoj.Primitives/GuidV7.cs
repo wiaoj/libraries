@@ -172,7 +172,7 @@ public readonly record struct GuidV7 :
     /// <summary>
     /// Parses a string into a <see cref="GuidV7"/>.
     /// Accepts any standard GUID format (D, N, B, P, X).
-    /// <summary>Parses a string into a <see cref="GuidV7"/>.</summary>
+    /// </summary>
     /// <param name="s">The string to parse.</param>
     /// <returns>A valid <see cref="GuidV7"/>.</returns>
     /// <exception cref="ArgumentNullException">Thrown if <paramref name="s"/> is null.</exception>

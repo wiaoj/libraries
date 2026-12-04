@@ -627,6 +627,9 @@ public readonly record struct HexString :
     }
 
     /// <inheritdoc/>
+    public override int GetHashCode() => string.GetHashCode(this.Value.AsSpan(), StringComparison.Ordinal);
+
+    /// <inheritdoc/>
     public override string ToString() {
         return this.Value;
     }

@@ -29,12 +29,18 @@ public class StripedSnowflakeGenerator : ISnowflakeGenerator {
             throw new ArgumentException("Stripe count must be a power of 2 (e.g., 2, 4, 8, 16).", nameof(stripeCount));
         }
 
-        this._stripeMask = stripeCount - 1;
-        this._stripes = new SnowflakeGenerator[stripeCount];
-
         // Kaç bitin "Kasa Numarası" için gideceğini hesapla.
         // Örn: 16 stripe = 4 bit (2^4 = 16)
         int stripeBits = System.Numerics.BitOperations.Log2((uint)stripeCount);
+
+        long firstNodeId = (long)options.NodeId << stripeBits;
+        if((firstNodeId | (uint)(stripeCount - 1)) > ushort.MaxValue) {
+            throw new ArgumentOutOfRangeException(nameof(options.NodeId),
+                "NodeId and StripeCount combination exceeds 16-bit range.");
+        }
+
+        this._stripeMask = stripeCount - 1;
+        this._stripes = new SnowflakeGenerator[stripeCount];
 
         // Kullanıcının Sequence bitleri ile Kasa bitleri toplamı NodeId alanına sığmalı.
         // Bunu SnowflakeGenerator içinde zaten kontrol ediyoruz ama burada NodeId'yi değiştireceğimiz için dikkatli olmalıyız.
@@ -47,11 +53,7 @@ public class StripedSnowflakeGenerator : ISnowflakeGenerator {
             // Kasa 0 ID'si:  0001 0000 (16)
             // Kasa 1 ID'si:  0001 0001 (17)
             // ...
-            long stripedNodeId = (options.NodeId << stripeBits) | (long)i;
-            if(stripedNodeId > ushort.MaxValue) {
-                throw new ArgumentOutOfRangeException(nameof(options.NodeId),
-                    "NodeId and StripeCount combination exceeds 16-bit range.");
-            }
+            long stripedNodeId = firstNodeId | (uint)i;
             // Yeni options objesi oluştur (Record veya class kopyalama)
             SnowflakeOptions stripeOptions = new() {
                 Epoch = options.Epoch,

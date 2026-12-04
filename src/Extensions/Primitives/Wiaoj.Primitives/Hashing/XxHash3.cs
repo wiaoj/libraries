@@ -483,7 +483,7 @@ public readonly struct XxHash3
     /// <b>zero heap allocations</b> for the writer/buffer machinery itself.
     /// </para>
     /// <para>
-    /// Reentrant usage (calling <see cref="Compute{TState}"/> again from within <paramref name="writeAction"/>
+    /// Reentrant usage (calling <see cref="Compute{TState}(TState, Action{IBufferWriter{byte}, TState})"/> again from within <paramref name="writeAction"/>
     /// on the same thread) remains fully correct: the nested call transparently falls back to renting a fresh
     /// writer instead of reusing the one that is already checked out.
     /// </para>
@@ -902,10 +902,10 @@ public readonly struct XxHash3
     /// hasher, using a pooled backing buffer.
     /// </summary>
     /// <remarks>
-    /// Instances are cached per-thread via <see cref="Rent"/>/<see cref="Return"/> so that, in the common
-    /// (non-reentrant) case, repeated calls to <see cref="XxHash3.Compute{TState}"/> on the same thread perform
+    /// Instances are cached per-thread via <see cref="Rent()"/>/<see cref="Return"/> so that, in the common
+    /// (non-reentrant) case, repeated calls to <see cref="XxHash3.Compute{TState}(TState, Action{IBufferWriter{byte}, TState})"/> on the same thread perform
     /// no heap allocations at all after the first warm-up call. The class is intentionally not <see cref="IDisposable"/>
-    /// on its own public surface — lifetime is fully owned and managed by <see cref="Rent"/>/<see cref="Return"/>.
+    /// on its own public surface — lifetime is fully owned and managed by <see cref="Rent()"/>/<see cref="Return"/>.
     /// </remarks>
     private sealed class StreamingXxHash3Writer : IBufferWriter<byte> {
         private const int DefaultCapacity = 4096;

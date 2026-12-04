@@ -107,8 +107,7 @@ namespace Wiaoj.Primitives.Hashing.Internal {
         /// <param name="source">The data to hash.</param>
         /// <param name="seed">The seed value for this hash computation. The default is zero.</param>
         /// <returns>The computed XXH128 hash.</returns>
-        [CLSCompliant(false)]
-        public static UInt128 HashToUInt128(ReadOnlySpan<byte> source, long seed = 0) {
+            public static UInt128 HashToUInt128(ReadOnlySpan<byte> source, long seed = 0) {
             Hash128 hash = HashToHash128(source, seed);
             return new UInt128(hash.High64, hash.Low64);
         }
@@ -178,8 +177,7 @@ namespace Wiaoj.Primitives.Hashing.Internal {
 #if NET
         /// <summary>Gets the current computed hash value without modifying accumulated state.</summary>
         /// <returns>The hash value for the data already provided.</returns>
-        [CLSCompliant(false)]
-        public UInt128 GetCurrentHashAsUInt128() {
+            public UInt128 GetCurrentHashAsUInt128() {
             Hash128 current = GetCurrentHashAsHash128();
             return new UInt128(current.High64, current.Low64);
         }
