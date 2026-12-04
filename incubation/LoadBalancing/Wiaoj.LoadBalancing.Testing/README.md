@@ -32,3 +32,19 @@ Run the focused suite from the solution directory:
 ```powershell
 dotnet test --project Wiaoj.LoadBalancing.Testing.Tests.Unit/Wiaoj.LoadBalancing.Testing.Tests.Unit.csproj -c Release
 ```
+
+## Pick the right layer
+
+Use the synthetic fixture for deterministic ordering, cancellation, status
+classification, and lease ownership assertions. It is not a substitute for
+the [HTTP integration suite](../Wiaoj.LoadBalancing.Tests.Integration), which
+uses ephemeral loopback where sockets and real response lifetimes matter.
+The [two-backend pilot](../README.md#two-owned-backends-opt-in-integration-recipe)
+verifies routing and quota/no-route semantics using owned services; it does
+not benchmark throughput or certify cross-process failover.
+
+A dedicated chaos suite is **planned**, not part of this test helper or the
+current CI matrix. Keep an opt-in two-backend lifecycle scenario seeded and
+replayable, with recorded events around failure, drain, replacement and
+recovery. Keep CPU throughput and allocation measurement in the separate
+benchmarks. See the [primary test matrix](../README.md#run-focused-tests).

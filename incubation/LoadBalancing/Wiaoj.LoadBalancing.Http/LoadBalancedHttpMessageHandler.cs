@@ -52,10 +52,14 @@ public sealed class LoadBalancedHttpMessageHandler : DelegatingHandler {
         Preca.ThrowIfNull(request);
         HttpTelemetryOutcome telemetry = HttpTelemetryOutcome.LocalFailure;
         try {
+            // A pre-canceled invocation is still a new attempt, not the previous request's route.
             LoadBalancedHttpRequestExtensions.ClearSelectedEndpoint(request);
+            cancellationToken.ThrowIfCancellationRequested();
 
             LoadBalancingContext context = _options.ContextFactory?.Invoke(request) ?? default;
+            cancellationToken.ThrowIfCancellationRequested();
             if(!_loadBalancer.TryAcquire(in context, out ILoadBalancerLease<Uri>? lease)) {
+                cancellationToken.ThrowIfCancellationRequested();
                 telemetry = HttpTelemetryOutcome.PolicyDenied;
                 throw new HttpRequestException(
                     $"No eligible endpoints available in load balancer '{_loadBalancer.PolicyName}'.");
@@ -66,9 +70,12 @@ public sealed class LoadBalancedHttpMessageHandler : DelegatingHandler {
             try {
                 Uri? originalUri = request.RequestUri;
                 try {
+                    cancellationToken.ThrowIfCancellationRequested();
                     request.RequestUri = ResolveTargetUri(lease.Endpoint, originalUri);
+                    cancellationToken.ThrowIfCancellationRequested();
                     LoadBalancedHttpRequestExtensions.SetSelectedEndpoint(request, lease.EndpointId);
                     try {
+                        cancellationToken.ThrowIfCancellationRequested();
                         response = await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
                     } catch(HttpRequestException error) when(error.HttpRequestError == HttpRequestError.ConnectionError) {
                         telemetry = HttpTelemetryOutcome.BackendFailure;

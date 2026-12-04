@@ -1,0 +1,10 @@
+<Project>
+  <Import Project="../../Directory.Packages.props" />
+  <ItemGroup>
+    <PackageVersion Update="Wiaoj.Preconditions" Version="0.4.2-alpha.1" />
+    <PackageVersion Update="Wiaoj.Primitives" Version="0.4.2-alpha.1" />
+    <PackageVersion Include="Wiaoj.RateLimiting" Version="0.4.2-alpha.1" />
+    <PackageVersion Update="BenchmarkDotNet" Version="0.15.8" />
+    <PackageVersion Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.15.3" />
+  </ItemGroup>
+</Project>

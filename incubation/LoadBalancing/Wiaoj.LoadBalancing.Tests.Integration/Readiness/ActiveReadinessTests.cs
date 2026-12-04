@@ -2,6 +2,7 @@ using System.Net;
 using System.Reflection;
 using System.Threading.Channels;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
 using Wiaoj.LoadBalancing.HealthChecks;
 using Wiaoj.LoadBalancing.Policies;
 using Wiaoj.LoadBalancing.Tests.Integration.Fixtures;
@@ -168,6 +169,96 @@ public sealed class ActiveReadinessTests {
         }
         AssertUnready(selector);
         Assert.False(probes.HasPending);
+    }
+
+    [Theory]
+    [InlineData("Transient")]
+    [InlineData("Configuration")]
+    [InlineData("Unexpected")]
+    public async Task FailedCustomProbeDoesNotResetOrSkipTheHealthySibling(string reason) {
+        ManualClock clock = new();
+        var healthy = EndpointId.From("healthy");
+        var pool = new EndpointPool<string>([new(Backend, "bad"), new(healthy, "healthy")],
+            new EndpointPoolOptions { RequireActiveReadiness = true, TimeProvider = clock });
+        var selector = new LoadBalancer<string>(pool, new RoundRobinPolicy<string>());
+        var log = new ProbeLogger();
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestCancellation);
+        int seenHealthy = 0;
+        var monitor = new EndpointReadinessMonitor<string>(pool, (endpoint, _) => {
+            if(endpoint == "healthy") {
+                seenHealthy++;
+                return ValueTask.FromResult(true);
+            }
+            Exception error = reason switch {
+                "Transient" => new HttpRequestException("sensitive synthetic detail"),
+                "Configuration" => new ArgumentException("sensitive synthetic detail"),
+                _ => new FormatException("sensitive synthetic detail")
+            };
+            return ValueTask.FromException<bool>(error);
+        }, Interval, Timeout, log);
+
+        Task run = monitor.RunAsync(stop.Token);
+        try {
+            for(int round = 1; round <= 2; round++) {
+                await clock.ScheduledAsync(Interval);
+                using(var lease = Acquire(selector)) Assert.Equal(healthy, lease.EndpointId);
+                Assert.Equal(round, seenHealthy);
+                Assert.Equal(round, log.Messages.Count);
+                Assert.All(log.Messages, message => Assert.Contains(reason, message, StringComparison.Ordinal));
+                if(round == 1) clock.Advance(Interval);
+            }
+        } finally {
+            await StopAsync(stop, run);
+        }
+    }
+
+    [Fact]
+    public async Task TimeoutDoesNotDetachANonCooperativeProbeAndCallerCancellationWins() {
+        ManualClock clock = new();
+        var pool = new EndpointPool<string>([new(Backend, "blocked"),
+            new(EndpointId.From("other"), "other")],
+            new EndpointPoolOptions { RequireActiveReadiness = true, TimeProvider = clock });
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestCancellation);
+        TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource<bool> release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var log = new ProbeLogger();
+        int calls = 0;
+        var monitor = new EndpointReadinessMonitor<string>(pool, (_, _) => {
+            Interlocked.Increment(ref calls);
+            entered.TrySetResult();
+            return new ValueTask<bool>(release.Task);
+        }, Interval, Timeout, log);
+        Task run = monitor.RunAsync(stop.Token);
+
+        try {
+            await entered.Task.WaitAsync(TestCancellation);
+            await clock.ScheduledAsync(Timeout);
+            clock.Advance(Timeout);
+            Assert.False(run.IsCompleted);
+            Assert.Equal(1, calls);
+            stop.Cancel();
+            Assert.False(run.IsCompleted);
+        } finally {
+            stop.Cancel();
+            release.TrySetException(new IOException("sensitive synthetic detail"));
+            await StopAsync(stop, run);
+        }
+
+        Assert.Equal(1, calls);
+        Assert.Empty(log.Messages);
+    }
+
+    private sealed class ProbeLogger : ILogger {
+        public List<string> Messages { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) {
+            Assert.Null(exception);
+            string message = formatter(state, exception);
+            Assert.DoesNotContain("sensitive", message, StringComparison.Ordinal);
+            Messages.Add(message);
+        }
     }
 
     [Fact]

@@ -62,10 +62,19 @@ public sealed class TelemetryTests {
         await ExpectResponse(HttpStatusCode.OK);
         await ExpectResponse(HttpStatusCode.TooManyRequests);
 
-        using var canceled = new CancellationTokenSource();
-        canceled.Cancel();
-        inner.Cancel = true;
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Send(canceled.Token).AsTask());
+        using var preCanceled = CancellationTokenSource.CreateLinkedTokenSource(Cancellation);
+        preCanceled.Cancel();
+        long acquiredBeforeCancellation = capture.Sum("leases.events", "reserved");
+        int sendsBeforeCancellation = inner.Calls;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Send(preCanceled.Token).AsTask());
+        Assert.Equal(acquiredBeforeCancellation, capture.Sum("leases.events", "reserved"));
+        Assert.Equal(sendsBeforeCancellation, inner.Calls);
+
+        using var canceledDuringTransport = CancellationTokenSource.CreateLinkedTokenSource(Cancellation);
+        inner.BeforeReply = canceledDuringTransport.Cancel;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Send(canceledDuringTransport.Token).AsTask());
+        Assert.Equal(sendsBeforeCancellation + 1, inner.Calls);
+        Assert.Equal(0, Assert.Single(pool.Endpoints).InFlight);
         Assert.True(await pool.DrainAsync(id, Cancellation));
         Assert.True(pool.SetEnabled(id, true));
 
@@ -74,8 +83,9 @@ public sealed class TelemetryTests {
         Assert.Equal(5, capture.Measurements.Count(sample => sample.Name.EndsWith("leases.duration")));
         Assert.Equal(1, capture.Sum("selection.attempts", "NoEligibleBackends"));
         Assert.Equal(1, capture.Sum("selection.exclusions", "cooling"));
-        foreach(string outcome in new[] { "BackendFailure", "PolicyDenied", "Responded", "RateLimited", "Canceled" })
+        foreach(string outcome in new[] { "BackendFailure", "PolicyDenied", "Responded", "RateLimited" })
             Assert.Equal(1, capture.Sum("http.attempts", outcome));
+        Assert.Equal(2, capture.Sum("http.attempts", "Canceled"));
         var warning = Assert.Single(capture.Logs, record => record.Level == LogLevel.Warning);
         Assert.Equal(2102, warning.Event.Id);
         Assert.Contains("CooldownEntered", warning.Message);
@@ -202,9 +212,14 @@ public sealed class TelemetryTests {
 
     private sealed class Backend : HttpMessageHandler {
         public HttpStatusCode Status { get; set; }
-        public bool Cancel { get; set; }
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            Cancel ? Task.FromCanceled<HttpResponseMessage>(cancellationToken) : Task.FromResult(new HttpResponseMessage(Status));
+        public int Calls { get; private set; }
+        public Action? BeforeReply { get; set; }
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) {
+            Calls++;
+            BeforeReply?.Invoke();
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.FromResult(new HttpResponseMessage(Status));
+        }
     }
 
     private sealed class ManualTime : TimeProvider {

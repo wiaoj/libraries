@@ -1,0 +1,35 @@
+name: Load Balancing incubation
+on:
+  pull_request:
+    branches: [feature/load-balanding]
+    paths:
+      - 'incubation/LoadBalancing/**'
+      - '.github/workflows/load-balancing-incubation.yml'
+permissions:
+  contents: read
+jobs:
+  standalone:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: incubation/LoadBalancing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          global-json-file: global.json
+      - run: dotnet restore LoadBalancing.slnx
+      - run: dotnet build LoadBalancing.slnx -c Release --no-restore -p:GeneratePackageOnBuild=false
+      - run: dotnet test --solution LoadBalancing.slnx -c Release --no-build --no-restore
+      - name: Consume isolated local packages outside the repository
+        shell: pwsh
+        env:
+          SMOKE_SCRATCH: ${{ runner.temp }}
+        run: ./package-smoke/Test-Packages.ps1 -ScratchDirectory $env:SMOKE_SCRATCH

@@ -147,8 +147,14 @@ public sealed class EndpointQuotaTests {
 
     [Fact]
     public async Task CanceledCallDoesNotReserveOrSpend() {
-        var pool = new EndpointPool<string>([new(A, "worker")]);
-        var quota = new EndpointRateLimitedLoadBalancer<string>(new(pool, new RoundRobinPolicy<string>()), 1, Window);
+        var services = new ServiceCollection();
+        services.AddLoadBalancing(lb => {
+            lb.AddPool<string>([new(A, "worker")], _ => new RoundRobinPolicy<string>());
+            lb.AddEndpointRateLimiting<string>(1, Window);
+        });
+        using var provider = services.BuildServiceProvider();
+        var pool = provider.GetRequiredService<IEndpointPool<string>>();
+        var quota = provider.GetRequiredService<IEndpointRateLimitedLoadBalancer<string>>();
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(Cancellation);
         cancellation.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => quota.AcquireAsync(default, cancellation.Token).AsTask());

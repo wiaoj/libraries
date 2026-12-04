@@ -9,7 +9,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Wiaoj.Preconditions" Version="0.4.2-alpha.1" />
+    <PackageReference Include="Wiaoj.Preconditions" />
   </ItemGroup>
 
 </Project>
