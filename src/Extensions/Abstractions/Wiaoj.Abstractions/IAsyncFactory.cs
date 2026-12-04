@@ -16,7 +16,7 @@
 /// before a parameterless materialization step.
 /// </para>
 /// <para>
-/// Also consumed directly by <see cref="AsyncLazy{T}"/>'s
+/// Also consumed directly by <c>AsyncLazy&lt;T&gt;</c>'s
 /// <c>AsyncLazy(IAsyncFactory&lt;T&gt;)</c> constructor, which wraps <see cref="CreateAsync"/>
 /// to provide thread-safe, run-once lazy initialization.
 /// </para>

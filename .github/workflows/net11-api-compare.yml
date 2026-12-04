@@ -1,7 +1,7 @@
 name: .NET 11 published API comparison
 on:
   pull_request:
-    branches: [cloud/net11-migration-audit, main]
+    branches: [cloud/net11-migration-audit, cloud/net11-runtime-migration, main]
 permissions:
   contents: read
 jobs:
@@ -140,7 +140,7 @@ jobs:
           printf 'Published API findings did not change for %s. Normal package validation remains a separate gate.\n' "$PACKAGE_ID"
   compare-all:
     name: All release-filter APIs
-    if: github.head_ref == 'cloud/net11-runtime-migration'
+    if: github.head_ref == 'cloud/net11-runtime-migration' || github.base_ref == 'cloud/net11-runtime-migration'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
