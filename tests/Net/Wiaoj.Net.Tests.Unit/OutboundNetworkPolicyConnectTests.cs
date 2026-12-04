@@ -52,6 +52,18 @@ public sealed class OutboundNetworkPolicyConnectTests : IDisposable {
     }
 
     [Fact]
+    public async Task Should_Report_NoData_When_Resolver_Returns_No_Addresses() {
+        FakeDnsResolver resolver = new(new Dictionary<string, IPAddress[]> { ["empty.test"] = [] });
+
+        SocketException error = await Assert.ThrowsAsync<SocketException>(
+            async () => await LoopbackAllowed.ConnectAsync("empty.test", this.Port, resolver, Ct));
+
+        Assert.Equal(SocketError.NoData, error.SocketErrorCode);
+        Assert.Equal(1, resolver.Lookups);
+        Assert.False(this._listener.Pending());
+    }
+
+    [Fact]
     public async Task Should_Refuse_A_Blocked_Port_Before_Resolving() {
         FakeDnsResolver resolver = new(new Dictionary<string, IPAddress[]>());
         OutboundNetworkPolicy policy = LoopbackAllowed with { AllowedPorts = new HashSet<int> { 587 } };

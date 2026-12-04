@@ -304,7 +304,8 @@ public sealed record OutboundNetworkPolicy {
     /// <param name="port">The port to connect to.</param>
     /// <param name="cancellationToken">Cancels the resolution and the connection.</param>
     /// <returns>The connected socket, owned by the caller.</returns>
-    /// <exception cref="OutboundNetworkPolicyException">The port, or every address the host resolves to, is refused.</exception>
+    /// <exception cref="OutboundNetworkPolicyException">The port or every candidate address is refused by the policy.</exception>
+    /// <exception cref="SocketException">Resolution or dialing failed. An empty DNS answer is reported as <see cref="SocketError.NoData"/>.</exception>
     public ValueTask<Socket> ConnectAsync(string host, int port, CancellationToken cancellationToken = default) {
         return this.ConnectAsync(host, port, DnsResolver.System, cancellationToken);
     }
@@ -320,7 +321,8 @@ public sealed record OutboundNetworkPolicy {
     /// <param name="resolver">Resolves host names; an IP literal is decided without it.</param>
     /// <param name="cancellationToken">Cancels the resolution and the connection.</param>
     /// <returns>The connected socket, owned by the caller.</returns>
-    /// <exception cref="OutboundNetworkPolicyException">The port, or every address the host resolves to, is refused.</exception>
+    /// <exception cref="OutboundNetworkPolicyException">The port or every candidate address is refused by the policy.</exception>
+    /// <exception cref="SocketException">Resolution or dialing failed. An empty DNS answer is reported as <see cref="SocketError.NoData"/>.</exception>
     /// <remarks>
     /// The check is the one the HTTP handler makes, at the same moment: the host is resolved once and only an allowed
     /// address is connected to, so DNS cannot answer differently between the check and the connection. Several allowed

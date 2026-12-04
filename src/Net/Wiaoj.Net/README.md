@@ -147,6 +147,7 @@ Without dependency injection, pass the resolver to `UseOutboundNetworkPolicy(pol
 
 - **IP literals** never reach the resolver; the policy decides them directly.
 - **Unresolvable hosts:** throw `SocketException` for a host that cannot be resolved, as the system resolver does. `CheckHostAsync` reports it as `Unresolvable`, and any other exception propagates.
+- **Empty answers:** `CheckHostAsync` reports `Unresolvable`. Direct connection attempts stop before dialing with `SocketException` (`SocketError.NoData`); `HttpClient` wraps it in `HttpRequestException`. This does not assert that the host name does not exist and is not a policy refusal. Inspect the inner socket error for this diagnosis rather than relying on the outer HTTP error category.
 - **Why an abstract class:** like `TimeProvider`, so members added later can be `virtual` without breaking existing implementations.
 ## Metrics
 
@@ -163,7 +164,7 @@ builder.Services.AddOpenTelemetry().WithMetrics(metrics => metrics.AddMeter("Wia
 
 - **What is counted:** `outbound.refused` counts destinations refused by `UseOutboundNetworkPolicy` / `AddOutboundNetworkPolicy` (`stage=connect`) and by `ProxiedDestinationCheckHandler` / `AddProxiedDestinationCheck` (`stage=request`). A proxied deployment therefore does not read as "no refusals". `CheckHostAsync` on its own is an answer to a question, not an outbound request, so it records no refusal.
 - **Several addresses:** when a host resolves to several refused addresses, the refusal is counted once, as `blocked_network` if any address is in a blocked network, otherwise as `address`.
-- **DNS timing:** the histogram covers host names resolved through the `DnsResolver`, including a custom one. IP literals are not resolved, so they are not recorded. For `DnsResolver.System`, .NET's own `dns.lookup.duration` measures the same lookup.
+- **DNS timing:** the histogram covers host names resolved through the `DnsResolver`, including a custom one. An empty answer records `outcome=failure`, not a policy refusal. IP literals are not resolved, so they are not recorded. For `DnsResolver.System`, .NET's own `dns.lookup.duration` measures the same lookup.
 - **No host, port or address tags:** those values come from whoever supplied the URL, and an attacker could make each one unique and flood the metrics backend.
 - **Packages keep their own context:** Webhooks counts refused *deliveries* per endpoint in `wiaoj.webhooks.ssrf.blocked.count`. That is the same event at another level, not a second one.
 ## Proxies

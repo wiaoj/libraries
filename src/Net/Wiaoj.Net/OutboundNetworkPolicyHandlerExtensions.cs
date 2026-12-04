@@ -94,6 +94,9 @@ public static class OutboundNetworkPolicyHandlerExtensions {
         }
 
         IPAddress[] resolved = await DnsResolver.ResolveOrParseAsync(resolver, endpoint.Host, cancellationToken).ConfigureAwait(false);
+        if(resolved.Length == 0) {
+            throw new SocketException((int)SocketError.NoData, "DNS returned no addresses.");
+        }
 
         // Refused addresses are dropped before ordering, so they are never attempted and never delay an allowed one.
         List<IPAddress> allowed = new(resolved.Length);
