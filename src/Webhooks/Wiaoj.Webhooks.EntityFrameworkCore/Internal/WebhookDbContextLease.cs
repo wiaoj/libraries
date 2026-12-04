@@ -24,13 +24,17 @@ internal readonly struct WebhookDbContextLease<TDbContext> : IAsyncDisposable wh
     /// <summary>
     /// Opens a scope and resolves the context, checking that <c>ApplyWebhooks</c> mapped <typeparamref name="TEntity"/>.
     /// </summary>
-    public static WebhookDbContextLease<TDbContext> Open<TEntity>(IServiceScopeFactory scopeFactory) where TEntity : class {
+    public static WebhookDbContextLease<TDbContext> Open<TEntity>(IServiceScopeFactory scopeFactory) where TEntity : class =>
+        Open<TEntity>(scopeFactory, "ApplyWebhooks");
+
+    internal static WebhookDbContextLease<TDbContext> Open<TEntity>(IServiceScopeFactory scopeFactory, string mappingMethod)
+        where TEntity : class {
         AsyncServiceScope scope = scopeFactory.CreateAsyncScope();
         try {
             TDbContext context = scope.ServiceProvider.GetRequiredService<TDbContext>();
             if(context.Model.FindEntityType(typeof(TEntity)) is null) {
                 throw new InvalidOperationException(
-                    $"'{typeof(TDbContext).Name}' does not map '{typeof(TEntity).Name}'. Call modelBuilder.ApplyWebhooks() in its OnModelCreating.");
+                    $"'{typeof(TDbContext).Name}' does not map '{typeof(TEntity).Name}'. Call modelBuilder.{mappingMethod}() in its OnModelCreating.");
             }
 
             return new WebhookDbContextLease<TDbContext>(scope, context);

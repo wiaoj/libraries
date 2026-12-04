@@ -14,6 +14,7 @@ internal sealed class WebhookJobHandler : IWebhookJobHandler {
     private readonly IWebhookEndpointResolver _endpointResolver;
     private readonly ISerializer<WebhookSerializerKey> _serializer;
     private readonly WebhookPipelineRunner _pipelineRunner;
+    private readonly WebhookEndpointHealthMonitor? _health;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<WebhookJobHandler> _logger;
     private readonly WebhookJobExecutionGuard _guard;
@@ -48,7 +49,8 @@ internal sealed class WebhookJobHandler : IWebhookJobHandler {
         ILogger<WebhookJobHandler> logger,
         WebhookJobExecutionGuard guard,
         IOptions<WebhookOptions> webhookOptions,
-        IOptions<WebhookRecoveryOptions> recoveryOptions) {
+        IOptions<WebhookRecoveryOptions> recoveryOptions,
+        WebhookEndpointHealthMonitor? health = null) {
         Preca.ThrowIfNull(store);
         Preca.ThrowIfNull(endpointResolver);
         Preca.ThrowIfNull(serializer);
@@ -65,6 +67,7 @@ internal sealed class WebhookJobHandler : IWebhookJobHandler {
         this._pipelineRunner = pipelineRunner;
         this._timeProvider = timeProvider;
         this._logger = logger;
+        this._health = health;
         this._guard = guard;
         this._instanceId = webhookOptions.Value.InstanceId;
         this._leaseDuration = recoveryOptions.Value.RecoveryLeaseDuration;
@@ -136,7 +139,11 @@ internal sealed class WebhookJobHandler : IWebhookJobHandler {
 
         context.SetCausality(new WebhookCausality(job.HopCount, job.CausalChain));
 
-        WebhookDeliveryAttempt attempt = await this._pipelineRunner.RunAsync(context, cancellationToken);
+        bool suspended = this._health is not null && await this._health.IsSuspendedAsync(endpoint, cancellationToken).ConfigureAwait(false);
+        WebhookDeliveryAttempt attempt = suspended
+            ? WebhookDeliveryAttempt.Create(job.EndpointId, priorAttempts.Count + 1, UnixTimestamp.From(this._timeProvider),
+                TimeSpan.Zero, WebhookDeliveryResult.Permanent("Webhook endpoint is suspended.", PermanentFailureReason.EndpointDisabled))
+            : await this._pipelineRunner.RunAsync(context, cancellationToken);
 
         await this._store.RecordAttemptAsync(job.Id, attempt, cancellationToken);
         this._logger.LogStoreAttemptRecorded(job.Id, attempt.AttemptNumber, attempt.IsSuccess, attempt.Duration.TotalMilliseconds);
@@ -162,6 +169,9 @@ internal sealed class WebhookJobHandler : IWebhookJobHandler {
         }
 
         this._logger.LogStoreStatusUpdated(job.Id, newStatus);
+        if(this._health is not null && !suspended) {
+            await this._health.ObserveAsync(endpoint, attempt.Result, cancellationToken).ConfigureAwait(false);
+        }
 
         int? statusCode = attempt.Result switch {
             WebhookDeliveryResult.Delivered d => d.StatusCode,

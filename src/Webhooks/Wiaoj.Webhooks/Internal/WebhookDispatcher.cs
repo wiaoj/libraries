@@ -12,6 +12,7 @@ internal sealed class WebhookDispatcher : IWebhookDispatcher {
     private readonly WebhookPipelineRunner _pipelineRunner;
     private readonly ISerializer<WebhookSerializerKey> _serializer;
     private readonly IWebhookEventRegistry _eventRegistry;
+    private readonly WebhookEndpointHealthMonitor? _health;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<WebhookDispatcher> _logger;
 
@@ -23,7 +24,8 @@ internal sealed class WebhookDispatcher : IWebhookDispatcher {
         ISerializer<WebhookSerializerKey> serializer,
         IWebhookEventRegistry eventRegistry,
         TimeProvider timeProvider,
-        ILogger<WebhookDispatcher> logger) {
+        ILogger<WebhookDispatcher> logger,
+        WebhookEndpointHealthMonitor? health = null) {
 
         Preca.ThrowIfNull(store);
         Preca.ThrowIfNull(transport);
@@ -42,6 +44,7 @@ internal sealed class WebhookDispatcher : IWebhookDispatcher {
         this._eventRegistry = eventRegistry;
         this._timeProvider = timeProvider;
         this._logger = logger;
+        this._health = health;
     }
 
     /// <inheritdoc/>
@@ -56,6 +59,8 @@ internal sealed class WebhookDispatcher : IWebhookDispatcher {
         Preca.ThrowIfNullOrWhiteSpace(partitionKey.Value);
 
         cancellationToken.ThrowIfCancellationRequested();
+
+        await this.RejectSuspendedAsync(endpointId, cancellationToken).ConfigureAwait(false);
 
         string eventName = this._eventRegistry.GetEventName<TEvent>();
         this._logger.LogDispatchStarting(eventName, endpointId);
@@ -132,6 +137,8 @@ internal sealed class WebhookDispatcher : IWebhookDispatcher {
             return [];
         }
 
+        await this.RejectSuspendedAsync(endpointId, cancellationToken).ConfigureAwait(false);
+
         string eventName = this._eventRegistry.GetEventName<TEvent>();
         string batchId = WebhookDispatchBatchId.New().ToString();
         DateTimeOffset now = this._timeProvider.GetUtcNow();
@@ -205,6 +212,8 @@ internal sealed class WebhookDispatcher : IWebhookDispatcher {
 
         cancellationToken.ThrowIfCancellationRequested();
 
+        await this.RejectSuspendedAsync(jobRecord.EndpointId, cancellationToken).ConfigureAwait(false);
+
         if(!this._eventRegistry.TryGetEventType(jobRecord.EventType, out Type? eventType) || eventType is null) {
             throw new InvalidOperationException($"Cannot replay job '{jobId}': Event type '{jobRecord.EventType}' is not registered in the event registry.");
         }
@@ -257,6 +266,8 @@ internal sealed class WebhookDispatcher : IWebhookDispatcher {
 
         Stopwatch stopwatch = Stopwatch.StartNew();
         try {
+            WebhookEndpointHealth? health = this._health is not null
+                ? await this._health.GetAsync(endpoint, cancellationToken).ConfigureAwait(false) : null;
             WebhookDeliveryAttempt attempt = await this._pipelineRunner.RunAsync(context, cancellationToken).ConfigureAwait(false);
             stopwatch.Stop();
 
@@ -266,6 +277,10 @@ internal sealed class WebhookDispatcher : IWebhookDispatcher {
                 WebhookDeliveryResult.PermanentFailure pf => pf.StatusCode,
                 _ => null
             };
+
+            if(this._health is not null && attempt.Result is WebhookDeliveryResult.Delivered { StatusCode: >= 200 and <= 299 }) {
+                await this._health.ReactivateAsync(endpoint, health, cancellationToken).ConfigureAwait(false);
+            }
 
             string? responseBody = attempt.Result switch {
                 WebhookDeliveryResult.Delivered d => d.ResponseBody,
@@ -287,9 +302,17 @@ internal sealed class WebhookDispatcher : IWebhookDispatcher {
                 error,
                 pingId);
         }
-        catch(Exception ex) {
+        catch(Exception ex) when(!cancellationToken.IsCancellationRequested) {
             stopwatch.Stop();
             return new WebhookPingResult(false, null, stopwatch.Elapsed, endpoint.TargetUrl.Host, null, ex.Message, pingId);
+        }
+    }
+
+    private async ValueTask RejectSuspendedAsync(WebhookEndpointId endpointId, CancellationToken cancellationToken) {
+        if(this._health is not null
+            && await this._endpointResolver.ResolveAsync(endpointId, cancellationToken).ConfigureAwait(false) is WebhookEndpoint endpoint
+            && await this._health.IsSuspendedAsync(endpoint, cancellationToken).ConfigureAwait(false)) {
+            throw new WebhookEndpointSuspendedException(endpointId);
         }
     }
 }

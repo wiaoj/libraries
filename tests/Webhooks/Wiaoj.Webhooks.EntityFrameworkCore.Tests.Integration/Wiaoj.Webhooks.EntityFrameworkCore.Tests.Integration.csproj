@@ -15,6 +15,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\..\src\Extensions\Security\Wiaoj.Security.Testing\Wiaoj.Security.Testing.csproj" />
     <ProjectReference Include="..\..\..\src\Webhooks\Wiaoj.Webhooks.EntityFrameworkCore\Wiaoj.Webhooks.EntityFrameworkCore.csproj" />
   </ItemGroup>
 
