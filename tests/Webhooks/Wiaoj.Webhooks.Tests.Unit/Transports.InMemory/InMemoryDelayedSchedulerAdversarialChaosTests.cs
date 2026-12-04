@@ -104,7 +104,7 @@ public sealed class InMemoryDelayedSchedulerAdversarialChaosTests {
             // Act: Dispatch concurrent scheduling flood
             Task[] producers = [.. Enumerable.Range(0, totalJobs).Select(i => Task.Run(() => {
                 WebhookDeliveryJob job = WebhookTestFactory.CreateJob(WebhookTestFactory.CreateEndpointId($"ep_{i}"));
-                scheduledJobs[job.Id.Value] = job;
+                scheduledJobs[job.Id.ToString()] = job;
                 TimeSpan randomDelay = TimeSpan.FromMilliseconds((i % 50) + 10);
                 scheduler.Schedule(job, randomDelay, TestContext.Current.CancellationToken);
             }))];
@@ -121,7 +121,7 @@ public sealed class InMemoryDelayedSchedulerAdversarialChaosTests {
             while(receivedCount < totalJobs && await channel.Reader.WaitToReadAsync(timeoutCts.Token)) {
                 while(channel.Reader.TryRead(out WebhookDeliveryJob? dequeued)) {
                     Assert.NotNull(dequeued);
-                    Assert.True(scheduledJobs.ContainsKey(dequeued.Id.Value));
+                    Assert.True(scheduledJobs.ContainsKey(dequeued.Id.ToString()));
                     receivedCount++;
                 }
             }

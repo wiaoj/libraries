@@ -103,7 +103,7 @@ public sealed class InMemoryWebhookTransport : IWebhookTransport, IDisposable {
             return;
         }
 
-        this._logger.LogJobEnqueuingImmediate(job.Id.Value, job.EndpointId.Value);
+        this._logger.LogJobEnqueuingImmediate(job.Id.ToString(), job.EndpointId.Value);
         await this._channel.Writer.WriteAsync(job, cancellationToken);
     }
 

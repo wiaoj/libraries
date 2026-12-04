@@ -157,6 +157,11 @@ spelling is accepted in text, JSON, and route binding. Empty, unprefixed,
 upper-case, hyphenated, and malformed values are rejected. A plain UUIDv7
 reveals its creation timestamp; it is not an authorization token.
 
+Set `Codec = IdentifierCodec.Plain` on an `[Identifier]` declaration when its public
+text must always use the plain codec, regardless of the host's configured codec.
+The default, `IdentifierCodec.Current`, continues to follow the host.
+This is a per-type declaration, not a runtime override or an authentication setting.
+
 The existing AES and key-ring codecs are Snowflake-only. With those codecs,
 GUID formatting/parsing fails rather than silently emitting or accepting
 plaintext. Use a host configured explicitly with `PlainIdCodec` for GUID-backed

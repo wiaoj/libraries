@@ -77,6 +77,17 @@ public sealed class GeneratorDiagnosticsTests {
     }
 
     [Fact]
+    public void Should_Refuse_An_Unknown_Identifier_Codec() {
+        var (diagnostics, _, files) = Run("""
+            using Wiaoj.Identifiers;
+            [Identifier("bad", Codec = (IdentifierCodec)99)] public readonly partial record struct BadId;
+            """);
+
+        Assert.Equal(["WIAOJID006"], Ids(diagnostics));
+        Assert.Equal(0, files);
+    }
+
+    [Fact]
     public void Should_Generate_For_An_Identifier_In_The_Global_Namespace() {
         (ImmutableArray<Diagnostic> diagnostics, ImmutableArray<Diagnostic> errors, int files) = Run("""
             [Wiaoj.Identifiers.Identifier("g")] public readonly partial record struct GlobalId;

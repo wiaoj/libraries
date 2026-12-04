@@ -104,7 +104,7 @@
 
 //        return Results.Accepted(value: new {
 //            Message = "Webhook dispatched (Store-First -> In-Memory Fast-Path Accepted)!",
-//            JobId = handle.JobId.Value,
+//            JobId = handle.JobId.ToString(),
 //            TargetEndpoint = target,
 //            Event = @event
 //        });
@@ -123,7 +123,7 @@
 
 //        return Results.Accepted(value: new {
 //            Message = "Fixed order dispatched! Sending again with same orderId will trigger BloomFilter deduplication.",
-//            JobId = handle.JobId.Value,
+//            JobId = handle.JobId.ToString(),
 //            TargetEndpoint = target,
 //            Event = @event
 //        });
@@ -135,7 +135,7 @@
 //app.MapGet("/api/webhooks/jobs/{jobId}", async (
 //    string jobId,
 //    [FromServices] IWebhookStore store) => {
-//        WebhookJobRecord? job = await store.GetJobAsync(new WebhookJobId(jobId));
+//        WebhookJobRecord? job = await store.GetJobAsync(WebhookJobId.Parse(jobId));
 //        return job is not null ? Results.Ok(job) : Results.NotFound(new { Message = $"Job '{jobId}' not found." });
 //    });
 
@@ -165,10 +165,10 @@
 //app.MapPost("/api/webhooks/jobs/{jobId}/replay", async (
 //    string jobId,
 //    [FromServices] IWebhookDispatcher dispatcher) => {
-//        WebhookDeliveryHandle handle = await dispatcher.ReplayAsync(new WebhookJobId(jobId));
+//        WebhookDeliveryHandle handle = await dispatcher.ReplayAsync(WebhookJobId.Parse(jobId));
 //        return Results.Accepted(value: new {
 //            Message = "Job successfully re-enqueued for immediate replay!",
-//            JobId = handle.JobId.Value
+//            JobId = handle.JobId.ToString()
 //        });
 //    });
 

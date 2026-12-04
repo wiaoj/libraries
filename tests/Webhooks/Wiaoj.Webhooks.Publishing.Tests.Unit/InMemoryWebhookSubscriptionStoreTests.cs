@@ -12,7 +12,7 @@ public sealed class InMemoryWebhookSubscriptionStoreTests {
     [Fact]
     public async Task SaveAndGet_RetrievesStoredSubscriptionSuccessfully() {
         // Arrange
-        WebhookSubscriptionId id = WebhookSubscriptionId.NewId();
+        WebhookSubscriptionId id = WebhookSubscriptionId.New();
         WebhookEndpointId endpointId = new("ep-store-test");
         WebhookSubscription subscription = new(id, endpointId, "order.*") {
             Description = "Accounting service subscription"
@@ -49,7 +49,7 @@ public sealed class InMemoryWebhookSubscriptionStoreTests {
     [Fact]
     public async Task GetSubscriptionAsync_ReturnsNull_WhenIdNotFound() {
         // Act
-        WebhookSubscription? result = await this._store.GetSubscriptionAsync(WebhookSubscriptionId.NewId());
+        WebhookSubscription? result = await this._store.GetSubscriptionAsync(WebhookSubscriptionId.New());
 
         // Assert
         Assert.Null(result);

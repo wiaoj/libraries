@@ -34,7 +34,7 @@ internal sealed class EfCoreWebhookStore<TDbContext> : IWebhookStore where TDbCo
         await using WebhookDbContextLease<TDbContext> lease = Open();
         DbSet<WebhookJobEntity> jobs = lease.Context.Set<WebhookJobEntity>();
 
-        string id = job.Id.Value;
+        string id = job.Id.ToString();
         WebhookJobEntity? existing = await jobs
             .Include(static j => j.Attempts)
             .FirstOrDefaultAsync(j => j.Id == id, cancellationToken)
@@ -42,7 +42,7 @@ internal sealed class EfCoreWebhookStore<TDbContext> : IWebhookStore where TDbCo
 
         // Saving a job that already exists replaces its state, as the in-memory store does.
         if(existing is null) {
-            jobs.Add(WebhookEntityMapper.ToEntity(job));
+            jobs.Add(WebhookEntityMapper.ToEntity(job, id));
         }
         else {
             WebhookEntityMapper.CopyState(job, existing);
@@ -61,7 +61,7 @@ internal sealed class EfCoreWebhookStore<TDbContext> : IWebhookStore where TDbCo
 
         string[] ids = new string[jobs.Count];
         for(int i = 0; i < ids.Length; i++) {
-            ids[i] = jobs[i].Id.Value;
+            ids[i] = jobs[i].Id.ToString();
         }
 
         Dictionary<string, WebhookJobEntity> existing = await set
@@ -70,13 +70,15 @@ internal sealed class EfCoreWebhookStore<TDbContext> : IWebhookStore where TDbCo
             .ToDictionaryAsync(static j => j.Id, StringComparer.Ordinal, cancellationToken)
             .ConfigureAwait(false);
 
-        foreach(WebhookJobRecord job in jobs) {
-            if(existing.TryGetValue(job.Id.Value, out WebhookJobEntity? entity)) {
+        for(int i = 0; i < jobs.Count; i++) {
+            WebhookJobRecord job = jobs[i];
+            string id = ids[i];
+            if(existing.TryGetValue(id, out WebhookJobEntity? entity)) {
                 WebhookEntityMapper.CopyState(job, entity);
             }
             else {
-                entity = WebhookEntityMapper.ToEntity(job);
-                existing[job.Id.Value] = entity;
+                entity = WebhookEntityMapper.ToEntity(job, id);
+                existing[id] = entity;
                 set.Add(entity);
             }
         }
@@ -89,7 +91,7 @@ internal sealed class EfCoreWebhookStore<TDbContext> : IWebhookStore where TDbCo
     public async Task<WebhookJobRecord?> GetJobAsync(WebhookJobId jobId, CancellationToken cancellationToken = default) {
         await using WebhookDbContextLease<TDbContext> lease = Open();
 
-        string id = jobId.Value;
+        string id = jobId.ToString();
         WebhookJobEntity? entity = await lease.Context.Set<WebhookJobEntity>()
             .AsNoTracking()
             .Include(static j => j.Attempts)
@@ -134,7 +136,7 @@ internal sealed class EfCoreWebhookStore<TDbContext> : IWebhookStore where TDbCo
         CancellationToken cancellationToken) {
         await using WebhookDbContextLease<TDbContext> lease = Open();
 
-        string id = jobId.Value;
+        string id = jobId.ToString();
         bool releasesLease = ReleasesLease(status);
         bool completes = status is WebhookJobStatus.Delivered or WebhookJobStatus.DeadLettered;
         long completedAt = WebhookEntityMapper.ToTicks(this._timeProvider.GetUtcNow());
@@ -171,7 +173,7 @@ internal sealed class EfCoreWebhookStore<TDbContext> : IWebhookStore where TDbCo
 
         await using WebhookDbContextLease<TDbContext> lease = Open();
 
-        string id = jobId.Value;
+        string id = jobId.ToString();
         long now = WebhookEntityMapper.ToTicks(this._timeProvider.GetUtcNow());
         long expiresAt = now + duration.Ticks;
 
@@ -202,7 +204,7 @@ internal sealed class EfCoreWebhookStore<TDbContext> : IWebhookStore where TDbCo
 
         await using WebhookDbContextLease<TDbContext> lease = Open();
 
-        string id = jobId.Value;
+        string id = jobId.ToString();
         bool exists = await lease.Context.Set<WebhookJobEntity>()
             .AnyAsync(j => j.Id == id, cancellationToken)
             .ConfigureAwait(false);

@@ -6,7 +6,7 @@ namespace Wiaoj.Webhooks.Internal;
 /// Thread-safe, high-performance in-memory implementation of <see cref="IWebhookStore"/> backed by <see cref="ConcurrentDictionary{TKey, TValue}"/>.
 /// </summary>
 internal sealed class InMemoryWebhookStore : IWebhookStore {
-    private readonly ConcurrentDictionary<WebhookJobId, WebhookJobRecord> _jobs = new(WebhookJobId.OrdinalComparer);
+    private readonly ConcurrentDictionary<WebhookJobId, WebhookJobRecord> _jobs = new();
     private readonly ConcurrentDictionary<WebhookEndpointId, List<WebhookJobId>> _endpointIndex = new(WebhookEndpointId.OrdinalComparer);
     private readonly Lock _lock = new();
     private readonly TimeProvider _timeProvider;
@@ -266,7 +266,7 @@ internal sealed class InMemoryWebhookStore : IWebhookStore {
 
                 deleted++;
                 if(this._endpointIndex.TryGetValue(job.EndpointId, out List<WebhookJobId>? jobIds)) {
-                    jobIds.RemoveAll(id => WebhookJobId.OrdinalComparer.Equals(id, job.Id));
+                    jobIds.RemoveAll(id => id == job.Id);
                     if(jobIds.Count == 0) {
                         this._endpointIndex.TryRemove(job.EndpointId, out _);
                     }

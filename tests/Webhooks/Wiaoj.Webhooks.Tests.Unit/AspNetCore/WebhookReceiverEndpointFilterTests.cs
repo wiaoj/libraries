@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using System.Text;
+using Wiaoj.Idempotency;
 using Wiaoj.Serialization;
 using Wiaoj.Serialization.SystemTextJson;
 using Wiaoj.Webhooks.AspNetCore;
@@ -291,14 +292,22 @@ public sealed class WebhookReceiverEndpointFilterTests {
     public sealed class TheIdempotencyAndDeduplication {
         private readonly HmacSha256WebhookSigner _signer = new();
 
-        [Fact]
-        public async Task InvokeAsync_WhenDuplicateRequestArrives_ShortCircuitsWith200Ok_WithoutInvokingHandler() {
+        [Theory]
+        [InlineData(null)]
+        [InlineData("vendor-event-123")]
+        public async Task InvokeAsync_WhenDuplicateRequestArrives_ShortCircuitsWith200Ok_WithoutInvokingHandler(string? externalDeliveryId) {
             // Arrange
             const string body = "{\"OrderId\":\"ORD-DUP\"}";
             UnixTimestamp now = UnixTimestamp.Now;
             WebhookSignature sig = this._signer.Sign(Encoding.UTF8.GetBytes(body), Encoding.UTF8.GetBytes(SecretKey), now);
 
             (DefaultHttpContext httpContext, _, _) = CreateContext(body, sig.HeaderValue);
+
+            if(externalDeliveryId is not null) {
+                httpContext.Request.Headers[WebhookHeaderNames.WebhookId] = externalDeliveryId;
+                Assert.Equal(new IdempotencyKey($"inbound:id:{externalDeliveryId}"),
+                    WebhookReceiverPolicy.DefaultIdempotencyKeyExtractor(httpContext, Encoding.UTF8.GetBytes(body)));
+            }
 
             int handlerInvocationCount = 0;
             Delegate handler = () => { handlerInvocationCount++; return Results.Ok(); };

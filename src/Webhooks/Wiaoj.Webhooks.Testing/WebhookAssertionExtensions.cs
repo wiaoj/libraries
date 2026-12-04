@@ -106,7 +106,7 @@ public static class WebhookAssertionExtensions {
 
         bool matched = transport.EnqueuedJobs.Any(j => j.Job.Id == jobId);
         if(!matched) {
-            throw new InvalidOperationException($"Expected job '{jobId.Value}' to be enqueued in transport, but it was not found.");
+            throw new InvalidOperationException($"Expected job '{jobId.ToString()}' to be enqueued in transport, but it was not found.");
         }
     }
 

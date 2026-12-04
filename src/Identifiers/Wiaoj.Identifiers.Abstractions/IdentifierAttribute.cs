@@ -29,4 +29,7 @@ public sealed class IdentifierAttribute(string prefix) : Attribute {
 
     /// <summary>Gets or sets the backing value for this identifier. The default is Snowflake.</summary>
     public IdentifierKind Kind { get; set; }
+
+    /// <summary>Gets or sets the text codec policy. The default uses the host's current codec.</summary>
+    public IdentifierCodec Codec { get; set; }
 }

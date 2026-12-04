@@ -51,7 +51,7 @@ public sealed class ShardedWebhookTransportTests {
     private static WebhookDeliveryJob JobFor(string partitionKey) {
         WebhookEndpointId endpoint = WebhookTestFactory.CreateEndpointId(partitionKey);
         return WebhookTestFactory.CreateJob(
-            WebhookJobId.NewJobId(), endpoint, WebhookTestFactory.CreatePartitionKey(partitionKey),
+            WebhookJobId.New(), endpoint, WebhookTestFactory.CreatePartitionKey(partitionKey),
             WebhookTestConstants.EventTypeValue, WebhookTestFactory.CreateEvent());
     }
 

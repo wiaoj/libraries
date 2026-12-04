@@ -47,7 +47,7 @@ internal sealed class StandardHeadersMiddleware : IWebhookMiddleware {
         }
 
         if(this._options.IncludeWebhookId) {
-            context.SetHeader(this._options.WebhookIdHeaderName, context.JobId.Value);
+            context.SetHeader(this._options.WebhookIdHeaderName, context.JobId.ToString());
         }
 
         if(this._options.IncludeWebhookEvent) {
