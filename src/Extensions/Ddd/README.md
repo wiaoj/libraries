@@ -269,29 +269,37 @@ Unlike other libraries that force a specific JSON library, **Wiaoj.Ddd** leverag
 
 ### DbContext Registration Modes
 
-The Outbox and Domain Event infrastructure (interceptors, dispatcher, background
-processor) is registered as singletons and works identically across
-**all** EF Core DbContext registration modes — `AddDbContext` (scoped),
-`AddDbContextPool` (pooled), and `AddDbContextFactory`.
+Register DDD services once with `AddEntityFrameworkCore<TContext>()`, apply the outbox
+model via `ApplyDddOutbox()`, and explicitly attach the audit and outbox interceptors
+with `UseDddInterceptors<TContext>(services)` when building every context's options.
+Registering the DDD services without that options hook does not install the interceptors.
 
-There is one constraint to be aware of:
+| Application mode | Who owns the application context? |
+| --- | --- |
+| `AddDbContext` | The application's scope. |
+| `AddDbContextPool` | The scope borrows one instance and returns it to the pool. |
+| `AddDbContextFactory` / `AddPooledDbContextFactory` | The caller disposes a context it explicitly obtains from the factory. |
+| Caller-created `DbContext` | The caller attaches interceptors and disposes the context. |
 
-*   **Repositories and `IUnitOfWork` require scoped registration (`AddDbContext`).**
-    `EfcoreRepository<TContext, ...>` resolves its `DbContext` from DI, so it only
-    works when the context is registered as a scoped service. Under
-    `AddDbContextFactory`/pooled, the context is created by the factory and is not
-    available in the container, so repositories cannot be constructed.
-*   **Pre-commit handlers should write through `IUnitOfWork` for cross-mode safety.**
-    A pre-commit handler that injects `TContext` (or a repository bound to it)
-    directly will receive the wrong/no context under factory/pooled mode, so its
-    changes would not join the active transaction. Injecting `IUnitOfWork` resolves
-    the *live* context (the one being saved) via the ambient holder, so staged
-    changes — including plain `Add` without an inner `SaveChanges` — commit
-    atomically with the aggregate in every mode.
+The outbox worker opens its own scope per batch. It prefers a registered scoped
+`TContext`, so an application-configured scoped adapter is not bypassed. Otherwise,
+it creates and disposes a context through `IDbContextFactory<TContext>`. An application
+that exclusively constructs contexts itself must still provide a scoped registration
+or a factory for the worker, or disable the worker and process the outbox elsewhere.
 
-> **Rule of thumb:** if you use repositories or the Unit of Work, register your
-> `DbContext` with `AddDbContext`. If you only need the Outbox/event dispatching,
-> any registration mode works.
+A context is never a singleton shared by operations. With pooling, one physical
+instance can serve successive independent leases; do not keep tenant or request
+state in the instance across leases.
+
+#### Migration from generic repositories and unit of work
+
+The generic repository contracts, `EfcoreRepository`, `IUnitOfWork`, and their
+registration helpers have been removed. Application commands can take their own
+`DbContext` and call `SaveChangesAsync`, or define business-specific repository
+interfaces locally. DDD aggregates, event handlers, auditing, and the outbox do not
+require either abstraction. Pre-commit handlers must not resolve an unrelated
+context for the caller's transaction, commit recursively, or dispose the context
+that is already saving.
 
 ### Retrying after a pre-commit failure
 

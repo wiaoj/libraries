@@ -69,7 +69,6 @@ internal sealed class DomainEventDispatcherInterceptor<TContext>(
         ThrowIfFailedLease(context);
         try {
             await using AsyncServiceScope scope = rootServiceProvider.CreateAsyncScope();
-            scope.ServiceProvider.GetRequiredService<DddAmbientUnitOfWork>().Current = context as IUnitOfWork;
             IDomainEventDispatcher dispatcher = scope.ServiceProvider.GetRequiredService<IDomainEventDispatcher>();
 
             List<IDomainEvent> processedEvents = await ProcessDomainEventsRecursivelyAsync(dispatcher, context, cancellationToken);
