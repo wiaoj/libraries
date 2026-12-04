@@ -11,6 +11,10 @@
                           '$(MSBuildProjectName)' == 'Wiaoj.Serialization.SystemTextJson' or
                           '$(MSBuildProjectName)' == 'Wiaoj.Serialization.Transcoding' or
                           '$(MSBuildProjectName)' == 'Wiaoj.Serialization.YamlDotNet' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Results.AspNetCore' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Security.Abstractions' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Pagination.AspNetCore' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Pagination.EntityFrameworkCore' or
                           '$(MSBuildProjectName)' == 'Wiaoj.Abstractions' or
                           '$(MSBuildProjectName)' == 'Wiaoj.Ddd.Abstractions' or
                           '$(MSBuildProjectName)' == 'Wiaoj.Extensions' or
