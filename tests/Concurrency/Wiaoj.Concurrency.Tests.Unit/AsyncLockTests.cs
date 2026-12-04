@@ -36,21 +36,26 @@ public sealed class AsyncLockTests {
     [Fact(DisplayName = "2. Bekleme sırasında iptal edilirse Task iptal edilmelidir.")]
     public async Task LockAsync_ThrowOperationCanceledException_WhenCanceled() {
         AsyncLock asyncLock = new();
-        using CancellationTokenSource cts = new();
+        using CancellationTokenSource testGuard =
+            CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        testGuard.CancelAfter(TimeSpan.FromSeconds(10));
+        using CancellationTokenSource cts = CancellationTokenSource.CreateLinkedTokenSource(testGuard.Token);
 
-        Task lockerTask = Task.Run(async () => {
-            // Bilerek scope'u dispose etmiyoruz (Using kullanmadık)
-            AsyncLock.Scope scope = await asyncLock.LockAsync();
-        });
+        using(await asyncLock.LockAsync(testGuard.Token)) {
+            Task<AsyncLock.Scope> waitingTask = asyncLock.LockAsync(cts.Token).AsTask();
+            Assert.False(waitingTask.IsCompleted);
 
-        await Task.Delay(50); // Locker'ın kilidi aldığından emin olalım
+            await cts.CancelAsync();
+            OperationCanceledException cancellation = await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                () => waitingTask.WaitAsync(testGuard.Token));
+            Assert.Equal(cts.Token, cancellation.CancellationToken);
+            Assert.True(waitingTask.IsCanceled);
+        }
 
-        // İkinci task kilidi almaya çalışıyor
-        Task<AsyncLock.Scope> waitingTask = asyncLock.LockAsync(cts.Token).AsTask();
-
-        cts.Cancel(); // Bekleyeni vur!
-
-        await Assert.ThrowsAsync<OperationCanceledException>(async () => await waitingTask);
+        using(await asyncLock.LockAsync(testGuard.Token)) {
+            Assert.True(asyncLock.IsLocked);
+        }
+        Assert.False(asyncLock.IsLocked);
     }
 
     [Fact(DisplayName = "3. Kilit boştayken beklemeden ve memory allocation yapmadan alınmalıdır.")]
