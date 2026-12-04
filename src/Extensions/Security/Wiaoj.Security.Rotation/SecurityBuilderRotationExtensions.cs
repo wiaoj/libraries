@@ -1,7 +1,10 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using System.Diagnostics.CodeAnalysis;
 using Wiaoj.Concurrency;
+using Wiaoj.Preconditions;
 using Wiaoj.Security;
 using Wiaoj.Security.DependencyInjection;
 
@@ -27,16 +30,57 @@ public static class SecurityBuilderRotationExtensions {
     /// </list>
     /// </summary>
     /// <remarks>
-    /// Requires that an <see cref="IEncryptionKeyStore"/> implementation and an
-    /// <see cref="IMasterKeyProvider"/> are already registered.
+    /// Uses the default <see cref="IEncryptionKeyStore"/>. A master key provider must also be registered.
     /// </remarks>
     public static ISecurityBuilder AddManagedProtector<TContext>(
         this ISecurityBuilder builder)
         where TContext : ISecretContext {
-        IServiceCollection services = builder.Services;
+        Preca.ThrowIfNull(builder);
+        return AddManagedProtectorCore<TContext>(builder, storeName: null);
+    }
 
-        // Loader — scoped so it shares the DbContext / store lifetime.
-        services.TryAddScoped<KeyRingLoader<TContext>>();
+    /// <summary>
+    /// Registers a managed protector whose key lifecycle uses exactly the named, keyed
+    /// <see cref="IEncryptionKeyStore"/>. The master key provider is still shared.
+    /// </summary>
+    /// <param name="builder">The security builder.</param>
+    /// <param name="storeName">The exact, case-sensitive DI key for the scoped key store.</param>
+    /// <remarks>
+    /// A missing named store fails initialization; the default store is never tried.
+    /// Registering the same context with a different name or with the default overload is an error.
+    /// </remarks>
+    public static ISecurityBuilder AddManagedProtector<TContext>(this ISecurityBuilder builder, string storeName)
+        where TContext : ISecretContext {
+        Preca.ThrowIfNull(builder);
+        Preca.ThrowIfNullOrWhiteSpace(storeName, nameof(storeName));
+        return AddManagedProtectorCore<TContext>(builder, storeName);
+    }
+
+    private static ISecurityBuilder AddManagedProtectorCore<TContext>(ISecurityBuilder builder, string? storeName)
+        where TContext : ISecretContext {
+        IServiceCollection services = builder.Services;
+        ContextKeyStore<TContext>.Register(services, storeName);
+
+        // Preserve the original activation path (including DI build-time checks) for default consumers.
+        if(storeName is null) {
+            services.TryAddScoped<KeyRingLoader<TContext>>();
+            services.TryAddScoped<KeyRotationService<TContext>>();
+            services.TryAddScoped<MasterKeyRewrapService<TContext>>();
+        }
+        else {
+            services.TryAddScoped(sp => new KeyRingLoader<TContext>(ContextKeyStore<TContext>.Get(sp),
+                sp.GetRequiredService<IMasterKeyProvider>(), sp.GetRequiredService<IOptions<KeyRotationOptions>>(),
+                sp.GetRequiredService<TimeProvider>()));
+            services.TryAddScoped(sp => new KeyRotationService<TContext>(ContextKeyStore<TContext>.Get(sp),
+                sp.GetRequiredService<IMasterKeyProvider>(), sp.GetRequiredService<ManagedSecretProtector<TContext>>(),
+                sp.GetRequiredService<IOptions<KeyRotationOptions>>(),
+                sp.GetRequiredService<ILogger<KeyRotationService<TContext>>>(), sp.GetRequiredService<TimeProvider>(),
+                sp.GetService<IDataRotator<TContext>>()));
+            services.TryAddScoped(sp => new MasterKeyRewrapService<TContext>(ContextKeyStore<TContext>.Get(sp),
+                sp.GetRequiredService<IMasterKeyProvider>(), sp.GetRequiredService<ManagedSecretProtector<TContext>>(),
+                sp.GetRequiredService<ILogger<MasterKeyRewrapService<TContext>>>(),
+                sp.GetService<IPreviousMasterKeyProvider>()));
+        }
 
         // ManagedSecretProtector — singleton; lazy initialization via AsyncLazy.
         // No .GetAwaiter().GetResult() blocking: SecurityInitializationService pre-warms it.
@@ -65,15 +109,8 @@ public static class SecurityBuilderRotationExtensions {
         // Pre-warm the lazy key ring during IHostedService.StartAsync (fully async).
         services.AddHostedService<SecurityInitializationService<TContext>>();
 
-        // Rotation orchestration — scoped to get a fresh store per cycle.
-        services.TryAddScoped<KeyRotationService<TContext>>();
-
         // Periodic rotation check — singleton, creates its own scope per tick.
         services.AddHostedService<RotationBackgroundService<TContext>>();
-
-        // Master-key (Type B) rewrap — opt-in via IPreviousMasterKeyProvider; the service throws
-        // a clear InvalidOperationException if invoked without one registered.
-        services.TryAddScoped<MasterKeyRewrapService<TContext>>();
 
         return builder;
     }
@@ -82,7 +119,7 @@ public static class SecurityBuilderRotationExtensions {
 
     /// <summary>
     /// Registers a <see cref="IDataRotator{TContext}"/> that re-encrypts application data
-    /// after a key rotation. Call after <see cref="AddManagedProtector{TContext}"/>.
+    /// after a key rotation. Call after <see cref="AddManagedProtector{TContext}(ISecurityBuilder)"/>.
     /// </summary>
     public static ISecurityBuilder AddDataRotator<TContext,
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TRotator>(

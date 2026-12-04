@@ -45,36 +45,71 @@ public static class SecurityBuilderEfCoreExtensions {
         this ISecurityBuilder builder)
         where TDbContext : Microsoft.EntityFrameworkCore.DbContext, IEncryptionKeyDbContext {
         Preca.ThrowIfNull(builder);
+        return AddStore<TDbContext>(builder, storeName: null);
+    }
 
+    /// <summary>
+    /// Registers a scoped EF key store under an exact, case-sensitive DI key.
+    /// Managed contexts opt in using their named protector registration.
+    /// </summary>
+    /// <param name="builder">The security builder.</param>
+    /// <param name="storeName">A nonblank DI key unique to this store registration.</param>
+    /// <remarks>Identical registrations are idempotent; conflicting services under the same key are rejected.</remarks>
+    public static ISecurityBuilder AddEntityFrameworkKeyStore<
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TDbContext>(
+        this ISecurityBuilder builder, string storeName)
+        where TDbContext : Microsoft.EntityFrameworkCore.DbContext, IEncryptionKeyDbContext {
+        Preca.ThrowIfNull(builder);
+        Preca.ThrowIfNullOrWhiteSpace(storeName, nameof(storeName));
+        return AddStore<TDbContext>(builder, storeName);
+    }
+
+    private static ISecurityBuilder AddStore<
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TDbContext>(
+        ISecurityBuilder builder, string? storeName)
+        where TDbContext : Microsoft.EntityFrameworkCore.DbContext, IEncryptionKeyDbContext {
         Type requestedType = typeof(EfEncryptionKeyStore<TDbContext>);
         ServiceDescriptor[] registrations = builder.Services
-            .Where(descriptor => descriptor.ServiceType == typeof(IEncryptionKeyStore) && !descriptor.IsKeyedService)
+            .Where(descriptor => descriptor.ServiceType == typeof(IEncryptionKeyStore) &&
+                (storeName is null ? !descriptor.IsKeyedService :
+                    descriptor.IsKeyedService && Equals(descriptor.ServiceKey, storeName)))
             .ToArray();
 
         if(registrations.Length == 0) {
-            builder.Services.AddScoped<IEncryptionKeyStore, EfEncryptionKeyStore<TDbContext>>();
+            if(storeName is null)
+                builder.Services.AddScoped<IEncryptionKeyStore, EfEncryptionKeyStore<TDbContext>>();
+            else
+                builder.Services.AddKeyedScoped<IEncryptionKeyStore, EfEncryptionKeyStore<TDbContext>>(storeName);
             return builder;
         }
 
         if(registrations.Length == 1 &&
-           registrations[0].ImplementationType == requestedType &&
+           GetImplementationType(registrations[0]) == requestedType &&
            registrations[0].Lifetime == ServiceLifetime.Scoped) {
             return builder;
         }
 
         string existing = string.Join(", ", registrations.Select(DescribeRegistration));
+        if(storeName is not null)
+            throw new InvalidOperationException(
+                $"Cannot register '{requestedType.FullName}' as {nameof(IEncryptionKeyStore)} under DI key '{storeName}'. " +
+                $"Existing registration(s): {existing}. Each named store requires exactly one registration.");
+
         throw new InvalidOperationException(
             $"Cannot register '{requestedType.FullName}' as the default {nameof(IEncryptionKeyStore)}. " +
             $"Existing registration(s): {existing}. " +
             "Multiple or conflicting default key store registrations are not supported.");
     }
 
+    private static Type? GetImplementationType(ServiceDescriptor descriptor) =>
+        descriptor.IsKeyedService ? descriptor.KeyedImplementationType : descriptor.ImplementationType;
+
     private static string DescribeRegistration(ServiceDescriptor descriptor) {
         string implementation;
-        if(descriptor.ImplementationType is Type type) {
+        if(GetImplementationType(descriptor) is Type type) {
             implementation = type.FullName ?? type.Name;
         }
-        else if(descriptor.ImplementationInstance is object instance) {
+        else if((descriptor.IsKeyedService ? descriptor.KeyedImplementationInstance : descriptor.ImplementationInstance) is object instance) {
             Type instanceType = instance.GetType();
             implementation = $"{instanceType.FullName ?? instanceType.Name} (instance)";
         }

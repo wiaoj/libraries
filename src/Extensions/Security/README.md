@@ -228,6 +228,46 @@ builder.Services
     .AddManagedProtector<OAuthClientSecretContext>();
 ```
 
+#### Optional: select a key store per managed domain
+
+Use the parameterless registrations for the existing shared default. Use named registrations
+only if specific domains need a different store. Here `AppDbContext` is the default;
+`PartnerKeyDbContext` is a second, already configured scoped EF context with
+`IEncryptionKeyDbContext` and `EncryptionKeyRecordConfiguration` like the default context.
+
+```csharp
+const string partnerKeys = "partner-keys";
+
+builder.Services.AddWiaojSecurity(security => security
+    .AddEnvironmentMasterKey()
+    .AddEntityFrameworkKeyStore<AppDbContext>()
+    .AddEntityFrameworkKeyStore<PartnerKeyDbContext>(partnerKeys)
+    .AddManagedProtector<WebhookSigningContext>(partnerKeys)
+    .AddManagedProtector<OAuthClientSecretContext>(partnerKeys)
+    .AddManagedProtector<PaymentGatewayContext>()
+    .AddSecurityHealthCheck<WebhookSigningContext>());
+```
+
+- Names are exact and case-sensitive; use a constant or a single application setting for each name.
+  Register each context with one binding. Identical registrations are idempotent; conflicting
+  managed bindings or EF registrations are rejected. A custom provider can register exactly
+  one scoped `IEncryptionKeyStore` through `AddKeyedScoped` using the same name.
+- Named contexts do not use a default or wildcard store, even when the name is missing. The
+  hosted initializer rejects a missing or duplicate exact registration. Key loading/bootstrap,
+  rotation and retirement, master-key rewrap, and health checks resolve the same store within
+  the operation's DI scope. The protector remains singleton and does not retain a scoped repository.
+- `AddFakeSecurityInfrastructure()` remains an explicit override of the default store and master
+  provider. To replace a named store in a test, explicitly replace the keyed descriptor with the
+  same name, for example `services.Replace(ServiceDescriptor.KeyedSingleton<IEncryptionKeyStore,
+  InMemoryEncryptionKeyStore>(partnerKeys))` after configuring the named store.
+- Store names are DI routing choices, not persisted identifiers, and do not change table mapping,
+  `SecretContext` names, ciphertext, or the shared master key provider. Stores may share a physical
+  database. Different stores in one process do not establish a strong tenant/security boundary.
+- **Existing data:** before binding a deployed context to another physical repository, migrate its
+  current and retired key records into that repository and verify existing ciphertext can be read.
+  Coordinate the cutover to avoid competing writers. An empty target follows normal bootstrap
+  behavior; the library does not automatically migrate records or fall back to the original store.
+
 ### 4. Define secret domains
 
 ```csharp
