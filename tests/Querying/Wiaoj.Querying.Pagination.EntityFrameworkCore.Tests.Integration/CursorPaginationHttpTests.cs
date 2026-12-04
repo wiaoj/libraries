@@ -19,9 +19,10 @@ namespace Wiaoj.Querying.Pagination.EntityFrameworkCore.Tests.Integration;
 [Trait("Category", "Integration")]
 public sealed class CursorPaginationHttpTests {
     [Theory]
-    [InlineData("en-US")]
-    [InlineData("tr-TR")]
-    public async Task Query_builder_filters_and_sorts_SQL_across_client_followed_cursor_links(string culture) {
+    [InlineData("en-US", false)]
+    [InlineData("tr-TR", false)]
+    [InlineData("en-US", true)]
+    public async Task Query_builder_filters_and_sorts_SQL_across_client_followed_cursor_links(string culture, bool signed) {
         const string name = "İzmir + A&B#";
         CancellationToken ct = TestContext.Current.CancellationToken;
         var (db, connection, recorder) = AssetContext.Create();
@@ -49,14 +50,17 @@ public sealed class CursorPaginationHttpTests {
             .AddSupportedCultures(culture)
             .AddSupportedUICultures(culture));
 
+        KeysetCursorSigning signing = new("test.catalog.assets", new KeysetCursorSigningKey("k1", new byte[32]));
         List<(string PathBase, string Filter, bool HasCursor, int Limit, string Culture)> incoming = [];
         app.MapGet("/assets", (HttpContext http, Query<Asset> query, CursorParameters page, KeysetAssetSchema endpointSchema, CancellationToken requestCt) => {
             incoming.Add((http.Request.PathBase.Value!, http.Request.Query["FileName[eq]"].ToString(), !page.Cursor.IsEmpty, page.Limit,
                 CultureInfo.CurrentCulture.Name));
-            return db.Assets.AsNoTracking().ToCursorResultAsync(query.Value, endpointSchema, page, requestCt);
+            return signed
+                ? db.Assets.AsNoTracking().ToCursorResultAsync(query.Value, endpointSchema, page, signing, requestCt)
+                : db.Assets.AsNoTracking().ToCursorResultAsync(query.Value, endpointSchema, page, requestCt);
         })
         .WithQueryValidation<Asset, KeysetAssetSchema>(options => options.IgnoreParameters(PaginationParameters.All))
-        .WithPagination(options => options.EnableETag = false);
+        .WithPagination(options => options.EnableETag = signed);
         await app.StartAsync(ct);
 
         QueryRequest request = QueryRequest.CreateBuilder()
@@ -91,6 +95,20 @@ public sealed class CursorPaginationHttpTests {
         Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
         Assert.Contains("request the first page again", await rejected.Content.ReadAsStringAsync(ct), StringComparison.Ordinal);
         Assert.Equal(pages.Count, recorder.Commands.Count);
+
+        if(signed) {
+            using HttpResponseMessage initial = await client.GetAsync(first, ct);
+            initial.EnsureSuccessStatusCode();
+            string firstLink = Assert.Single(initial.Headers.GetValues("Link"));
+            Assert.NotNull(initial.Headers.ETag);
+
+            using HttpRequestMessage conditional = new(HttpMethod.Get, first);
+            conditional.Headers.IfNoneMatch.Add(initial.Headers.ETag);
+            using HttpResponseMessage unchanged = await client.SendAsync(conditional, ct);
+            Assert.Equal(HttpStatusCode.NotModified, unchanged.StatusCode);
+            Assert.Equal(initial.Headers.ETag, unchanged.Headers.ETag);
+            Assert.Equal(firstLink, Assert.Single(unchanged.Headers.GetValues("Link")));
+        }
 
         static Asset Row(long id, int priority, string fileName = name, bool deleted = false) => new() {
             Id = id, FileName = fileName, Priority = priority, FileSize = 300,

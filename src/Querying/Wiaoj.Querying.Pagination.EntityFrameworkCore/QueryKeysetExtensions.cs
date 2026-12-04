@@ -61,12 +61,47 @@ public static class QueryKeysetExtensions {
     ///     .ToCursorResultAsync(query, schema, cursorRequest, ct);
     /// </code>
     /// </example>
-    public static async Task<CursorResult<TResponse>> ToCursorResultAsync<TEntity, TResponse>(
+    public static Task<CursorResult<TResponse>> ToCursorResultAsync<TEntity, TResponse>(
         this IQueryable<TEntity> source,
         QueryRequest query,
         QuerySchema<TEntity, TResponse> schema,
         CursorRequest request,
         CancellationToken cancellationToken = default) {
+
+        return ToCursorResultCoreAsync(source, query, schema, request, signing: null, cancellationToken);
+    }
+
+    /// <summary>Returns a keyset page with authenticated cursors scoped to this endpoint.</summary>
+    /// <typeparam name="TEntity">The entity queried.</typeparam>
+    /// <typeparam name="TResponse">The shape each row is returned in.</typeparam>
+    /// <param name="source">The authorized entity query, before any ordering.</param>
+    /// <param name="query">The caller's filters, search and sort.</param>
+    /// <param name="schema">The endpoint's query contract.</param>
+    /// <param name="request">The cursor, limit and direction.</param>
+    /// <param name="signing">The endpoint's signing and verification keys.</param>
+    /// <param name="cancellationToken">Cancels the query.</param>
+    /// <returns>The page and its signed cursors.</returns>
+    /// <exception cref="QueryValidationException">The request or cursor is not valid, or the cursor was issued for a different sort.</exception>
+    /// <remarks>Unsigned cursors are not accepted by this overload. Request the first page again when enabling signing.</remarks>
+    public static Task<CursorResult<TResponse>> ToCursorResultAsync<TEntity, TResponse>(
+        this IQueryable<TEntity> source,
+        QueryRequest query,
+        QuerySchema<TEntity, TResponse> schema,
+        CursorRequest request,
+        KeysetCursorSigning signing,
+        CancellationToken cancellationToken) {
+
+        Preca.ThrowIfNull(signing);
+        return ToCursorResultCoreAsync(source, query, schema, request, signing, cancellationToken);
+    }
+
+    private static async Task<CursorResult<TResponse>> ToCursorResultCoreAsync<TEntity, TResponse>(
+        IQueryable<TEntity> source,
+        QueryRequest query,
+        QuerySchema<TEntity, TResponse> schema,
+        CursorRequest request,
+        KeysetCursorSigning? signing,
+        CancellationToken cancellationToken) {
 
         Preca.ThrowIfNull(source);
         Preca.ThrowIfNull(schema);
@@ -83,7 +118,7 @@ public static class QueryKeysetExtensions {
         ulong fingerprint = Fingerprint(keys);
 
         if(seeking) {
-            object?[] pivot = ReadCursor(request.Cursor, fingerprint, keys);
+            object?[] pivot = ReadCursor(request.Cursor, fingerprint, keys, signing);
             filtered = filtered.Where(Expression.Lambda<Func<TEntity, bool>>(SeekPredicate(keys, keyBodies, pivot, forward), entity));
         }
 
@@ -109,8 +144,8 @@ public static class QueryKeysetExtensions {
         }
 
         CursorMetadata metadata = new(
-            WriteCursor(rows[0].Keys, fingerprint, keys),
-            WriteCursor(rows[^1].Keys, fingerprint, keys),
+            WriteCursor(rows[0].Keys, fingerprint, keys, signing),
+            WriteCursor(rows[^1].Keys, fingerprint, keys, signing),
             hasPrevious: forward ? seeking : hasMore,
             hasNext: forward ? hasMore : seeking);
 
@@ -312,7 +347,7 @@ public static class QueryKeysetExtensions {
     }
 
     /// <summary>Version, fingerprint, key count, then each key as length-prefixed UTF-8 or a null marker.</summary>
-    private static CursorToken WriteCursor(object?[] values, ulong fingerprint, IReadOnlyList<QueryCursorKey> keys) {
+    private static CursorToken WriteCursor(object?[] values, ulong fingerprint, IReadOnlyList<QueryCursorKey> keys, KeysetCursorSigning? signing) {
         byte[]?[] encoded = new byte[keys.Count][];
         for(int i = 0; i < keys.Count; i++) {
             encoded[i] = values[i] is { } value ? Encoding.UTF8.GetBytes(keys[i].Codec.Encode(value)) : null;
@@ -333,16 +368,22 @@ public static class QueryKeysetExtensions {
             }
         }
 
-        return CursorToken.FromBytes(buffer);
+        return signing is null ? CursorToken.FromBytes(buffer) : signing.Sign(buffer);
     }
 
-    private static object?[] ReadCursor(CursorToken token, ulong fingerprint, IReadOnlyList<QueryCursorKey> keys) {
+    private static object?[] ReadCursor(CursorToken token, ulong fingerprint, IReadOnlyList<QueryCursorKey> keys, KeysetCursorSigning? signing) {
         byte[] buffer;
-        try {
-            buffer = token.ToBytes();
+        if(signing is null) {
+            try {
+                buffer = token.ToBytes();
+            }
+            catch(FormatException) {
+                throw CursorError(QueryValidationErrorCode.InvalidCursor, "The cursor is not a valid cursor.");
+            }
         }
-        catch(FormatException) {
-            throw CursorError(QueryValidationErrorCode.InvalidCursor, "The cursor is not a valid cursor.");
+        else if(!signing.TryVerify(token, out buffer)) {
+            throw CursorError(QueryValidationErrorCode.InvalidCursor,
+                "The cursor is not valid for this endpoint; request the first page again without a cursor.");
         }
 
         const int header = 1 + sizeof(ulong) + 1;
