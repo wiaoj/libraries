@@ -8,7 +8,7 @@ namespace Wiaoj.Primitives;
 /// </summary>
 /// <remarks>
 /// This class extends <see cref="Range{T}"/> with specialized capabilities that become available 
-/// depending on the underlying generic type <typeparamref name="T"/>. 
+/// depending on the underlying element type. 
 /// The extensions are logically grouped into the following categories:
 /// <list type="bullet">
 /// <item>

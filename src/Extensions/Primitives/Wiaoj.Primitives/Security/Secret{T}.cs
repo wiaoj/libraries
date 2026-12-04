@@ -463,6 +463,11 @@ public readonly unsafe partial struct Secret<T> :
         }
     }
 
+    /// <summary>Copies the selected secret into a new buffer.</summary>
+    /// <param name="ifTrue">The secret to select when <paramref name="condition"/> is true.</param>
+    /// <param name="ifFalse">The secret to select when <paramref name="condition"/> is false.</param>
+    /// <param name="condition">Selects which secret to copy.</param>
+    /// <returns>A new secret that the caller must dispose.</returns>
     public static Secret<T> Select(in Secret<T> ifTrue, in Secret<T> ifFalse, bool condition) {
         return Select(ifTrue, ifFalse, condition ? 1 : 0);
     }

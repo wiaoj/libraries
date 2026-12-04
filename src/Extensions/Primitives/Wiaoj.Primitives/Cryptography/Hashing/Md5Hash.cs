@@ -22,7 +22,7 @@ namespace Wiaoj.Primitives.Cryptography.Hashing;
 /// </para>
 /// <para>
 /// <b>Side-Channel Resistance:</b> Equality comparisons (<see cref="Equals(Md5Hash)"/> and operator <c>==</c>) 
-/// are implemented using <see cref="CryptographicOperations.FixedTimeEquals"/> to mitigate timing attacks.
+/// are implemented using <see cref="CryptographicOperations.FixedTimeEquals(ReadOnlySpan{byte}, ReadOnlySpan{byte})"/> to mitigate timing attacks.
 /// </para>
 /// </remarks>
 [DebuggerDisplay("{ToString(),nq}")]

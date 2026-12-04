@@ -83,6 +83,6 @@ public sealed class LongPaginationContractTests {
         long before = GC.GetAllocatedBytesForCurrentThread();
         for(int i = 0; i < 1000; i++) { PageRequest.TryParse(input, out var request); _ = request.CalculateOffset(); }
         Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
-        Assert.Empty(typeof(PageRequest).GetConstructors().SelectMany(c => c.GetParameters()).Where(p => p.IsOptional));
+        Assert.DoesNotContain(typeof(PageRequest).GetConstructors().SelectMany(c => c.GetParameters()), p => p.IsOptional);
     }
 }

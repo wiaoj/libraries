@@ -111,11 +111,6 @@ public readonly record struct Base64String :
     /// </summary>
     /// <param name="text">The text to encode.</param>
     /// <param name="encoding">The encoding to use.</param>
-    /// <summary>
-    /// Encodes a string using the specified encoding into a <see cref="Base64String"/>.
-    /// </summary>
-    /// <param name="text">The text to encode.</param>
-    /// <param name="encoding">The encoding to use.</param>
     /// <returns>The Base64 encoded representation of the text.</returns>
     public static Base64String From(string text, Encoding encoding) {
         if(string.IsNullOrEmpty(text)) {

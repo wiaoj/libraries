@@ -107,7 +107,10 @@ public readonly record struct Ed25519PublicKey : IEquatable<Ed25519PublicKey> {
 
     // ── Equality & Display ────────────────────────────────────────────────────
 
+    /// <inheritdoc/>
     public bool Equals(Ed25519PublicKey other) => this.X.Equals(other.X);
+    /// <inheritdoc/>
     public override int GetHashCode() => this.X.GetHashCode();
+    /// <inheritdoc/>
     public override string ToString() => $"[ED25519_PUBLIC_KEY ({this.X.Value})]";
 }

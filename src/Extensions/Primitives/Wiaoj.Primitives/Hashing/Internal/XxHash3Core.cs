@@ -119,8 +119,7 @@ namespace Wiaoj.Primitives.Hashing.Internal {
         /// <param name="source">The data to hash.</param>
         /// <param name="seed">The seed value for this hash computation.</param>
         /// <returns>The computed XXH3 hash.</returns>
-        [CLSCompliant(false)]
-        public static ulong HashToUInt64(ReadOnlySpan<byte> source, long seed = 0) {
+            public static ulong HashToUInt64(ReadOnlySpan<byte> source, long seed = 0) {
             uint length = (uint)source.Length;
             fixed(byte* sourcePtr = &MemoryMarshal.GetReference(source)) {
                 if(length <= 16) {
@@ -159,8 +158,7 @@ namespace Wiaoj.Primitives.Hashing.Internal {
 
         /// <summary>Gets the current computed hash value without modifying accumulated state.</summary>
         /// <returns>The hash value for the data already provided.</returns>
-        [CLSCompliant(false)]
-        public ulong GetCurrentHashAsUInt64() {
+            public ulong GetCurrentHashAsUInt64() {
             ulong current;
 
             if(_state.TotalLength > MidSizeMaxBytes) {

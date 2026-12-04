@@ -3,6 +3,15 @@ using Xunit;
 
 namespace Wiaoj.Primitives.Tests.Unit.Snowflake;
 public class SnowflakeValidationTests {
+    [Fact]
+    public void Striped_generator_rejects_node_range_before_a_32_bit_shift_can_wrap() {
+        var error = Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new StripedSnowflakeGenerator(new SnowflakeOptions { NodeId = ushort.MaxValue }, stripeCount: 1 << 16));
+
+        Assert.Equal(nameof(SnowflakeOptions.NodeId), error.ParamName);
+        Assert.Contains("combination exceeds 16-bit range", error.Message, StringComparison.Ordinal);
+    }
+
 
     [Fact]
     public void Parse_Should_Throw_On_Invalid_Format() {

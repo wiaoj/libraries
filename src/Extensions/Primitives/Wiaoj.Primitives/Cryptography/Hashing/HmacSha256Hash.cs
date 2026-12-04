@@ -17,7 +17,7 @@ namespace Wiaoj.Primitives.Cryptography.Hashing;
 /// <remarks>
 /// This struct utilizes a fixed-size buffer to ensure that the hash is stored inline, 
 /// minimizing heap allocations and pressure on the Garbage Collector.
-/// Equality comparisons are implemented using <see cref="CryptographicOperations.FixedTimeEquals"/> 
+/// Equality comparisons are implemented using <see cref="CryptographicOperations.FixedTimeEquals(ReadOnlySpan{byte}, ReadOnlySpan{byte})"/> 
 /// to prevent timing-based side-channel attacks.
 /// </remarks>
 [DebuggerDisplay("{ToString(),nq}")]

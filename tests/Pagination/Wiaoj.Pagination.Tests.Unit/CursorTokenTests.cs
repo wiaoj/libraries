@@ -234,14 +234,15 @@ public sealed class CursorTokenTests {
         }
 
         [Fact]
-        public void Should_Return_Zero_When_Compared_To_Itself() {
+        public void Should_Return_Zero_When_Compared_To_An_Equal_Token() {
             // Arrange
             CursorToken token = CursorToken.FromUtf8("same_value");
 
             // Act & Assert
-            Assert.Equal(0, token.CompareTo(token));
-            Assert.True(token <= token);
-            Assert.True(token >= token);
+            var equivalent = CursorToken.FromUtf8("same_value");
+            Assert.Equal(0, token.CompareTo(equivalent));
+            Assert.True(token <= equivalent);
+            Assert.True(token >= equivalent);
         }
     }
 

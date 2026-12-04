@@ -11,6 +11,19 @@ namespace Wiaoj.Primitives.Tests.Unit;
 /// HexString.FromBytesLower, FromUtf8Lower, FromLower, and ToHexStringLower() across all types.
 /// </summary>
 public sealed class HexStringLowerTests {
+    [Fact]
+    public void Default_hash_uses_the_same_ordinal_value_as_equality() {
+        HexString upper = HexString.FromBytes([0xAB, 0xCD]);
+        HexString independentlyParsed = HexString.Parse("ABCD");
+        HexString lower = HexString.FromBytesLower([0xAB, 0xCD]);
+
+        Assert.Equal(upper, independentlyParsed);
+        Assert.Equal(upper.GetHashCode(), independentlyParsed.GetHashCode());
+        Assert.Equal(HexString.OrdinalComparer.GetHashCode(upper), upper.GetHashCode());
+        Assert.Equal(HexString.OrdinalComparer.GetHashCode(default), default(HexString).GetHashCode());
+        Assert.Equal(2, new HashSet<HexString> { upper, independentlyParsed, lower }.Count);
+    }
+
 
     #region HexString.FromBytesLower
 
