@@ -2,7 +2,7 @@
 
 Finds out, from a protected API itself, which authorization server issues its tokens and where that server's endpoints are. It reads **RFC 9728 protected resource metadata** and then **RFC 8414 authorization server metadata**. Each document is validated before it is used.
 
-It depends only on `Microsoft.Extensions.Http`, not on ASP.NET Core or a token library, so it works in a service, a worker or a CLI. It is Native AOT compatible.
+It uses `Microsoft.Extensions.Http` for HTTP client registration, `Wiaoj.Http` for HTTP primitives, and `Wiaoj.WellKnown.DependencyInjection` for the shared builder. Discovery does not require the ASP.NET Core server package, the ASP.NET Core shared runtime, or a JWT/token library, so it works in a service, a worker, or a CLI. It is Native AOT compatible.
 
 ## Register with the WellKnown builder
 
