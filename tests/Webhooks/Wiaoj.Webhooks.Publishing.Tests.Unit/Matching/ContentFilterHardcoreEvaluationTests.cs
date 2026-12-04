@@ -90,6 +90,8 @@ public sealed class ContentFilterHardcoreEvaluationTests {
             Assert.True(this._evaluator.Evaluate("TaxRate > 0.18", taxPayload));
             Assert.True(this._evaluator.Evaluate("TaxRate >= 0.185", taxPayload));
             Assert.False(this._evaluator.Evaluate("TaxRate > 0.185", taxPayload));
+            Assert.True(this._evaluator.Evaluate("TaxRate == 0.185", new { TaxRate = 0.185f }));
+            Assert.True(this._evaluator.Evaluate("TaxRate == 0.185", new { TaxRate = double.BitIncrement(0.185) }));
         }
     }
 
