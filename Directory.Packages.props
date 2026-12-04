@@ -126,8 +126,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Http's established minimum dependencies; do not mix new local Primitives APIs into the consumer app. -->
-    <PackageVersion Update="Wiaoj.Primitives" Version="0.4.0-alpha.3" Condition="$([System.String]::Copy('$(MSBuildProjectName)').StartsWith('Wiaoj.Http'))" />
-    <PackageVersion Update="Wiaoj.Preconditions" Version="0.4.0-alpha.3" Condition="$([System.String]::Copy('$(MSBuildProjectName)').StartsWith('Wiaoj.Http'))" />
+    <!-- Http and WellKnown require the same minimum Primitives/Preconditions versions. -->
+    <PackageVersion Update="Wiaoj.Primitives" Version="0.4.0-alpha.3" Condition="$([System.String]::Copy('$(MSBuildProjectName)').StartsWith('Wiaoj.Http')) or $([System.String]::Copy('$(MSBuildProjectName)').StartsWith('Wiaoj.WellKnown'))" />
+    <PackageVersion Update="Wiaoj.Preconditions" Version="0.4.0-alpha.3" Condition="$([System.String]::Copy('$(MSBuildProjectName)').StartsWith('Wiaoj.Http')) or $([System.String]::Copy('$(MSBuildProjectName)').StartsWith('Wiaoj.WellKnown'))" />
   </ItemGroup>
 </Project>

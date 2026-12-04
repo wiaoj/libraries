@@ -134,10 +134,19 @@ public static class AuthenticationChallenges {
             SkipWhitespace(input, ref position);
             string? token68 = null;
             List<AuthenticationChallengeParameter> parameters = [];
+            bool hasLeadingEmptyParameters = false;
+            if(hasCredentialSpace && position < input.Length && IsDelimiter(input[position])) {
+                int afterEmptyMembers = position;
+                SkipDelimiters(input, ref afterEmptyMembers);
+                if(StartsParameter(input, afterEmptyMembers)) {
+                    position = afterEmptyMembers;
+                    hasLeadingEmptyParameters = true;
+                }
+            }
 
             if(position < input.Length && !IsDelimiter(input[position])) {
                 if(!hasCredentialSpace) return false;
-                if(TryReadToken68(input, ref position, out token68)) {
+                if(!hasLeadingEmptyParameters && TryReadToken68(input, ref position, out token68)) {
                     end = position;
                     SkipWhitespace(input, ref position);
                 }

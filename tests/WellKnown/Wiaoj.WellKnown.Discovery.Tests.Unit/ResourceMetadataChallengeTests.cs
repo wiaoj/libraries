@@ -65,6 +65,14 @@ public sealed class ResourceMetadataChallengeTests {
     }
 
     [Fact]
+    public void Should_Reject_Another_Repeated_Parameter_Even_With_A_Valid_Advertisement() {
+        OAuthDiscoveryException error = Assert.Throws<OAuthDiscoveryException>(() =>
+            ResourceMetadataChallenge.Find(["Basic realm=one, REALM=two", $"DPoP resource_metadata=\"{Url}\""]));
+
+        Assert.Equal(OAuthDiscoveryFailure.MalformedChallenge, error.Failure);
+    }
+
+    [Fact]
     public void Should_Reject_A_Repeated_Resource_Metadata_Parameter_Within_One_Challenge() {
         OAuthDiscoveryException error = Assert.Throws<OAuthDiscoveryException>(() =>
             ResourceMetadataChallenge.Find([$"DPoP resource_metadata=\"{Url}\", RESOURCE_METADATA=\"{Url}\""]));

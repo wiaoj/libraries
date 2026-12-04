@@ -47,16 +47,23 @@ public static class ResourceMetadataChallenge {
 
         string? found = null;
         foreach(AuthenticationChallenge challenge in challenges) {
-            bool advertised = false;
+            HashSet<string> names = new(StringComparer.OrdinalIgnoreCase);
             foreach(AuthenticationChallengeParameter parameter in challenge.Parameters) {
-                if(!parameter.Name.Equals(ParameterName, StringComparison.OrdinalIgnoreCase)) continue;
+                bool isMetadata = parameter.Name.Equals(ParameterName, StringComparison.OrdinalIgnoreCase);
+                bool duplicate = !names.Add(parameter.Name);
+                if(!isMetadata) {
+                    if(duplicate) {
+                        throw new OAuthDiscoveryException(OAuthDiscoveryFailure.MalformedChallenge,
+                            "An authentication challenge repeats the same parameter name.");
+                    }
+                    continue;
+                }
 
-                if(advertised || (found is not null && !found.Equals(parameter.Value, StringComparison.Ordinal))) {
+                if(duplicate || (found is not null && !found.Equals(parameter.Value, StringComparison.Ordinal))) {
                     throw new OAuthDiscoveryException(OAuthDiscoveryFailure.AmbiguousChallenge,
                         "The response repeats resource_metadata in one challenge or advertises different metadata URLs.");
                 }
 
-                advertised = true;
                 found = parameter.Value;
             }
         }

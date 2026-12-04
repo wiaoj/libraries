@@ -65,7 +65,7 @@ public sealed class AuthenticationChallengesTests {
     [InlineData("Basic realm=\"closed\" unexpected")]
     [InlineData("Basic realm=two words")]
     [InlineData("Basic abc==, realm=staff")]
-    [InlineData("realm=staff")]
+    [InlineData("=staff")]
     public void Rejects_malformed_framing_without_partial_results(string malformed) {
         string[] fields = ["Bearer realm=\"known\"", malformed];
         Assert.False(AuthenticationChallenges.TryParse(fields, out IReadOnlyList<AuthenticationChallenge>? parsed));
@@ -77,6 +77,19 @@ public sealed class AuthenticationChallengesTests {
     [Fact]
     public void Does_not_complete_an_open_quote_from_another_physical_field() {
         Assert.False(AuthenticationChallenges.TryParse(["Basic realm=\"open", "close\""], out _));
+    }
+
+    [Fact]
+    public void Leading_empty_parameter_members_are_skipped_without_absorbing_a_bare_challenge() {
+        const string field = "Basic , , realm=staff, Bare , DPoP algs=ES256";
+        Assert.True(AuthenticationChallenges.TryParse([field], out IReadOnlyList<AuthenticationChallenge>? parsed));
+        Assert.NotNull(parsed);
+        Assert.Equal(["Basic", "Bare", "DPoP"], parsed.Select(c => c.Scheme).ToArray());
+        Assert.Equal("staff", Assert.Single(parsed[0].Parameters).Value);
+        Assert.Empty(parsed[1].Parameters);
+
+        Assert.True(AuthenticationChallenges.TryAddParameter([field], "Basic", "hint", "new", out string[]? edited));
+        Assert.Equal(["Basic , , realm=staff, hint=\"new\", Bare , DPoP algs=ES256"], edited);
     }
 
     [Fact]
