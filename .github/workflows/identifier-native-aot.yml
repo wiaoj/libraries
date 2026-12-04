@@ -1,0 +1,48 @@
+name: Identifier Native AOT smoke
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/identifier-native-aot.yml'
+      - '.github/package-smoke/identifiers/**'
+      - 'src/Identifiers/**'
+      - 'src/Extensions/Primitives/**'
+      - 'src/Preconditions/**'
+      - 'src/Directory.Build.*'
+      - 'Directory.*.props'
+      - 'global.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DOTNET_NOLOGO: '1'
+      SMOKE_VERSION: 1.0.0-aot-smoke
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          global-json-file: global.json
+      - name: Verify Linux Native AOT prerequisites
+        run: |
+          clang --version
+          test -f /usr/include/zlib.h
+      - name: Pack the exact source dependencies
+        shell: bash
+        run: |
+          for project in \
+            src/Preconditions/Wiaoj.Preconditions/Wiaoj.Preconditions.csproj \
+            src/Extensions/Primitives/Wiaoj.Primitives/Wiaoj.Primitives.csproj \
+            src/Identifiers/Wiaoj.Identifiers.Abstractions/Wiaoj.Identifiers.Abstractions.csproj; do
+            dotnet pack "$project" -c Release -o "$RUNNER_TEMP/id-feed" \
+              -p:PackageVersion="$SMOKE_VERSION" -p:GeneratePackageOnBuild=false
+          done
+      - name: Publish and run a clean package-only consumer
+        run: bash .github/package-smoke/identifiers/run.sh "$RUNNER_TEMP/id-feed" "$SMOKE_VERSION"
