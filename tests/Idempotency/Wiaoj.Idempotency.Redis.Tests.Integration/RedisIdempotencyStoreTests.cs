@@ -23,6 +23,29 @@ public sealed class RedisIdempotencyStoreTests(RedisTestFixture fixture) {
     }
 
     [Fact]
+    public async Task Expired_owner_cannot_release_or_complete_the_replacement() {
+        RedisIdempotencyStore first = Store();
+        RedisIdempotencyStore second = Store();
+        IdempotencyKey key = NewKey();
+        Guid oldOwner = Guid.NewGuid();
+        Guid newOwner = Guid.NewGuid();
+        Assert.Equal(IdempotencyReservationStatus.Acquired, await first.TryReserveAsync(key, oldOwner, Window, Ct));
+
+        // Ask Redis to expire the original key deterministically rather than sleep against a wall clock.
+        IDatabase database = fixture.Connection.GetDatabase();
+        RedisKey redisKey = first.RedisKeyFor(key);
+        Assert.True(await database.KeyExpireAsync(redisKey, TimeSpan.Zero));
+        Assert.Equal(IdempotencyReservationStatus.Acquired, await second.TryReserveAsync(key, newOwner, Window, Ct));
+        Assert.False(await first.TryReleaseAsync(key, oldOwner, Ct));
+        Assert.False(await first.TryCompleteAsync(key, oldOwner, Ct));
+        Assert.Equal(IdempotencyReservationStatus.Pending, await first.TryReserveAsync(key, oldOwner, Window, Ct));
+        Assert.True(await second.TryCompleteAsync(key, newOwner, Ct));
+        Assert.False(await second.TryReleaseAsync(key, newOwner, Ct));
+        Assert.Equal(IdempotencyReservationStatus.Processed, await first.TryReserveAsync(key, oldOwner, Window, Ct));
+        Assert.NotNull(await database.KeyTimeToLiveAsync(redisKey));
+    }
+
+    [Fact]
     public async Task TheFirstClaimWins_AndTheSecondIsTold() {
         RedisIdempotencyStore store = Store();
         IdempotencyKey key = NewKey();

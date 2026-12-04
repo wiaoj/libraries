@@ -47,12 +47,12 @@ public sealed class InMemorySweepTests {
 
             // ConcurrentDictionary's enumerator can expose a value it saw before another caller
             // renewed the key. Feed precisely that interleaving to the same sweep logic.
-            IEnumerable<KeyValuePair<IdempotencyKey, DateTimeOffset>> ObservedEntries() {
+            IEnumerable<KeyValuePair<IdempotencyKey, InMemoryIdempotencyStore.Entry>> ObservedEntries() {
                 observed.SetResult();
                 if(!resume.Wait(Timeout, ct)) throw new TimeoutException("Renewal did not reach the sweep.");
-                yield return new(renewed, originalExpiry);
-                yield return new(expired, originalExpiry);
-                yield return new(live, originalExpiry + ttl + ttl);
+                yield return new(renewed, new(originalExpiry, Guid.Empty));
+                yield return new(expired, new(originalExpiry, Guid.Empty));
+                yield return new(live, new(originalExpiry + ttl + ttl, Guid.Empty));
             }
         }
     }

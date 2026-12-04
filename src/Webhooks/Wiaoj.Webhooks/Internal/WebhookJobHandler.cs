@@ -1,3 +1,4 @@
+using Wiaoj.Webhooks.Idempotency;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Wiaoj.Serialization;
@@ -142,15 +143,41 @@ internal sealed class WebhookJobHandler : IWebhookJobHandler {
         WebhookEndpointHealthMonitor.HealthAdmission admission = this._health is null
             ? WebhookEndpointHealthMonitor.HealthAdmission.Allowed
             : await this._health.ReadDeliveryAdmissionAsync(endpoint, cancellationToken).ConfigureAwait(false);
-        WebhookDeliveryAttempt attempt = admission switch {
-            WebhookEndpointHealthMonitor.HealthAdmission.Suspended => Refused("Webhook endpoint is suspended.", PermanentFailureReason.EndpointDisabled),
-            WebhookEndpointHealthMonitor.HealthAdmission.Unavailable => Refused("Webhook endpoint health could not be verified.", PermanentFailureReason.EndpointHealthUnavailable),
-            _ => await this._pipelineRunner.RunAsync(context, cancellationToken)
-        };
+        if(!job.IsReplay && priorAttempts.LastOrDefault() is { } prior && IdempotencyDeliveryBoundary.IsUnknown(prior.Result)) {
+            await this._store.UpdateStatusAsync(job.Id, WebhookJobStatus.DeadLettered, cancellationToken);
+            return prior;
+        }
 
         WebhookDeliveryAttempt Refused(string message, PermanentFailureReason reason) =>
             WebhookDeliveryAttempt.Create(job.EndpointId, priorAttempts.Count + 1, UnixTimestamp.From(this._timeProvider),
                 TimeSpan.Zero, WebhookDeliveryResult.Permanent(message, reason));
+
+        WebhookDeliveryAttempt attempt;
+        try {
+            attempt = admission switch {
+                WebhookEndpointHealthMonitor.HealthAdmission.Suspended => Refused("Webhook endpoint is suspended.", PermanentFailureReason.EndpointDisabled),
+                WebhookEndpointHealthMonitor.HealthAdmission.Unavailable => Refused("Webhook endpoint health could not be verified.", PermanentFailureReason.EndpointHealthUnavailable),
+                _ => await this._pipelineRunner.RunAsync(context, cancellationToken)
+            };
+        }
+        catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested && IdempotencyDeliveryBoundary.CanHaveDispatched(context)) {
+            if(existingJob is not null) {
+                try {
+                    await this.PersistUnknownAsync(job.Id, Refused("Webhook delivery was cancelled after dispatch began; verify the recipient before replaying.",
+                        PermanentFailureReason.DeliveryOutcomeUnknown)).ConfigureAwait(false);
+                }
+                catch(Exception error) {
+                    LogAmbiguousOutcomeNotRecorded(this._logger, error);
+                }
+            }
+            throw;
+        }
+
+        if(existingJob is not null && IdempotencyDeliveryBoundary.IsUnknown(attempt.Result)) {
+            await this.PersistUnknownAsync(job.Id, attempt).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            return attempt;
+        }
 
         await this._store.RecordAttemptAsync(job.Id, attempt, cancellationToken);
         this._logger.LogStoreAttemptRecorded(job.Id, attempt.AttemptNumber, attempt.IsSuccess, attempt.Duration.TotalMilliseconds);
@@ -202,4 +229,12 @@ internal sealed class WebhookJobHandler : IWebhookJobHandler {
 
         return attempt;
     } 
+    private async Task PersistUnknownAsync(WebhookJobId jobId, WebhookDeliveryAttempt attempt) {
+        using CancellationTokenSource deadline = new(IdempotencyMiddleware.FinalizationTimeout);
+        await this._store.RecordAttemptAsync(jobId, attempt, deadline.Token).WaitAsync(deadline.Token).ConfigureAwait(false);
+        await this._store.UpdateStatusAsync(jobId, WebhookJobStatus.DeadLettered, deadline.Token).WaitAsync(deadline.Token).ConfigureAwait(false);
+    }
+    private static readonly Action<ILogger, Exception?> LogAmbiguousOutcomeNotRecorded =
+        LoggerMessage.Define(LogLevel.Error, new EventId(5604, nameof(LogAmbiguousOutcomeNotRecorded)),
+            "Could not persist an unconfirmed webhook outcome before cancellation.");
 }

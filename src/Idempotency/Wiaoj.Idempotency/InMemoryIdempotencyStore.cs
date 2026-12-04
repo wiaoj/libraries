@@ -5,8 +5,8 @@ namespace Wiaoj.Idempotency;
 /// <summary>
 /// Thread-safe in-memory implementation of <see cref="IIdempotencyStore"/> with atomic time-to-live (TTL) expiration window evaluation.
 /// </summary>
-public sealed class InMemoryIdempotencyStore : IIdempotencyStore {
-    private readonly ConcurrentDictionary<IdempotencyKey, DateTimeOffset> _entries = new();
+public sealed class InMemoryIdempotencyStore : IOwnedIdempotencyStore {
+    private readonly ConcurrentDictionary<IdempotencyKey, Entry> _entries = new();
     private readonly TimeProvider _timeProvider;
 
     /// <summary>
@@ -29,7 +29,7 @@ public sealed class InMemoryIdempotencyStore : IIdempotencyStore {
         Preca.ThrowIfNullOrWhiteSpace(key.Value);
 
         DateTimeOffset now = this._timeProvider.GetUtcNow();
-        if(this._entries.TryGetValue(key, out DateTimeOffset existingExpiry) && existingExpiry > now) {
+        if(this._entries.TryGetValue(key, out Entry existing) && existing.ExpiresAt > now) {
             return ValueTask.FromResult(true);
         }
 
@@ -42,38 +42,70 @@ public sealed class InMemoryIdempotencyStore : IIdempotencyStore {
         Preca.ThrowIfNegativeOrZero(window);
 
         DateTimeOffset expiresAt = this._timeProvider.GetUtcNow().Add(window);
-        this._entries[key] = expiresAt;
+        this._entries[key] = new Entry(expiresAt, Guid.Empty);
         return ValueTask.CompletedTask;
     }
 
     /// <inheritdoc/>
     public ValueTask<bool> TryMarkProcessedAsync(IdempotencyKey key, TimeSpan window, CancellationToken cancellationToken = default) {
+        return ValueTask.FromResult(this.TryInsert(key, Guid.Empty, window, cancellationToken) == IdempotencyReservationStatus.Acquired);
+    }
+
+    /// <inheritdoc/>
+    public ValueTask<IdempotencyReservationStatus> TryReserveAsync(IdempotencyKey key, Guid owner, TimeSpan window, CancellationToken cancellationToken) {
+        ValidateOwner(owner);
+        return ValueTask.FromResult(this.TryInsert(key, owner, window, cancellationToken));
+    }
+
+    /// <inheritdoc/>
+    public ValueTask<bool> TryCompleteAsync(IdempotencyKey key, Guid owner, CancellationToken cancellationToken) {
+        ValidateOwner(owner);
+        cancellationToken.ThrowIfCancellationRequested();
+        Preca.ThrowIfNullOrWhiteSpace(key.Value);
+        return ValueTask.FromResult(this._entries.TryGetValue(key, out Entry entry)
+            && entry.Owner == owner && entry.ExpiresAt > this._timeProvider.GetUtcNow()
+            && this._entries.TryUpdate(key, entry with { Owner = Guid.Empty }, entry));
+    }
+
+    /// <inheritdoc/>
+    public ValueTask<bool> TryReleaseAsync(IdempotencyKey key, Guid owner, CancellationToken cancellationToken) {
+        ValidateOwner(owner);
+        cancellationToken.ThrowIfCancellationRequested();
+        Preca.ThrowIfNullOrWhiteSpace(key.Value);
+        return ValueTask.FromResult(this._entries.TryGetValue(key, out Entry entry)
+            && entry.Owner == owner && entry.ExpiresAt > this._timeProvider.GetUtcNow()
+            && this._entries.TryRemove(new KeyValuePair<IdempotencyKey, Entry>(key, entry)));
+    }
+
+    private IdempotencyReservationStatus TryInsert(IdempotencyKey key, Guid owner, TimeSpan window, CancellationToken cancellationToken) {
         Preca.ThrowIfNullOrWhiteSpace(key.Value);
         Preca.ThrowIfNegativeOrZero(window);
 
-        DateTimeOffset now = this._timeProvider.GetUtcNow();
-        DateTimeOffset expiresAt = now.Add(window);
-
-        while(!cancellationToken.IsCancellationRequested) {
-            if(this._entries.TryGetValue(key, out DateTimeOffset existingExpiry)) {
-                if(existingExpiry > now) {
-                    return ValueTask.FromResult(false);
+        while(true) {
+            cancellationToken.ThrowIfCancellationRequested();
+            DateTimeOffset now = this._timeProvider.GetUtcNow();
+            Entry replacement = new(now.Add(window), owner);
+            if(this._entries.TryGetValue(key, out Entry existing)) {
+                if(existing.ExpiresAt > now) {
+                    return existing.Owner == Guid.Empty ? IdempotencyReservationStatus.Processed : IdempotencyReservationStatus.Pending;
                 }
-
-                if(this._entries.TryUpdate(key, expiresAt, existingExpiry)) {
-                    return ValueTask.FromResult(true);
+                if(this._entries.TryUpdate(key, replacement, existing)) {
+                    return IdempotencyReservationStatus.Acquired;
                 }
-
-                continue;
             }
-
-            if(this._entries.TryAdd(key, expiresAt)) {
-                return ValueTask.FromResult(true);
+            else if(this._entries.TryAdd(key, replacement)) {
+                return IdempotencyReservationStatus.Acquired;
             }
         }
-
-        return ValueTask.FromCanceled<bool>(cancellationToken);
     }
+
+    private static void ValidateOwner(Guid owner) {
+        if(owner == Guid.Empty) {
+            throw new ArgumentException("A reservation owner cannot be empty.", nameof(owner));
+        }
+    }
+
+    internal readonly record struct Entry(DateTimeOffset ExpiresAt, Guid Owner);
 
     /// <summary>
     /// Sweeps and removes all expired idempotency keys from memory to reclaim resources.
@@ -81,12 +113,12 @@ public sealed class InMemoryIdempotencyStore : IIdempotencyStore {
     /// <returns>The total number of expired keys removed from the store.</returns>
     public int SweepExpired() => SweepExpired(this._entries);
 
-    internal int SweepExpired(IEnumerable<KeyValuePair<IdempotencyKey, DateTimeOffset>> observedEntries) {
+    internal int SweepExpired(IEnumerable<KeyValuePair<IdempotencyKey, Entry>> observedEntries) {
         DateTimeOffset now = this._timeProvider.GetUtcNow();
         int removedCount = 0;
 
-        foreach(KeyValuePair<IdempotencyKey, DateTimeOffset> kvp in observedEntries) {
-            if(kvp.Value <= now && this._entries.TryRemove(kvp)) {
+        foreach(KeyValuePair<IdempotencyKey, Entry> kvp in observedEntries) {
+            if(kvp.Value.ExpiresAt <= now && this._entries.TryRemove(kvp)) {
                 removedCount++;
             }
         }

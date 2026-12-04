@@ -46,5 +46,8 @@ public enum PermanentFailureReason {
     LoopDetected = 7,
 
     /// <summary>Delivery was not attempted because the optional endpoint-health store could not be checked.</summary>
-    EndpointHealthUnavailable = 8
+    EndpointHealthUnavailable = 8,
+
+    /// <summary>Delivery could not be confirmed; retries require reconciliation with the receiver.</summary>
+    DeliveryOutcomeUnknown = 9
 }

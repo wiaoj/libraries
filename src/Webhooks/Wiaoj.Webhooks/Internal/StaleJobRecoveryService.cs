@@ -1,3 +1,4 @@
+using Wiaoj.Webhooks.Idempotency;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -115,14 +116,34 @@ internal sealed class StaleJobRecoveryService : BackgroundService {
                 continue;
             }
 
+            WebhookJobRecord? current;
             try {
-                if(!this._eventRegistry.TryGetEventType(job.EventType, out Type? eventType) || eventType is null) {
+                current = await this._store.GetJobAsync(job.Id, cancellationToken).ConfigureAwait(false);
+            }
+            catch(Exception ex) when(ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested) {
+                // The lease bounds when recovery can try again; a read outage is not a poison job.
+                this._logger.LogRecoverySweepFailed(ex);
+                continue;
+            }
+
+            if(current is null) {
+                // Retention or another writer removed the job after the sweep listed it.
+                continue;
+            }
+
+            try {
+                if(current.Attempts.LastOrDefault() is { } prior && IdempotencyDeliveryBoundary.IsUnknown(prior.Result)) {
+                    await this._store.UpdateStatusAsync(job.Id, WebhookJobStatus.DeadLettered, cancellationToken).ConfigureAwait(false);
+                    continue;
+                }
+
+                if(!this._eventRegistry.TryGetEventType(current.EventType, out Type? eventType) || eventType is null) {
                     this._logger.LogEndpointResolutionFailed(null, job.Id, job.EndpointId);
                     await this._store.UpdateStatusAsync(job.Id, WebhookJobStatus.DeadLettered, cancellationToken).ConfigureAwait(false);
                     continue;
                 }
 
-                object? deserialized = this._serializer.DeserializeFromString(job.SerializedPayload, eventType);
+                object? deserialized = this._serializer.DeserializeFromString(current.SerializedPayload, eventType);
                 if(deserialized is not IWebhookEvent domainEvent) {
                     this._logger.LogEndpointResolutionFailed(null, job.Id, job.EndpointId);
                     await this._store.UpdateStatusAsync(job.Id, WebhookJobStatus.DeadLettered, cancellationToken).ConfigureAwait(false);
@@ -132,11 +153,11 @@ internal sealed class StaleJobRecoveryService : BackgroundService {
                 WebhookDeliveryJob deliveryJob = new(
                     job.Id,
                     job.EndpointId,
-                    WebhookPartitionKey.Parse(job.PartitionKey),
-                    job.EventType,
+                    WebhookPartitionKey.Parse(current.PartitionKey),
+                    current.EventType,
                     domainEvent) {
-                    HopCount = job.HopCount,
-                    CausalChain = job.CausalChain
+                    HopCount = current.HopCount,
+                    CausalChain = current.CausalChain
                 };
 
                 await this._store.UpdateStatusAsync(job.Id, WebhookJobStatus.Queued, null, cancellationToken).ConfigureAwait(false);
