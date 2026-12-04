@@ -255,37 +255,53 @@ internal sealed class InMemoryBloomFilter : BloomFilterBase {
     public override async ValueTask SaveAsync(CancellationToken cancellationToken = default) {
         ThrowIfDisposed();
 
-        if(this._storage == null || !this._isDirty) {
+        if(this._storage == null) {
             return;
         }
 
         long startingTimestamp = Stopwatch.GetTimestamp();
 
-        using Activity? activity = BloomFilterDiagnostics.ActivitySource.StartActivity(BloomFilterDiagnostics.ActivitySave);
-        activity?.SetTag(BloomFilterDiagnostics.TagFilterName, this.Name.Value);
-        activity?.SetTag(BloomFilterDiagnostics.TagSizeInBits, this.Configuration.SizeInBits);
-
         using(await this._ioLock.LockAsync(cancellationToken).ConfigureAwait(false)) {
+            // A preceding save may still be committing the snapshot whose dirty flag it cleared.
+            // Wait for that result before deciding there is nothing to persist.
+            if(!this._isDirty) {
+                return;
+            }
+
+            using Activity? activity = BloomFilterDiagnostics.ActivitySource.StartActivity(BloomFilterDiagnostics.ActivitySave);
+            activity?.SetTag(BloomFilterDiagnostics.TagFilterName, this.Name.Value);
+            activity?.SetTag(BloomFilterDiagnostics.TagSizeInBits, this.Configuration.SizeInBits);
             this._logger.LogSaveStarted(this.Configuration.Name);
+            bool snapshotNeedsRetry = false;
 
             try {
                 await using MemoryStream snapshotStream = this._recyclableMemoryStreamManager.GetStream();
                 snapshotStream.SetLength(0);
 
                 ulong checksum;
-                this._rwLock.EnterReadLock();
+                // Add takes a shared lock and mutates bits atomically. Only an exclusive lock
+                // can make the checksum and the copied bit array describe the same snapshot.
+                this._rwLock.EnterWriteLock();
                 try {
                     checksum = this._bits.CalculateChecksum();
                     BloomFilterHeader.WriteHeader(snapshotStream, checksum, this.Configuration);
                     this._bits.WriteToStream(snapshotStream);
                     this._isDirty = false;
+                    snapshotNeedsRetry = true;
                 }
                 finally {
-                    this._rwLock.ExitReadLock();
+                    this._rwLock.ExitWriteLock();
                 }
 
                 snapshotStream.Position = 0;
-                await this._storage.SaveAsync(this.Name, this.Configuration, snapshotStream, cancellationToken).ConfigureAwait(false);
+                // Storage may decline a write without throwing. Do not lose the retry or
+                // advance the successful-save timestamp in that case.
+                if(!await this._storage.SaveAsync(this.Name, this.Configuration, snapshotStream, cancellationToken).ConfigureAwait(false)) {
+                    this._isDirty = true;
+                    activity?.SetStatus(ActivityStatusCode.Error, "Storage did not commit the snapshot.");
+                    return;
+                }
+                snapshotNeedsRetry = false;
 
                 this.LastSavedAt = this._timeProvider.GetUtcNow();
 
@@ -304,6 +320,9 @@ internal sealed class InMemoryBloomFilter : BloomFilterBase {
                 this._logger.LogSaveSuccess(this.Configuration.Name, checksum, (int)snapshotStream.Length);
             }
             catch(Exception ex) {
+                if(snapshotNeedsRetry) {
+                    this._isDirty = true;
+                }
                 activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
                 activity?.AddException(ex);
                 this._logger.LogSaveFailed(ex, this.Configuration.Name);
