@@ -1,6 +1,4 @@
 using System.Net;
-using System.Security.Cryptography;
-using System.Security.Cryptography.X509Certificates;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -15,21 +13,15 @@ namespace Wiaoj.WellKnown.Tests.Integration;
 [Trait("Category", "Integration")]
 [Trait("Feature", "WellKnown")]
 public sealed class DiscoveryOutboundPolicyTests {
-    private const string FixtureHost = "discovery.example.test";
+    private const string FixtureHost = "localhost";
     private const string OtherHost = "other.example.test";
 
     [Fact]
     public async Task Should_Apply_The_Application_Outbound_Policy_To_The_Typed_Client() {
         CancellationToken ct = TestContext.Current.CancellationToken;
-        using RSA key = RSA.Create(2048);
-        CertificateRequest request = new($"CN={FixtureHost}", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-        SubjectAlternativeNameBuilder names = new();
-        names.AddDnsName(FixtureHost);
-        request.CertificateExtensions.Add(names.Build());
-        using X509Certificate2 certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
-
+        // The socket/egress contract is independent of TLS. Use discovery's explicit localhost-only development option.
         WebApplicationBuilder builder = WebApplication.CreateSlimBuilder();
-        builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0, listen => listen.UseHttps(certificate)));
+        builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0));
         await using WebApplication server = builder.Build();
         string issuer = "";
         string resource = "";
@@ -44,14 +36,14 @@ public sealed class DiscoveryOutboundPolicyTests {
         });
         await server.StartAsync(ct);
         int port = new Uri(server.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single()).Port;
-        issuer = $"https://{FixtureHost}:{port}";
+        issuer = $"http://{FixtureHost}:{port}";
         resource = $"{issuer}/v1";
 
         OutboundNetworkPolicy publicAddresses = OutboundNetworkPolicy.WebOnly with {
             AllowedHosts = new HashSet<string> { FixtureHost },
             AllowedPorts = new HashSet<int> { port }
         };
-        await using ServiceProvider publicProvider = BuildClient(issuer, certificate, publicAddresses);
+        await using ServiceProvider publicProvider = BuildClient(issuer, publicAddresses);
         OAuthDiscoveryClient publicClient = publicProvider.GetRequiredService<OAuthDiscoveryClient>();
 
         OAuthDiscoveryException otherHost = await Assert.ThrowsAsync<OAuthDiscoveryException>(
@@ -64,7 +56,7 @@ public sealed class DiscoveryOutboundPolicyTests {
         Assert.Equal(0, Volatile.Read(ref requests));
 
         // Exception for this fixture only, not an application policy for the public Internet.
-        await using ServiceProvider fixtureProvider = BuildClient(issuer, certificate, publicAddresses with {
+        await using ServiceProvider fixtureProvider = BuildClient(issuer, publicAddresses with {
             AllowedNetworks = [IPNetwork.Parse("127.0.0.1/32")]
         });
         OAuthDiscoveryResult result = await fixtureProvider.GetRequiredService<OAuthDiscoveryClient>().DiscoverAsync(resource, ct);
@@ -80,18 +72,16 @@ public sealed class DiscoveryOutboundPolicyTests {
         return Assert.IsType<OutboundNetworkPolicyException>(Assert.IsType<HttpRequestException>(error.InnerException).InnerException);
     }
 
-    private static ServiceProvider BuildClient(string issuer, X509Certificate2 certificate, OutboundNetworkPolicy policy) {
+    private static ServiceProvider BuildClient(string issuer, OutboundNetworkPolicy policy) {
         ServiceCollection services = new();
         services.AddSingleton<DnsResolver>(new FixtureDns());
-        services.AddOAuthDiscoveryClient(options => options.TrustedAuthorizationServers.Add(issuer))
+        services.AddOAuthDiscoveryClient(options => {
+            options.AllowHttpOnLoopback = true;
+            options.TrustedAuthorizationServers.Add(issuer);
+        })
             .ConfigurePrimaryHttpMessageHandler(static () => new SocketsHttpHandler {
                 AllowAutoRedirect = false,
                 UseProxy = false
-            })
-            .ConfigurePrimaryHttpMessageHandler((handler, _) => {
-                // Trust only the fixture's certificate on this test client.
-                ((SocketsHttpHandler)handler).SslOptions.RemoteCertificateValidationCallback =
-                    (_, presented, _, _) => certificate.Equals(presented);
             })
             .AddOutboundNetworkPolicy(policy);
         return services.BuildServiceProvider();
