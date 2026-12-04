@@ -6,7 +6,7 @@ If upgrading from a server app that referenced `Wiaoj.WellKnown`, replace that p
 
 ## Optional builder registration
 
-Use `services.AddWellKnown(wellKnown => wellKnown.AddOAuthProtectedResource(options => { /* configure the resource */ }));` instead of the standalone registration if the host composes several WellKnown features. Named resources can use the same builder overload with a resource name. Mapping remains explicit through `app.MapOAuthProtectedResource()`. The server package does not install or configure the Discovery client.
+The examples use `AddWellKnown(...)` to compose server features. The direct `IServiceCollection` methods remain supported and share the same registrations. Registration does not map routes or register an OAuth or authentication server implementation. The server package does not install Discovery.
 
 
 ## Installation
@@ -18,18 +18,19 @@ dotnet add package Wiaoj.WellKnown.AspNetCore
 ## Usage
 
 ```csharp
-builder.Services.AddOAuthProtectedResource(resource => {
-    resource.Resource = "https://api.example.com";                 // required, see below
-    resource.AuthorizationServers.Add("https://auth.example.com");
-    resource.ResourceName = "Example API";
-    resource.BearerMethodsSupported.Add("header");
-});
-
-// Each module publishes the scopes it defines
-builder.Services.AddProtectedResourceScopes("assets:read", "assets:write");
+builder.Services.AddWellKnown(wellKnown => wellKnown
+    .AddOAuthProtectedResource(resource => {
+        resource.Resource = "https://api.example.com";
+        resource.AuthorizationServers.Add("https://auth.example.com");
+        resource.ResourceName = "Example API";
+        resource.BearerMethodsSupported.Add("header");
+        resource.Scopes.UnionWith(["assets:read", "assets:write"]);
+    }));
 
 app.MapOAuthProtectedResource();   // GET /.well-known/oauth-protected-resource
 ```
+
+These scopes advertise capabilities in metadata; they do not check tokens, grant access, or replace your authorization policies. For separate module registrations, use `wellKnown.AddProtectedResourceScopes("assets:read", "assets:write")` to extend the default resource.
 
 The response looks like this:
 
@@ -66,9 +67,10 @@ The document URL comes from the identifier. The rule is: remove a trailing slash
 Register several resources by name. `MapOAuthProtectedResource()` serves each one at its own path:
 
 ```csharp
-builder.Services.AddOAuthProtectedResource("public", r => r.Resource = "https://api.example.com/v1");
-builder.Services.AddOAuthProtectedResource("admin", r => r.Resource = "https://api.example.com/admin");
-builder.Services.AddProtectedResourceScopes("admin", ["users:manage"]);
+builder.Services.AddWellKnown(wellKnown => wellKnown
+    .AddOAuthProtectedResource("public", resource => resource.Resource = "https://api.example.com/v1")
+    .AddOAuthProtectedResource("admin", resource => resource.Resource = "https://api.example.com/admin")
+    .AddProtectedResourceScopes("admin", ["users:manage"]));
 ```
 
 `ProtectedResourceMetadataUri.For(resource)` returns the absolute document URL. The challenge in `Wiaoj.WellKnown.JwtBearer` uses the same computation, so the URL it advertises is always the route that answers.
@@ -99,7 +101,7 @@ See `Wiaoj.WellKnown.JwtBearer`. It adds `resource_metadata` to JwtBearer's chal
 An authorization server publishes where its endpoints are, and what it supports. A client that learned the issuer from a protected resource's `authorization_servers` reads this document to find the token endpoint.
 
 ```csharp
-builder.Services.AddOAuthAuthorizationServer(server => {
+builder.Services.AddWellKnown(wellKnown => wellKnown.AddOAuthAuthorizationServer(server => {
     server.Issuer = "https://vaultex.example.com";                          // required
     server.TokenEndpoint = "https://vaultex.example.com/connect/token";
     server.DeviceAuthorizationEndpoint = "https://vaultex.example.com/connect/device"; // RFC 8628, for the CLI
@@ -108,7 +110,7 @@ builder.Services.AddOAuthAuthorizationServer(server => {
     server.ResponseTypesSupported.Add("code");                             // required
     server.TokenEndpointAuthMethodsSupported.Add("private_key_jwt");
     server.TokenEndpointAuthSigningAlgValuesSupported.Add("ES256");        // required with private_key_jwt
-});
+}));
 
 app.MapOAuthAuthorizationServer();   // GET /.well-known/oauth-authorization-server
 ```
@@ -170,7 +172,7 @@ Publishing at `openid-configuration` as well is not supported.
 `security.txt` tells security researchers how to report a vulnerability. It is served at `/.well-known/security.txt`.
 
 ```csharp
-builder.Services.AddSecurityTxt();
+builder.Services.AddWellKnown(wellKnown => wellKnown.AddSecurityTxt());
 builder.Services.Configure<SecurityTxtOptions>(builder.Configuration.GetSection("SecurityTxt"));
 
 app.MapSecurityTxt();

@@ -25,10 +25,7 @@ dotnet add package Wiaoj.WellKnown.Discovery
 
 ## Usage
 
-```csharp
-builder.Services.AddOAuthDiscoveryClient(options =>
-    options.TrustedAuthorizationServers.Add("https://vaultex.example.com"));
-```
+Use the builder registration above, then inject `OAuthDiscoveryClient` and choose how to locate the resource.
 
 ### From a known resource identifier (between our services)
 
