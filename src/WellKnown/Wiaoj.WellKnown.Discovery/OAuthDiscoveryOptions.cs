@@ -14,7 +14,7 @@ public sealed class OAuthDiscoveryOptions {
     /// whatever a resource names is a server-side request forgery risk. Between services that know each other — Verba and
     /// Prism trusting Vaultex — listing the issuer here is the control: a resource naming any other server is refused
     /// with <see cref="OAuthDiscoveryFailure.UntrustedAuthorizationServer"/>, before anything is fetched from it.
-    /// Compared ordinally, as issuers are.
+    /// Compared ordinally, as issuers are. An explicit OpenID configuration lookup also checks this list when nonempty.
     /// </remarks>
     public List<string> TrustedAuthorizationServers { get; } = [];
 

@@ -1,7 +1,7 @@
 namespace Wiaoj.WellKnown.Discovery;
 
 /// <summary>
-/// Caches fetched metadata documents by URL, for as long as their response allowed and no longer.
+/// Caches fetched metadata documents by URL and document type, for as long as their response allowed and no longer.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -16,7 +16,7 @@ namespace Wiaoj.WellKnown.Discovery;
 /// </para>
 /// </remarks>
 internal sealed class DiscoveryDocumentCache(OAuthDiscoveryOptions options, TimeProvider timeProvider) {
-    private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
+    private readonly Dictionary<CacheKey, Entry> _entries = new();
     private int _retainedCount;
 
     public OAuthDiscoveryOptions Options { get; } = options;
@@ -34,7 +34,7 @@ internal sealed class DiscoveryDocumentCache(OAuthDiscoveryOptions options, Time
     /// <summary>
     /// Returns the cached document for <paramref name="url"/> while it is fresh, or fetches it.
     /// </summary>
-    /// <param name="url">The document's URL, the cache key.</param>
+    /// <param name="url">The document's URL; different metadata types are cached separately.</param>
     /// <param name="fetch">Fetches the document and says how long it may be cached.</param>
     /// <param name="refreshIfOlderThan">When set, a cached document fetched longer ago than this is fetched again even while fresh.</param>
     /// <param name="cancellationToken">Stops this caller waiting.</param>
@@ -44,7 +44,7 @@ internal sealed class DiscoveryDocumentCache(OAuthDiscoveryOptions options, Time
         TimeSpan? refreshIfOlderThan,
         CancellationToken cancellationToken) where T : class {
 
-        string key = url.AbsoluteUri;
+        CacheKey key = new(url.AbsoluteUri, typeof(T));
         DateTimeOffset now = this.TimeProvider.GetUtcNow();
         Entry entry;
         bool ownsFetch = false;
@@ -84,7 +84,7 @@ internal sealed class DiscoveryDocumentCache(OAuthDiscoveryOptions options, Time
         }
     }
 
-    private async Task FetchAndCompleteAsync<T>(string key, Entry entry,
+    private async Task FetchAndCompleteAsync<T>(CacheKey key, Entry entry,
         Func<CancellationToken, Task<(T Document, TimeSpan Freshness)>> fetch) where T : class {
 
         Fetched fetched;
@@ -121,7 +121,7 @@ internal sealed class DiscoveryDocumentCache(OAuthDiscoveryOptions options, Time
         entry.Completion.SetResult(fetched);
     }
 
-    private void ForgetInFlight(string key, Entry entry) {
+    private void ForgetInFlight(CacheKey key, Entry entry) {
         lock(this._entries) {
             if(this.IsCurrent(key, entry)) {
                 this._entries.Remove(key);
@@ -129,15 +129,15 @@ internal sealed class DiscoveryDocumentCache(OAuthDiscoveryOptions options, Time
         }
     }
 
-    private bool IsCurrent(string key, Entry entry) =>
+    private bool IsCurrent(CacheKey key, Entry entry) =>
         this._entries.TryGetValue(key, out Entry? current) && ReferenceEquals(current, entry);
 
     // Called under the cache lock. A pending entry never participates in eviction.
     private void Evict(DateTimeOffset now) {
         while(this._retainedCount > this.Options.MaxCachedDocuments) {
-            string? oldestKey = null;
+            CacheKey? oldestKey = null;
             DateTimeOffset oldestTime = DateTimeOffset.MaxValue;
-            foreach((string key, Entry entry) in this._entries) {
+            foreach((CacheKey key, Entry entry) in this._entries) {
                 if(entry.Cached is not { } cached) {
                     continue;
                 }
@@ -154,10 +154,12 @@ internal sealed class DiscoveryDocumentCache(OAuthDiscoveryOptions options, Time
             }
 
             // At least one completed entry exists by the retained-count invariant.
-            this._entries.Remove(oldestKey!);
+            this._entries.Remove(oldestKey!.Value);
             this._retainedCount--;
         }
     }
+
+    private readonly record struct CacheKey(string Url, Type DocumentType);
 
     private sealed record Fetched(object Document, DateTimeOffset FetchedAt, DateTimeOffset ExpiresAt);
 

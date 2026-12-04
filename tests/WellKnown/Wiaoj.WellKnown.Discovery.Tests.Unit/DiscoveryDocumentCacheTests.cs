@@ -53,6 +53,21 @@ public sealed class DiscoveryDocumentCacheTests {
     }
 
     [Fact]
+    public async Task Same_url_is_cached_separately_for_different_document_types() {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        DiscoveryDocumentCache cache = new(new OAuthDiscoveryOptions(), TimeProvider.System);
+        Version version = new(1, 2);
+        string config = await cache.GetAsync(Key, _ => Task.FromResult(("configuration", Freshness)), null, ct);
+        Version distinct = await cache.GetAsync(Key, _ => Task.FromResult((version, Freshness)), null, ct);
+
+        Assert.Equal("configuration", config);
+        Assert.Same(version, distinct);
+        Assert.Equal(2, cache.Count);
+        Assert.Equal(config, await cache.GetAsync<string>(Key, _ => throw new InvalidOperationException("Type was already cached."), null, ct));
+        Assert.Same(version, await cache.GetAsync<Version>(Key, _ => throw new InvalidOperationException("Type was already cached."), null, ct));
+    }
+
+    [Fact]
     public async Task Settled_burst_returns_to_the_retained_document_limit() {
         CancellationToken ct = TestContext.Current.CancellationToken;
         var cache = new DiscoveryDocumentCache(new() { MaxCachedDocuments = 2 }, TimeProvider.System);
