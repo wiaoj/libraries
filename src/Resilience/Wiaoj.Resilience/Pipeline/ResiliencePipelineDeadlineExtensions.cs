@@ -93,9 +93,17 @@ public static class ResiliencePipelineDeadlineExtensions {
             throw new TimeoutException("The total resilience deadline expired.");
         }
 
-        Func<CancellationToken, ValueTask<TResult>>? alternative = failure is { } exception
-            ? fallback?.Select(exception)
-            : fallback?.Select(result);
+        Func<CancellationToken, ValueTask<TResult>>? alternative;
+        try {
+            cancellationToken.ThrowIfCancellationRequested();
+            alternative = failure is { } exception ? fallback?.Select(exception) : fallback?.Select(result);
+        } catch(Exception error) when(error is not (OutOfMemoryException or AccessViolationException)) {
+            cancellationToken.ThrowIfCancellationRequested();
+            if(deadline is { } afterSelectionError && afterSelectionError.Remaining(primaryStage: false) <= TimeSpan.Zero) {
+                throw new TimeoutException("The total resilience deadline expired.");
+            }
+            throw;
+        }
         if(alternative is not null) {
             return await RunStage(alternative, deadline, primaryStage: false, cancellationToken).ConfigureAwait(false);
         }
@@ -115,9 +123,9 @@ public static class ResiliencePipelineDeadlineExtensions {
         cancellationToken.ThrowIfCancellationRequested();
         if(deadline is not { } time) {
             try {
-                TResult result = await operation(cancellationToken).ConfigureAwait(false);
+                TResult undelimitedResult = await operation(cancellationToken).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
-                return result;
+                return undelimitedResult;
             } catch(Exception error) when(cancellationToken.IsCancellationRequested && error is not (OutOfMemoryException or AccessViolationException)) {
                 cancellationToken.ThrowIfCancellationRequested();
                 throw;
@@ -130,31 +138,37 @@ public static class ResiliencePipelineDeadlineExtensions {
         }
 
         using CancellationTokenSource stageTimer = new(remaining, time.Clock);
-        using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, stageTimer.Token);
+        CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, stageTimer.Token);
         Task<TResult>? pending = null;
+        TResult result;
         try {
             linked.Token.ThrowIfCancellationRequested();
             ValueTask<TResult> work = operation(linked.Token);
-            TResult result;
             if(work.IsCompletedSuccessfully) {
                 result = work.Result;
             } else {
                 pending = work.AsTask();
                 result = await pending.WaitAsync(linked.Token).ConfigureAwait(false);
             }
-            cancellationToken.ThrowIfCancellationRequested();
+        } catch(Exception error) when(error is not (OutOfMemoryException or AccessViolationException)) {
+            // A blocking delegate can cross the cutoff and throw a non-cancellation exception
+            // before the timer callback has had a chance to run.
+            if(cancellationToken.IsCancellationRequested) {
+                cancellationToken.ThrowIfCancellationRequested();
+            }
             if(stageTimer.IsCancellationRequested || time.Remaining(primaryStage) <= TimeSpan.Zero) {
                 throw CreateTimeout(primaryStage, time.FallbackReserve);
             }
-            return result;
-        } catch(Exception error) when(cancellationToken.IsCancellationRequested && error is not (OutOfMemoryException or AccessViolationException)) {
-            ObserveDetachedFault(pending);
-            cancellationToken.ThrowIfCancellationRequested();
             throw;
-        } catch(OperationCanceledException) when(stageTimer.IsCancellationRequested) {
-            ObserveDetachedFault(pending);
+        } finally {
+            ReleaseLinkedToken(linked, pending);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        if(stageTimer.IsCancellationRequested || time.Remaining(primaryStage) <= TimeSpan.Zero) {
             throw CreateTimeout(primaryStage, time.FallbackReserve);
         }
+        return result;
     }
 
     private static TimeoutException CreateTimeout(bool primaryStage, TimeSpan reserve) =>
@@ -162,11 +176,18 @@ public static class ResiliencePipelineDeadlineExtensions {
             ? "The primary resilience time budget expired."
             : "The total resilience deadline expired.");
 
-    private static void ObserveDetachedFault(Task? pending) {
-        if(pending is not null) {
-            _ = pending.ContinueWith(static failed => { _ = failed.Exception; },
-                CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
-                TaskScheduler.Default);
+    private static void ReleaseLinkedToken(CancellationTokenSource linked, Task? pending) {
+        if(pending is not null && !pending.IsCompleted) {
+            // The stage timer can stop, but detached work may still use the cancelled token.
+            _ = pending.ContinueWith(static (finished, owner) => {
+                _ = finished.Exception;
+                if(owner is CancellationTokenSource source) {
+                    source.Dispose();
+                }
+            }, linked, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        } else {
+            _ = pending?.Exception;
+            linked.Dispose();
         }
     }
 

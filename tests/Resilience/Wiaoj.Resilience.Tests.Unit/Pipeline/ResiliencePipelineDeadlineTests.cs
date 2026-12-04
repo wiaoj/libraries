@@ -197,6 +197,110 @@ public sealed class ResiliencePipelineDeadlineTests {
         Assert.True(operationToken.IsCancellationRequested);
     }
 
+    [Fact]
+    public async Task Blocking_primary_throw_past_its_cutoff_is_eligible_for_timeout_fallback() {
+        var ct = TestContext.Current.CancellationToken;
+        TimestampOnlyClock time = new();
+        var pipeline = ResiliencePipeline.Builder.Build();
+        int fallbackCalls = 0;
+        var fallback = ResilienceFallback<int>.WhenException(error => error is TimeoutException, (_, _) => {
+            fallbackCalls++;
+            return ValueTask.FromResult(200);
+        });
+
+        int result = await pipeline.ExecuteWithinAsync<int>("catalog", _ => {
+            time.Advance(TimeSpan.FromSeconds(4));
+            throw new InvalidOperationException("error after primary cutoff");
+        }, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(1), fallback, time, ct);
+
+        Assert.Equal(200, result);
+        Assert.Equal(1, fallbackCalls);
+    }
+
+    [Fact]
+    public async Task Blocking_fallback_throw_past_total_cutoff_is_reported_as_timeout() {
+        var ct = TestContext.Current.CancellationToken;
+        TimestampOnlyClock time = new();
+        var pipeline = ResiliencePipeline.Builder.Build();
+        var fallback = ResilienceFallback<int>.WhenResult(status => status == 503, (_, _) => {
+            time.Advance(TimeSpan.FromSeconds(5));
+            throw new InvalidOperationException("error after total deadline");
+        });
+
+        await Assert.ThrowsAsync<TimeoutException>(() => pipeline.ExecuteWithinAsync("catalog",
+            _ => ValueTask.FromResult(503), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(1),
+            fallback, time, ct).AsTask());
+    }
+
+    [Fact]
+    public async Task Producer_can_dispose_an_owned_stream_after_the_deadline_detaches_it() {
+        var ct = TestContext.Current.CancellationToken;
+        FakeTimeProvider time = new();
+        var pipeline = ResiliencePipeline.Builder.Build();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var disposed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var tokenUsable = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        Task<byte[]> pending = pipeline.ExecuteWithinAsync("catalog", async stageToken => {
+            using var stream = new OwnedStream(disposed);
+            await release.Task.WaitAsync(ct);
+            try {
+                tokenUsable.TrySetResult(stageToken.WaitHandle.WaitOne(0));
+            } catch(Exception error) {
+                tokenUsable.TrySetException(error);
+                throw;
+            }
+            return stream.ToArray();
+        }, TimeSpan.FromSeconds(2), time, ct).AsTask();
+
+        try {
+            time.Advance(TimeSpan.FromSeconds(2));
+            await Assert.ThrowsAsync<TimeoutException>(() => pending.WaitAsync(TimeSpan.FromSeconds(5), ct));
+            Assert.False(disposed.Task.IsCompleted);
+        } finally {
+            release.TrySetResult();
+        }
+
+        await disposed.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.True(await tokenUsable.Task.WaitAsync(TimeSpan.FromSeconds(5), ct));
+    }
+
+    [Fact]
+    public async Task Caller_cancellation_wins_over_an_eligibility_predicate_that_throws() {
+        var ct = TestContext.Current.CancellationToken;
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var pipeline = ResiliencePipeline.Builder.Build();
+        var fallback = ResilienceFallback<int>.WhenResult(_ => {
+            caller.Cancel();
+            throw new InvalidOperationException("predicate error after cancellation");
+        }, (_, _) => ValueTask.FromResult(200));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pipeline.ExecuteWithFallbackAsync("catalog",
+            _ => ValueTask.FromResult(503), fallback, caller.Token).AsTask());
+    }
+
+    // Models an executor where the monotonic clock crossed the cutoff before the timer callback ran.
+    private sealed class TimestampOnlyClock : TimeProvider {
+        private readonly FakeTimeProvider _timerClock = new();
+        private long _timestamp;
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => this._timestamp;
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
+            this._timerClock.CreateTimer(callback, state, dueTime, period);
+
+        public void Advance(TimeSpan amount) => this._timestamp += amount.Ticks;
+    }
+
+    private sealed class OwnedStream(TaskCompletionSource disposed) : MemoryStream([1, 2, 3]) {
+        protected override void Dispose(bool disposing) {
+            base.Dispose(disposing);
+            if(disposing) {
+                disposed.TrySetResult();
+            }
+        }
+    }
+
     private static IResiliencePipeline WithRetry(TimeProvider time, TimeSpan delay) =>
         ResiliencePipeline.Builder.AddRetry(new RetryStrategy(new RetryOptions {
             Delay = delay, MaxRetryAttempts = 1, Jitter = Percentage.Zero

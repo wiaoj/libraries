@@ -424,6 +424,20 @@ Here the primary pipeline, including backoff and retries, has at most four secon
 
 The deadline signals cancellation and stops awaiting incomplete asynchronous work. It cannot abort synchronous work or a dependency that ignores cancellation. Only configure timeout fallback for operations where a possibly still-running primary is safe; cancellation or a lost response does not prove a write had no effect.
 
+The caller may stop waiting before a result exists. The deadline helper does not own late results and does not dispose them. Keep disposable resources inside the producer when using a deadline, and return a detached value instead. Checking cancellation just before returning a resource is not sufficient because the deadline can win between that check and delivery.
+
+~~~csharp
+byte[] contents = await pipeline.ExecuteWithinAsync("catalog-export", async ct => {
+    await using Stream stream = await exports.OpenReadAsync(ct);
+    using var buffer = new MemoryStream();
+    await stream.CopyToAsync(buffer, ct);
+    return buffer.ToArray();
+}, TimeSpan.FromSeconds(5), TimeProvider.System, requestAborted);
+~~~
+
+Here both streams are disposed by their producer even if the caller stopped waiting and the source ignored cancellation. Do not return an owned stream, response, or context from a producer that can be detached unless its lifetime is managed independently of the return value.
+
+
 
 ---
 
