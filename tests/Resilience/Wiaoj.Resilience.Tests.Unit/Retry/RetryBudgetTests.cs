@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Time.Testing;
+using Wiaoj.Preconditions.Exceptions;
 using Wiaoj.Primitives;
 
 namespace Wiaoj.Resilience.Tests.Unit.Retry;
@@ -152,7 +153,7 @@ public sealed class RetryBudgetTests {
     [Fact]
     public void UseRetryBudget_rejects_a_null_budget() {
         RetryOptions options = new();
-        Assert.Throws<ArgumentNullException>("budget", () => options.UseRetryBudget(null!));
+        Assert.Throws<PrecaArgumentNullException>("budget", () => options.UseRetryBudget(null!));
     }
 
     private static RetryOptions NewOptions(IRetryBudget budget) {
