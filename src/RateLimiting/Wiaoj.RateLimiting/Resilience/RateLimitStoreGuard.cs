@@ -10,6 +10,8 @@ namespace Wiaoj.RateLimiting;
 /// A timeout bounds waiting on an asynchronously returned operation, not synchronous work.
 /// Cancellation of the operation is best-effort; on an ambiguous result the store might already
 /// have counted the request, or might count it later. The guard never retries an acquisition.
+/// One recovery probe is admitted per guard. Its slot is held until the backend operation settles,
+/// even when the caller or guard timeout stops waiting.
 /// </remarks>
 public sealed class RateLimitStoreGuard {
     private static readonly TimeSpan MaxTimerDuration = TimeSpan.FromMilliseconds(uint.MaxValue - 1d);
@@ -19,6 +21,10 @@ public sealed class RateLimitStoreGuard {
     private readonly Predicate<Exception> _isStoreFailure;
     private readonly object _gate = new();
     private long? _failedAt;
+    private long _generation;
+    private bool _probeActive;
+
+    private readonly record struct Admission(long Generation, bool IsProbe);
 
     /// <summary>Creates a guard without changing the behavior of unguarded policies.</summary>
     /// <param name="timeProvider">Controls the timeout and measures elapsed cooldown time.</param>
@@ -48,19 +54,52 @@ public sealed class RateLimitStoreGuard {
         return new GuardedAlgorithm(this, inner, policyName);
     }
 
-    private bool IsPaused() {
+    private bool TryAdmit(out Admission admission) {
         lock(this._gate) {
-            return this._failedAt is long failedAt && this._timeProvider.GetElapsedTime(failedAt) < this._cooldown;
+            if(this._probeActive ||
+                (this._failedAt is long failedAt && this._timeProvider.GetElapsedTime(failedAt) < this._cooldown)) {
+                admission = default;
+                return false;
+            }
+
+            bool isProbe = this._failedAt.HasValue;
+            if(isProbe) this._probeActive = true;
+            admission = new(this._generation, isProbe);
+            return true;
         }
     }
 
-    private RateLimitDecision FailOpen(string policy, string reason, bool startCooldown) {
-        if(startCooldown) {
-            lock(this._gate) {
-                this._failedAt = this._timeProvider.GetTimestamp();
-            }
-        }
+    private void ReportFailure(Admission admission) {
+        lock(this._gate) {
+            if(admission.Generation != this._generation) return;
 
+            // Only a failure admitted in the current generation can start/restart the cooldown.
+            // Earlier in-flight operations retain their own result but cannot change store state.
+            this._failedAt = this._timeProvider.GetTimestamp();
+            this._generation++;
+        }
+    }
+
+    private void ReportHealthy(Admission admission) {
+        if(!admission.IsProbe) return;
+
+        lock(this._gate) {
+            if(admission.Generation != this._generation) return;
+            this._failedAt = null;
+            this._generation++;
+        }
+    }
+
+    private void EndProbe(Admission admission) {
+        if(!admission.IsProbe) return;
+
+        lock(this._gate) {
+            // No successor can enter until the active owner reaches this release.
+            this._probeActive = false;
+        }
+    }
+
+    private static RateLimitDecision FailOpen(string policy, string reason) {
         RateLimitingMetrics.RecordStoreFallback(policy, reason);
         return RateLimitDecision.Allowed();
     }
@@ -70,58 +109,96 @@ public sealed class RateLimitStoreGuard {
             Preca.ThrowIfNullOrWhiteSpace(key);
             Preca.ThrowIfNegativeOrZero(cost);
             cancellationToken.ThrowIfCancellationRequested();
-            if(guard.IsPaused()) {
-                return guard.FailOpen(policy, "cooldown", startCooldown: false);
+            if(!guard.TryAdmit(out Admission admission)) {
+                cancellationToken.ThrowIfCancellationRequested();
+                return FailOpen(policy, "cooldown");
             }
 
-            CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            CancellationTokenSource? stop = null;
             bool deferredDispose = false;
             try {
+                cancellationToken.ThrowIfCancellationRequested();
+                stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 ValueTask<RateLimitDecision> acquisition = inner.TryAcquireAsync(key, cost, stop.Token);
                 if(acquisition.IsCompletedSuccessfully) {
-                    return acquisition.Result;
+                    RateLimitDecision result = acquisition.Result;
+                    cancellationToken.ThrowIfCancellationRequested();
+                    guard.ReportHealthy(admission);
+                    return result;
                 }
 
                 Task<RateLimitDecision> pending = acquisition.AsTask();
                 using CancellationTokenSource timer = new(guard._timeout, guard._timeProvider);
                 using CancellationTokenSource wait = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timer.Token);
                 try {
-                    return await pending.WaitAsync(wait.Token).ConfigureAwait(false);
+                    RateLimitDecision result = await pending.WaitAsync(wait.Token).ConfigureAwait(false);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    guard.ReportHealthy(admission);
+                    return result;
                 }
                 catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested || timer.IsCancellationRequested) {
                     deferredDispose = true;
-                    _ = StopAndObserveAsync(stop, pending);
-                    cancellationToken.ThrowIfCancellationRequested();
-                    return guard.FailOpen(policy, "timeout", startCooldown: true);
+                    try {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        guard.ReportFailure(admission);
+                        return FailOpen(policy, "timeout");
+                    }
+                    finally {
+                        _ = StopAndObserveAsync(stop, pending, admission);
+                    }
                 }
             }
-            catch(Exception ex) when(ex is not OperationCanceledException && guard._isStoreFailure(ex)) {
+            catch(Exception ex) when(!cancellationToken.IsCancellationRequested && guard._isStoreFailure(ex)) {
                 cancellationToken.ThrowIfCancellationRequested();
-                return guard.FailOpen(policy, "store", startCooldown: true);
+                guard.ReportFailure(admission);
+                return FailOpen(policy, "store");
+            }
+            catch(Exception) when(cancellationToken.IsCancellationRequested) {
+                cancellationToken.ThrowIfCancellationRequested();
+                throw;
             }
             finally {
                 if(!deferredDispose) {
-                    stop.Dispose();
+                    DisposeAndRelease(stop, admission);
                 }
             }
         }
 
-        private static async Task StopAndObserveAsync(CancellationTokenSource stop, Task pending) {
+        private async Task StopAndObserveAsync(CancellationTokenSource stop, Task pending, Admission admission) {
+            Task cancellation = CancelWithoutThrowAsync(stop);
             try {
-                try {
-                    await stop.CancelAsync().ConfigureAwait(false);
-                }
-                catch(AggregateException) {
-                    // A backend cancellation callback must not replace the timeout/cancellation result.
-                }
-
                 await pending.ConfigureAwait(false);
             }
             catch(Exception) {
                 // The caller already stopped waiting; observe a late backend failure or cancellation.
             }
             finally {
+                guard.EndProbe(admission);
+            }
+
+            try {
+                await cancellation.ConfigureAwait(false);
+            }
+            finally {
                 stop.Dispose();
+            }
+        }
+
+        private static async Task CancelWithoutThrowAsync(CancellationTokenSource stop) {
+            try {
+                await stop.CancelAsync().ConfigureAwait(false);
+            }
+            catch(AggregateException) {
+                // A backend cancellation callback must not replace the timeout/cancellation result.
+            }
+        }
+
+        private void DisposeAndRelease(CancellationTokenSource? stop, Admission admission) {
+            try {
+                stop?.Dispose();
+            }
+            finally {
+                guard.EndProbe(admission);
             }
         }
     }

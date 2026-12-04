@@ -187,9 +187,19 @@ and a predicate specific to that backend's failures. Do not add an outer
 `WithFailOpen()` if you want only those selected failures to fall back.
 
 While paused, requests are allowed without a confirmed count; a missing or
-late count is not a quota guarantee. Cancellation of a timed-out backend
-operation is best effort and the guard does not retry it. Caller cancellation
-still propagates. Observe `rate_limit.store.fail_open`, tagged by policy and
+late count is not a quota guarantee. At cooldown expiry, one request per guard
+can probe the store. Other requests still fail open while the probe is active.
+An acknowledged quota decision, even a denial, restores normal checks. A
+classified probe failure starts another cooldown. Results from older in-flight
+requests cannot reopen a recovered guard.
+
+Caller cancellation propagates rather than failing open. A backend-originated
+cancellation counts as a store failure only when the configured predicate
+accepts it. The guard does not retry a timed-out acquisition and cancellation
+of its backend work is best effort. If it stops waiting on a probe, the probe
+slot stays occupied until that operation actually completes, and its late
+result is ignored. A permanently hung probe keeps this opt-in guard in
+fail-open mode rather than starting additional backend calls. Observe `rate_limit.store.fail_open`, tagged by policy and
 cause, before opting a policy into this availability tradeoff.
 
 
