@@ -23,10 +23,10 @@ public sealed class LocalConcurrencyLimiter {
 
     /// <summary>Tries to reserve one slot without waiting for capacity.</summary>
     /// <param name="key">Nonempty ordinal partition key.</param>
-    /// <param name="cancellationToken">Cancellation before admission; cancellation after admission does not release the lease.</param>
     /// <param name="lease">The reservation to dispose once the operation ends, or null on refusal.</param>
+    /// <param name="cancellationToken">Cancellation before admission; cancellation after admission does not release the lease.</param>
     /// <returns>True when a reservation was acquired; false when either configured limit would be exceeded.</returns>
-    public bool TryAcquire(string key, CancellationToken cancellationToken, [NotNullWhen(true)] out Lease? lease) {
+    public bool TryAcquire(string key, [NotNullWhen(true)] out Lease? lease, CancellationToken cancellationToken) {
         Preca.ThrowIfNullOrEmpty(key);
         lock(this._gate) {
             cancellationToken.ThrowIfCancellationRequested();

@@ -6,7 +6,7 @@ Keep one `LocalConcurrencyLimiter` per process and policy. It admits immediately
 // Register/share the limiter; do not create one per request.
 LocalConcurrencyLimiter concurrency = new(permitsPerKey: 4, maxActiveKeys: 1024);
 
-if (!concurrency.TryAcquire(partitionKey, cancellationToken, out var lease)) {
+if (!concurrency.TryAcquire(partitionKey, out var lease, cancellationToken)) {
     return Busy();
 }
 
