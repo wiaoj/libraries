@@ -1,3 +1,4 @@
+using System.Net;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -83,6 +84,13 @@ public sealed class CursorPaginationHttpTests {
             Assert.Contains("LIMIT", sql, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain("StoragePath", sql, StringComparison.OrdinalIgnoreCase);
         });
+
+        // A structurally recognizable v1 token must be rejected, rather than restart or seek using v2 ordering.
+        CursorToken legacy = CursorToken.FromBytes([1, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+        using HttpResponseMessage rejected = await client.GetAsync(new Uri(first + "&cursor=" + legacy.Value, UriKind.Relative), ct);
+        Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+        Assert.Contains("request the first page again", await rejected.Content.ReadAsStringAsync(ct), StringComparison.Ordinal);
+        Assert.Equal(pages.Count, recorder.Commands.Count);
 
         static Asset Row(long id, int priority, string fileName = name, bool deleted = false) => new() {
             Id = id, FileName = fileName, Priority = priority, FileSize = 300,
