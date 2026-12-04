@@ -36,12 +36,21 @@ internal sealed class WebhookRateLimitingMiddleware : IWebhookMiddleware {
         Preca.ThrowIfNull(context);
         Preca.ThrowIfNull(next);
 
-        string key = this._options.KeySelector(context);
-        int cost = this._options.CostResolver(context);
-
-        RateLimitDecision decision = this._options.PolicyName is not null
-            ? await this._rateLimiter.TryAcquireAsync(this._options.PolicyName, key, cost, cancellationToken).ConfigureAwait(false)
-            : await this._rateLimiter.TryAcquireAsync(key, cost, cancellationToken).ConfigureAwait(false);
+        RateLimitDecision decision;
+        if(this._options.TierResolver is { } resolveTiers) {
+            cancellationToken.ThrowIfCancellationRequested();
+            IReadOnlyList<RateLimitTier> tiers = resolveTiers(context);
+            int cost = this._options.CostResolver(context);
+            RateLimitTierDecision result = await this._rateLimiter.TryAcquireTiersAsync(tiers, cost, cancellationToken).ConfigureAwait(false);
+            decision = result.Decision;
+        }
+        else {
+            string key = this._options.KeySelector(context);
+            int cost = this._options.CostResolver(context);
+            decision = this._options.PolicyName is not null
+                ? await this._rateLimiter.TryAcquireAsync(this._options.PolicyName, key, cost, cancellationToken).ConfigureAwait(false)
+                : await this._rateLimiter.TryAcquireAsync(key, cost, cancellationToken).ConfigureAwait(false);
+        }
 
         if(!decision.IsAllowed) {
             TimeSpan retryAfter = decision.RetryAfter.ToPositiveOrDefault(1.Seconds());

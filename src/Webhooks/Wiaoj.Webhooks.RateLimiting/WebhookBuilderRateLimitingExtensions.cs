@@ -22,10 +22,7 @@ public static class WebhookBuilderRateLimitingExtensions {
         Preca.ThrowIfNull(builder);
 
         WebhookRateLimitingOptions options = new();
-        builder.Services.TryAddSingleton(options);
-        builder.AddMiddleware<WebhookRateLimitingMiddleware>();
-
-        return builder;
+        return RegisterMiddleware(builder, options);
     }
 
     /// <summary>
@@ -44,10 +41,7 @@ public static class WebhookBuilderRateLimitingExtensions {
         WebhookRateLimitingOptions options = new();
         configure(options);
 
-        builder.Services.TryAddSingleton(options);
-        builder.AddMiddleware<WebhookRateLimitingMiddleware>();
-
-        return builder;
+        return RegisterMiddleware(builder, options);
     }
 
     /// <summary>
@@ -65,10 +59,7 @@ public static class WebhookBuilderRateLimitingExtensions {
         Preca.ThrowIfNullOrWhiteSpace(policyName);
 
         WebhookRateLimitingOptions options = new() { PolicyName = policyName };
-        builder.Services.TryAddSingleton(options);
-        builder.AddMiddleware<WebhookRateLimitingMiddleware>();
-
-        return builder;
+        return RegisterMiddleware(builder, options);
     }
 
     /// <summary>
@@ -91,10 +82,7 @@ public static class WebhookBuilderRateLimitingExtensions {
         WebhookRateLimitingOptions options = new() { PolicyName = policyName };
         configure(options);
 
-        builder.Services.TryAddSingleton(options);
-        builder.AddMiddleware<WebhookRateLimitingMiddleware>();
-
-        return builder;
+        return RegisterMiddleware(builder, options);
     }
 
     /// <summary>
@@ -140,5 +128,50 @@ public static class WebhookBuilderRateLimitingExtensions {
 
         builder.Services.AddWiaojRateLimiting(rl => rl.AddPolicy(policyName, configurePolicy));
         return builder.UseRateLimiting(policyName, configureOptions);
+    }
+
+    /// <summary>Enables ordered outbound quotas with cost one per tier.</summary>
+    /// <param name="builder">The webhook builder.</param>
+    /// <param name="resolveTiers">Returns a nonempty ordered list of configured policies and application-selected keys.</param>
+    /// <returns>The same webhook builder.</returns>
+    /// <remarks>Call once, instead of <c>UseRateLimiting</c>. See the cost overload for the acquisition semantics.</remarks>
+    public static IWebhookBuilder UseRateLimitingTiers(
+        this IWebhookBuilder builder,
+        Func<WebhookDeliveryContext, IReadOnlyList<RateLimitTier>> resolveTiers) =>
+        builder.UseRateLimitingTiers(resolveTiers, static _ => 1);
+
+    /// <summary>Enables ordered outbound quotas using the same application-selected cost per tier.</summary>
+    /// <param name="builder">The webhook builder.</param>
+    /// <param name="resolveTiers">Returns a nonempty ordered list of configured policies and application-selected keys.</param>
+    /// <param name="resolveCost">Returns a positive cost for the current delivery attempt.</param>
+    /// <returns>The same webhook builder.</returns>
+    /// <remarks>
+    /// Use this instead of <c>UseRateLimiting</c>. Acquires tiers in order on each attempt and stops on the first
+    /// denial. Earlier acquisitions are not refunded. Use trusted application records for aggregate keys;
+    /// the webhook payload and target URL do not establish customer identity. Delegates can be called concurrently.
+    /// </remarks>
+    public static IWebhookBuilder UseRateLimitingTiers(
+        this IWebhookBuilder builder,
+        Func<WebhookDeliveryContext, IReadOnlyList<RateLimitTier>> resolveTiers,
+        Func<WebhookDeliveryContext, int> resolveCost) {
+        Preca.ThrowIfNull(builder);
+        Preca.ThrowIfNull(resolveTiers);
+        Preca.ThrowIfNull(resolveCost);
+        return RegisterMiddleware(builder, new WebhookRateLimitingOptions {
+            TierResolver = resolveTiers,
+            CostResolver = resolveCost
+        });
+    }
+
+    private static IWebhookBuilder RegisterMiddleware(IWebhookBuilder builder, WebhookRateLimitingOptions options) {
+        ServiceDescriptor? configured = builder.Services.LastOrDefault(
+            service => !service.IsKeyedService && service.ServiceType == typeof(WebhookRateLimitingOptions));
+        if(configured is not null && (options.TierResolver is not null
+                || configured.ImplementationInstance is WebhookRateLimitingOptions { TierResolver: not null })) {
+            throw new InvalidOperationException("Configure webhook rate limiting tiers once and do not combine them with single-policy rate limiting.");
+        }
+
+        builder.Services.TryAddSingleton(options);
+        return builder.AddMiddleware<WebhookRateLimitingMiddleware>();
     }
 }
