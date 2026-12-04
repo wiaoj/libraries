@@ -105,11 +105,11 @@ public sealed class IdempotencyIntegrationTests : IAsyncLifetime {
         TestInvoiceEvent invoice = new("INV-100", 150.00m);
 
         WebhookDeliveryHandle handle1 = await this._dispatcher.DispatchAsync(endpoint.Id, invoice, ct);
-        WebhookJobRecord? job1 = await WaitForJobStatusAsync(this._store, handle1.JobId, WebhookJobStatus.Delivered, TimeSpan.FromSeconds(5), ct);
+        WebhookJobRecord? job1 = await JobStatusWaiter.WaitForJobStatusAsync(this._store, handle1.JobId, WebhookJobStatus.Delivered, TimeSpan.FromSeconds(5), ct);
         Assert.NotNull(job1);
 
         WebhookDeliveryHandle handle2 = await this._dispatcher.DispatchAsync(endpoint.Id, invoice, ct);
-        WebhookJobRecord? job2 = await WaitForJobStatusAsync(this._store, handle2.JobId, WebhookJobStatus.Delivered, TimeSpan.FromSeconds(5), ct);
+        WebhookJobRecord? job2 = await JobStatusWaiter.WaitForJobStatusAsync(this._store, handle2.JobId, WebhookJobStatus.Delivered, TimeSpan.FromSeconds(5), ct);
 
         Assert.NotNull(job2);
         WebhookDeliveryAttempt item = Assert.Single(job2.Attempts);
@@ -126,7 +126,7 @@ public sealed class IdempotencyIntegrationTests : IAsyncLifetime {
 
         // 1. Initial delivery
         WebhookDeliveryHandle handle1 = await this._dispatcher.DispatchAsync(endpoint.Id, invoice, ct);
-        WebhookJobRecord? job1 = await WaitForJobStatusAsync(this._store, handle1.JobId, WebhookJobStatus.Delivered, TimeSpan.FromSeconds(10), ct);
+        WebhookJobRecord? job1 = await JobStatusWaiter.WaitForJobStatusAsync(this._store, handle1.JobId, WebhookJobStatus.Delivered, TimeSpan.FromSeconds(10), ct);
 
         Assert.NotNull(job1);
         Assert.Equal(WebhookJobStatus.Delivered, job1.Status);
@@ -137,7 +137,7 @@ public sealed class IdempotencyIntegrationTests : IAsyncLifetime {
 
         // 3. Subsequent delivery after window expiry -> Must deliver again!
         WebhookDeliveryHandle handle2 = await this._dispatcher.DispatchAsync(endpoint.Id, invoice, ct);
-        WebhookJobRecord? job2 = await WaitForJobStatusAsync(this._store, handle2.JobId, WebhookJobStatus.Delivered, TimeSpan.FromSeconds(10), ct);
+        WebhookJobRecord? job2 = await JobStatusWaiter.WaitForJobStatusAsync(this._store, handle2.JobId, WebhookJobStatus.Delivered, TimeSpan.FromSeconds(10), ct);
 
         Assert.NotNull(job2);
         Assert.Equal(WebhookJobStatus.Delivered, job2.Status);
@@ -158,8 +158,8 @@ public sealed class IdempotencyIntegrationTests : IAsyncLifetime {
         WebhookDeliveryHandle handleA = await this._dispatcher.DispatchAsync(endpointA.Id, invoice, ct);
         WebhookDeliveryHandle handleB = await this._dispatcher.DispatchAsync(endpointB.Id, invoice, ct);
 
-        WebhookJobRecord? jobA = await WaitForJobStatusAsync(this._store, handleA.JobId, WebhookJobStatus.Delivered, TimeSpan.FromSeconds(5), ct);
-        WebhookJobRecord? jobB = await WaitForJobStatusAsync(this._store, handleB.JobId, WebhookJobStatus.Delivered, TimeSpan.FromSeconds(5), ct);
+        WebhookJobRecord? jobA = await JobStatusWaiter.WaitForJobStatusAsync(this._store, handleA.JobId, WebhookJobStatus.Delivered, TimeSpan.FromSeconds(5), ct);
+        WebhookJobRecord? jobB = await JobStatusWaiter.WaitForJobStatusAsync(this._store, handleB.JobId, WebhookJobStatus.Delivered, TimeSpan.FromSeconds(5), ct);
 
         Assert.NotNull(jobA);
         Assert.NotNull(jobB);
@@ -179,8 +179,8 @@ public sealed class IdempotencyIntegrationTests : IAsyncLifetime {
         WebhookDeliveryHandle handle1 = await this._dispatcher.DispatchAsync(endpoint.Id, invoice1, ct);
         WebhookDeliveryHandle handle2 = await this._dispatcher.DispatchAsync(endpoint.Id, invoice2, ct);
 
-        WebhookJobRecord? job1 = await WaitForJobStatusAsync(this._store, handle1.JobId, WebhookJobStatus.Delivered, TimeSpan.FromSeconds(5), ct);
-        WebhookJobRecord? job2 = await WaitForJobStatusAsync(this._store, handle2.JobId, WebhookJobStatus.Delivered, TimeSpan.FromSeconds(5), ct);
+        WebhookJobRecord? job1 = await JobStatusWaiter.WaitForJobStatusAsync(this._store, handle1.JobId, WebhookJobStatus.Delivered, TimeSpan.FromSeconds(5), ct);
+        WebhookJobRecord? job2 = await JobStatusWaiter.WaitForJobStatusAsync(this._store, handle2.JobId, WebhookJobStatus.Delivered, TimeSpan.FromSeconds(5), ct);
 
         Assert.NotNull(job1);
         Assert.NotNull(job2);
@@ -203,29 +203,6 @@ public sealed class IdempotencyIntegrationTests : IAsyncLifetime {
         this._secretRegistry[endpoint.Id.Value] = rawSecret;
 
         return (endpoint, rawSecret);
-    }
-
-    private static async Task<WebhookJobRecord?> WaitForJobStatusAsync(
-        IWebhookStore store,
-        WebhookJobId jobId,
-        WebhookJobStatus targetStatus,
-        TimeSpan timeout,
-        CancellationToken testCancellation) {
-        using CancellationTokenSource cts = CancellationTokenSource.CreateLinkedTokenSource(testCancellation);
-        cts.CancelAfter(timeout);
-
-        try {
-            while(!cts.IsCancellationRequested) {
-                WebhookJobRecord? job = await store.GetJobAsync(jobId, testCancellation);
-                if(job is not null && job.Status == targetStatus) {
-                    return job;
-                }
-                await Task.Delay(25, cts.Token);
-            }
-        }
-        catch(OperationCanceledException) when(!testCancellation.IsCancellationRequested) { }
-
-        return await store.GetJobAsync(jobId, testCancellation);
     }
 
     // Public accessibility for clean serialization
