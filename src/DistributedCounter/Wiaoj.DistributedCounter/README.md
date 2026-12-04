@@ -149,7 +149,13 @@ individual updates even when a batch throws. For providers using only
 `ICounterStorage`, a failed batch gives no reliable per-item outcome. Redis
 successful replies are confirmed individually; an error or lost reply after
 dispatch is not assumed to mean that the command made no change. Direct
-single updates similarly do not assume that an exception means no write.
+flushes also use reported per-item outcomes when available, so confirmed
+non-application leaves the delta and its expiry pending. A threshold or
+compare-and-exchange operation does not proceed after an unconfirmed flush.
+Once dispatched, the threshold or compare-and-exchange mutation is not a
+buffered update and is not automatically replayed by this policy.
+A failed explicit set or reset after dispatch is also ambiguous: the captured
+delta and expiry are withheld until the counter is reconciled.
 An unknown buffered update is retained in the current counter and is **not
 retried**; reading and ordinary updates on that counter fail explicitly.
 Auto-flush logs the affected key and increments

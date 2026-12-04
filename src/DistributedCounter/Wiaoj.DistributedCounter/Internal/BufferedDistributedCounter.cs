@@ -105,10 +105,16 @@ internal sealed class BufferedDistributedCounter : IDistributedCounter {
         await this._flushGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try {
             await this.EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
-            CounterUpdate pending;
+            CounterUpdate? pending;
             lock(this._state) {
-                pending = this.CapturePending();
+                // Keep a prior quarantine intact if an explicit reconciliation fails again.
+                pending = this._uncertainUpdate is null ? this.CapturePending() : null;
             }
+            if(cancellationToken.IsCancellationRequested) {
+                if(pending is { } unsent) this.Settle(unsent, new(CounterBatchOutcomeStatus.NotApplied, 0));
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+
             try {
                 if(delete) {
                     await this.Storage.DeleteAsync(this.Key, cancellationToken).ConfigureAwait(false);
@@ -118,11 +124,17 @@ internal sealed class BufferedDistributedCounter : IDistributedCounter {
                 }
             }
             catch {
-                this.Settle(pending, new(CounterBatchOutcomeStatus.NotApplied, 0));
+                // The store may have completed the replacement before losing its acknowledgement.
+                if(pending is { } unresolved) this.Settle(unresolved, default);
+                DistributedCounterMetrics.RecordUnknownFlushUpdates(1);
                 throw;
             }
 
             lock(this._state) {
+                if(pending is null) {
+                    this._localDelta = 0;
+                    this._pendingExpiry = default;
+                }
                 this._uncertainUpdate = null;
                 this._baseValue = value;
                 this._inFlightDelta = 0;
@@ -191,7 +203,7 @@ internal sealed class BufferedDistributedCounter : IDistributedCounter {
     private void ThrowIfUncertain() {
         if(this._uncertainUpdate is { } update) {
             throw new InvalidOperationException(
-                $"The buffered update ({update.Amount}) for '{this.Key.Value}' has an unknown storage outcome. " +
+                $"The buffered storage operation (captured delta: {update.Amount}) for '{this.Key.Value}' has an unknown storage outcome. " +
                 "It was not replayed. Reconcile with the backing store before explicitly setting or resetting this counter.");
         }
     }
@@ -230,6 +242,30 @@ internal sealed class BufferedDistributedCounter : IDistributedCounter {
         if(cancellationToken.IsCancellationRequested) {
             this.Settle(update, new(CounterBatchOutcomeStatus.NotApplied, 0));
             cancellationToken.ThrowIfCancellationRequested();
+        }
+
+        if(this.Storage is ICounterBatchOutcomeStorage outcomeStorage) {
+            CounterBatchOutcome[] outcomes = new CounterBatchOutcome[1];
+            try {
+                await outcomeStorage.BatchIncrementWithOutcomesAsync(new CounterUpdate[] { update }, outcomes, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            finally {
+                CounterBatchOutcome outcome = outcomes[0];
+                this.Settle(update, outcome);
+                if(outcome.Status is not (CounterBatchOutcomeStatus.Applied or CounterBatchOutcomeStatus.NotApplied)) {
+                    DistributedCounterMetrics.RecordUnknownFlushUpdates(1);
+                }
+            }
+
+            // Never execute a following threshold or CAS mutation on an unflushed base.
+            if(outcomes[0].Status != CounterBatchOutcomeStatus.Applied) {
+                throw new InvalidOperationException(
+                    outcomes[0].Status == CounterBatchOutcomeStatus.NotApplied
+                        ? "The storage did not apply the buffered update. It remains pending."
+                        : "The buffered update has an unknown storage outcome. It was not replayed.");
+            }
+            return;
         }
 
         try {

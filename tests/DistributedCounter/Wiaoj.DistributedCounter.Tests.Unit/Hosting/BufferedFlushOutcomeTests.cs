@@ -79,7 +79,8 @@ public sealed class BufferedFlushOutcomeTests {
         await counter.IncrementAsync(3, CounterExpiry.Infinite, Ct);
         await counter.FlushAsync(Ct);
         Assert.Equal(5, (await storage.GetAsync(counter.Key, Ct)).Value);
-        Assert.Equal(2, storage.AtomicIncrementCallCount);
+        Assert.Equal(1, storage.AtomicIncrementCallCount);
+        Assert.Equal(1, storage.BatchIncrementCallCount);
     }
 
     [Fact]
@@ -124,6 +125,65 @@ public sealed class BufferedFlushOutcomeTests {
         Assert.Equal(5, (await first.GetValueAsync(Ct)).Value);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Lost_Replacement_Acknowledgement_Quarantines_Previous_Delta(bool delete) {
+        FakeTimeProvider time = new();
+        LegacyPartialStore storage = new() { LoseReplacementAcknowledgement = true };
+        BufferedDistributedCounter counter = new("replace", storage);
+        await counter.IncrementAsync(5, OriginalExpiry, Ct);
+        if(delete) {
+            await Assert.ThrowsAsync<TimeoutException>(() => counter.ResetAsync(Ct).AsTask());
+        }
+        else {
+            await Assert.ThrowsAsync<TimeoutException>(() => counter.SetAsync(12, NewerExpiry, Ct).AsTask());
+        }
+
+        await CreateService(time).FlushStorageBatchAsync(storage, [counter], Ct);
+        Assert.Equal(0, storage.BatchCalls);
+        Assert.Equal(delete ? 0 : 12, (await storage.GetAsync(counter.Key, Ct)).Value);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => counter.GetValueAsync(Ct).AsTask());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => counter.IncrementAsync(1, NewerExpiry, Ct).AsTask());
+
+        await Assert.ThrowsAsync<TimeoutException>(() => counter.SetAsync(15, NewerExpiry, Ct).AsTask());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => counter.GetValueAsync(Ct).AsTask());
+        storage.LoseReplacementAcknowledgement = false;
+        await counter.SetAsync(20, CounterExpiry.Infinite, Ct);
+        Assert.Equal(20, (await counter.GetValueAsync(Ct)).Value);
+    }
+
+    [Fact]
+    public async Task A_Confirmed_Direct_Flush_Rejection_Does_Not_Execute_Cas_And_Retains_Expiry() {
+        FakeTimeProvider time = new();
+        FakeCounterStorage storage = new(time);
+        BufferedDistributedCounter counter = new("direct-rejection", storage);
+        storage.SetupGetValue(counter.Key, new(long.MaxValue));
+        await counter.IncrementAsync(3, OriginalExpiry, Ct);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            counter.TryCompareExchangeAsync(new(long.MaxValue), new(0), NewerExpiry, Ct).AsTask());
+        Assert.Equal(long.MaxValue, (await storage.GetAsync(counter.Key, Ct)).Value);
+
+        await storage.DeleteAsync(counter.Key, Ct);
+        await counter.FlushAsync(Ct);
+        Assert.Equal(3, (await storage.GetAsync(counter.Key, Ct)).Value);
+        Assert.Equal(OriginalExpiry.Value, await storage.GetTtlAsync(counter.Key, Ct));
+        Assert.Equal(3, (await counter.GetValueAsync(Ct)).Value);
+    }
+
+    [Fact]
+    public async Task Lost_Legacy_Single_Increment_Acknowledgement_Is_Not_Replayed() {
+        LegacyPartialStore storage = new() { LoseSingleIncrementAcknowledgement = true };
+        BufferedDistributedCounter counter = new("legacy-single", storage);
+        await counter.IncrementAsync(5, OriginalExpiry, Ct);
+
+        await Assert.ThrowsAsync<TimeoutException>(() => counter.FlushAsync(Ct).AsTask());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => counter.FlushAsync(Ct).AsTask());
+        Assert.Equal(5, (await storage.GetAsync(counter.Key, Ct)).Value);
+        Assert.False(counter.TryBeginFlush(out _));
+    }
+
     private static CounterAutoFlushService CreateService(TimeProvider time) {
         DistributedCounterTestContext context = new(opt => opt.DefaultStrategy = CounterStrategy.Buffered);
         return new(context.Factory, Options.Create(context.Options), time, NullLogger<CounterAutoFlushService>.Instance);
@@ -132,6 +192,8 @@ public sealed class BufferedFlushOutcomeTests {
     private sealed class LegacyPartialStore : ICounterStorage {
         private readonly FakeCounterStorage _inner = new();
         public int BatchCalls { get; private set; }
+        public bool LoseReplacementAcknowledgement { get; set; }
+        public bool LoseSingleIncrementAcknowledgement { get; set; }
 
         public async ValueTask BatchIncrementAsync(ReadOnlyMemory<CounterUpdate> updates, Memory<long> results, CancellationToken ct) {
             this.BatchCalls++;
@@ -145,8 +207,11 @@ public sealed class BufferedFlushOutcomeTests {
             throw new TimeoutException("The store did not confirm the whole batch.");
         }
 
-        public ValueTask<CounterValue> AtomicIncrementAsync(CounterKey key, long amount, CounterExpiry expiry, CancellationToken ct) =>
-            this._inner.AtomicIncrementAsync(key, amount, expiry, ct);
+        public async ValueTask<CounterValue> AtomicIncrementAsync(CounterKey key, long amount, CounterExpiry expiry, CancellationToken ct) {
+            CounterValue result = await this._inner.AtomicIncrementAsync(key, amount, expiry, ct);
+            if(this.LoseSingleIncrementAcknowledgement) throw new TimeoutException("The store did not confirm the increment.");
+            return result;
+        }
         public ValueTask<CounterLimitResult> TryIncrementAsync(CounterKey key, long amount, long limit, CounterExpiry expiry, CancellationToken ct) =>
             this._inner.TryIncrementAsync(key, amount, limit, expiry, ct);
         public ValueTask<CounterLimitResult> TryDecrementAsync(CounterKey key, long amount, long limit, CounterExpiry expiry, CancellationToken ct) =>
@@ -159,8 +224,14 @@ public sealed class BufferedFlushOutcomeTests {
             this._inner.GetManyAsync(keys, ct);
         public ValueTask GetManyAsync(ReadOnlyMemory<CounterKey> keys, Memory<CounterValue> values, CancellationToken ct) =>
             this._inner.GetManyAsync(keys, values, ct);
-        public ValueTask DeleteAsync(CounterKey key, CancellationToken ct) => this._inner.DeleteAsync(key, ct);
-        public ValueTask SetAsync(CounterKey key, CounterValue value, CounterExpiry expiry, CancellationToken ct) =>
-            this._inner.SetAsync(key, value, expiry, ct);
+        public async ValueTask DeleteAsync(CounterKey key, CancellationToken ct) {
+            await this._inner.DeleteAsync(key, ct);
+            if(this.LoseReplacementAcknowledgement) throw new TimeoutException("The store did not confirm the reset.");
+        }
+
+        public async ValueTask SetAsync(CounterKey key, CounterValue value, CounterExpiry expiry, CancellationToken ct) {
+            await this._inner.SetAsync(key, value, expiry, ct);
+            if(this.LoseReplacementAcknowledgement) throw new TimeoutException("The store did not confirm the set.");
+        }
     }
 }

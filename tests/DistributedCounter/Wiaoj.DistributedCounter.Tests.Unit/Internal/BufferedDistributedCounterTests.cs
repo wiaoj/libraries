@@ -207,7 +207,7 @@ public sealed class BufferedDistributedCounterTests {
             await counter.FlushAsync(ct);
 
             // Assert
-            Assert.Equal(1, storage.AtomicIncrementCallCount);
+            Assert.Equal(1, storage.BatchIncrementCallCount);
             Assert.Equal(30, counter.GetCurrentBaseValue());
 
             // Next GetValueAsync reads clean base value with 0 local delta
@@ -215,25 +215,6 @@ public sealed class BufferedDistributedCounterTests {
             Assert.Equal(30, current.Value);
         }
 
-        [Fact]
-        public async Task FlushAsync_WhenStorageOutcomeIsUnknown_DoesNotReplayOrClaimSuccess() {
-            // Arrange
-            FakeCounterStorage storage = new();
-            CounterKey key = "buffered:critical";
-            storage.SetupGetValue(key, CounterValue.Zero);
-            storage.SimulateAtomicIncrementFailure(new TimeoutException("Redis timed out"));
-
-            BufferedDistributedCounter counter = new(key, storage);
-            CancellationToken ct = TestContext.Current.CancellationToken;
-            await counter.IncrementAsync(50, CounterExpiry.Infinite, ct);
-
-            // Act & Assert
-            await Assert.ThrowsAsync<TimeoutException>(() => counter.FlushAsync(ct).AsTask());
-
-            await Assert.ThrowsAsync<InvalidOperationException>(() => counter.GetValueAsync(ct).AsTask());
-            await Assert.ThrowsAsync<InvalidOperationException>(() => counter.FlushAsync(ct).AsTask());
-            Assert.Equal(1, storage.AtomicIncrementCallCount);
-        }
     }
 
     public sealed class TheSelfHealingAndDrift {
