@@ -3,7 +3,6 @@ using MongoDB.Bson;
 using MongoDB.Bson.IO;
 using MongoDB.Bson.Serialization;
 using System.Buffers;
-using System.Runtime.ExceptionServices;
 
 namespace Wiaoj.Serialization.Bson;
 
@@ -68,7 +67,7 @@ public sealed class BsonSerializer<TKey>(
         if(data is null or { Length: 0 }) return default;
         try {
             using RecyclableMemoryStream stream = streamManager.GetStream(data);
-            using BsonBinaryReader reader = new(stream);
+            using BsonBinaryReader reader = new(new BsonCallerReadStream(stream));
             return BsonSerializer.Deserialize<TValue>(reader, deserializationConfigurator);
         }
         catch(Exception ex) when(ex is BsonException or FormatException or IndexOutOfRangeException or IOException) {
@@ -82,7 +81,7 @@ public sealed class BsonSerializer<TKey>(
         if(data is null or { Length: 0 }) return null;
         try {
             using RecyclableMemoryStream stream = streamManager.GetStream(data);
-            using BsonBinaryReader reader = new(stream);
+            using BsonBinaryReader reader = new(new BsonCallerReadStream(stream));
             return BsonSerializer.Deserialize(reader, type, deserializationConfigurator);
         }
         catch(Exception ex) when(ex is BsonException or FormatException or IndexOutOfRangeException or IOException) {
@@ -200,12 +199,12 @@ public sealed class BsonSerializer<TKey>(
         Preca.ThrowIfNull(stream);
         cancellationToken.ThrowIfCancellationRequested();
         try {
-            using BsonBinaryReader reader = new(stream);
+            using BsonBinaryReader reader = new(new BsonCallerReadStream(stream));
             TValue? result = BsonSerializer.Deserialize<TValue>(reader, deserializationConfigurator);
             return new ValueTask<TValue?>(result);
         }
-        catch(Exception ex) when(ex is BsonException or FormatException or EndOfStreamException) {
-            RethrowNonFormatStreamFailure(ex);
+        catch(Exception ex) when(ex is BsonException or FormatException or EndOfStreamException or BsonCallerReadStream.SourceFault) {
+            BsonCallerReadStream.RethrowSourceFault(ex);
             throw new DeserializationFormatException($"The input stream does not contain a valid BSON representation for the target type '{typeof(TValue).FullName}'.", ex);
         }
     }
@@ -216,12 +215,12 @@ public sealed class BsonSerializer<TKey>(
         Preca.ThrowIfNull(type);
         cancellationToken.ThrowIfCancellationRequested();
         try {
-            using BsonBinaryReader reader = new(stream);
+            using BsonBinaryReader reader = new(new BsonCallerReadStream(stream));
             object? result = BsonSerializer.Deserialize(reader, type, deserializationConfigurator);
             return new ValueTask<object?>(result);
         }
-        catch(Exception ex) when(ex is BsonException or FormatException or EndOfStreamException) {
-            RethrowNonFormatStreamFailure(ex);
+        catch(Exception ex) when(ex is BsonException or FormatException or EndOfStreamException or BsonCallerReadStream.SourceFault) {
+            BsonCallerReadStream.RethrowSourceFault(ex);
             throw new DeserializationFormatException($"The input stream does not contain a valid BSON representation for the target type '{type.FullName}'.", ex);
         }
     }
@@ -234,16 +233,6 @@ public sealed class BsonSerializer<TKey>(
         }
         catch(WiaojSerializationException) {
             return (false, default);
-        }
-    }
-
-    private static void RethrowNonFormatStreamFailure(Exception error) {
-        // The driver can wrap errors raised while reading a mapped property. A short BSON
-        // document is a format failure; unrelated I/O failure and cancellation are not.
-        for(Exception? cause = error.InnerException; cause is not null; cause = cause.InnerException) {
-            if(cause is OperationCanceledException || cause is IOException and not EndOfStreamException) {
-                ExceptionDispatchInfo.Throw(cause);
-            }
         }
     }
 }

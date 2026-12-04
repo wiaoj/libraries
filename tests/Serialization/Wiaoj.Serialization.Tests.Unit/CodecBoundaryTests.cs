@@ -33,6 +33,27 @@ public sealed class CodecBoundaryTests {
     }
 
     [Fact]
+    public async Task MemberReadFaultPreservesCallerEndOfStreamAndCancellation() {
+        using ServiceProvider provider = BuildBson();
+        ISerializer<ContractKey> serializer = provider.GetRequiredService<ISerializer<ContractKey>>();
+        byte[] bytes = serializer.Serialize(new LateMember { Text = "unique-synthetic-member" });
+        int member = bytes.AsSpan().IndexOf("unique-synthetic-member"u8);
+        Assert.True(member > 4);
+
+        var ended = new EndOfStreamException("Synthetic caller stream ended with an I/O error.");
+        var canceled = new OperationCanceledException("Synthetic read canceled.");
+        using var input = new LateFaultInput(bytes, member, ended);
+        Assert.Same(ended, await Assert.ThrowsAsync<EndOfStreamException>(async () =>
+            await serializer.TryDeserializeAsync<LateMember>(input, Ct)));
+        Assert.True(input.CanRead);
+
+        using var other = new LateFaultInput(bytes, member, canceled);
+        Assert.Same(canceled, await Assert.ThrowsAsync<OperationCanceledException>(async () =>
+            await serializer.DeserializeAsync(other, typeof(LateMember), Ct)));
+        Assert.True(other.CanRead);
+    }
+
+    [Fact]
     public async Task TruncatedBsonRemainsBadDataAndDoesNotCloseTheSource() {
         using ServiceProvider provider = BuildBson();
         ISerializer<ContractKey> serializer = provider.GetRequiredService<ISerializer<ContractKey>>();
@@ -65,6 +86,25 @@ public sealed class CodecBoundaryTests {
         var services = new ServiceCollection();
         services.AddWiaojSerializer(static builder => builder.UseBson<ContractKey>());
         return services.BuildServiceProvider();
+    }
+
+    public sealed class LateMember {
+        public string Text { get; set; } = string.Empty;
+    }
+
+    private sealed class LateFaultInput(byte[] bytes, int failAt, Exception error) : MemoryStream(bytes) {
+        private int UntilFault() => this.Position < failAt ? (int)(failAt - this.Position) : throw error;
+
+        public override int Read(byte[] buffer, int offset, int count) =>
+            base.Read(buffer, offset, Math.Min(count, this.UntilFault()));
+
+        public override int Read(Span<byte> buffer) =>
+            base.Read(buffer[..Math.Min(buffer.Length, this.UntilFault())]);
+
+        public override int ReadByte() {
+            _ = this.UntilFault();
+            return base.ReadByte();
+        }
     }
 
     private sealed class FaultingInput(IOException error) : MemoryStream(new byte[8]) {
