@@ -53,6 +53,71 @@ public sealed class DiscoveryDocumentCacheTests {
     }
 
     [Fact]
+    public async Task Same_url_is_cached_separately_for_different_document_types() {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        DiscoveryDocumentCache cache = new(new OAuthDiscoveryOptions(), TimeProvider.System);
+        Version version = new(1, 2);
+        string config = await cache.GetAsync(Key, _ => Task.FromResult(("configuration", Freshness)), null, ct);
+        Version distinct = await cache.GetAsync(Key, _ => Task.FromResult((version, Freshness)), null, ct);
+
+        Assert.Equal("configuration", config);
+        Assert.Same(version, distinct);
+        Assert.Equal(2, cache.Count);
+        Assert.Equal(config, await cache.GetAsync<string>(Key, _ => throw new InvalidOperationException("Type was already cached."), null, ct));
+        Assert.Same(version, await cache.GetAsync<Version>(Key, _ => throw new InvalidOperationException("Type was already cached."), null, ct));
+    }
+
+    [Fact]
+    public async Task Eviction_prefers_expired_documents_and_leaves_pending_fetches_alone() {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        var clock = new ManualTimeProvider();
+        var cache = new DiscoveryDocumentCache(new() { MaxCachedDocuments = 2 }, clock);
+        Uri pendingUrl = new(Key, "/pending");
+        Uri expiredUrl = new(Key, "/expires");
+        Uri newestUrl = new(Key, "/newest");
+        object oldest = new();
+        object pendingDocument = new();
+        object newest = new();
+        TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        async Task<(object, TimeSpan)> FetchPending(CancellationToken _) {
+            await release.Task.ConfigureAwait(false);
+            return (pendingDocument, Freshness);
+        }
+
+        Task<object> pending = cache.GetAsync(pendingUrl, FetchPending, null, ct);
+        try {
+            await cache.GetAsync(Key, _ => Task.FromResult((oldest, Freshness)), null, ct);
+            clock.Advance(TimeSpan.FromSeconds(1));
+            await cache.GetAsync(expiredUrl, _ => Task.FromResult((new object(), TimeSpan.FromSeconds(1))), null, ct);
+            clock.Advance(TimeSpan.FromSeconds(2));
+            await cache.GetAsync(newestUrl, _ => Task.FromResult((newest, Freshness)), null, ct);
+
+            Assert.False(pending.IsCompleted);
+            Assert.Equal(3, cache.Count); // Two retained entries and the pending fetch.
+            Assert.Same(oldest, await cache.GetAsync<object>(Key, _ => throw new InvalidOperationException("Oldest fresh document should survive expiry-first eviction."), null, ct));
+            Assert.Same(newest, await cache.GetAsync<object>(newestUrl, _ => throw new InvalidOperationException("Newest document should still be cached."), null, ct));
+            clock.Advance(TimeSpan.FromSeconds(1));
+        }
+        finally {
+            release.TrySetResult();
+        }
+
+        Assert.Same(pendingDocument, await pending.WaitAsync(TimeSpan.FromSeconds(5), ct));
+        Assert.Equal(2, cache.Count);
+        Assert.Same(newest, await cache.GetAsync<object>(newestUrl, _ => throw new InvalidOperationException("Newest document should survive oldest-first eviction."), null, ct));
+        Assert.Same(pendingDocument, await cache.GetAsync<object>(pendingUrl, _ => throw new InvalidOperationException("The completed document should be cached."), null, ct));
+    }
+
+    private sealed class ManualTimeProvider : TimeProvider {
+        private DateTimeOffset _now = DateTimeOffset.UnixEpoch;
+
+        public void Advance(TimeSpan amount) => this._now += amount;
+
+        public override DateTimeOffset GetUtcNow() => this._now;
+    }
+
+    [Fact]
     public async Task Settled_burst_returns_to_the_retained_document_limit() {
         CancellationToken ct = TestContext.Current.CancellationToken;
         var cache = new DiscoveryDocumentCache(new() { MaxCachedDocuments = 2 }, TimeProvider.System);

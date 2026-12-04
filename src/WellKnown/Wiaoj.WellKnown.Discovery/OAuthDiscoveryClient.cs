@@ -136,6 +136,41 @@ public sealed class OAuthDiscoveryClient {
         return document;
     }
 
+    /// <summary>Explicitly fetches an OpenID Provider configuration from a known issuer, without OAuth fallback.</summary>
+    /// <param name="issuer">The issuer, including its path if it has one.</param>
+    /// <param name="cancellationToken">Cancels waiting for the document.</param>
+    /// <returns>The provider configuration whose issuer exactly matches the requested issuer.</returns>
+    /// <exception cref="OAuthDiscoveryException">The issuer is not trusted, or the provider configuration cannot be used.</exception>
+    public async Task<OpenIdProviderConfigurationDocument> GetOpenIdProviderConfigurationAsync(string issuer, CancellationToken cancellationToken = default) {
+        Preca.ThrowIfNull(issuer);
+
+        Uri issuerUrl;
+        try {
+            issuerUrl = WellKnownUri.Parse(issuer, "An OpenID issuer identifier", nameof(issuer));
+        }
+        catch(ArgumentException exception) {
+            throw new OAuthDiscoveryException(OAuthDiscoveryFailure.InvalidUrl, $"The OpenID issuer is unusable: {exception.Message}", exception);
+        }
+
+        if(issuerUrl.Host.Length == 0 || issuerUrl.UserInfo.Length != 0) {
+            throw new OAuthDiscoveryException(OAuthDiscoveryFailure.InvalidUrl, "An OpenID issuer must name a host and cannot contain user information.");
+        }
+
+        if(this._options.TrustedAuthorizationServers.Count != 0
+            && !this._options.TrustedAuthorizationServers.Contains(issuer, StringComparer.Ordinal)) {
+            throw new OAuthDiscoveryException(OAuthDiscoveryFailure.UntrustedAuthorizationServer, $"The OpenID issuer '{issuer}' is not trusted.");
+        }
+
+        Uri url = WellKnownUri.Absolute(issuerUrl, issuerUrl.AbsolutePath.TrimEnd('/') + OpenIdConfigurationPath);
+        return await this.GetAsync(url, (source, json) => {
+            OpenIdProviderConfigurationDocument document = OpenIdProviderConfigurationDocument.Parse(source, json, this._options.AllowHttpOnLoopback);
+            if(!document.Issuer.Equals(issuer, StringComparison.Ordinal)) {
+                throw Mismatch($"The OpenID configuration at '{source}' is for issuer '{document.Issuer}', not '{issuer}'.");
+            }
+            return document;
+        }, issuer, refreshIfOlderThan: null, cancellationToken).ConfigureAwait(false);
+    }
+
     /// <summary>
     /// Discovers the protected resource <paramref name="resource"/> and the authorization server to use for it.
     /// </summary>
@@ -166,6 +201,7 @@ public sealed class OAuthDiscoveryClient {
 
     private const string ProtectedResourcePath = "/.well-known/oauth-protected-resource";
     private const string AuthorizationServerPath = "/.well-known/oauth-authorization-server";
+    private const string OpenIdConfigurationPath = "/.well-known/openid-configuration";
 
     private async Task<OAuthDiscoveryResult> WithAuthorizationServerAsync(ProtectedResourceMetadataDocument protectedResource, CancellationToken cancellationToken) {
         if(protectedResource.AuthorizationServers.Count == 0) {
@@ -196,11 +232,16 @@ public sealed class OAuthDiscoveryClient {
             || resource.Equals(requestUrl.OriginalString, StringComparison.Ordinal);
     }
 
-    private async Task<T> GetAsync<T>(Uri url, Func<Uri, JsonElement, T> parse, TimeSpan? refreshIfOlderThan, CancellationToken cancellationToken) where T : class {
+    private Task<T> GetAsync<T>(Uri url, Func<Uri, JsonElement, T> parse, TimeSpan? refreshIfOlderThan, CancellationToken cancellationToken) where T : class =>
+        this.GetAsync(url, parse, expectedIdentifier: null, refreshIfOlderThan, cancellationToken);
+
+    private async Task<T> GetAsync<T>(Uri url, Func<Uri, JsonElement, T> parse, string? expectedIdentifier,
+        TimeSpan? refreshIfOlderThan, CancellationToken cancellationToken) where T : class {
         this.RequireSecure(url);
 
         return await this._cache.GetAsync(
             url,
+            expectedIdentifier,
             async ct => {
                 (JsonElement json, TimeSpan freshness) = await this.FetchAsync(url, ct).ConfigureAwait(false);
                 return (parse(url, json), freshness);

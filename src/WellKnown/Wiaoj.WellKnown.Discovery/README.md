@@ -98,9 +98,33 @@ For discovery from arbitrary public HTTPS APIs, use the same policy without the 
 
 For local development use a test-only HTTPS endpoint and a separate, narrow policy for its address and port; do not disable production protection to reach a development endpoint. For proxy deployments see [Wiaoj.Net's proxy guidance](../../Net/Wiaoj.Net/README.md) rather than assuming the direct connection policy checks the destination behind a proxy.
 
+## Discover an OpenID Provider explicitly
+
+If the application already knows the issuer of an OpenID Connect provider, call `GetOpenIdProviderConfigurationAsync`. This is a distinct choice from the RFC 9728 → RFC 8414 `DiscoverAsync` flow. Neither method silently falls back to the other.
+
+~~~csharp
+builder.Services.AddOAuthDiscoveryClient(options =>
+    options.TrustedAuthorizationServers.Add("https://id.example.com/team"));
+
+// An injected OAuthDiscoveryClient:
+OpenIdProviderConfigurationDocument provider =
+    await client.GetOpenIdProviderConfigurationAsync("https://id.example.com/team", ct);
+Console.WriteLine(provider.AuthorizationEndpoint);
+~~~
+
+For this issuer, the OIDC request goes to `/team/.well-known/openid-configuration`; RFC 8414 uses a different, prefix-style path. The response's issuer must exactly match the requested issuer, and a configured trusted issuer list applies before the request. The client uses the same HTTPS, redirect, JSON/media/size and optional application egress protections shown above. The existing HTTP-on-loopback development option is not for production providers.
+
+The modeled subset validates the issuer, authorization and JWK Set URLs, token endpoint (unless implicit-only), optional UserInfo URL and relevant capability lists. Unknown parameters remain available in `Json` without further validation. This is metadata discovery only, not full OIDC client conformance: no WebFinger, login, token fetching or validation, or JWK Set fetching.
+
+See [OpenID Connect Discovery, sections 3–4](https://openid.net/specs/openid-connect-discovery-1_0.html#ProviderConfig) and [RFC 8414, section 5](https://www.rfc-editor.org/rfc/rfc8414.html#section-5).
+
+### Optional live-provider smoke tests
+
+Default tests use local fixtures; no external request is made unless explicitly enabled. Set `WIAOJ_OIDC_TEST_GOOGLE=1` for [Google public discovery metadata](https://developers.google.com/identity/openid-connect/openid-connect). Set `WIAOJ_OIDC_TEST_ENTRA_TENANT` to the concrete tenant GUID you intend to test for [Microsoft Entra v2.0](https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc). Then run the WellKnown integration project. These tests fetch only anonymous HTTPS metadata from the official hosts and require exact issuers. The Entra tenant value is not a credential; `common` and `organizations` are not accepted by this strict tenant-specific smoke test.
+
 ## Caching
 
-Documents are cached by URL, according to their response:
+Documents are cached by URL and document type, according to their response. OpenID configurations are also scoped to the exact requested issuer, and an issuer mismatch is rejected before cache publication:
 
 - **Freshness.** A document is cached for `max-age` minus `Age`, capped at `MaxCacheDuration`. It is never served after that.
 - **Not cached.** Nothing is cached under `no-store` or `no-cache`, or when `max-age` is missing. Failures are not cached either.
@@ -117,4 +141,4 @@ The registered primary handler has `AllowAutoRedirect = false`, so a cross-origi
 ## Not supported
 
 - `signed_metadata`
-- OpenID Connect's `openid-configuration` location
+- Automatic fallback between OAuth and OpenID discovery, or serving OpenID Provider configuration documents
