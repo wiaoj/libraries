@@ -63,7 +63,7 @@ public readonly record struct Base62String :
     public static Base62String FromBytes(ReadOnlySpan<byte> bytes) {
         if(bytes.IsEmpty) return Empty;
 
-        int estimatedLength = (int)Math.Ceiling(bytes.Length * 8.0 / 5.954196);
+        int estimatedLength = GetEncodedLength(bytes.Length);
         BigInteger bigInt = new(bytes, isUnsigned: true, isBigEndian: true);
 
         return new Base62String(string.Create(estimatedLength, bigInt, (span, number) => {
@@ -84,6 +84,137 @@ public readonly record struct Base62String :
                 span[i--] = Alphabet[0];
         }));
     }
+
+    /// <summary>Gets the exact padded Base62 length for a number of big-endian input bytes.</summary>
+    public static int GetEncodedLength(int byteCount) {
+        Preca.ThrowIfNegative(byteCount);
+        // This historical width is part of the byte encoding contract, not the canonical integer length.
+        const double BitsPerDigit = 5.954196;
+        return checked((int)Math.Ceiling(byteCount * 8.0 / BitsPerDigit));
+    }
+
+    /// <summary>Gets an upper bound on the decoded byte count; leading zero digits do not preserve input width.</summary>
+    public static int GetMaxDecodedLength(int encodedLength) {
+        Preca.ThrowIfNegative(encodedLength);
+        return (int)((encodedLength * 6L + 7) / 8);
+    }
+
+    /// <summary>Encodes big-endian bytes into a caller-provided character destination.</summary>
+    /// <remarks>On failure, the write count is zero. Source and destination must not overlap.</remarks>
+    public static bool TryEncode(ReadOnlySpan<byte> source, Span<char> destination, out int charsWritten) =>
+        TryEncodeCore(source, destination, out charsWritten);
+
+    /// <summary>Encodes big-endian bytes into a caller-provided UTF-8 destination.</summary>
+    /// <remarks>On failure, the write count is zero. Source and destination must not overlap.</remarks>
+    public static bool TryEncode(ReadOnlySpan<byte> source, Span<byte> destination, out int bytesWritten) =>
+        TryEncodeCore(source, destination, out bytesWritten);
+
+    private static bool TryEncodeCore<T>(ReadOnlySpan<byte> source, Span<T> destination, out int written)
+        where T : unmanaged, IBinaryInteger<T> {
+        written = 0;
+        int length = GetEncodedLength(source.Length);
+        if(destination.Length < length) {
+            return false;
+        }
+
+        // Keep numeric base-62 digits right-aligned in the caller's destination as we multiply by 256.
+        int start = length;
+        foreach(byte value in source) {
+            uint carry = value;
+            for(int digit = length - 1; digit >= start; digit--) {
+                carry += uint.CreateTruncating(destination[digit]) << 8;
+                (carry, uint remainder) = Math.DivRem(carry, 62U);
+                destination[digit] = T.CreateTruncating(remainder);
+            }
+
+            while(carry != 0) {
+                if(start == 0) {
+                    return false;
+                }
+
+                (carry, uint remainder) = Math.DivRem(carry, 62U);
+                destination[--start] = T.CreateTruncating(remainder);
+            }
+        }
+
+        destination[..start].Fill(T.CreateTruncating('0'));
+        for(int i = start; i < length; i++) {
+            destination[i] = T.CreateTruncating(Alphabet[int.CreateTruncating(destination[i])]);
+        }
+
+        written = length;
+        return true;
+    }
+
+    /// <summary>Decodes a Base62 string into a caller-provided byte destination.</summary>
+    /// <remarks>On failure, the count is zero; the destination may have been modified.</remarks>
+    public bool TryDecode(Span<byte> destination, out int bytesWritten) =>
+        TryDecode(this.Value.AsSpan(), destination, out bytesWritten);
+
+    /// <summary>Decodes Base62 characters as a big-endian magnitude, without retaining original byte width.</summary>
+    /// <remarks>On failure, the count is zero; the destination may have been modified. Spans must not overlap.</remarks>
+    public static bool TryDecode(ReadOnlySpan<char> source, Span<byte> destination, out int bytesWritten) =>
+        TryDecodeCore(source, destination, out bytesWritten);
+
+    /// <summary>Decodes Base62 UTF-8 text as a big-endian magnitude, without retaining original byte width.</summary>
+    /// <remarks>On failure, the count is zero; the destination may have been modified. Spans must not overlap.</remarks>
+    public static bool TryDecode(ReadOnlySpan<byte> source, Span<byte> destination, out int bytesWritten) =>
+        TryDecodeCore(source, destination, out bytesWritten);
+
+    private static bool TryDecodeCore<T>(ReadOnlySpan<T> source, Span<byte> destination, out int written)
+        where T : unmanaged, IBinaryInteger<T> {
+        written = 0;
+        if(source.IsEmpty) {
+            return true;
+        }
+
+        // Accumulate big-endian bytes from the end, so an exact-fit destination also serves as scratch.
+        int end = destination.Length;
+        int start = end;
+        foreach(T item in source) {
+            int symbol = int.CreateTruncating(item);
+            int digit = DecodeDigit(symbol);
+            if(digit < 0) {
+                return false;
+            }
+
+            uint carry = (uint)digit;
+            for(int i = end - 1; i >= start; i--) {
+                carry += destination[i] * 62U;
+                destination[i] = (byte)carry;
+                carry >>= 8;
+            }
+
+            if(carry != 0) {
+                if(start == 0) {
+                    return false;
+                }
+
+                destination[--start] = (byte)carry;
+            }
+        }
+
+        if(start == end) {
+            if(destination.IsEmpty) {
+                return false;
+            }
+
+            destination[0] = 0;
+            written = 1;
+            return true;
+        }
+
+        destination[start..].CopyTo(destination);
+        written = end - start;
+        return true;
+    }
+
+    private static int DecodeDigit(int c) => c switch {
+        >= '0' and <= '9' => c - '0',
+        >= 'A' and <= 'Z' => c - 'A' + 10,
+        >= 'a' and <= 'z' => c - 'a' + 36,
+        _ => -1
+    };
 
     /// <summary>
     /// Encodes a 64-bit signed integer (long) into a <see cref="Base62String"/>.
@@ -397,10 +528,8 @@ public readonly record struct Base62String :
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int CharToValue(char c) {
-        if(c is >= '0' and <= '9') return c - '0';
-        if(c is >= 'A' and <= 'Z') return c - 'A' + 10;
-        if(c is >= 'a' and <= 'z') return c - 'a' + 36;
-        throw new FormatException($"Invalid Base62 character: {c}");
+        int digit = DecodeDigit(c);
+        return digit >= 0 ? digit : throw new FormatException($"Invalid Base62 character: {c}");
     }
 
     #endregion

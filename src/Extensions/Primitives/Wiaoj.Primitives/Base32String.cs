@@ -90,43 +90,65 @@ public readonly record struct Base32String :
     /// </summary>
     /// <param name="bytes">The data to encode.</param>
     /// <returns>A new <see cref="Base32String"/> instance.</returns>
-    [SkipLocalsInit]
     public static Base32String FromBytes(ReadOnlySpan<byte> bytes) {
-        if(bytes.IsEmpty)
-            return Empty;
+        return bytes.IsEmpty ? Empty : new Base32String(
+            string.Create(GetEncodedLength(bytes.Length), bytes, static (destination, source) =>
+                EncodeCore(source, destination)));
+    }
 
-        int charCount = (bytes.Length * 8 + 4) / 5;
-        int padding = (bytes.Length % 5) switch { 0 => 0, 1 => 6, 2 => 4, 3 => 3, 4 => 1, _ => 0 };
+    /// <summary>Gets the exact padded Base32 length for a number of input bytes.</summary>
+    public static int GetEncodedLength(int byteCount) {
+        Preca.ThrowIfNegative(byteCount);
+        return checked((int)(((byteCount + 4L) / 5) * 8));
+    }
 
-        // string.Create allows us to write directly to the string's memory buffer
-        return new Base32String(string.Create(charCount + padding, bytes, (chars, input) => {
-            ReadOnlySpan<byte> data = input;
-            int bitIndex = 0;
-            int inputBitLength = data.Length * 8;
-            int outputIndex = 0;
+    /// <summary>Gets the maximum decoded byte count for a Base32 text length.</summary>
+    public static int GetMaxDecodedLength(int encodedLength) {
+        Preca.ThrowIfNegative(encodedLength);
+        return (int)(encodedLength * 5L / 8);
+    }
 
-            while(bitIndex < inputBitLength) {
-                int byteIndex = bitIndex / 8;
-                int bitOffset = bitIndex % 8;
-                int b = data[byteIndex];
-                int val;
+    /// <summary>Encodes bytes into a caller-provided character destination.</summary>
+    /// <remarks>On failure, the write count is zero. Source and destination must not overlap.</remarks>
+    public static bool TryEncode(ReadOnlySpan<byte> source, Span<char> destination, out int charsWritten) =>
+        TryEncodeCore(source, destination, out charsWritten);
 
-                if(bitOffset <= 3)
-                    val = (b >> (3 - bitOffset)) & 0x1F;
-                else {
-                    val = (b << (bitOffset - 3)) & 0x1F;
-                    if(byteIndex + 1 < data.Length)
-                        val |= data[byteIndex + 1] >> (11 - bitOffset);
-                }
+    /// <summary>Encodes bytes into a caller-provided UTF-8 destination.</summary>
+    /// <remarks>On failure, the write count is zero. Source and destination must not overlap.</remarks>
+    public static bool TryEncode(ReadOnlySpan<byte> source, Span<byte> destination, out int bytesWritten) =>
+        TryEncodeCore(source, destination, out bytesWritten);
 
-                chars[outputIndex++] = Alphabet[val];
-                bitIndex += 5;
+    private static bool TryEncodeCore<T>(ReadOnlySpan<byte> source, Span<T> destination, out int written)
+        where T : unmanaged, IBinaryInteger<T> {
+        written = 0;
+        int length = GetEncodedLength(source.Length);
+        if(destination.Length < length) {
+            return false;
+        }
+
+        EncodeCore(source, destination[..length]);
+        written = length;
+        return true;
+    }
+
+    private static void EncodeCore<T>(ReadOnlySpan<byte> source, Span<T> destination) where T : unmanaged, IBinaryInteger<T> {
+        int carry = 0;
+        int bits = 0;
+        int index = 0;
+        foreach(byte value in source) {
+            carry = (carry << 8) | value;
+            bits += 8;
+            while(bits >= 5) {
+                bits -= 5;
+                destination[index++] = T.CreateTruncating(Alphabet[(carry >> bits) & 31]);
             }
+        }
 
-            // Apply padding
-            while(outputIndex < chars.Length)
-                chars[outputIndex++] = '=';
-        }));
+        if(bits != 0) {
+            destination[index++] = T.CreateTruncating(Alphabet[(carry << (5 - bits)) & 31]);
+        }
+
+        destination[index..].Fill(T.CreateTruncating('='));
     }
 
     /// <summary>
@@ -295,40 +317,52 @@ public readonly record struct Base32String :
     /// <param name="destination">The destination span to write decoded bytes to.</param>
     /// <param name="bytesWritten">The number of bytes successfully written to <paramref name="destination"/>.</param>
     /// <returns><see langword="true"/> if decoding was successful; otherwise, <see langword="false"/>.</returns>
-    public bool TryDecode(Span<byte> destination, out int bytesWritten) {
-        bytesWritten = 0;
-        if(this.Value.Length == 0)
-            return true;
+    public bool TryDecode(Span<byte> destination, out int bytesWritten) =>
+        TryDecode(this.Value.AsSpan(), destination, out bytesWritten);
 
-        int requiredLen = GetDecodedLength();
-        if(destination.Length < requiredLen)
-            return false;
+    /// <summary>Decodes Base32 characters into a caller-provided byte destination.</summary>
+    /// <remarks>On failure, the count is zero; the destination may have been modified. Spans must not overlap.</remarks>
+    public static bool TryDecode(ReadOnlySpan<char> source, Span<byte> destination, out int bytesWritten) =>
+        TryDecodeCore(source, destination, out bytesWritten);
 
-        ReadOnlySpan<char> src = this.Value.AsSpan();
+    /// <summary>Decodes Base32 UTF-8 text into a caller-provided byte destination.</summary>
+    /// <remarks>On failure, the count is zero; the destination may have been modified. Spans must not overlap.</remarks>
+    public static bool TryDecode(ReadOnlySpan<byte> source, Span<byte> destination, out int bytesWritten) =>
+        TryDecodeCore(source, destination, out bytesWritten);
 
+    private static bool TryDecodeCore<T>(ReadOnlySpan<T> source, Span<byte> destination, out int written)
+        where T : unmanaged, IBinaryInteger<T> {
+        written = 0;
         int buffer = 0;
-        int bitsLeft = 0;
-        int outIndex = 0;
+        int bits = 0;
+        int index = 0;
+        bool padding = false;
+        ReadOnlySpan<byte> table = DecodeTable;
 
-        for(int i = 0; i < src.Length; i++) {
-            char c = src[i];
-            if(c == '=')
-                break;
+        foreach(T item in source) {
+            uint c = uint.CreateTruncating(item);
+            if(c == '=') {
+                padding = true;
+                continue;
+            }
 
-            int val = c < DecodeTable.Length ? DecodeTable[c] : 0xFF;
-            if(val == 0xFF)
+            if(padding || c >= (uint)table.Length || table[(int)c] == 0xFF) {
                 return false;
+            }
 
-            buffer = (buffer << 5) | val;
-            bitsLeft += 5;
+            buffer = (buffer << 5) | table[(int)c];
+            bits += 5;
+            if(bits >= 8) {
+                if(index == destination.Length) {
+                    return false;
+                }
 
-            if(bitsLeft >= 8) {
-                destination[outIndex++] = (byte)((buffer >> (bitsLeft - 8)) & 0xFF);
-                bitsLeft -= 8;
+                bits -= 8;
+                destination[index++] = (byte)(buffer >> bits);
             }
         }
 
-        bytesWritten = outIndex;
+        written = index;
         return true;
     }
 
