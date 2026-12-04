@@ -88,7 +88,14 @@ public static class ResultProblemDetailsExtensions {
     /// projection, leaving <see cref="ProblemDetailsProjection.Default"/> alone.
     /// </summary>
     [Pure]
-    public static ProblemDetails ToProblemDetails(this IResult result, string? instance, ProblemDetailsProjection projection) {
+    public static ProblemDetails ToProblemDetails(this IResult result, string? instance, ProblemDetailsProjection projection) =>
+        CreateProblemDetails(result, instance, projection, useNamedViolations: false);
+
+    internal static ProblemDetails ToTypedProblemDetails(this IResult result, string? instance) =>
+        CreateProblemDetails(result, instance, ProblemDetailsProjection.Default, useNamedViolations: true);
+
+    private static ProblemDetails CreateProblemDetails(IResult result, string? instance,
+        ProblemDetailsProjection projection, bool useNamedViolations) {
         if(result.IsSuccess)
             throw new InvalidOperationException("Cannot generate ProblemDetails from a successful result.");
 
@@ -96,12 +103,16 @@ public static class ResultProblemDetailsExtensions {
         ProblemDetails problem = firstError.ToProblemDetails(instance, projection);
 
         if(result.Errors.Count > 1) {
-            problem.Extensions[ViolationsExtensionKey] = result.Errors.Select(e => new {
-                code = e.Code,
-                description = e.Description,
-                type = e.Type.Name,
-                metadata = e.Metadata
-            }).ToArray();
+            // Keep the boxed projection of the existing API unchanged. The typed path needs a
+            // public shape that a consumer can declare in its source-generated JSON context.
+            problem.Extensions[ViolationsExtensionKey] = useNamedViolations
+                ? result.Errors.Select(e => new ResultProblemViolation(e.Code, e.Description, e.Type.Name, e.Metadata)).ToArray()
+                : result.Errors.Select(e => new {
+                    code = e.Code,
+                    description = e.Description,
+                    type = e.Type.Name,
+                    metadata = e.Metadata
+                }).ToArray();
         }
 
         return problem;
