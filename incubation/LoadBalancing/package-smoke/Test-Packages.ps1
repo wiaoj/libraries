@@ -18,15 +18,25 @@ $insideConsumer = $false
 
 try {
     New-Item -ItemType Directory -Path $feed, $consumer | Out-Null
-    foreach ($name in $packages) {
-        dotnet pack (Join-Path $source "$name/$name.csproj") -c Release --no-build --no-restore -o $feed "-p:Version=$version"
+    Push-Location $source
+    try {
+        $candidateSdk = (dotnet --version).Trim()
+        foreach ($name in $packages) {
+            dotnet pack (Join-Path $source "$name/$name.csproj") -c Release --no-build --no-restore -o $feed "-p:Version=$version"
+        }
+    } finally {
+        Pop-Location
     }
 
     Copy-Item (Join-Path $PSScriptRoot 'Consumer.csproj.in') (Join-Path $consumer 'Consumer.csproj')
     Copy-Item (Join-Path $PSScriptRoot 'Program.cs.in') (Join-Path $consumer 'Program.cs')
+    Copy-Item (Join-Path $source '../../global.json') (Join-Path $consumer 'global.json')
     $env:NUGET_PACKAGES = $packageCache
     Push-Location $consumer
     $insideConsumer = $true
+    $consumerSdk = (dotnet --version).Trim()
+    if ($consumerSdk -ne $candidateSdk) { throw "Consumer SDK $consumerSdk differs from candidate SDK $candidateSdk." }
+    Write-Host "External consumer SDK: $consumerSdk"
     # Pin candidates to this isolated feed; release dependencies are allowed only via the public feed.
     $feedXml = [System.Security.SecurityElement]::Escape($feed)
     @"

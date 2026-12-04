@@ -52,8 +52,9 @@ public sealed class LoadBalancedHttpMessageHandler : DelegatingHandler {
         Preca.ThrowIfNull(request);
         HttpTelemetryOutcome telemetry = HttpTelemetryOutcome.LocalFailure;
         try {
-            cancellationToken.ThrowIfCancellationRequested();
+            // A pre-canceled invocation is still a new attempt, not the previous request's route.
             LoadBalancedHttpRequestExtensions.ClearSelectedEndpoint(request);
+            cancellationToken.ThrowIfCancellationRequested();
 
             LoadBalancingContext context = _options.ContextFactory?.Invoke(request) ?? default;
             cancellationToken.ThrowIfCancellationRequested();

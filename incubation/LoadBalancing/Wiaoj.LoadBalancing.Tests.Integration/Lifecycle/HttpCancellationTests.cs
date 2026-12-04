@@ -34,6 +34,28 @@ public sealed class HttpCancellationTests {
     }
 
     [Fact]
+    public async Task PreCanceledReuseClearsPriorSelectionWithoutCallingUserCodeOrTransport() {
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(TestCancellation);
+        var selector = new Selector(NewPool(true));
+        var transport = new Transport();
+        int callbacks = 0;
+        using var invoker = Create(selector, transport, _ => { callbacks++; return default; });
+        using var request = new HttpRequestMessage(HttpMethod.Get, "http://logical.test/work");
+
+        using var first = await invoker.SendAsync(request, TestCancellation);
+        Assert.True(request.TryGetSelectedEndpointId(out var selected));
+        Assert.Equal(Backend.Id, selected);
+
+        cancel.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => invoker.SendAsync(request, cancel.Token));
+
+        Assert.False(request.TryGetSelectedEndpointId(out _));
+        Assert.Equal(1, callbacks);
+        Assert.Equal(1, selector.Calls);
+        Assert.Equal(1, transport.Calls);
+    }
+
+    [Fact]
     public async Task CancellationFromContextCallbackSkipsSelectionAndSend() {
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(TestCancellation);
         var selector = new Selector(NewPool(true));
