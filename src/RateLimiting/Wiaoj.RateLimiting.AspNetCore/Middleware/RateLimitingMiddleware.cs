@@ -64,12 +64,7 @@ internal sealed class RateLimitingMiddleware {
             cost = Math.Max(1, options.DefaultCostResolver(context));
         }
 
-        string key = options.KeySelector.GetKey(context);
-
-        // 3. Policy Seçimi ve Limit Kontrolü (Named vs Default)
-        RateLimitDecision decision = metadata?.PolicyName is not null
-            ? await this._rateLimiter.TryAcquireAsync(metadata.PolicyName, key, cost, context.RequestAborted).ConfigureAwait(false)
-            : await this._rateLimiter.TryAcquireAsync(key, cost, context.RequestAborted).ConfigureAwait(false);
+        RateLimitDecision decision = await this.AcquireAsync(context, options, metadata, cost).ConfigureAwait(false);
 
         // 4. İzin Verildi (200 OK Path)
         if(decision.IsAllowed) {
@@ -112,6 +107,39 @@ internal sealed class RateLimitingMiddleware {
 
         context.Response.ContentType = RateLimitConstants.ContentTypes.PlainText;
         await context.Response.WriteAsync("Too Many Requests. Please try again later.", context.RequestAborted).ConfigureAwait(false);
+    }
+
+    private async ValueTask<RateLimitDecision> AcquireAsync(
+        HttpContext context, RateLimiterAspNetCoreOptions options, RateLimitMetadata? metadata, int cost) {
+        IReadOnlyList<RateLimitTier>? tiers = options.ResolveTiers?.Invoke(context);
+        if(tiers is null) {
+            string key = options.KeySelector.GetKey(context);
+            return metadata?.PolicyName is not null
+                ? await this._rateLimiter.TryAcquireAsync(metadata.PolicyName, key, cost, context.RequestAborted).ConfigureAwait(false)
+                : await this._rateLimiter.TryAcquireAsync(key, cost, context.RequestAborted).ConfigureAwait(false);
+        }
+
+        // Treat malformed configuration as an error before any valid tier spends quota.
+        if(tiers.Count == 0) {
+            throw new InvalidOperationException("Return null for the default policy or configure at least one rate limit tier.");
+        }
+
+        foreach(RateLimitTier tier in tiers) {
+            Preca.ThrowIfNullOrWhiteSpace(tier.PolicyName);
+            Preca.ThrowIfNullOrWhiteSpace(tier.Key);
+        }
+
+        RateLimitDecision decision = RateLimitDecision.Allowed();
+        foreach(RateLimitTier tier in tiers) {
+            context.RequestAborted.ThrowIfCancellationRequested();
+            decision = await this._rateLimiter.TryAcquireAsync(tier.PolicyName, tier.Key, cost, context.RequestAborted).ConfigureAwait(false);
+            if(!decision.IsAllowed) {
+                return decision;
+            }
+        }
+
+        // Remaining capacity, if any, describes the final tier, not a combined counter.
+        return decision;
     }
 
     private static async Task WriteProblemDetailsResponseAsync(

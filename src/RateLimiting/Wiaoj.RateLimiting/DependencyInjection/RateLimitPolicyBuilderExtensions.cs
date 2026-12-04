@@ -24,6 +24,15 @@ public static class RateLimitPolicyBuilderExtensions {
         });
     }
 
+    /// <summary>Bounds asynchronous store waits and allows requests during a shared store cooldown.</summary>
+    public static IRateLimitPolicyBuilder WithStoreFailureGuard(
+        this IRateLimitPolicyBuilder builder, RateLimitStoreGuard guard) {
+        Preca.ThrowIfNull(builder);
+        Preca.ThrowIfNull(guard);
+        string policy = builder.PolicyName;
+        return builder.AddDecorator((_, inner) => guard.Protect(inner, policy));
+    }
+
     /// <summary>
     /// Enables in-memory L1 negative caching to short-circuit denied requests without querying remote storage.
     /// </summary>

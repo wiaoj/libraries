@@ -13,6 +13,12 @@ public sealed class RateLimiterAspNetCoreOptions {
     public IRateLimitKeySelector<HttpContext> KeySelector { get; set; } = new ClientIpKeySelector();
 
     /// <summary>
+    /// Optionally supplies ordered named policy/key pairs for a request. A null result uses normal endpoint routing.
+    /// A nonempty result replaces the normal policy and key, using the same resolved cost for every tier.
+    /// </summary>
+    public Func<HttpContext, IReadOnlyList<RateLimitTier>?>? ResolveTiers { get; set; }
+
+    /// <summary>
     /// Gets or sets the default fallback cost resolver when no endpoint metadata is specified.
     /// </summary>
     public Func<HttpContext, int> DefaultCostResolver { get; set; } = static _ => 1;

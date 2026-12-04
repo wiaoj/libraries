@@ -196,3 +196,18 @@ limiter.WithAspNetCore(options => {
 ## License
 
 This project is licensed under the MIT License.
+### Edge policies: address keys and ordered tiers
+
+Set `KeySelector = new ClientIpKeySelector("edge-v2:", groupIpv6By64: true)`
+to group native IPv6 addresses by /64. In this mode IPv4 and mapped IPv4
+produce the same full-address key. The default still uses the full address.
+This selector reads the connection address; configure trusted forwarding in
+your application before rate limiting if needed. Use a new prefix when
+changing key formats if old and new clients share a store.
+
+Use `ResolveTiers` from application code to select ordered `RateLimitTier`
+policy/key pairs (for example, client then organization). Return null to keep
+the existing default or named policy. Each tier uses the normal request cost.
+A rejection stops evaluation immediately; earlier accepted tiers are not
+rolled back if a later tier rejects, and the remaining header is for the
+deciding tier, not an aggregate. Configure routing/identity rules in the host.

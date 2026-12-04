@@ -30,6 +30,18 @@ public sealed class KeySelectorTests {
         Assert.Equal("ip:::1", key);
     }
 
+    [Theory]
+    [InlineData("2001:db8:1:2::1", "v2:2001:db8:1:2::/64")]
+    [InlineData("2001:db8:1:2:ffff:ffff:ffff:ffff", "v2:2001:db8:1:2::/64")]
+    [InlineData("2001:db8:1:3::1", "v2:2001:db8:1:3::/64")]
+    [InlineData("::ffff:192.0.2.7", "v2:192.0.2.7")]
+    [InlineData("192.0.2.7", "v2:192.0.2.7")]
+    public void ClientIpKeySelector_CanGroupIpv6WithoutChangingIpv4(string address, string expected) {
+        ClientIpKeySelector selector = new("v2:", groupIpv6By64: true);
+        DefaultHttpContext context = new() { Connection = { RemoteIpAddress = IPAddress.Parse(address) } };
+        Assert.Equal(expected, selector.GetKey(context));
+    }
+
     [Fact]
     public void ClientIpKeySelector_WhenRemoteIpNull_ReturnsUnknownIpFallback() {
         ClientIpKeySelector selector = new("ip:");
