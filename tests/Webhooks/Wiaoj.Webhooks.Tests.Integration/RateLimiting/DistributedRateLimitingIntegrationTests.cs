@@ -157,14 +157,16 @@ public sealed class DistributedRateLimitingIntegrationTests : IAsyncLifetime {
         WebhookJobRecord? job3 = await WaitForJobStatusAsync(this._store, handle3.JobId, WebhookJobStatus.Delivered, TimeSpan.FromSeconds(8), ct);
 
         Assert.NotNull(job3);
-        Assert.True(job3.Attempts.Count >= 2, $"Expected at least 2 attempts due to rate limit re-enqueue, found {job3.Attempts.Count}");
+        // Consumers can dequeue the three dispatched jobs in a different order.
+        // Assert the throttle and the recovery on whichever job exhausted the window.
+        WebhookJobRecord[] jobs = [job1, job2, job3];
+        WebhookJobRecord throttled = Assert.Single(jobs, job => job.Attempts.Count >= 2);
 
-        Assert.False(job3.Attempts[0].IsSuccess);
-        Assert.IsType<WebhookDeliveryResult.TransientFailure>(job3.Attempts[0].Result);
-        WebhookDeliveryResult.TransientFailure transient = (WebhookDeliveryResult.TransientFailure)job3.Attempts[0].Result;
+        Assert.False(throttled.Attempts[0].IsSuccess);
+        var transient = Assert.IsType<WebhookDeliveryResult.TransientFailure>(throttled.Attempts[0].Result);
         Assert.Equal(429, transient.StatusCode);
-
-        Assert.True(job3.Attempts[^1].IsSuccess);
+        Assert.True(throttled.Attempts[^1].IsSuccess);
+        Assert.All(jobs, job => Assert.True(job.Attempts[^1].IsSuccess));
         Assert.Equal(3, this._receivedWebhooks.Count);
     }
 

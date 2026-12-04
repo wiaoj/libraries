@@ -161,19 +161,20 @@ public sealed class AsyncLazy<[DynamicallyAccessedMembers(DynamicallyAccessedMem
             tcs.SetResult(result);
         }
         catch(OperationCanceledException ex) {
+            ResetForRetry(factory);
             tcs.SetCanceled(ex.CancellationToken);
-
-            // If initialization was canceled, reset the state so it can be retried later.
-            Interlocked.Exchange(ref this._initializationTask, null);
-            Volatile.Write(ref this._factory, factory); // Restore the factory for retry
         }
         catch(Exception ex) {
+            ResetForRetry(factory);
             tcs.SetException(ex);
-
-            // If initialization failed, reset the state so it can be retried later.
-            Interlocked.Exchange(ref this._initializationTask, null);
-            Volatile.Write(ref this._factory, factory); // Restore the factory for retry
         }
+    }
+
+    private void ResetForRetry(Func<CancellationToken, Task<T>> factory) {
+        // Restore the factory before publishing the empty slot. An awakened waiter
+        // must be able to retry without seeing either the old task or a null factory.
+        Volatile.Write(ref this._factory, factory);
+        Interlocked.Exchange(ref this._initializationTask, null);
     }
 
     private static Func<CancellationToken, Task<T>> WrapSyncFactory(Func<T> factory) {
