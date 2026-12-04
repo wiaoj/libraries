@@ -28,6 +28,7 @@ Designed for high-throughput enterprise systems requiring strict partition FIFO 
   - [5. Partitioning & Strict FIFO Concurrency](#5-partitioning--strict-fifo-concurrency)
   - [6. Self-Healing Stale Job Recovery](#6-self-healing-stale-job-recovery)
   - [7. Outbound SSRF Hardening & Egress Proxy](#7-outbound-ssrf-hardening--egress-proxy)
+  - [8. Ordered Outbound Rate Limits](#8-ordered-outbound-rate-limits)
 - [Observability & OpenTelemetry](#-observability--opentelemetry)
 - [License](#-license)
 
@@ -83,7 +84,7 @@ flowchart TD
 | **`Wiaoj.Resilience`** | Standalone distributed circuit breaker engine and resilience strategies powered by `Wiaoj.DistributedCounter`. | [README](../Resilience/Wiaoj.Resilience/README.md) |
 | **`Wiaoj.Webhooks.Transports.InMemory`** | High-performance in-memory channel transport and `ShardedWebhookTransport` partition router. | [README](./Wiaoj.Webhooks.Transports.InMemory/README.md) |
 | **`Wiaoj.Webhooks.BloomFilter`** | Duplicate webhook suppression plugin backed by `Wiaoj.BloomFilter`. | [README](./Wiaoj.Webhooks.BloomFilter/README.md) |
-| **`Wiaoj.Webhooks.RateLimiting`** | Distributed per-endpoint rate limiting middleware backed by `Wiaoj.RateLimiting`. | [Source](./Wiaoj.Webhooks.RateLimiting) |
+| **`Wiaoj.Webhooks.RateLimiting`** | Distributed single-policy or ordered rate limiting middleware backed by `Wiaoj.RateLimiting`. | [Source](./Wiaoj.Webhooks.RateLimiting) |
 | **`Wiaoj.Webhooks.Signing.Asymmetric`** | Asymmetric cryptographic signers supporting RSA (PS256/RS256), ECDSA (ES256/ES384/ES512), and Ed25519. | [README](./Wiaoj.Webhooks.Signing.Asymmetric/README.md) |
 
 ---
@@ -315,6 +316,24 @@ webhooks.ConfigureSecurity(options =>
 Behind a proxy, the destination address is only seen by the proxy. For that reason the application refuses to start with a proxy unless `ProxyEnforcesEgressPolicy` (or `AllowPrivateNetworks`) is set. IP-literal destinations are still refused before sending. See `Wiaoj.Webhooks/README.md` for details.
 
 ---
+
+### 8. Ordered outbound rate limits
+
+Use `UseRateLimiting()` for the existing single policy and default per-endpoint key. To limit both a receiver and its customer's combined deliveries, register two named policies with Wiaoj.RateLimiting and supply both keys explicitly instead:
+
+```csharp
+using Wiaoj.RateLimiting;
+using Wiaoj.Webhooks;
+
+webhooks.UseRateLimitingTiers(context => [
+    new RateLimitTier("webhook-receiver", context.Endpoint.Id.Value),
+    new RateLimitTier("webhook-customer", customerIdsByEndpoint[context.Endpoint.Id])
+]);
+```
+
+Here `customerIdsByEndpoint` is an application-owned, concurrency-safe lookup populated from trusted subscription records. Do not derive it from the webhook payload or target URL. Only enqueue endpoints with a valid mapping. Return a nonempty list; the middleware does not invent a key or fall back to an unprotected send.
+
+The receiver policy runs first in this example. The first denial skips later acquisitions and sending. The existing retry pipeline uses the denying tier's retry delay and may requeue the job according to the configured policy. On the next attempt, both tiers start again. Acquisitions are ordered, not atomic: quotas spent before a later denial are not refunded. Use a separate policy and key namespace for each grouping. Call `UseRateLimitingTiers` once, instead of `UseRateLimiting`, and register the retry middleware outside it if you want requeues. This limits send attempts; it is not queue fairness or HTTP batching.
 
 ## Observability & OpenTelemetry
 

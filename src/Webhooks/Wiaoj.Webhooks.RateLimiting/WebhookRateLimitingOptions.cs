@@ -1,4 +1,5 @@
 ﻿using Wiaoj.Preconditions;
+using Wiaoj.RateLimiting;
 
 namespace Wiaoj.Webhooks.RateLimiting;
 
@@ -22,6 +23,8 @@ public sealed class WebhookRateLimitingOptions {
     /// Gets or sets the delegate resolving the operation cost. Defaults to 1.
     /// </summary>
     public Func<WebhookDeliveryContext, int> CostResolver { get; set; } = static _ => 1;
+
+    internal Func<WebhookDeliveryContext, IReadOnlyList<RateLimitTier>>? TierResolver { get; init; }
 
     /// <summary>
     /// Default key extraction logic formatting as <c>wh:ratelimit:{EndpointId}</c>.
