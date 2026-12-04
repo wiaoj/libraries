@@ -57,7 +57,7 @@ public sealed class ResilientCircuitBreakerOptions {
 /// throws. Register it for every policy with <c>FailOpenOnStorageFailure()</c> on the resilience builder.
 /// </para>
 /// </remarks>
-public sealed class ResilientCircuitBreaker : ICircuitBreaker {
+public sealed class ResilientCircuitBreaker : ICircuitBreaker, IRevertibleCircuitAdmission {
     private readonly ICircuitBreaker _inner;
     private readonly ResilientCircuitBreakerOptions _options;
     private readonly ILogger _logger;
@@ -84,16 +84,22 @@ public sealed class ResilientCircuitBreaker : ICircuitBreaker {
     }
 
     /// <inheritdoc/>
-    public async ValueTask<CircuitExecutionDecision> TryAcquireAsync(string key, CancellationToken cancellationToken = default) {
+    public async ValueTask<CircuitExecutionDecision> TryAcquireAsync(string key, CancellationToken cancellationToken = default) =>
+        (await this.AcquireForCompositionAsync(key, cancellationToken).ConfigureAwait(false)).Decision;
+
+    ValueTask<CircuitProbeAdmission> IRevertibleCircuitAdmission.AcquireForCompositionAsync(string key, CancellationToken cancellationToken) =>
+        this.AcquireForCompositionAsync(key, cancellationToken);
+
+    private async ValueTask<CircuitProbeAdmission> AcquireForCompositionAsync(string key, CancellationToken cancellationToken) {
         try {
-            return await this._inner.TryAcquireAsync(key, cancellationToken).ConfigureAwait(false);
+            return await CircuitProbeAdmission.AcquireAsync(this._inner, key, cancellationToken).ConfigureAwait(false);
         }
         catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested) {
             throw;
         }
         catch(Exception exception) when(exception is not ArgumentException) {
             this._logger.LogAcquireFailOpen(this._strategyName, key, exception);
-            return CircuitExecutionDecision.Allowed();
+            return new(CircuitExecutionDecision.Allowed());
         }
     }
 

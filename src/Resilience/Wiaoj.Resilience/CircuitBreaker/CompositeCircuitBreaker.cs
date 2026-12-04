@@ -9,7 +9,7 @@ namespace Wiaoj.Resilience;
 /// A composite <see cref="ICircuitBreaker"/> that evaluates multiple circuit breaker tiers in sequence.
 /// If any tier is in the <see cref="CircuitState.Open"/> state, execution is denied and subsequent tiers are short-circuited.
 /// </summary>
-public sealed class CompositeCircuitBreaker : ICircuitBreaker {
+public sealed class CompositeCircuitBreaker : ICircuitBreaker, IRevertibleCircuitAdmission {
     private const string StrategyName = "CompositeCircuitBreaker";
     private readonly IReadOnlyList<ICircuitBreaker> _breakers;
     private readonly ILogger<CompositeCircuitBreaker> _logger;
@@ -41,38 +41,50 @@ public sealed class CompositeCircuitBreaker : ICircuitBreaker {
     }
 
     /// <inheritdoc/>
-    public async ValueTask<CircuitExecutionDecision> TryAcquireAsync(string key, CancellationToken cancellationToken = default) {
+    public async ValueTask<CircuitExecutionDecision> TryAcquireAsync(string key, CancellationToken cancellationToken = default) =>
+        (await this.AcquireForCompositionAsync(key, cancellationToken).ConfigureAwait(false)).Decision;
+
+    ValueTask<CircuitProbeAdmission> IRevertibleCircuitAdmission.AcquireForCompositionAsync(string key, CancellationToken cancellationToken) =>
+        this.AcquireForCompositionAsync(key, cancellationToken);
+
+    private async ValueTask<CircuitProbeAdmission> AcquireForCompositionAsync(string key, CancellationToken cancellationToken) {
         Preca.ThrowIfNullOrWhiteSpace(key);
         cancellationToken.ThrowIfCancellationRequested();
 
-        TimeSpan maxRetryAfter = TimeSpan.Zero;
+        List<IProbeReservation>? reservations = null;
         bool isHalfOpenProbe = false;
+        bool committed = false;
+        try {
+            for(int i = 0; i < this._breakers.Count; i++) {
+                cancellationToken.ThrowIfCancellationRequested();
+                CircuitProbeAdmission admission = await CircuitProbeAdmission.AcquireAsync(this._breakers[i], key, cancellationToken)
+                    .ConfigureAwait(false);
+                if(admission.Reservation is { } reservation) {
+                    (reservations ??= []).Add(reservation);
+                }
+                cancellationToken.ThrowIfCancellationRequested();
 
-        for(int i = 0; i < this._breakers.Count; i++) {
-            CircuitExecutionDecision decision = await this._breakers[i].TryAcquireAsync(key, cancellationToken).ConfigureAwait(false);
-
-            if(!decision.IsAllowed) {
-                TimeSpan retryAfter = decision.RetryAfter ?? TimeSpan.FromSeconds(1);
-                if(retryAfter > maxRetryAfter) {
-                    maxRetryAfter = retryAfter;
+                if(!admission.Decision.IsAllowed) {
+                    var denied = CircuitExecutionDecision.Denied(admission.Decision.RetryAfter ?? TimeSpan.FromSeconds(1));
+                    ResilienceDiagnostics.RecordDecision(this._logger, StrategyName, key, denied);
+                    return new(denied);
                 }
 
-                CircuitExecutionDecision deniedDecision = CircuitExecutionDecision.Denied(maxRetryAfter);
-                ResilienceDiagnostics.RecordDecision(this._logger, StrategyName, key, deniedDecision);
-                return deniedDecision;
+                isHalfOpenProbe |= admission.Decision.State == CircuitState.HalfOpen;
             }
 
-            if(decision.State == CircuitState.HalfOpen) {
-                isHalfOpenProbe = true;
+            CircuitExecutionDecision allowed = isHalfOpenProbe ? CircuitExecutionDecision.HalfOpenProbe() : CircuitExecutionDecision.Allowed();
+            ResilienceDiagnostics.RecordDecision(this._logger, StrategyName, key, allowed);
+            CircuitProbeAdmission result = new(allowed, reservations is null ? null : new ProbeReservationGroup(reservations, this._logger, key));
+            committed = true;
+            return result;
+        } finally {
+            if(!committed && reservations is not null) {
+                for(int i = reservations.Count - 1; i >= 0; i--) {
+                    await CircuitProbeReservations.ReleaseAsync(reservations[i], this._logger, key).ConfigureAwait(false);
+                }
             }
         }
-
-        CircuitExecutionDecision allowedDecision = isHalfOpenProbe
-            ? CircuitExecutionDecision.HalfOpenProbe()
-            : CircuitExecutionDecision.Allowed();
-
-        ResilienceDiagnostics.RecordDecision(this._logger, StrategyName, key, allowedDecision);
-        return allowedDecision;
     }
 
     /// <inheritdoc/>

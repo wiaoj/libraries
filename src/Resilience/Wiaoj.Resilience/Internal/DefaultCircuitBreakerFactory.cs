@@ -60,13 +60,16 @@ internal sealed class DefaultCircuitBreakerFactory : ICircuitBreakerFactory {
 }
 
 internal sealed class TypedCircuitBreakerWrapper<TPolicy>(ICircuitBreakerFactory factory)
-    : ICircuitBreaker<TPolicy> where TPolicy : notnull {
+    : ICircuitBreaker<TPolicy>, IRevertibleCircuitAdmission where TPolicy : notnull {
 
     private readonly Lazy<ICircuitBreaker> _inner = new(() => factory.Create(typeof(TPolicy).Name));
 
     public ValueTask<CircuitExecutionDecision> TryAcquireAsync(string key, CancellationToken cancellationToken = default) {
         return this._inner.Value.TryAcquireAsync(key, cancellationToken);
     }
+
+    ValueTask<CircuitProbeAdmission> IRevertibleCircuitAdmission.AcquireForCompositionAsync(string key, CancellationToken cancellationToken) =>
+        CircuitProbeAdmission.AcquireAsync(this._inner.Value, key, cancellationToken);
 
     public ValueTask<CircuitState> GetStateAsync(string key, CancellationToken cancellationToken = default) {
         return this._inner.Value.GetStateAsync(key, cancellationToken);
