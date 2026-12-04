@@ -3,6 +3,7 @@ using System.Text;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Wiaoj.Primitives;
@@ -51,6 +52,21 @@ public sealed class InboundHubIntegrationTests : IAsyncLifetime {
             .UsePolicy("GitHub")
             .OnPing()
             .On<PushDto>("push", static (PushDto push) => Results.Ok(new { handled = $"push:{push.Pusher}" }))
+            .On<PushDto>("async-task", (Func<PushDto, Task>)(async _ => await Task.Yield()))
+            .On<PushDto>("upcast-task", (Func<PushDto, Task>)(static _ => Task.FromResult<IResult>(Results.Accepted())))
+            .On<PushDto>("async-typed-task", (Func<PushDto, Task<Ok<string>>>)(async push => {
+                await Task.Yield();
+                return TypedResults.Ok(push.Pusher);
+            }))
+            .On<PushDto>("async-result-task", (Func<PushDto, Task<IResult>>)(async _ => {
+                await Task.Yield();
+                return Results.Accepted();
+            }))
+            .On<PushDto>("async-value-task", (Func<PushDto, ValueTask>)(async _ => await Task.Yield()))
+            .On<PushDto>("async-result-value-task", (Func<PushDto, ValueTask<IResult>>)(async _ => {
+                await Task.Yield();
+                return Results.NoContent();
+            }))
             .IgnoreUnhandledEvents();
 
         await this._app.StartAsync();
@@ -96,6 +112,31 @@ public sealed class InboundHubIntegrationTests : IAsyncLifetime {
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Contains("push:bertan", responseBody);
+    }
+
+    [Theory]
+    [InlineData("async-task", HttpStatusCode.OK, null)]
+    [InlineData("upcast-task", HttpStatusCode.OK, null)]
+    [InlineData("async-typed-task", HttpStatusCode.OK, "\"bertan\"")]
+    [InlineData("async-result-task", HttpStatusCode.Accepted, null)]
+    [InlineData("async-value-task", HttpStatusCode.OK, null)]
+    [InlineData("async-result-value-task", HttpStatusCode.NoContent, null)]
+    public async Task Post_AsyncHandler_PreservesItsDeclaredResponse(string eventName, HttpStatusCode status, string? expectedBody) {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        const string payload = """{"Ref":"refs/heads/main","Pusher":"bertan"}""";
+        WebhookSignature sig = this._signer.Sign(Encoding.UTF8.GetBytes(payload), Encoding.UTF8.GetBytes(SecretKey), UnixTimestamp.Now);
+        using HttpRequestMessage request = new(HttpMethod.Post, "/api/webhooks/github") {
+            Content = new StringContent(payload, Encoding.UTF8, "application/json")
+        };
+        request.Headers.Add("X-GitHub-Event", eventName);
+        request.Headers.Add("X-Hub-Signature-256", $"sha256={sig.Signature}");
+
+        using HttpResponseMessage response = await this._client.SendAsync(request, ct);
+
+        Assert.Equal(status, response.StatusCode);
+        if(expectedBody is not null) {
+            Assert.Equal(expectedBody, await response.Content.ReadAsStringAsync(ct));
+        }
     }
 
     [Fact]
