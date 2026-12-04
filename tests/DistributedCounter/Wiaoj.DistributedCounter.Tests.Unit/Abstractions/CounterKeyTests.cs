@@ -9,6 +9,74 @@ namespace Wiaoj.DistributedCounter.Tests.Unit.Abstractions;
 [Trait("Feature", "CounterKey")]
 public sealed class CounterKeyTests {
 
+    public sealed class TheAlternateLookup {
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void NewAlternateEntries_CannotNormalizeWhitespace(bool ignoreCase) {
+            Dictionary<CounterKey, int> values = new(ignoreCase ? CounterKey.OrdinalIgnoreCaseComparer : CounterKey.OrdinalComparer);
+            const string padded = "  orders:daily  ";
+            values[CounterKey.Parse("unrelated")] = 1;
+
+            Assert.Throws<ArgumentException>(() => values.GetAlternateLookup<ReadOnlySpan<char>>().TryAdd(padded.AsSpan(), 2));
+            Assert.Throws<ArgumentException>(() => values.GetAlternateLookup<ReadOnlySpan<char>>()[padded.AsSpan()] = 3);
+
+            var lookup = values.GetAlternateLookup<ReadOnlySpan<char>>();
+            Assert.Single(values);
+            Assert.Equal(1, values[CounterKey.Parse("unrelated")]);
+            Assert.False(lookup.ContainsKey(padded.AsSpan()));
+            Assert.False(values.ContainsKey(CounterKey.Parse(padded)));
+
+            values[CounterKey.Parse(padded.AsSpan())] = 4;
+            Assert.Equal(4, lookup["orders:daily".AsSpan()]);
+            Assert.False(lookup.ContainsKey(padded.AsSpan()));
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void CanonicalSpanInsertAndUpdate_PreserveTypedEqualityAndHash(bool ignoreCase) {
+            IEqualityComparer<CounterKey> comparer = ignoreCase ? CounterKey.OrdinalIgnoreCaseComparer : CounterKey.OrdinalComparer;
+            Dictionary<CounterKey, int> values = new(comparer);
+            var lookup = values.GetAlternateLookup<ReadOnlySpan<char>>();
+            var alternateComparer = (IAlternateEqualityComparer<ReadOnlySpan<char>, CounterKey>)comparer;
+            CounterKey typed = CounterKey.Parse("orders:daily");
+            string probe = ignoreCase ? "ORDERS:DAILY" : typed.Value;
+
+            Assert.True(lookup.TryAdd(typed.Value.AsSpan(), 1));
+            Assert.True(alternateComparer.Equals(probe.AsSpan(), typed));
+            Assert.Equal(comparer.GetHashCode(typed), alternateComparer.GetHashCode(probe.AsSpan()));
+            Assert.False(lookup.TryAdd(probe.AsSpan(), 2));
+            lookup[probe.AsSpan()] = 3;
+            Assert.Equal(3, values[typed]);
+            Assert.Single(values);
+
+            lookup["orders:weekly".AsSpan()] = 4;
+            Assert.Equal(4, values[CounterKey.Parse("orders:weekly")]);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void ExistingUtf8KeyWithPreservedWhitespace_CanStillBeReadAndUpdatedBySpan(bool ignoreCase) {
+            const string raw = "\u00A0orders:daily\u00A0";
+            CounterKey typed = CounterKey.Parse(Encoding.UTF8.GetBytes(raw));
+            Assert.Equal(raw, typed.Value);
+            Dictionary<CounterKey, int> values = new(ignoreCase ? CounterKey.OrdinalIgnoreCaseComparer : CounterKey.OrdinalComparer) {
+                [typed] = 1
+            };
+            var lookup = values.GetAlternateLookup<ReadOnlySpan<char>>();
+            string probe = ignoreCase ? "\u00A0ORDERS:DAILY\u00A0" : raw;
+
+            Assert.Equal(1, lookup[probe.AsSpan()]);
+            Assert.False(lookup.TryAdd(probe.AsSpan(), 2));
+            lookup[probe.AsSpan()] = 3;
+            Assert.Equal(3, values[typed]);
+            Assert.False(lookup.ContainsKey("orders:daily".AsSpan()));
+            Assert.Single(values);
+        }
+    }
+
     public sealed class TheParseMethod {
 
         [Theory]
