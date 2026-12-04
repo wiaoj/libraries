@@ -1,0 +1,67 @@
+using System.Text.Json.Serialization.Metadata;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+
+namespace Wiaoj.Results.AspNetCore;
+
+/// <summary>Converts results to HTTP responses using explicitly supplied JSON metadata.</summary>
+/// <remarks>
+/// Supply source-generated metadata in trimmed or Native AOT applications. The problem metadata
+/// must resolve the runtime types of extension values, including <see cref="ResultProblemViolation"/>
+/// arrays for multi-error results. The adapter does not install a fallback resolver.
+/// </remarks>
+public static class ResultJsonHttpExtensions {
+    private const string ProblemJsonContentType = "application/problem+json";
+
+    /// <summary>Writes a JSON value on success or an RFC 9457 problem on failure.</summary>
+    /// <remarks>A successful <see cref="Success"/> marker instead produces an empty 204 response.</remarks>
+    public static Microsoft.AspNetCore.Http.IResult ToJsonHttpResult<TValue>(
+        this Result<TValue> result,
+        JsonTypeInfo<TValue> valueTypeInfo,
+        JsonTypeInfo<ProblemDetails> problemTypeInfo) =>
+        result.ToJsonHttpResult(valueTypeInfo, problemTypeInfo,
+            typeof(TValue) == typeof(Success) ? StatusCodes.Status204NoContent : StatusCodes.Status200OK,
+            instance: null);
+
+    /// <summary>
+    /// Writes typed JSON with an explicit success status, or a mapped RFC 9457 problem with the provided instance.
+    /// </summary>
+    /// <remarks>A 204 response or a successful <see cref="Success"/> marker has no body.</remarks>
+    public static Microsoft.AspNetCore.Http.IResult ToJsonHttpResult<TValue>(
+        this Result<TValue> result,
+        JsonTypeInfo<TValue> valueTypeInfo,
+        JsonTypeInfo<ProblemDetails> problemTypeInfo,
+        int onSuccessStatusCode,
+        string? instance) {
+        ArgumentNullException.ThrowIfNull(valueTypeInfo);
+        ArgumentNullException.ThrowIfNull(problemTypeInfo);
+
+        if(result.IsFailure) {
+            return WriteProblem(result.ToTypedProblemDetails(instance), problemTypeInfo);
+        }
+
+        if(typeof(TValue) == typeof(Success) || onSuccessStatusCode == StatusCodes.Status204NoContent) {
+            return TypedResults.StatusCode(onSuccessStatusCode);
+        }
+
+        return TypedResults.Json(result.Value, valueTypeInfo, statusCode: onSuccessStatusCode);
+    }
+
+    /// <summary>
+    /// Returns an empty 204 response on success or writes an RFC 9457 problem without needing marker metadata.
+    /// </summary>
+    public static Microsoft.AspNetCore.Http.IResult ToJsonHttpResult(
+        this Result<Success> result,
+        JsonTypeInfo<ProblemDetails> problemTypeInfo) {
+        ArgumentNullException.ThrowIfNull(problemTypeInfo);
+
+        return result.IsSuccess
+            ? TypedResults.NoContent()
+            : WriteProblem(result.ToTypedProblemDetails(instance: null), problemTypeInfo);
+    }
+
+    private static Microsoft.AspNetCore.Http.IResult WriteProblem(
+        ProblemDetails problem,
+        JsonTypeInfo<ProblemDetails> problemTypeInfo) =>
+        TypedResults.Json(problem, problemTypeInfo, contentType: ProblemJsonContentType, statusCode: problem.Status);
+}
