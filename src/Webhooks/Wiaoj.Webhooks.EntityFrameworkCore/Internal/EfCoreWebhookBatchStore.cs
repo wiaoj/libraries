@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Wiaoj.Serialization;
 using Wiaoj.Webhooks.Publishing;
 
 namespace Wiaoj.Webhooks.EntityFrameworkCore.Internal;
@@ -14,13 +15,17 @@ namespace Wiaoj.Webhooks.EntityFrameworkCore.Internal;
 internal sealed class EfCoreWebhookBatchStore<TDbContext> : IWebhookBatchStore where TDbContext : DbContext {
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly TimeProvider _timeProvider;
+    private readonly ISerializer<WebhookBatchTargetsSerializerKey> _targetsSerializer;
 
-    public EfCoreWebhookBatchStore(IServiceScopeFactory scopeFactory, TimeProvider timeProvider) {
+    public EfCoreWebhookBatchStore(IServiceScopeFactory scopeFactory, TimeProvider timeProvider,
+        ISerializer<WebhookBatchTargetsSerializerKey> targetsSerializer) {
         Preca.ThrowIfNull(scopeFactory);
         Preca.ThrowIfNull(timeProvider);
+        Preca.ThrowIfNull(targetsSerializer);
 
         this._scopeFactory = scopeFactory;
         this._timeProvider = timeProvider;
+        this._targetsSerializer = targetsSerializer;
     }
 
     private WebhookDbContextLease<TDbContext> Open() {
@@ -40,7 +45,7 @@ internal sealed class EfCoreWebhookBatchStore<TDbContext> : IWebhookBatchStore w
             .ConfigureAwait(false);
 
         if(existing is null) {
-            set.Add(WebhookEntityMapper.ToEntity(batch));
+            set.Add(WebhookEntityMapper.ToEntity(batch, this._targetsSerializer));
         }
         else {
             WebhookEntityMapper.CopyState(batch, existing);
@@ -59,7 +64,7 @@ internal sealed class EfCoreWebhookBatchStore<TDbContext> : IWebhookBatchStore w
             .FirstOrDefaultAsync(b => b.Id == id, cancellationToken)
             .ConfigureAwait(false);
 
-        return entity is null ? null : WebhookEntityMapper.ToBatch(entity);
+        return entity is null ? null : WebhookEntityMapper.ToBatch(entity, this._targetsSerializer);
     }
 
     /// <inheritdoc/>
@@ -124,7 +129,7 @@ internal sealed class EfCoreWebhookBatchStore<TDbContext> : IWebhookBatchStore w
 
         WebhookPublishBatchRecord[] batches = new WebhookPublishBatchRecord[entities.Count];
         for(int i = 0; i < batches.Length; i++) {
-            batches[i] = WebhookEntityMapper.ToBatch(entities[i]);
+            batches[i] = WebhookEntityMapper.ToBatch(entities[i], this._targetsSerializer);
         }
 
         return batches;

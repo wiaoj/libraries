@@ -507,8 +507,9 @@ public readonly record struct Base32String :
     #region Alternate Comparers (.NET 10 Alternate Lookup)
 
     /// <summary>
-    /// Gets an equality comparer that performs ordinal comparisons on <see cref="Base32String"/>
-    /// and supports zero-allocation alternate lookups using <see cref="ReadOnlySpan{Char}"/>.
+    /// Gets a comparer that compares canonical <see cref="Base32String"/> values ordinally.
+    /// Alternate <see cref="ReadOnlySpan{Char}"/> lookups accept the same ASCII letter casing as
+    /// <see cref="Parse(ReadOnlySpan{Char})"/> without allocating; successful insertions store canonical text.
     /// </summary>
     public static IEqualityComparer<Base32String> OrdinalComparer => Base32StringOrdinalComparer.Instance;
 
@@ -523,11 +524,13 @@ public readonly record struct Base32String :
 
         public bool Equals(Base32String x, Base32String y) => string.Equals(x.Value, y.Value, StringComparison.Ordinal);
 
-        public int GetHashCode(Base32String obj) => string.GetHashCode(obj.Value.AsSpan(), StringComparison.Ordinal);
+        // Parse stores uppercase ASCII, so alternate hashing must fold ASCII case too.
+        public int GetHashCode(Base32String obj) => GetHashCode(obj.Value.AsSpan());
 
-        public bool Equals(ReadOnlySpan<char> alternate, Base32String other) => alternate.SequenceEqual(other.Value.AsSpan());
+        public bool Equals(ReadOnlySpan<char> alternate, Base32String other) =>
+            Ascii.IsValid(alternate) && alternate.Equals(other.Value.AsSpan(), StringComparison.OrdinalIgnoreCase);
 
-        public int GetHashCode(ReadOnlySpan<char> alternate) => string.GetHashCode(alternate, StringComparison.Ordinal);
+        public int GetHashCode(ReadOnlySpan<char> alternate) => string.GetHashCode(alternate, StringComparison.OrdinalIgnoreCase);
 
         public Base32String Create(ReadOnlySpan<char> alternate) => Base32String.Parse(alternate);
     }
