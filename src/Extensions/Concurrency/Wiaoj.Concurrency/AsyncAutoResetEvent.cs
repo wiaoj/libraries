@@ -13,6 +13,14 @@ public class AsyncAutoResetEvent {
     // A flag indicating whether the event is currently in a set (signaled) state.
     private bool _isSet;
 
+    internal int PendingWaiterCount {
+        get {
+            lock(this._waiters) {
+                return this._waiters.Count;
+            }
+        }
+    }
+
     /// <summary>
     /// Initializes a new instance of the <see cref="AsyncAutoResetEvent"/> class.
     /// </summary>

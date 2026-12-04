@@ -86,4 +86,48 @@ public class AsyncAutoResetEventTests {
             Assert.True(live.IsCompletedSuccessfully);
         }
     }
+
+    [Fact]
+    public async Task Racing_cancel_and_set_deliver_the_signal_exactly_once() {
+        CancellationToken testToken = TestContext.Current.CancellationToken;
+        for(int round = 0; round < 100; round++) {
+            AsyncAutoResetEvent signal = new();
+            using CancellationTokenSource stopped = new();
+            Task first = signal.WaitAsync(stopped.Token);
+            Task second = signal.WaitAsync(testToken);
+            TaskCompletionSource start = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            Task cancel = Task.Run(async () => {
+                await start.Task.WaitAsync(testToken);
+                stopped.Cancel();
+            }, testToken);
+            Task set = Task.Run(async () => {
+                await start.Task.WaitAsync(testToken);
+                signal.Set();
+            }, testToken);
+
+            start.SetResult();
+            await Task.WhenAll(cancel, set);
+            Assert.True(first.IsCompleted);
+            Assert.NotEqual(first.IsCompletedSuccessfully, second.IsCompletedSuccessfully);
+            if(first.IsCanceled) {
+                Assert.True(second.IsCompletedSuccessfully);
+            } else {
+                signal.Set();
+                Assert.True(second.IsCompletedSuccessfully);
+            }
+            Assert.Equal(0, signal.PendingWaiterCount);
+        }
+    }
+
+    [Fact]
+    public async Task Cancellation_only_churn_does_not_retain_waiters() {
+        AsyncAutoResetEvent signal = new();
+        for(int round = 0; round < 100; round++) {
+            using CancellationTokenSource stopped = new();
+            Task waiter = signal.WaitAsync(stopped.Token);
+            stopped.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiter);
+            Assert.Equal(0, signal.PendingWaiterCount);
+        }
+    }
 }
