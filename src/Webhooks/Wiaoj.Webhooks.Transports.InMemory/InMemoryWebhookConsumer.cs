@@ -62,7 +62,7 @@ public sealed class InMemoryWebhookConsumer : BackgroundService {
         for(int i = 0; i < shardCount; i++) {
             int workerId = i + 1;
             if(sharded.GetShard(i) is InMemoryWebhookTransport shardTransport) {
-                workerTasks[i] = Task.Run(() => WorkerLoopAsync(workerId, shardTransport.Reader, stoppingToken), CancellationToken.None);
+                workerTasks[i] = Task.Run(() => WorkerLoopAsync(workerId, shardTransport, stoppingToken), CancellationToken.None);
             }
         }
 
@@ -82,7 +82,7 @@ public sealed class InMemoryWebhookConsumer : BackgroundService {
 
         for(int i = 0; i < workerCount; i++) {
             int workerId = i + 1;
-            workerTasks[i] = Task.Run(() => WorkerLoopAsync(workerId, single.Reader, stoppingToken), CancellationToken.None);
+            workerTasks[i] = Task.Run(() => WorkerLoopAsync(workerId, single, stoppingToken), CancellationToken.None);
         }
 
         try {
@@ -93,7 +93,8 @@ public sealed class InMemoryWebhookConsumer : BackgroundService {
         }
     }
 
-    private async Task WorkerLoopAsync(int workerId, ChannelReader<WebhookDeliveryJob> reader, CancellationToken stoppingToken) {
+    private async Task WorkerLoopAsync(int workerId, InMemoryWebhookTransport transport, CancellationToken stoppingToken) {
+        ChannelReader<WebhookDeliveryJob> reader = transport.Reader;
         while(!stoppingToken.IsCancellationRequested) {
             WebhookDeliveryJob job;
             try {
@@ -106,9 +107,8 @@ public sealed class InMemoryWebhookConsumer : BackgroundService {
                 break;
             }
 
-            this._logger.LogWorkerDequeuedJob(workerId, job.Id.ToString(), job.EndpointId.Value);
-
             try {
+                this._logger.LogWorkerDequeuedJob(workerId, job.Id.ToString(), job.EndpointId.Value);
                 await using AsyncServiceScope scope = this._scopeFactory.CreateAsyncScope();
                 IWebhookJobHandler handler = scope.ServiceProvider.GetRequiredService<IWebhookJobHandler>();
                 await handler.HandleAsync(job, stoppingToken).ConfigureAwait(false);
@@ -118,6 +118,9 @@ public sealed class InMemoryWebhookConsumer : BackgroundService {
             }
             catch(Exception ex) {
                 this._logger.LogConsumerJobError(ex, workerId, job.Id.ToString(), job.EndpointId.Value);
+            }
+            finally {
+                transport.CompleteExecution(job.PartitionKey);
             }
         }
     }
