@@ -1,7 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
 	<PropertyGroup>
-		<TargetFramework>net11.0</TargetFramework>
 		<RootNamespace>Wiaoj.Webhooks.RateLimiting</RootNamespace>
 		<AssemblyName>Wiaoj.Webhooks.RateLimiting</AssemblyName>
 		<PackageId>Wiaoj.Webhooks.RateLimiting</PackageId>

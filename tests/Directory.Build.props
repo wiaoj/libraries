@@ -1,4 +1,5 @@
 <Project>
+  <Import Project="../Directory.Build.props" />
 
   <!--
     One place for the metadata every test project in this repository carries. Measured before writing:
@@ -7,8 +8,6 @@
     exception is a line in that csproj.
 
     Deliberately NOT here:
-      - TargetFramework: the per-project line stays, so a future multi-target test project is a csproj edit
-        rather than a fight with an inherited value.
       - TreatWarningsAsErrors: no test project sets it today, and switching it on would fail the build on
         warnings that are already there (31 xUnit1051 in the Results suite alone).
   -->

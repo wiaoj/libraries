@@ -2,8 +2,7 @@
 
   <PropertyGroup>
     <EnablePackageValidation>true</EnablePackageValidation>
-    <PackageValidationBaselineVersion>0.3.0-alpha.1</PackageValidationBaselineVersion>
-    <TargetFramework>net11.0</TargetFramework>
+    <PackageValidationBaselineVersion>$(WiaojDefaultPackageValidationBaselineVersion)</PackageValidationBaselineVersion>
 	  <PackageId>Wiaoj.Serialization.MemoryPack</PackageId>
 	  <Title>Wiaoj Serialization MemoryPack</Title>
 	  <Description>MemoryPack implementation for Wiaoj Serialization: compact binary for data exchanged between .NET applications. Types must be [MemoryPackable]; mark them [MemoryPackable(GenerateType.VersionTolerant)] when the data outlives a deployment.</Description>

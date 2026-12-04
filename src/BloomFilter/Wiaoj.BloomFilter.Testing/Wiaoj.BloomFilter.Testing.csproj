@@ -1,7 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
 	<PropertyGroup>
-		<TargetFramework>net11.0</TargetFramework>
 		<RootNamespace>Wiaoj.BloomFilter.Testing</RootNamespace>
 		<AssemblyName>Wiaoj.BloomFilter.Testing</AssemblyName>
 		<PackageId>Wiaoj.BloomFilter.Testing</PackageId>

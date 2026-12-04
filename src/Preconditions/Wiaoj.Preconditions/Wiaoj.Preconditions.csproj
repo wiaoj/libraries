@@ -2,7 +2,8 @@
 
 	<PropertyGroup>											 
 		<EnablePackageValidation>true</EnablePackageValidation>
-		<PackageValidationBaselineVersion>0.3.0-alpha.1</PackageValidationBaselineVersion>
+		<PackageValidationBaselineVersion>$(WiaojDefaultPackageValidationBaselineVersion)</PackageValidationBaselineVersion>
+		<TargetFramework />
 		<TargetFrameworks>net11.0</TargetFrameworks>
 		<RootNamespace>Wiaoj.Preconditions</RootNamespace>
 

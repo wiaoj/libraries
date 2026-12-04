@@ -2,8 +2,7 @@
 
 	<PropertyGroup>
 		<EnablePackageValidation>true</EnablePackageValidation>
-		<PackageValidationBaselineVersion>0.3.0-alpha.1</PackageValidationBaselineVersion>
-		<TargetFramework>net11.0</TargetFramework>
+		<PackageValidationBaselineVersion>$(WiaojDefaultPackageValidationBaselineVersion)</PackageValidationBaselineVersion>
 		<RootNamespace>Wiaoj.Pagination.OpenApi</RootNamespace>
 		<AssemblyName>Wiaoj.Pagination.OpenApi</AssemblyName>
 		<PackageId>Wiaoj.Pagination.OpenApi</PackageId>

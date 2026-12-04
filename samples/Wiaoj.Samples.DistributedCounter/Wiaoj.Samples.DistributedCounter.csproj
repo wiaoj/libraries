@@ -1,7 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk.Worker">
 
   <PropertyGroup>
-    <TargetFramework>net11.0</TargetFramework>
     <UserSecretsId>dotnet-Wiaoj.Samples.DistributedCounter-51e59af7-7732-4577-9b50-fa8f90255ced</UserSecretsId>
   </PropertyGroup>
 

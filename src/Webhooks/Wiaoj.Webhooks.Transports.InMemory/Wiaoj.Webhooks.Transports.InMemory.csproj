@@ -1,7 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net11.0</TargetFramework>
     <RootNamespace>Wiaoj.Webhooks.Transports.InMemory</RootNamespace>
     <AssemblyName>Wiaoj.Webhooks.Transports.InMemory</AssemblyName>
     <PackageId>Wiaoj.Webhooks.Transports.InMemory</PackageId>
