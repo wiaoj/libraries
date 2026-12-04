@@ -1,0 +1,49 @@
+name: Serialization Native AOT smoke
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/serialization-native-aot.yml'
+      - '.github/package-smoke/serialization/**'
+      - 'src/Serialization/**'
+      - 'src/Extensions/DependencyInjection/**'
+      - 'src/Preconditions/**'
+      - 'src/Directory.Build.*'
+      - 'Directory.*.props'
+      - 'global.json'
+
+permissions:
+  contents: read
+
+jobs:
+  package-consumer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DOTNET_NOLOGO: '1'
+      SMOKE_VERSION: 1.0.0-aot-smoke
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          global-json-file: global.json
+      - name: Verify Linux Native AOT prerequisites
+        run: |
+          clang --version
+          test -f /usr/include/zlib.h
+      - name: Pack exact source dependencies into a local feed
+        shell: bash
+        run: |
+          for project in \
+            src/Preconditions/Wiaoj.Preconditions/Wiaoj.Preconditions.csproj \
+            src/Extensions/DependencyInjection/Wiaoj.Extensions.DependencyInjection/Wiaoj.Extensions.DependencyInjection.csproj \
+            src/Serialization/Core/Wiaoj.Serialization.Abstractions/Wiaoj.Serialization.Abstractions.csproj \
+            src/Serialization/Core/Wiaoj.Serialization.DependencyInjection/Wiaoj.Serialization.DependencyInjection.csproj \
+            src/Serialization/Implementations/Wiaoj.Serialization.SystemTextJson/Wiaoj.Serialization.SystemTextJson.csproj; do
+            dotnet pack "$project" -c Release -o "$RUNNER_TEMP/serialization-feed" \
+              -p:PackageVersion="$SMOKE_VERSION" -p:GeneratePackageOnBuild=false
+          done
+      - name: Publish and run the isolated package-only Native AOT executable
+        run: bash .github/package-smoke/serialization/run.sh "$RUNNER_TEMP/serialization-feed" "$SMOKE_VERSION"

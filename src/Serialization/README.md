@@ -90,6 +90,17 @@ serializers.UseMessagePack<CacheKey>().WithBrotliCompression(CompressionLevel.Fa
 
 Data that does not decompress throws `DeserializationFormatException`.
 
+Compression limits are opt-in: existing registrations remain unlimited. For example:
+
+```csharp
+serializers.UseSystemTextJson<LogKey>()
+    .WithGzipCompression(CompressionLevel.Optimal, maxDecompressedBytes: 1_048_576);
+```
+
+Both codecs support the limit on bytes **after decompression**, including stream reads. An exact fit succeeds. Limited stream reads buffer only the permitted decoded payload and check through decoder EOF **before** invoking the inner serializer, so an early-returning inner reader cannot bypass the limit. This is not a compressed-input, CPU, or network-time limit. Select an appropriate ceiling and retain the caller's cancellation policy.
+
+Malformed compressed data, malformed serialized data and invalid Base64 return `false` from compression's `TryDeserialize*` methods. A valid JSON `null` for a nullable target returns success with a null result. Cancellation, caller stream errors, configuration and missing metadata errors are not format failures. A limit violation throws `DecompressedByteLimitExceededException` (even for a Try method). Compression owns its codec streams and pooled buffers but does not close the caller's input or output stream. The default unlimited async read still streams into the inner serializer.
+
 ### Encryption with a Wiaoj.Security key ring
 
 Encrypts everything a serializer writes with the `ISecretProtector<TContext>` of a Wiaoj.Security context. That gives authenticated AES-GCM, keys held in your key store under a master key, and rotation. Data written under an older key stays readable while the key ring still holds that key.
@@ -136,6 +147,17 @@ if(serializer is IAsyncEnumerableSerializer streaming) {
 ```
 
 The other formats, and a JSON serializer wrapped in compression or encryption, do not implement it.
+
+### System.Text.Json with Native AOT
+
+Register the existing source-generated context for the serializer key, with no fallback resolver needed:
+
+```csharp
+services.AddWiaojSerializer(serializers =>
+    serializers.UseSystemTextJson<LogKey>(MyJsonContext.Default));
+```
+
+Add each serialized type (including runtime types used by the polymorphic overloads) to the context via `[JsonSerializable]`. Missing metadata is a configuration failure, not malformed JSON: serialization reports `UnsupportedTypeException`; the generic and synchronous runtime-type deserialization paths surface the missing-metadata `NotSupportedException` even through a Try API. The underlying async runtime-type overload reports `UnsupportedTypeException`. The package smoke builds a clean Linux x64 Native AOT consumer from locally packed NuGet candidates with reflection-based JSON explicitly disabled, then runs normal, malformed, null and missing-metadata cases. This is not a claim that every serializer backend is Native AOT compatible.
 
 ## Formats
 

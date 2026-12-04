@@ -1,6 +1,5 @@
 ﻿using Microsoft.IO;
 using System.Buffers;
-using System.Buffers.Text;
 using System.Text;
 
 namespace Wiaoj.Serialization.Compression;
@@ -9,11 +8,14 @@ namespace Wiaoj.Serialization.Compression;
 /// This is an internal implementation detail.
 /// </summary>
 internal sealed class CompressionSerializerDecorator<TKey> : ISerializer<TKey> where TKey : ISerializerKey {
+    private const int CopyBufferSize = 8192;
+    private readonly int? _maxDecompressedBytes;
     private readonly ISerializer<TKey> _innerSerializer;
     private readonly ICompressor _compressor;
     private readonly RecyclableMemoryStreamManager _streamManager;
 
-    public CompressionSerializerDecorator(ISerializer<TKey> innerSerializer, ICompressor compressor, RecyclableMemoryStreamManager streamManager) {
+    public CompressionSerializerDecorator(ISerializer<TKey> innerSerializer, ICompressor compressor, RecyclableMemoryStreamManager streamManager, int? maxDecompressedBytes) {
+        this._maxDecompressedBytes = maxDecompressedBytes;
         this._innerSerializer = innerSerializer;
         this._compressor = compressor;
         this._streamManager = streamManager;
@@ -36,7 +38,7 @@ internal sealed class CompressionSerializerDecorator<TKey> : ISerializer<TKey> w
     public string SerializeToString<TValue>(TValue value, Type type) {
         string plainText = this._innerSerializer.SerializeToString(value, type);
         byte[] plainBytes = Encoding.UTF8.GetBytes(plainText);
-        byte[] compressedBytes = this._compressor.Compress(plainBytes); 
+        byte[] compressedBytes = this._compressor.Compress(plainBytes);
         return Convert.ToBase64String(compressedBytes);
     }
 
@@ -47,49 +49,53 @@ internal sealed class CompressionSerializerDecorator<TKey> : ISerializer<TKey> w
 
     // --- Deserialization Methods ---
 
-    public TValue? Deserialize<TValue>(byte[] data) {
+    public TValue? Deserialize<TValue>(byte[] data) =>
+        this._innerSerializer.Deserialize<TValue>(this.Decode(data));
+
+    public object? Deserialize(byte[] data, Type type) =>
+        this._innerSerializer.Deserialize(this.Decode(data), type);
+
+    public TValue? DeserializeFromString<TValue>(string data) => Deserialize<TValue>(DecodeBase64(data));
+
+    public object? DeserializeFromString(string data, Type type) => Deserialize(DecodeBase64(data), type);
+
+    private static byte[] DecodeBase64(string data) {
         try {
-            byte[] plainBytes = this._compressor.Decompress(data);
-            // Inner serializer will throw DeserializationFormatException if plainBytes are invalid for the target type.
-            return this._innerSerializer.Deserialize<TValue>(plainBytes);
+            return Convert.FromBase64String(data);
         }
-        catch(Exception ex) {
-            // Catch exceptions from the decompressor itself (e.g., invalid gzip header).
-            throw new DeserializationFormatException($"Failed to decompress and deserialize data for type '{typeof(TValue).FullName}'. The data may be corrupt or in an unexpected format.", ex);
+        catch(FormatException error) {
+            throw new DeserializationFormatException("The input is not a valid Base64 encoded compressed value.", error);
         }
     }
 
-    public object? Deserialize(byte[] data, Type type) {
-        try {
-            byte[] plainBytes = this._compressor.Decompress(data);
-            return this._innerSerializer.Deserialize(plainBytes, type);
+    private byte[] Decode(byte[] data) {
+        Preca.ThrowIfNull(data);
+        using MemoryStream source = this._streamManager.GetStream(data.AsSpan());
+        using Stream decoded = new DecompressionReadStream(source, this._compressor);
+        using MemoryStream payload = this._streamManager.GetStream();
+        if(this._maxDecompressedBytes is { } limit) {
+            Span<byte> buffer = stackalloc byte[CopyBufferSize];
+            int remaining = limit;
+            while(true) {
+                int read = decoded.Read(buffer[..ProbeLength(remaining, buffer.Length)]);
+                if(read == 0) {
+                    break;
+                }
+                if(read > remaining) {
+                    throw new DecompressedByteLimitExceededException(limit);
+                }
+                payload.Write(buffer[..read]);
+                remaining -= read;
+            }
         }
-        catch(Exception ex) {
-            throw new DeserializationFormatException($"Failed to decompress and deserialize data for type '{type.FullName}'. See inner exception for details.", ex);
+        else {
+            decoded.CopyTo(payload);
         }
+        return payload.ToArray();
     }
 
-    public TValue? DeserializeFromString<TValue>(string data) {
-        try {
-            byte[] compressedBytes = Convert.FromBase64String(data);
-            return Deserialize<TValue>(compressedBytes);
-        }
-        catch(FormatException ex) // Invalid Base64
-        {
-            throw new DeserializationFormatException($"The input string is not a valid Base64 encoded representation for the target type '{typeof(TValue).FullName}'.", ex);
-        }
-    }
-
-    public object? DeserializeFromString(string data, Type type) {
-        try {
-            byte[] compressedBytes = Convert.FromBase64String(data);
-            return Deserialize(compressedBytes, type);
-        }
-        catch(FormatException ex) // Invalid Base64
-        {
-            throw new DeserializationFormatException($"The input string is not a valid Base64 encoded representation for the target type '{type.FullName}'.", ex);
-        }
-    }
+    // At the limit, read one byte to distinguish an exact fit from an oversized payload.
+    private static int ProbeLength(int remaining, int capacity) => remaining < capacity ? remaining + 1 : capacity;
 
     public TValue? Deserialize<TValue>(in ReadOnlySequence<byte> sequence) {
         // Decompressor needs a contiguous array/stream.
@@ -122,24 +128,51 @@ internal sealed class CompressionSerializerDecorator<TKey> : ISerializer<TKey> w
     }
 
     public async ValueTask<TValue?> DeserializeAsync<TValue>(Stream stream, CancellationToken cancellationToken) {
-        try {
-            // TRUE STREAMING: Chain the decompression stream to the inner serializer.
-            await using Stream decompressionStream = this._compressor.CreateDecompressionStream(stream);
-            return await this._innerSerializer.DeserializeAsync<TValue>(decompressionStream, cancellationToken);
+        Preca.ThrowIfNull(stream);
+        cancellationToken.ThrowIfCancellationRequested();
+        await using Stream decoded = new DecompressionReadStream(stream, this._compressor);
+        if(this._maxDecompressedBytes is not { } limit) {
+            return await this._innerSerializer.DeserializeAsync<TValue>(decoded, cancellationToken).ConfigureAwait(false);
         }
-        catch(Exception ex) // Catches errors from both decompression and inner deserialization
-        {
-            throw new DeserializationFormatException($"Failed to asynchronously decompress and deserialize stream for type '{typeof(TValue).FullName}'.", ex);
-        }
+
+        await using MemoryStream payload = this._streamManager.GetStream();
+        await CopyBoundedAsync(decoded, payload, limit, cancellationToken).ConfigureAwait(false);
+        return await this._innerSerializer.DeserializeAsync<TValue>(payload, cancellationToken).ConfigureAwait(false);
     }
 
     public async ValueTask<object?> DeserializeAsync(Stream stream, Type type, CancellationToken cancellationToken) {
-        try {
-            await using Stream decompressionStream = this._compressor.CreateDecompressionStream(stream);
-            return await this._innerSerializer.DeserializeAsync(decompressionStream, type, cancellationToken);
+        Preca.ThrowIfNull(stream);
+        Preca.ThrowIfNull(type);
+        cancellationToken.ThrowIfCancellationRequested();
+        await using Stream decoded = new DecompressionReadStream(stream, this._compressor);
+        if(this._maxDecompressedBytes is not { } limit) {
+            return await this._innerSerializer.DeserializeAsync(decoded, type, cancellationToken).ConfigureAwait(false);
         }
-        catch(Exception ex) {
-            throw new DeserializationFormatException($"Failed to asynchronously decompress and deserialize stream for type '{type.FullName}'.", ex);
+
+        await using MemoryStream payload = this._streamManager.GetStream();
+        await CopyBoundedAsync(decoded, payload, limit, cancellationToken).ConfigureAwait(false);
+        return await this._innerSerializer.DeserializeAsync(payload, type, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task CopyBoundedAsync(Stream decoded, MemoryStream payload, int limit, CancellationToken cancellationToken) {
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(CopyBufferSize);
+        try {
+            int remaining = limit;
+            while(true) {
+                int read = await decoded.ReadAsync(buffer.AsMemory(0, ProbeLength(remaining, CopyBufferSize)), cancellationToken).ConfigureAwait(false);
+                if(read == 0) {
+                    break;
+                }
+                if(read > remaining) {
+                    throw new DecompressedByteLimitExceededException(limit);
+                }
+                payload.Write(buffer.AsSpan(0, read));
+                remaining -= read;
+            }
+            payload.Position = 0;
+        }
+        finally {
+            ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
         }
     }
 
@@ -150,7 +183,7 @@ internal sealed class CompressionSerializerDecorator<TKey> : ISerializer<TKey> w
             result = Deserialize<TValue>(data);
             return true;
         }
-        catch(WiaojSerializationException) { // Catches our wrapped exceptions
+        catch(DeserializationFormatException) {
             result = default;
             return false;
         }
@@ -161,7 +194,7 @@ internal sealed class CompressionSerializerDecorator<TKey> : ISerializer<TKey> w
             result = DeserializeFromString<TValue>(data);
             return true;
         }
-        catch(WiaojSerializationException) {
+        catch(DeserializationFormatException) {
             result = default;
             return false;
         }
@@ -172,7 +205,7 @@ internal sealed class CompressionSerializerDecorator<TKey> : ISerializer<TKey> w
             result = Deserialize<TValue>(in sequence);
             return true;
         }
-        catch(WiaojSerializationException) {
+        catch(DeserializationFormatException) {
             result = default;
             return false;
         }
@@ -183,7 +216,7 @@ internal sealed class CompressionSerializerDecorator<TKey> : ISerializer<TKey> w
             TValue? result = await DeserializeAsync<TValue>(stream, cancellationToken);
             return (true, result);
         }
-        catch(WiaojSerializationException) {
+        catch(DeserializationFormatException) {
             return (false, default);
         }
     }
