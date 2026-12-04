@@ -5,7 +5,7 @@ public enum OutboundHostStatus {
     /// <summary>The host resolves to at least one address the policy allows.</summary>
     Allowed,
 
-    /// <summary>Every address the host resolves to is outside the policy.</summary>
+    /// <summary>The host, port, or every resolved address is outside the policy.</summary>
     Refused,
 
     /// <summary>The host could not be resolved, so nothing could be decided.</summary>
@@ -21,7 +21,10 @@ public enum OutboundRefusalReason {
     Port,
 
     /// <summary>No address the host resolves to is allowed, and at least one of them is in a blocked network.</summary>
-    BlockedNetwork
+    BlockedNetwork,
+
+    /// <summary>The requested name is not in the configured hostname allowlist.</summary>
+    Host
 }
 
 /// <summary>

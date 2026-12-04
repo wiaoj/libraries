@@ -6,7 +6,7 @@ using Wiaoj.Preconditions;
 namespace Wiaoj.Net;
 
 /// <summary>
-/// Which IP addresses outbound connections may reach — the defence against server-side request forgery.
+/// Which destinations outbound connections may reach.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -14,6 +14,7 @@ namespace Wiaoj.Net;
 /// </para>
 /// <list type="number">
 /// <item><description><b>Refused</b> when its port is in <see cref="BlockedPorts"/>, or <see cref="AllowedPorts"/> is set and does not contain it.</description></item>
+/// <item><description><b>Refused</b> before lookup when <see cref="AllowedHosts"/> excludes the host.</description></item>
 /// <item><description><b>Blocked</b> when it, or an IPv4 address it carries, is in <see cref="BlockedNetworks"/>.</description></item>
 /// <item><description><b>Allowed</b> when it is in <see cref="AllowedNetworks"/> — the exception for a known internal network.</description></item>
 /// <item><description>Otherwise <b>allowed</b> only when its <see cref="IPAddressScope"/> is in <see cref="AllowedScopes"/>.</description></item>
@@ -27,6 +28,7 @@ public sealed record OutboundNetworkPolicy {
     private readonly IReadOnlySet<IPAddressScope> _allowedScopes = FrozenSet.ToFrozenSet([IPAddressScope.Public]);
     private readonly IReadOnlyList<IPNetwork> _allowedNetworks = [];
     private readonly IReadOnlyList<IPNetwork> _blockedNetworks = [];
+    private readonly IReadOnlySet<string>? _allowedHosts;
     private readonly IReadOnlySet<int>? _allowedPorts;
     private readonly IReadOnlySet<int> _blockedPorts = FrozenSet<int>.Empty;
 
@@ -74,6 +76,24 @@ public sealed record OutboundNetworkPolicy {
             Preca.ThrowIfNull(value);
             this._blockedNetworks = [.. value];
         }
+    }
+
+    /// <summary>Gets the allowed DNS destinations, or <see langword="null"/> (the default) to leave names unrestricted.</summary>
+    /// <remarks>
+    /// An empty set refuses every host. Exact names and a single leading wildcard label (e.g. <c>*.partner.example</c>)
+    /// are supported. A wildcard matches one label, not the parent or deeper descendants. Matching is case-insensitive
+    /// after IDN normalization and ignores one final root dot. IP literals are refused while this rule is enabled.
+    /// A name match does not exempt a destination from the existing port, scope or network checks. The rules are copied
+    /// and validated when assigned. The <see cref="IsAllowed(IPAddress)"/> overloads remain address-only.
+    /// </remarks>
+    /// <exception cref="ArgumentException">A pattern is not a DNS name or single-label wildcard.</exception>
+    public IReadOnlySet<string>? AllowedHosts {
+        get => this._allowedHosts;
+        init => this._allowedHosts = value is null ? null : OutboundHostPatterns.Snapshot(value);
+    }
+
+    internal bool IsHostAllowed(string host) {
+        return this._allowedHosts is null || OutboundHostPatterns.Matches(this._allowedHosts, host);
     }
 
     /// <summary>
@@ -240,6 +260,10 @@ public sealed record OutboundNetworkPolicy {
         Preca.ThrowIfNullOrWhiteSpace(host);
         Preca.ThrowIfNull(resolver);
 
+        if(!this.IsHostAllowed(host)) {
+            return new OutboundHostCheck(host, OutboundHostStatus.Refused) { RefusalReason = OutboundRefusalReason.Host };
+        }
+
         IPAddress[] addresses;
         try {
             addresses = await DnsResolver.ResolveOrParseAsync(resolver, host, cancellationToken).ConfigureAwait(false);
@@ -304,7 +328,7 @@ public sealed record OutboundNetworkPolicy {
     /// <param name="port">The port to connect to.</param>
     /// <param name="cancellationToken">Cancels the resolution and the connection.</param>
     /// <returns>The connected socket, owned by the caller.</returns>
-    /// <exception cref="OutboundNetworkPolicyException">The port or every candidate address is refused by the policy.</exception>
+    /// <exception cref="OutboundNetworkPolicyException">The host, the port or every candidate address is refused by the policy.</exception>
     /// <exception cref="SocketException">Resolution or dialing failed. An empty DNS answer is reported as <see cref="SocketError.NoData"/>.</exception>
     public ValueTask<Socket> ConnectAsync(string host, int port, CancellationToken cancellationToken = default) {
         return this.ConnectAsync(host, port, DnsResolver.System, cancellationToken);
@@ -321,7 +345,7 @@ public sealed record OutboundNetworkPolicy {
     /// <param name="resolver">Resolves host names; an IP literal is decided without it.</param>
     /// <param name="cancellationToken">Cancels the resolution and the connection.</param>
     /// <returns>The connected socket, owned by the caller.</returns>
-    /// <exception cref="OutboundNetworkPolicyException">The port or every candidate address is refused by the policy.</exception>
+    /// <exception cref="OutboundNetworkPolicyException">The host, the port or every candidate address is refused by the policy.</exception>
     /// <exception cref="SocketException">Resolution or dialing failed. An empty DNS answer is reported as <see cref="SocketError.NoData"/>.</exception>
     /// <remarks>
     /// The check is the one the HTTP handler makes, at the same moment: the host is resolved once and only an allowed

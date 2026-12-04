@@ -93,6 +93,11 @@ public static class OutboundNetworkPolicyHandlerExtensions {
             throw new OutboundNetworkPolicyException(endpoint.Host, endpoint.Port, OutboundRefusalReason.Port);
         }
 
+        if(!policy.IsHostAllowed(endpoint.Host)) {
+            OutboundNetworkMeter.RecordRefused(OutboundNetworkMeter.ConnectStage, OutboundRefusalReason.Host, scope: null);
+            throw new OutboundNetworkPolicyException(endpoint.Host, endpoint.Port, OutboundRefusalReason.Host);
+        }
+
         IPAddress[] resolved = await DnsResolver.ResolveOrParseAsync(resolver, endpoint.Host, cancellationToken).ConfigureAwait(false);
         if(resolved.Length == 0) {
             throw new SocketException((int)SocketError.NoData, "DNS returned no addresses.");
