@@ -11,11 +11,12 @@ IPaginationBuilder pagination = builder.Services.AddPagination();
 Check(ReferenceEquals(builder.Services, pagination.Services), "Use the original service collection.");
 pagination.AddAspNetCoreDefaults(options => options.EnableETag = false);
 
-var legacy = new ServiceCollection();
+var legacyBuilder = WebApplication.CreateSlimBuilder();
+IServiceCollection legacy = legacyBuilder.Services;
 IServiceCollection legacyReturned = legacy.AddPagination(options => options.EnableLinkHeaders = false);
 Check(ReferenceEquals(legacy, legacyReturned), "The published callback overload should still return the service collection.");
-using (var legacyProvider = legacy.BuildServiceProvider()) {
-    var legacyDefaults = legacyProvider.GetRequiredService<IOptions<PaginationOptions>>().Value;
+await using (var legacyHost = legacyBuilder.Build()) {
+    var legacyDefaults = legacyHost.Services.GetRequiredService<IOptions<PaginationOptions>>().Value;
     Check(!legacyDefaults.EnableLinkHeaders && legacyDefaults.EnableETag, "The published callback still applies ASP.NET defaults.");
 }
 await using var app = builder.Build();
