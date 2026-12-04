@@ -69,7 +69,7 @@ public sealed class ResultJsonHttpMappingTests {
         DefaultHttpContext context = new() { RequestAborted = abort.Token };
         using MemoryStream body = new();
         context.Response.Body = body;
-        Result<Receipt> failure = Error.Validation("Order.Aborted")
+        Result<Receipt> failure = Error.Validation("Order.Aborted", "Validation canceled.")
             .WithMetadata("abort", new AbortPayload(abort));
         HttpResult response = failure.ToJsonHttpResult(ResultMappingJsonContext.Default.Receipt,
             ResultMappingJsonContext.Default.ProblemDetails);

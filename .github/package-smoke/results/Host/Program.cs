@@ -64,12 +64,12 @@ using HttpResponseMessage empty = await client.GetAsync("/empty", ct);
 Check(empty.StatusCode == HttpStatusCode.NoContent && empty.Content.Headers.ContentType is null &&
     (await empty.Content.ReadAsByteArrayAsync(ct)).Length == 0, "Marker success must be empty.");
 
-await CheckMissingMetadataAsync(Result.Failure<Receipt>(Error.Validation("Order.Unknown")
+await CheckMissingMetadataAsync(Result.Failure<Receipt>(Error.Validation("Order.Unknown", "Unknown validation detail.")
     .WithMetadata("custom", new NotInJsonContext("unregistered"))), app.Services);
 
 Result<Receipt> lateFailure = new List<Error> {
-    Error.Validation("Order.First").WithMetadata("large", new string('x', 65_536)),
-    Error.Validation("Order.Second").WithMetadata("late", new NotInJsonContext("nested"))
+    Error.Validation("Order.First", "First validation detail.").WithMetadata("large", new string('x', 65_536)),
+    Error.Validation("Order.Second", "Second validation detail.").WithMetadata("late", new NotInJsonContext("nested"))
 };
 await CheckMissingMetadataAsync(lateFailure, app.Services);
 
