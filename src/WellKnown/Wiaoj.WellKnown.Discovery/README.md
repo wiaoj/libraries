@@ -124,7 +124,7 @@ Default tests use local fixtures; no external request is made unless explicitly 
 
 ## Caching
 
-Documents are cached by URL and document type, according to their response:
+Documents are cached by URL and document type, according to their response. OpenID configurations are also scoped to the exact requested issuer, and an issuer mismatch is rejected before cache publication:
 
 - **Freshness.** A document is cached for `max-age` minus `Age`, capped at `MaxCacheDuration`. It is never served after that.
 - **Not cached.** Nothing is cached under `no-store` or `no-cache`, or when `max-age` is missing. Failures are not cached either.

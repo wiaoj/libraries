@@ -35,6 +35,43 @@ public sealed class OpenIdProviderConfigurationTests {
         Assert.Equal(1, server.TotalHits);
     }
 
+    [Fact]
+    public async Task Concurrent_exact_issuers_with_the_same_discovery_url_have_independent_validation() {
+        TaskCompletionSource firstStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource secondStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        int count = 0;
+        using FakeMetadataServer server = new FakeMetadataServer().RouteAsync(OpenIdUrl, async _ => {
+            (Interlocked.Increment(ref count) == 1 ? firstStarted : secondStarted).TrySetResult();
+            await release.Task.WaitAsync(Ct);
+            HttpResponseMessage response = new(HttpStatusCode.OK) {
+                Content = new StringContent(JsonSerializer.Serialize(Valid(Issuer)), Encoding.UTF8, "application/json")
+            };
+            response.Headers.CacheControl = new() { MaxAge = TimeSpan.FromMinutes(5) };
+            return response;
+        });
+        using HttpClient http = new(server);
+        OAuthDiscoveryClient client = new(http);
+
+        Task<OpenIdProviderConfigurationDocument> wrong = client.GetOpenIdProviderConfigurationAsync(Issuer + "/", Ct);
+        Task<OpenIdProviderConfigurationDocument> right;
+        try {
+            await firstStarted.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+            right = client.GetOpenIdProviderConfigurationAsync(Issuer, Ct);
+            await secondStarted.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        }
+        finally {
+            release.TrySetResult();
+        }
+
+        OAuthDiscoveryException mismatch = await Assert.ThrowsAsync<OAuthDiscoveryException>(() => wrong);
+        Assert.Equal(OAuthDiscoveryFailure.IdentifierMismatch, mismatch.Failure);
+        OpenIdProviderConfigurationDocument match = await right;
+        Assert.Equal(Issuer, match.Issuer);
+        Assert.Same(match, await client.GetOpenIdProviderConfigurationAsync(Issuer, Ct));
+        Assert.Equal(2, server.Hits(OpenIdUrl));
+    }
+
     [Theory]
     [InlineData("issuer")]
     [InlineData("authorization_endpoint")]

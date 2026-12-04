@@ -162,15 +162,13 @@ public sealed class OAuthDiscoveryClient {
         }
 
         Uri url = WellKnownUri.Absolute(issuerUrl, issuerUrl.AbsolutePath.TrimEnd('/') + OpenIdConfigurationPath);
-        OpenIdProviderConfigurationDocument document = await this.GetAsync(
-            url, (source, json) => OpenIdProviderConfigurationDocument.Parse(source, json, this._options.AllowHttpOnLoopback),
-            refreshIfOlderThan: null, cancellationToken).ConfigureAwait(false);
-
-        if(!document.Issuer.Equals(issuer, StringComparison.Ordinal)) {
-            throw Mismatch($"The OpenID configuration at '{url}' is for issuer '{document.Issuer}', not '{issuer}'.");
-        }
-
-        return document;
+        return await this.GetAsync(url, (source, json) => {
+            OpenIdProviderConfigurationDocument document = OpenIdProviderConfigurationDocument.Parse(source, json, this._options.AllowHttpOnLoopback);
+            if(!document.Issuer.Equals(issuer, StringComparison.Ordinal)) {
+                throw Mismatch($"The OpenID configuration at '{source}' is for issuer '{document.Issuer}', not '{issuer}'.");
+            }
+            return document;
+        }, issuer, refreshIfOlderThan: null, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -234,11 +232,16 @@ public sealed class OAuthDiscoveryClient {
             || resource.Equals(requestUrl.OriginalString, StringComparison.Ordinal);
     }
 
-    private async Task<T> GetAsync<T>(Uri url, Func<Uri, JsonElement, T> parse, TimeSpan? refreshIfOlderThan, CancellationToken cancellationToken) where T : class {
+    private Task<T> GetAsync<T>(Uri url, Func<Uri, JsonElement, T> parse, TimeSpan? refreshIfOlderThan, CancellationToken cancellationToken) where T : class =>
+        this.GetAsync(url, parse, expectedIdentifier: null, refreshIfOlderThan, cancellationToken);
+
+    private async Task<T> GetAsync<T>(Uri url, Func<Uri, JsonElement, T> parse, string? expectedIdentifier,
+        TimeSpan? refreshIfOlderThan, CancellationToken cancellationToken) where T : class {
         this.RequireSecure(url);
 
         return await this._cache.GetAsync(
             url,
+            expectedIdentifier,
             async ct => {
                 (JsonElement json, TimeSpan freshness) = await this.FetchAsync(url, ct).ConfigureAwait(false);
                 return (parse(url, json), freshness);

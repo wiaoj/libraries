@@ -21,6 +21,7 @@ public sealed class OpenIdProviderDiscoveryTests {
         builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0));
         await using WebApplication server = builder.Build();
         string authority = "";
+        int mismatchRequests = 0;
         ConcurrentQueue<string> requests = new();
 
         // A normal same-origin redirect to the published configuration document.
@@ -34,7 +35,8 @@ public sealed class OpenIdProviderDiscoveryTests {
                 requests.Enqueue(context.Request.Path.ToString());
                 return Results.NotFound();
             }
-            return Respond(context, tenant == "mismatch" ? "beta" : tenant);
+            bool initiallyMismatched = tenant == "mismatch" && Interlocked.Increment(ref mismatchRequests) == 1;
+            return Respond(context, initiallyMismatched ? "beta" : tenant);
         });
         server.MapGet("/.well-known/oauth-authorization-server/{tenant}", (HttpContext context, string tenant) => {
             requests.Enqueue(context.Request.Path.ToString());
@@ -69,6 +71,9 @@ public sealed class OpenIdProviderDiscoveryTests {
         OAuthDiscoveryException mismatch = await Assert.ThrowsAsync<OAuthDiscoveryException>(() =>
             discovery.GetOpenIdProviderConfigurationAsync($"{authority}/mismatch", ct));
         Assert.Equal(OAuthDiscoveryFailure.IdentifierMismatch, mismatch.Failure);
+        OpenIdProviderConfigurationDocument corrected = await discovery.GetOpenIdProviderConfigurationAsync($"{authority}/mismatch", ct);
+        Assert.Equal($"{authority}/mismatch", corrected.Issuer);
+        Assert.Same(corrected, await discovery.GetOpenIdProviderConfigurationAsync($"{authority}/mismatch", ct));
 
         OAuthDiscoveryException notFound = await Assert.ThrowsAsync<OAuthDiscoveryException>(() =>
             discovery.GetOpenIdProviderConfigurationAsync($"{authority}/only-oauth", ct));
@@ -79,7 +84,8 @@ public sealed class OpenIdProviderDiscoveryTests {
         Assert.Equal($"{authority}/only-oauth", oauth.Issuer);
         Assert.Equal([
             "/alpha/.well-known/openid-configuration", "/alpha/provider.json", "/beta/.well-known/openid-configuration",
-            "/mismatch/.well-known/openid-configuration", "/only-oauth/.well-known/openid-configuration",
+            "/mismatch/.well-known/openid-configuration", "/mismatch/.well-known/openid-configuration",
+            "/only-oauth/.well-known/openid-configuration",
             "/.well-known/oauth-authorization-server/only-oauth"
         ], requests.ToArray());
 

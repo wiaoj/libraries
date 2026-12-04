@@ -38,13 +38,22 @@ internal sealed class DiscoveryDocumentCache(OAuthDiscoveryOptions options, Time
     /// <param name="fetch">Fetches the document and says how long it may be cached.</param>
     /// <param name="refreshIfOlderThan">When set, a cached document fetched longer ago than this is fetched again even while fresh.</param>
     /// <param name="cancellationToken">Stops this caller waiting.</param>
+    public Task<T> GetAsync<T>(
+        Uri url,
+        Func<CancellationToken, Task<(T Document, TimeSpan Freshness)>> fetch,
+        TimeSpan? refreshIfOlderThan,
+        CancellationToken cancellationToken) where T : class =>
+        this.GetAsync(url, expectedIdentifier: null, fetch, refreshIfOlderThan, cancellationToken);
+
+    // An OIDC lookup validates an exact issuer. Distinct requested issuer strings can derive the same URL.
     public async Task<T> GetAsync<T>(
         Uri url,
+        string? expectedIdentifier,
         Func<CancellationToken, Task<(T Document, TimeSpan Freshness)>> fetch,
         TimeSpan? refreshIfOlderThan,
         CancellationToken cancellationToken) where T : class {
 
-        CacheKey key = new(url.AbsoluteUri, typeof(T));
+        CacheKey key = new(url.AbsoluteUri, typeof(T), expectedIdentifier);
         DateTimeOffset now = this.TimeProvider.GetUtcNow();
         Entry entry;
         bool ownsFetch = false;
@@ -159,7 +168,7 @@ internal sealed class DiscoveryDocumentCache(OAuthDiscoveryOptions options, Time
         }
     }
 
-    private readonly record struct CacheKey(string Url, Type DocumentType);
+    private readonly record struct CacheKey(string Url, Type DocumentType, string? ExpectedIdentifier);
 
     private sealed record Fetched(object Document, DateTimeOffset FetchedAt, DateTimeOffset ExpiresAt);
 
