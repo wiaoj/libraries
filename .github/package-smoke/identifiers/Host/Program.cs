@@ -15,7 +15,7 @@ Check(id.ToGuid().Version == 7, "Generated ID must be UUIDv7.");
 string text = id.ToString();
 Envelope input = new(id, new Dictionary<OrderId, int>(OrderId.OrdinalComparer) { [id] = 7 });
 string json = JsonSerializer.Serialize(input, SmokeJsonContext.Default.Envelope);
-Check(json == $$"""{"id":"{{text}}","counts":{"{{text}}":7}}""", "JSON wire text changed.");
+Check(json == $$$"""{"id":"{{{text}}}","counts":{"{{{text}}}":7}}""", "JSON wire text changed.");
 Envelope copy = JsonSerializer.Deserialize(json, SmokeJsonContext.Default.Envelope)!;
 Check(copy.Id == id && copy.Counts[id] == 7, "JSON DTO/dictionary round trip failed.");
 Check(input.Counts.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(text, out int count) && count == 7,
