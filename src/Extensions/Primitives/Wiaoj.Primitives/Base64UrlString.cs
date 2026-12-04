@@ -79,6 +79,45 @@ public readonly record struct Base64UrlString :
         return bytes.IsEmpty ? Empty : new Base64UrlString(Base64Url.EncodeToString(bytes));
     }
 
+    /// <summary>Gets the exact encoded length for a number of input bytes.</summary>
+    public static int GetEncodedLength(int byteCount) => Base64Url.GetEncodedLength(byteCount);
+
+    /// <summary>Gets the maximum decoded byte count for a text length.</summary>
+    public static int GetMaxDecodedLength(int encodedLength) => Base64Url.GetMaxDecodedLength(encodedLength);
+
+    /// <summary>Encodes bytes into a caller-provided character destination.</summary>
+    /// <remarks>On failure, the count is zero; the destination may have been modified. Spans must not overlap.</remarks>
+    public static bool TryEncode(ReadOnlySpan<byte> source, Span<char> destination, out int charsWritten) {
+        if(Base64Url.EncodeToChars(source, destination, out _, out charsWritten) == OperationStatus.Done) {
+            return true;
+        }
+
+        charsWritten = 0;
+        return false;
+    }
+
+    /// <summary>Encodes bytes into a caller-provided UTF-8 destination.</summary>
+    /// <remarks>On failure, the count is zero; the destination may have been modified. Spans must not overlap.</remarks>
+    public static bool TryEncode(ReadOnlySpan<byte> source, Span<byte> destination, out int bytesWritten) {
+        if(Base64Url.EncodeToUtf8(source, destination, out _, out bytesWritten) == OperationStatus.Done) {
+            return true;
+        }
+
+        bytesWritten = 0;
+        return false;
+    }
+
+    /// <summary>Decodes UTF-8 text into a caller-provided byte destination.</summary>
+    /// <remarks>On failure, the count is zero; the destination may have been modified. Spans must not overlap.</remarks>
+    public static bool TryDecode(ReadOnlySpan<byte> source, Span<byte> destination, out int bytesWritten) {
+        if(Base64Url.DecodeFromUtf8(source, destination, out _, out bytesWritten) == OperationStatus.Done) {
+            return true;
+        }
+
+        bytesWritten = 0;
+        return false;
+    }
+
     /// <summary>
     /// Encodes a plain UTF-8 string into a <see cref="Base64UrlString"/>.
     /// </summary>
@@ -178,21 +217,13 @@ public readonly record struct Base64UrlString :
     /// <param name="destination">The destination span to write decoded bytes into.</param>
     /// <param name="bytesWritten">The number of bytes written to <paramref name="destination"/>.</param>
     /// <returns><see langword="true"/> if decoding succeeded; otherwise, <see langword="false"/>.</returns>
-    [SkipLocalsInit]
     public static bool TryDecode(ReadOnlySpan<char> encoded, Span<byte> destination, out int bytesWritten) {
-        if(encoded.IsEmpty) {
-            bytesWritten = 0;
+        if(Base64Url.DecodeFromChars(encoded, destination, out _, out bytesWritten) == OperationStatus.Done) {
             return true;
         }
 
-        int charLen = encoded.Length;
-
-        using ValueBuffer<byte> utf8Buffer = ValueBuffer.Create(charLen, stackalloc byte[1024]);
-
-        // Highly optimized narrowing: Valid Base64Url is strictly ASCII.
-        Ascii.FromUtf16(encoded, utf8Buffer, out _);
-
-        return Base64Url.DecodeFromUtf8(utf8Buffer[..charLen], destination, out _, out bytesWritten) == OperationStatus.Done;
+        bytesWritten = 0;
+        return false;
     }
 
     private static int GetDecodedLength(int encodedLength) {
