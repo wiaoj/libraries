@@ -14,11 +14,17 @@ namespace Wiaoj.Net;
 /// </para>
 /// <list type="bullet">
 /// <item><description>A port the policy does not allow is refused without any lookup.</description></item>
-/// <item><description>An IP-literal destination is decided exactly — no DNS is involved.</description></item>
+/// <item><description>A name excluded by <see cref="OutboundNetworkPolicy.AllowedHosts"/> is refused without DNS.</description></item>
+/// <item><description>Without a hostname allowlist, an IP-literal destination is decided exactly — no DNS is involved.</description></item>
 /// <item><description>A host name is resolved and refused when it resolves only to refused addresses. <b>Best effort:</b>
 /// the proxy resolves it again, possibly differently, so the proxy must still enforce egress rules. A name that does not
 /// resolve here is let through, since the proxy may resolve names this host cannot.</description></item>
 /// </list>
+/// <para>
+/// When using a hostname allowlist, disable automatic redirects on the inner transport and send each redirected request
+/// through this handler again. Automatic redirects on the built-in HTTP transports are rejected in that mode; a custom
+/// transport must honour the same requirement.
+/// </para>
 /// <para>
 /// A refusal throws <see cref="OutboundNetworkPolicyException"/> and is counted in <c>wiaoj.net.outbound.refused</c> with
 /// <c>stage=request</c>.
@@ -47,6 +53,14 @@ public sealed class ProxiedDestinationCheckHandler : DelegatingHandler {
 
     /// <inheritdoc/>
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) {
+        if(this._policy.AllowedHosts is not null) {
+            if(request.RequestUri is not { IsAbsoluteUri: true }) {
+                throw new InvalidOperationException("A proxy request requires an absolute URI when a hostname allowlist is configured.");
+            }
+
+            this.RequireVisibleRedirects();
+        }
+
         if(request.RequestUri is { IsAbsoluteUri: true } url) {
             OutboundHostCheck check = await this._policy.CheckHostAsync(url, this._resolver, cancellationToken).ConfigureAwait(false);
 
@@ -58,5 +72,17 @@ public sealed class ProxiedDestinationCheckHandler : DelegatingHandler {
         }
 
         return await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
+    }
+
+    private void RequireVisibleRedirects() {
+        HttpMessageHandler? transport = this.InnerHandler;
+        while(transport is DelegatingHandler handler) {
+            transport = handler.InnerHandler;
+        }
+
+        if(transport is SocketsHttpHandler { AllowAutoRedirect: true } or HttpClientHandler { AllowAutoRedirect: true }) {
+            throw new InvalidOperationException(
+                "Disable automatic redirects on the inner transport when a hostname allowlist is used with a proxy.");
+        }
     }
 }

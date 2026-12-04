@@ -51,13 +51,14 @@ internal static class OutboundNetworkMeter {
 
     public static string ReasonName(OutboundRefusalReason reason) => reason switch {
         OutboundRefusalReason.Port => "port",
+        OutboundRefusalReason.Host => "host",
         OutboundRefusalReason.BlockedNetwork => "blocked_network",
         _ => "address"
     };
 
     public static string ScopeName(IPAddressScope scope) => ScopeNames.TryGetValue(scope, out string? name) ? name : "unknown";
 
-    /// <summary>Records a refused connection; <paramref name="scope"/> is absent when no address decided it (a port refusal).</summary>
+    /// <summary>Records a refused connection; <paramref name="scope"/> is absent when no address decided it (a port or host refusal).</summary>
     public static void RecordRefused(string stage, OutboundRefusalReason reason, IPAddressScope? scope) {
         if(!Refused.Enabled) {
             return;
