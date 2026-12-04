@@ -1,0 +1,19 @@
+<Project>
+  <!-- The next release intentionally no longer supplies net10.0 assets.
+       Limit the SDK baseline exception to libraries independently compared against
+       both their published baseline and the pre-migration source. Keep package
+       validation enabled for every other target and check. -->
+  <ItemGroup Condition="('$(TargetFramework)' == 'net11.0' or
+                         ('$(TargetFramework)' == '' and '$(TargetFrameworks)' == 'net11.0')) and
+                         ('$(MSBuildProjectName)' == 'Wiaoj.Abstractions' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Ddd.Abstractions' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Extensions' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Extensions.DependencyInjection' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Pagination' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Preconditions' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Primitives' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Results' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Serialization.Abstractions')">
+    <PackageValidationBaselineFrameworkToIgnore Include="net10.0" />
+  </ItemGroup>
+</Project>

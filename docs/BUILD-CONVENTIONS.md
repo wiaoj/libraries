@@ -28,3 +28,7 @@ The example shows override syntax, not a compatibility promise for dependencies 
 For a package family with a real shared convention, add `Directory.Build.props` under that family and import its parent first, as `src/Http/Directory.Build.props` does. MSBuild stops its upward search at the nearest file; without the import, the parent convention would be lost. A per-project setting still wins over a property from these early imports.
 
 Keep AOT/trimming flags, warnings-as-errors, documentation generation, optimization, unusual packing behavior and individual API-validation opt-ins where their contracts are defined. Moving the default baseline version does not disable package validation or change which projects opt into it.
+
+## .NET 11 package transition
+
+The packages listed in `src/Directory.Build.targets` intentionally retire the `net10.0` asset. The exception uses the SDK's framework-specific input; it does not disable package validation or suppress general API diagnostics. The migration CI checks the public API against the pre-migration commit for every release-filter assembly, and compares the diagnosed packages against their published baseline before and after the transition. The separate Pagination consumer proves actual .NET 11 installation and expected .NET 10 rejection.
