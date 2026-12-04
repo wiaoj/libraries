@@ -114,7 +114,7 @@ public sealed class RedisBufferedCounterRecoveryTests(RedisTestFixture fixture) 
                 Assert.False(flush.IsCompleted);
             }
             finally { relay.Partition(); }
-            await Assert.ThrowsAnyAsync<RedisException>(() => flush);
+            await Assert.ThrowsAnyAsync<RedisException>(() => flush.WaitAsync(Deadline, Ct));
             await this.AssertTtlAsync(key);
 
             relay.Restore();
@@ -165,7 +165,9 @@ public sealed class RedisBufferedCounterRecoveryTests(RedisTestFixture fixture) 
             _ => throw new InvalidOperationException("These tests require a single loopback test Redis endpoint.")
         };
         settings.EndPoints.Clear();
-        settings.AsyncTimeout = 10_000;
+        // The independent observation must time out before the Redis command. A lost
+        // reply should be demonstrated by cutting the socket, not a shorter client timer.
+        settings.AsyncTimeout = (int)(Deadline * 2).TotalMilliseconds;
         settings.ReconnectRetryPolicy = new LinearRetry(100);
         settings.BacklogPolicy = BacklogPolicy.FailFast;
         return settings;
