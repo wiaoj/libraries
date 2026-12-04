@@ -229,9 +229,9 @@ All primitives (`SnowflakeId`, `Base64String`, `SemVer`, `UnixTimestamp`, etc.) 
 ## License
 
 Licensed under the MIT License.
-## Writing BaseXxx encodings into an existing buffer
+## Writing BaseXxx and Hex encodings into an existing buffer
 
-`Base32String`, `Base62String`, `Base64String`, and `Base64UrlString` expose
+`Base32String`, `Base62String`, `Base64String`, `Base64UrlString`, and `HexString` expose
 `TryEncode` (bytes to characters or UTF-8), `TryDecode` (characters or UTF-8 to
 bytes), and an instance `TryDecode` overload. Allocate a destination based on
 `GetEncodedLength` (exact) or `GetMaxDecodedLength` (upper bound). Consume only
@@ -245,7 +245,9 @@ an unsigned big-endian magnitude, not the original padded byte width. For
 example, `01` and `001` both decode to the single byte `0x01`. Empty text
 decodes to zero bytes and nonempty all-zero text decodes to one zero byte.
 Base32 retains its padding and case rules, while standard Base64 remains padded
-and Base64Url output remains unpadded.
+and Base64Url output remains unpadded. Hex output is uppercase by default; select
+`TryEncodeLower` for lowercase. Hex decoding accepts mixed case but does not
+accept a prefix, whitespace, or an odd number of digits.
 
 The APIs that return a nonempty owned string or byte array allocate that result.
 Use the Base62 BenchmarkDotNet probe to compare the owned and caller-buffer

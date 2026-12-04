@@ -30,6 +30,16 @@ public sealed class BaseSpanConversionTests {
         Base64String base64 = Base64String.FromBytes(input);
         Base64UrlString base64Url = Base64UrlString.FromBytes(input);
 
+        HexString hex = HexString.FromBytes(input);
+        HexString hexLower = HexString.FromBytesLower(input);
+
+        Assert.Equal(Convert.ToHexString(input), hex.Value);
+        Assert.Equal(Convert.ToHexStringLower(input), hexLower.Value);
+        Exercise(input, hex.Value, input, HexString.GetEncodedLength, HexString.GetMaxDecodedLength,
+            HexString.TryEncode, HexString.TryEncode, HexString.TryDecode, HexString.TryDecode, hex.TryDecode);
+        Exercise(input, hexLower.Value, input, HexString.GetEncodedLength, HexString.GetMaxDecodedLength,
+            HexString.TryEncodeLower, HexString.TryEncodeLower, HexString.TryDecode, HexString.TryDecode, hexLower.TryDecode);
+
         Assert.Equal(Convert.ToBase64String(input), base64.Value);
         Assert.Equal(base64.Value.TrimEnd('=').Replace('+', '-').Replace('/', '_'), base64Url.Value);
         Exercise(input, base32.Value, input, Base32String.GetEncodedLength, Base32String.GetMaxDecodedLength,
@@ -85,7 +95,26 @@ public sealed class BaseSpanConversionTests {
     }
 
     [Fact]
+    public void HexAcceptsMixedCaseWithoutNormalizingParsedText() {
+        const string text = "aB00fF";
+        byte[] expected = [0xAB, 0, 0xFF];
+        byte[] destination = new byte[expected.Length];
+
+        Assert.Equal(text, HexString.Parse(text).Value);
+        Assert.True(HexString.TryDecode(text, destination, out int written));
+        Assert.Equal(expected.Length, written);
+        Assert.Equal(expected, destination);
+        Assert.True(HexString.TryDecode("aB00fF"u8, destination, out written));
+        Assert.Equal(expected.Length, written);
+        Assert.Equal(expected, destination);
+    }
+
+    [Fact]
     public void MalformedInputsNeverReportPartialValues() {
+        AssertInvalid("aBb", HexString.TryDecode, HexString.TryDecode);
+        AssertInvalid("aBé0", HexString.TryDecode, HexString.TryDecode);
+        AssertInvalid("0xab", HexString.TryDecode, HexString.TryDecode);
+        AssertInvalid("aB 0", HexString.TryDecode, HexString.TryDecode);
         AssertInvalid("MY======Z", Base32String.TryDecode, Base32String.TryDecode);
         AssertInvalid("MY==é", Base32String.TryDecode, Base32String.TryDecode);
         AssertInvalid("000000!0", Base62String.TryDecode, Base62String.TryDecode);
