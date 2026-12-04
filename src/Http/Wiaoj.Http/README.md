@@ -6,8 +6,9 @@ Typed HTTP values, parsers, formatters, and conditional-request evaluation for .
 
 ## Using this source revision
 
-This project targets `net11.0` only and is not currently published as a package from this repository.
-Use a project reference during the [packaging transition](../NET11-TRANSITION.md).
+This project targets `net11.0` and is included in the libraries release train. For local
+development against this source revision, reference the project or use a package built
+from the same revision.
 
 ```csharp
 using Wiaoj.Http;
@@ -302,4 +303,4 @@ expresses genuinely missing HTTP metadata.
 
 For uncertain encoded query input, use HttpQuery.ReadEncoded. Match its C# 15 union as HttpQuery,
 InvalidQueryEncoding, or QueryLimitExceeded. ParseEncoded remains the throwing convenience for known
-valid input. See ../NET11-TRANSITION.md for the temporary packaging plan.
+valid input.

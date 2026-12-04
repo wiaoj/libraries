@@ -19,5 +19,5 @@ for personalized content. If a production endpoint compresses or otherwise trans
 make strong ETags specific to the representation bytes or use an appropriate weak validator.
 
 The only direct project reference is the HTTP adapter. This is a source-consumer example, not
-a NuGet install test. The HTTP projects remain non-packable during the
-[packaging transition](../../src/Http/NET11-TRANSITION.md).
+a NuGet install test. See the [HTTP package guide](../../src/Http/README.md) for
+package and framework requirements.

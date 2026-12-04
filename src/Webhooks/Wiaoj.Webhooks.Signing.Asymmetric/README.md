@@ -1,8 +1,8 @@
 # Wiaoj.Webhooks.Signing.Asymmetric
 
-[![.NET 10.0](https://img.shields.io/badge/.NET-10.0-512BD4?style=flat&logo=dotnet)](https://dotnet.microsoft.com/)
+[![.NET 11](https://img.shields.io/badge/.NET-11-512BD4?style=flat&logo=dotnet)](https://dotnet.microsoft.com/)
 [![Tests Passing](https://img.shields.io/badge/Unit%20Tests-Passing-success)](https://github.com/wiaoj/libraries)
-[![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License](https://img.shields.io/badge/License-MIT-blue.svg)](../../../LICENSE)
 
 Asymmetric cryptographic signing and verification engine for **Wiaoj.Webhooks** supporting **RSA (RS256/PS256)**, **ECDSA (ES256/ES384/ES512)**, and **Ed25519 (Standard Webhooks)**.
 
@@ -60,4 +60,4 @@ bool isAuthentic = signer.Verify(
 
 ## 📄 License
 
-This package is part of the **Wiaoj.Webhooks** ecosystem and is licensed under the [MIT License](../../LICENSE).
+This package is part of the **Wiaoj.Webhooks** ecosystem and is licensed under the [MIT License](../../../LICENSE).

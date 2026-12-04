@@ -1,7 +1,7 @@
 # Wiaoj.Webhooks.Transports.InMemory
 
-[![.NET 10.0](https://img.shields.io/badge/.NET-10.0-512BD4?style=flat&logo=dotnet)](https://dotnet.microsoft.com/)
-[![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![.NET 11](https://img.shields.io/badge/.NET-11-512BD4?style=flat&logo=dotnet)](https://dotnet.microsoft.com/)
+[![License](https://img.shields.io/badge/License-MIT-blue.svg)](../../../LICENSE)
 
 An ultra-high-throughput, non-blocking in-process execution transport and composed partition router for **Wiaoj.Webhooks** powered by `System.Threading.Channels`, `TimeProvider` delayed schedulers, and SIMD-accelerated deterministic hashing (`XxHash3`).
 
@@ -225,10 +225,10 @@ public sealed class InMemoryWebhookTransportOptions {
 | **`Wiaoj.Webhooks`** | Core outbound dispatch engine, partitioning concurrency, HTTP deliverer, HMAC signers, and resilience policies. | [README](../Wiaoj.Webhooks/README.md) |
 | **`Wiaoj.Webhooks.AspNetCore`** | Inbound webhook receiver engine, DoS stream protection, policy routing, and Minimal API integration. | [README](../Wiaoj.Webhooks.AspNetCore/README.md) |
 | **`Wiaoj.Webhooks.BloomFilter`** | O(1) duplicate webhook suppression plugin backed by `Wiaoj.BloomFilter`. | [README](../Wiaoj.Webhooks.BloomFilter/README.md) |
-| **`Wiaoj.Webhooks.DistributedCounter`** | Distributed rate limiting middleware plugin backed by `Wiaoj.DistributedCounter`. | [README](../Wiaoj.Webhooks.DistributedCounter/README.md) |
+| **`Wiaoj.Webhooks.DistributedCounter`** | Distributed rate limiting middleware plugin backed by `Wiaoj.DistributedCounter`. | [README](../../DistributedCounter/README.md) |
 
 ---
 
 ## 📄 License
 
-This package is part of the **Wiaoj.Webhooks** ecosystem and is licensed under the [MIT License](../../LICENSE).
+This package is part of the **Wiaoj.Webhooks** ecosystem and is licensed under the [MIT License](../../../LICENSE).

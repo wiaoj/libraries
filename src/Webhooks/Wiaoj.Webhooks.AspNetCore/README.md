@@ -1,9 +1,9 @@
 # Wiaoj.Webhooks.AspNetCore
 
-[![.NET 10.0](https://img.shields.io/badge/.NET-10.0-512BD4?style=flat&logo=dotnet)](https://dotnet.microsoft.com/)
-[![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![.NET 11](https://img.shields.io/badge/.NET-11-512BD4?style=flat&logo=dotnet)](https://dotnet.microsoft.com/)
+[![License](https://img.shields.io/badge/License-MIT-blue.svg)](../../../LICENSE)
 
-An enterprise-grade inbound webhook receiver middleware and Minimal API routing engine engineered for modern **ASP.NET Core (.NET 10)** architectures.
+An enterprise-grade inbound webhook receiver middleware and Minimal API routing engine engineered for modern **ASP.NET Core (.NET 11)** architectures.
 
 Provides bounded memory streaming for Denial-of-Service (DoS) protection, constant-time cryptographic HMAC verification, unmanaged memory secret protection (`Secret<byte>`), sliding-window idempotency deduplication, configurable event discriminator extractors, and declarative multi-provider policy routing.
 
@@ -350,10 +350,10 @@ public sealed class WebhookIntegrationTests : IClassFixture<WebApplicationFactor
 | **`Wiaoj.Webhooks.Signing.Asymmetric`** | Asymmetric cryptographic signers supporting RSA (PS256/RS256), ECDSA (ES256/ES384/ES512), and Ed25519. | [README](../Wiaoj.Webhooks.Signing.Asymmetric/README.md) |
 | **`Wiaoj.Webhooks.Transports.InMemory`** | In-memory channel transport and `ShardedWebhookTransport` partition router. | [README](../Wiaoj.Webhooks.Transports.InMemory/README.md) |
 | **`Wiaoj.Webhooks.BloomFilter`** | Duplicate webhook suppression plugin backed by `Wiaoj.BloomFilter`. | [README](../Wiaoj.Webhooks.BloomFilter/README.md) |
-| **`Wiaoj.Webhooks.DistributedCounter`** | Distributed rate limiting middleware plugin backed by `Wiaoj.DistributedCounter`. | [README](../Wiaoj.Webhooks.DistributedCounter/README.md) |
+| **`Wiaoj.Webhooks.DistributedCounter`** | Distributed rate limiting middleware plugin backed by `Wiaoj.DistributedCounter`. | [README](../../DistributedCounter/README.md) |
 
 ---
 
 ## 📄 License
 
-This package is part of the **Wiaoj.Webhooks** ecosystem and is licensed under the [MIT License](../../LICENSE).
+This package is part of the **Wiaoj.Webhooks** ecosystem and is licensed under the [MIT License](../../../LICENSE).

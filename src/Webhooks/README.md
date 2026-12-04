@@ -1,9 +1,9 @@
 # Wiaoj.Webhooks
 
-[![.NET 10.0](https://img.shields.io/badge/.NET-10.0-512BD4?style=flat&logo=dotnet)](https://dotnet.microsoft.com/) 
-[![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![.NET 11](https://img.shields.io/badge/.NET-11-512BD4?style=flat&logo=dotnet)](https://dotnet.microsoft.com/)
+[![License](https://img.shields.io/badge/License-MIT-blue.svg)](../../LICENSE)
 
-A modular, extensible, and distributed Webhook delivery and receiving engine built for **.NET 10** architectures.
+A modular, extensible, and distributed Webhook delivery and receiving engine built for **.NET 11** architectures.
 
 Designed for high-throughput enterprise systems requiring strict partition FIFO ordering, resilient retry orchestration, distributed circuit breaking, inbound payload unwrapping, content-based fan-out filtering, SSRF security hardening, and native OpenTelemetry observability.
 
@@ -78,12 +78,12 @@ flowchart TD
 | **`Wiaoj.Webhooks.Abstractions`** | Core contracts, value objects (`WebhookPartitionKey`, `WebhookEndpointId`, `WebhookJobId`), and polymorphic delivery outcomes. | [README](./Wiaoj.Webhooks.Abstractions/README.md) |
 | **`Wiaoj.Webhooks`** | Core delivery engine, pipeline runner, HTTP deliverer, HMAC signers, SSRF filter, and retry policies. | [README](./Wiaoj.Webhooks/README.md) |
 | **`Wiaoj.Webhooks.AspNetCore`** | Inbound webhook receiver engine, DoS stream protection, policy routing, payload subtree unwrapping, and Minimal API Hubs. | [README](./Wiaoj.Webhooks.AspNetCore/README.md) |
-| **`Wiaoj.Webhooks.Publishing`** | 1-to-N Webhook Gateway and subscriber fan-out broker with wildcard topic matching and content-based filter expressions. | [README](./Wiaoj.Webhooks.Publishing/README.md) |
+| **`Wiaoj.Webhooks.Publishing`** | 1-to-N Webhook Gateway and subscriber fan-out broker with wildcard topic matching and content-based filter expressions. | [Source](./Wiaoj.Webhooks.Publishing) |
 | **`Wiaoj.Webhooks.Testing`** | Official test doubles (`FakeWebhookDispatcher`, `FakeWebhookTransport`, `FakeWebhookDeliverer`), test context harness, and fluent assertion API. | [README](./Wiaoj.Webhooks.Testing/README.md) |
 | **`Wiaoj.Resilience`** | Standalone distributed circuit breaker engine and resilience strategies powered by `Wiaoj.DistributedCounter`. | [README](../Resilience/Wiaoj.Resilience/README.md) |
 | **`Wiaoj.Webhooks.Transports.InMemory`** | High-performance in-memory channel transport and `ShardedWebhookTransport` partition router. | [README](./Wiaoj.Webhooks.Transports.InMemory/README.md) |
 | **`Wiaoj.Webhooks.BloomFilter`** | Duplicate webhook suppression plugin backed by `Wiaoj.BloomFilter`. | [README](./Wiaoj.Webhooks.BloomFilter/README.md) |
-| **`Wiaoj.Webhooks.RateLimiting`** | Distributed per-endpoint rate limiting middleware backed by `Wiaoj.RateLimiting`. | [README](./Wiaoj.Webhooks.RateLimiting/README.md) |
+| **`Wiaoj.Webhooks.RateLimiting`** | Distributed per-endpoint rate limiting middleware backed by `Wiaoj.RateLimiting`. | [Source](./Wiaoj.Webhooks.RateLimiting) |
 | **`Wiaoj.Webhooks.Signing.Asymmetric`** | Asymmetric cryptographic signers supporting RSA (PS256/RS256), ECDSA (ES256/ES384/ES512), and Ed25519. | [README](./Wiaoj.Webhooks.Signing.Asymmetric/README.md) |
 
 ---
@@ -336,7 +336,7 @@ Behind a proxy, the destination address is only seen by the proxy. For that reas
 
 ## 📄 License
 
-This project is licensed under the [MIT License](./LICENSE).
+This project is licensed under the [MIT License](../../LICENSE).
 ## Webhook identifiers
 
 Outbound `WebhookJobId`, `WebhookBatchId` and `WebhookSubscriptionId` use the Identifier generator.

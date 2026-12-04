@@ -17,8 +17,7 @@ integration regressions first produced three failures. Their passing results now
 The original code is preserved only as a benchmark baseline; its known defects are not production guarantees.
 
 Coverage is measured only for Wiaoj.Http and Wiaoj.Http.AspNetCore (excluding dependencies and test code).
-See [.NET 11 verification](../../docs/http-net11-verification.md) for current coverage, mutation
-checks, Kestrel diagnostics and issue links. Coverage does not establish exhaustive input coverage or
+See [HTTP regression workflow](../../../.github/workflows/http-regression.yml) for the current test and package smoke commands. Coverage does not establish exhaustive input coverage or
 full RFC compliance. KnownLimitation tests retain the language-tag subset and tolerant quality parameters.
 The legacy ConditionalGet helper leaves existence to the caller; the new ConditionalRequest adapter
 models it explicitly. Verification uses the discoverable unit and integration projects.

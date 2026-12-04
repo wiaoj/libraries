@@ -10,4 +10,4 @@ ConditionalRequest adapter takes explicit resource-existence information before 
 dotnet test --project tests/Http/Wiaoj.Http.AspNetCore.Tests.Integration -c Release
 ```
 
-See [.NET 11 verification](../../docs/http-net11-verification.md).
+See [HTTP regression workflow](../../../.github/workflows/http-regression.yml).

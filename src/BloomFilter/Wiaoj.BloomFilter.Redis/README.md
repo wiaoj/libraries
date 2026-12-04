@@ -363,5 +363,5 @@ public class FirewallMiddleware {
 The library includes a hermetic, zero-dependency unit test suite testing all models and edge cases without requiring an active Redis server:
 
 ```bash
-dotnet run --project tests/BloomFilter/Wiaoj.BloomFilter.Redis.Tests.Unit/Wiaoj.BloomFilter.Redis.Tests.Unit.csproj
+dotnet test --project tests/BloomFilter/Wiaoj.BloomFilter.Redis.Tests.Unit/Wiaoj.BloomFilter.Redis.Tests.Unit.csproj -c Release
 ```

@@ -2,7 +2,7 @@
 
 Open `Wiaoj.Libs.slnx` in Visual Studio. In **Solution Explorer**, right-click **samples → Wiaoj.Samples.Http** and choose **Set as Startup Project**. Open `Program.cs`, place a breakpoint on a `Show…` call with **F9**, then **F5** to start debugging and **F11** to step inside. Edit the input literals near the top to explore other cases.
 
-From the repository root (.NET 11 SDK and .NET 10 runtime):
+From the repository root (.NET 11 SDK):
 
 ```powershell
 dotnet run --project samples/Wiaoj.Samples.Http

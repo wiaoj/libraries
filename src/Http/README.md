@@ -7,7 +7,7 @@ Two packages for HTTP metadata in .NET. The core owns the protocol semantics; th
 | [Wiaoj.Http](Wiaoj.Http/README.md) | Typed validators and headers, language negotiation, query or URI construction, or an evaluator independent of ASP.NET Core | Which resource is selected, what languages exist, or where a URI is allowed to go |
 | [Wiaoj.Http.AspNetCore](Wiaoj.Http.AspNetCore/README.md) | Conditional request helpers, header adapters, or query handling for ASP.NET Core | Whether a request is authorized, whether a representation exists, or whether it may be cached publicly |
 
-Both projects currently target `net11.0` only and are not packable during the [packaging transition](NET11-TRANSITION.md). The adapter references the core and `Microsoft.AspNetCore.App`. The core depends on the Wiaoj primitives and argument guards but not on ASP.NET Core or an application container. The adapter does not require service registration.
+Both projects target `net11.0` and are included in the repository’s [publishing solution](../../Wiaoj.Publish.slnf). The publishing solution defines what can be packed; it does not establish that a version has been published. The adapter references the core and `Microsoft.AspNetCore.App`. The core depends on the Wiaoj primitives and argument guards but not on ASP.NET Core or an application container. The adapter does not require service registration.
 
 ## Which API should I reach for?
 

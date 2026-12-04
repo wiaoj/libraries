@@ -1,7 +1,7 @@
 # Wiaoj.Webhooks.Testing
 
-[![.NET 10.0](https://img.shields.io/badge/.NET-10.0-512BD4?style=flat&logo=dotnet)](https://dotnet.microsoft.com/)
-[![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![.NET 11](https://img.shields.io/badge/.NET-11-512BD4?style=flat&logo=dotnet)](https://dotnet.microsoft.com/)
+[![License](https://img.shields.io/badge/License-MIT-blue.svg)](../../../LICENSE)
 
 Official test doubles, pre-wired test harness, and fluent assertion library for **Wiaoj.Webhooks** and **Wiaoj.Webhooks.Publishing**.
 
