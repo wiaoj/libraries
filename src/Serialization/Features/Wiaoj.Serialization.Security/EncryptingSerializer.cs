@@ -175,6 +175,7 @@ internal sealed class EncryptingSerializer<TKey, TContext>(ISerializer<TKey> inn
     }
 
     private byte[] Decrypt(byte[] envelope) {
+        EncryptedSecret<TContext> encrypted;
         try {
             if(envelope.Length <= VersionLength) {
                 throw new ArgumentException("The data is shorter than an encrypted envelope.", nameof(envelope));
@@ -182,28 +183,40 @@ internal sealed class EncryptingSerializer<TKey, TContext>(ISerializer<TKey> inn
 
             KeyVersion version = KeyVersion.Of(BinaryPrimitives.ReadInt32BigEndian(envelope));
             CipherBlob blob = CipherBlob.From(Base64UrlString.FromBytes(envelope.AsSpan(VersionLength)));
-            return this.Unprotect(EncryptedSecret<TContext>.Create(blob, version));
+            encrypted = EncryptedSecret<TContext>.Create(blob, version);
         }
-        catch(Exception ex) when(IsDecryptionFailure(ex)) {
-            throw Failed(ex);
+        catch(Exception error) when(error is ArgumentException or FormatException) {
+            throw Failed(error);
         }
+
+        return this.Unprotect(encrypted);
     }
 
     private string ProtectText(string plainText) => protector.Protect(plainText).ToCompactString();
 
     private string UnprotectText(string data) {
         Preca.ThrowIfNull(data);
+        EncryptedSecret<TContext> encrypted;
         try {
-            return Encoding.UTF8.GetString(this.Unprotect(EncryptedSecret<TContext>.Parse(data)));
+            encrypted = EncryptedSecret<TContext>.Parse(data);
         }
-        catch(Exception ex) when(IsDecryptionFailure(ex)) {
-            throw Failed(ex);
+        catch(Exception error) when(error is ArgumentException or FormatException) {
+            throw Failed(error);
         }
+
+        return Encoding.UTF8.GetString(this.Unprotect(encrypted));
     }
 
     private byte[] Unprotect(in EncryptedSecret<TContext> encrypted) {
-        using Secret<byte> plain = protector.Unprotect(encrypted);
-        return plain.Expose(static span => span.ToArray());
+        try {
+            using Secret<byte> plain = protector.Unprotect(encrypted);
+            return plain.Expose(static span => span.ToArray());
+        }
+        catch(Exception error) when(error is CryptographicException or KeyNotFoundException) {
+            // KeyRing and the built-in AES-GCM protectors use these for missing keys and auth failures.
+            // Argument/Format errors here came from the injected protector, not our envelope parser.
+            throw Failed(error);
+        }
     }
 
     private static async Task<byte[]> ReadAllAsync(Stream stream, CancellationToken cancellationToken) {
@@ -214,9 +227,6 @@ internal sealed class EncryptingSerializer<TKey, TContext>(ISerializer<TKey> inn
         await stream.CopyToAsync(buffer, cancellationToken).ConfigureAwait(false);
         return buffer.ToArray();
     }
-
-    private static bool IsDecryptionFailure(Exception ex) =>
-        ex is CryptographicException or KeyNotFoundException or ArgumentException or FormatException;
 
     private static DecryptionFailedException Failed(Exception ex) => new(
         $"The data could not be decrypted for {typeof(TContext).Name}: it is corrupt, was tampered with, or was written " +

@@ -7,8 +7,9 @@ the text overloads use the protector's compact text version. Keep retired keys a
 payloads must remain readable.
 
 A failed decrypt or a format error from the inner serializer returns `false` from `TryDeserialize*`.
-An unsupported model, configuration error, caller cancellation or I/O error is not a format
-failure. Async calls check cancellation before staging/work and before handing a copied input
+Envelope parsing and protector failures are handled separately. The protector signals a missing key or failed authentication
+with the built-ins' `KeyNotFoundException` / `CryptographicException`; argument or format faults from a custom protector
+are not reclassified. An unsupported model, configuration error, caller cancellation or I/O error is not a format failure. Async calls check cancellation before staging/work and before handing a copied input
 to synchronous decoding. The caller's stream remains open.
 
 The decorator clears the final private staging buffer used by the runtime-type async write and

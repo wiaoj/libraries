@@ -1,5 +1,7 @@
 using System.Buffers;
 using Microsoft.Extensions.DependencyInjection;
+using Wiaoj.Primitives;
+using Wiaoj.Security;
 using Wiaoj.Serialization.Security;
 using Wiaoj.Serialization.SystemTextJson;
 
@@ -36,6 +38,32 @@ public sealed class EncryptionBoundaryTests {
         int priorReads = probe.Reads;
         Assert.False(serializer.TryDeserialize(tampered, out string? _));
         Assert.Equal(priorReads, probe.Reads);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_custom_protector_fault_is_not_a_parse_failure(bool formatFault) {
+        await using ServiceProvider writer = Build(new ProbeSerializer());
+        byte[] wire = Get(writer).Serialize("synthetic");
+        string text = Get(writer).SerializeToString("synthetic");
+        Exception failure = formatFault
+            ? new FormatException("The protector configuration is not in the expected format.")
+            : new ArgumentException("The protector options are invalid.");
+        var protector = new FaultProtector(failure);
+        await using ServiceProvider reader = Build(new ProbeSerializer(), protector);
+        ISerializer<ContractKey> serializer = Get(reader);
+
+        Assert.False(serializer.TryDeserialize([0, 0, 0, 1, 0], out string? _));
+        Assert.False(serializer.TryDeserializeFromString("v1.too_short", out string? _));
+        Assert.Equal(0, protector.Calls);
+
+        Assert.Same(failure, Record.Exception(() => serializer.TryDeserialize(wire, out string? _)));
+        Assert.Same(failure, Record.Exception(() => serializer.TryDeserializeFromString(text, out string? _)));
+        await using var input = new MemoryStream(wire);
+        Assert.Same(failure, await Record.ExceptionAsync(async () => await serializer.TryDeserializeAsync<string>(input, Ct)));
+        Assert.Equal(3, protector.Calls);
+        Assert.True(input.CanRead);
     }
 
     [Fact]
@@ -110,15 +138,35 @@ public sealed class EncryptionBoundaryTests {
         Assert.Equal(input, await serializer.DeserializeAsync<byte[]>(stream, Ct));
     }
 
-    private static ServiceProvider Build(ProbeSerializer probe) {
+    private static ServiceProvider Build(ProbeSerializer probe, ISecretProtector<OrdersContext>? protector = null) {
         var services = new ServiceCollection();
-        services.AddTestProtector<OrdersContext>();
+        if(protector is null) {
+            services.AddTestProtector<OrdersContext>();
+        }
+        else {
+            services.AddSingleton(protector);
+        }
         services.AddWiaojSerializer(builder => builder.AddSerializer<ContractKey>(_ => probe)
             .WithEncryption<ContractKey, OrdersContext>());
         return services.BuildServiceProvider();
     }
 
     private static ISerializer<ContractKey> Get(ServiceProvider provider) => provider.GetRequiredService<ISerializer<ContractKey>>();
+
+    private sealed class FaultProtector(Exception failure) : ISecretProtector<OrdersContext> {
+        public int Calls { get; private set; }
+        public KeyVersion CurrentKeyVersion => KeyVersion.Of(1);
+
+        public Secret<byte> Unprotect(in EncryptedSecret<OrdersContext> encrypted) {
+            this.Calls++;
+            throw failure;
+        }
+
+        public EncryptedSecret<OrdersContext> Protect(ReadOnlySpan<byte> plainSecret) => throw new NotSupportedException();
+        public EncryptedSecret<OrdersContext> Protect(string plainText) => throw new NotSupportedException();
+        public bool NeedsRotation(in EncryptedSecret<OrdersContext> encrypted) => throw new NotSupportedException();
+        public EncryptedSecret<OrdersContext> Rotate(in EncryptedSecret<OrdersContext> encrypted) => throw new NotSupportedException();
+    }
 
     private sealed class CancelAfterCopyStream(byte[] data, CancellationTokenSource source) : MemoryStream(data) {
         public override async Task CopyToAsync(Stream destination, int bufferSize, CancellationToken cancellationToken) {
