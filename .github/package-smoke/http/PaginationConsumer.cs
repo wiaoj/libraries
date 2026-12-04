@@ -1,16 +1,26 @@
 using System.Net;
 using Wiaoj.Http;
 using Wiaoj.Pagination;
-using Wiaoj.Pagination.AspNetCore;
 using Wiaoj.Primitives.Collections;
 
 var builder = WebApplication.CreateSlimBuilder();
 builder.WebHost.UseUrls("http://127.0.0.1:0");
+IServiceCollection services = builder.Services;
+IServiceCollection configured = services.AddPagination(pagination =>
+{
+    Check(ReferenceEquals(services, pagination.Services), "Use the original service collection inside the callback.");
+    pagination.AddAspNetCoreDefaults(options => options.EnableETag = false);
+});
+Check(ReferenceEquals(services, configured), "The builder callback should return the service collection.");
+configured.AddSingleton(new SmokeProbe());
 await using var app = builder.Build();
+Check(app.Services.GetRequiredService<SmokeProbe>() is not null, "Unrelated chained registration should resolve.");
 app.UsePathBase("/api");
 app.MapGet("/items", () => TypedResults.Ok(new PagedResult<string>(
     new EquatableArray<string>("answer"),
-    new PageMetadata(totalCount: 2, page: 1, size: 1)))).WithPagination();
+    new PageMetadata(totalCount: 2, page: 1, size: 1)))).WithPagination(options => options.EnableETag = true);
+app.MapGet("/defaults", () => new PagedResult<string>(new EquatableArray<string>("defaults"),
+    new PageMetadata(totalCount: 2, page: 1, size: 1))).WithPagination();
 await app.StartAsync();
 
 using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
@@ -23,6 +33,10 @@ Check(links.Value.Single(link => link.ContainsRelation("next")).Target == "/api/
     "The packaged ASP.NET Core adapter must preserve PathBase and the decoded repeated query values.");
 Check(initial.Headers.ETag is { IsWeak: true }, "Pagination should emit a weak ETag.");
 string wireTag = initial.Headers.ETag!.ToString();
+
+using var defaults = await client.GetAsync("/api/defaults");
+Check(defaults.StatusCode == HttpStatusCode.OK && defaults.Headers.ETag is null && defaults.Headers.ReadLinks().HasValue,
+    "Host defaults should apply without leaking an endpoint override.");
 
 using var matching = new HttpRequestMessage(HttpMethod.Get, pagePath);
 matching.Headers.TryAddWithoutValidation("If-None-Match", initial.Headers.ETag!.Tag);
@@ -44,3 +58,5 @@ static void Check(bool condition, string message) {
         throw new InvalidOperationException(message);
     }
 }
+
+internal sealed class SmokeProbe;

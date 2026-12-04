@@ -10,6 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Wiaoj.Pagination;
+using Wiaoj.Pagination.Signing;
 using Wiaoj.Pagination.AspNetCore;
 using Wiaoj.Querying.AspNetCore;
 using Wiaoj.Querying.Pagination.EntityFrameworkCore.Tests.Integration.Fixtures;
@@ -90,6 +91,21 @@ public sealed class ConfiguredCursorSigningTests {
     }
 
     [Fact]
+    public void Pagination_and_querying_share_typed_profile_identity_within_each_container() {
+        WebApplicationBuilder first = CreateBuilder();
+        WebApplicationBuilder second = CreateBuilder();
+        var section = first.Configuration.GetSection(CatalogSection);
+        IPaginationBuilder pagination = first.Services.AddPagination();
+
+        Assert.Same(pagination, pagination.AddKeysetCursorSigning<CatalogAssetsCursor, CursorContext>(section));
+        Assert.Throws<InvalidOperationException>(() => first.Services.AddQuerying()
+            .AddKeysetCursorSigning<CatalogAssetsCursor, CursorContext>(section));
+        IPaginationBuilder other = second.Services.AddPagination();
+        Assert.Same(other, other.AddKeysetCursorSigning<CatalogAssetsCursor, CursorContext>(
+            second.Configuration.GetSection(CatalogSection)));
+    }
+
+    [Fact]
     public async Task Explicit_profiles_keep_scope_boundaries_and_stable_links_while_other_endpoints_stay_unsigned() {
         CancellationToken ct = TestContext.Current.CancellationToken;
         var (db, connection, _) = AssetContext.Create();
@@ -105,10 +121,13 @@ public sealed class ConfiguredCursorSigningTests {
         builder.Services.AddWiaojSecurity().AddManagedProtector<CursorContext>();
         builder.Services.Replace(ServiceDescriptor.Singleton<IMasterKeyProvider, FakeMasterKeyProvider>());
         builder.Services.Replace(ServiceDescriptor.Singleton<IEncryptionKeyStore, InMemoryEncryptionKeyStore>());
-        builder.Services.AddQuerying(querying => querying
-            .AddKeysetCursorSigning<CatalogAssetsCursor, CursorContext>(builder.Configuration.GetSection(CatalogSection))
-            .AddKeysetCursorSigning<ExportAssetsCursor, CursorContext>(builder.Configuration.GetSection(ExportSection))
-            .AddKeysetCursorSigning<CursorContext>(nameof(CatalogAssetsCursor), builder.Configuration.GetSection(ExportSection)));
+        builder.Services.AddQuerying();
+        builder.Services.AddPagination(pagination => {
+            pagination.AddAspNetCoreDefaults();
+            pagination.AddKeysetCursorSigning<CatalogAssetsCursor, CursorContext>(builder.Configuration.GetSection(CatalogSection));
+            pagination.AddKeysetCursorSigning<ExportAssetsCursor, CursorContext>(builder.Configuration.GetSection(ExportSection));
+            pagination.AddKeysetCursorSigning<CursorContext>(nameof(CatalogAssetsCursor), builder.Configuration.GetSection(ExportSection));
+        });
         KeysetAssetSchema schema = new();
         builder.Services.AddSingleton(schema);
         await using WebApplication app = builder.Build();

@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <PackageReference Include="coverlet.MTP" />
+    <PackageReference Include="xunit.v3" />
+    <ProjectReference Include="../../../src/Pagination/Wiaoj.Pagination.Signing/Wiaoj.Pagination.Signing.csproj" />
+    <Using Include="Xunit" />
+  </ItemGroup>
+</Project>

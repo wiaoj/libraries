@@ -1,14 +1,13 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
-using Wiaoj.Pagination;
 using Wiaoj.Preconditions;
 using Wiaoj.Primitives.Cryptography.Hashing;
 using Wiaoj.Security;
 
-namespace Wiaoj.Querying;
+namespace Wiaoj.Pagination.Signing;
 
-/// <summary>Signs cursors for one Querying EF keyset endpoint and validates cursors it previously issued.</summary>
+/// <summary>Signs cursor payloads for one pagination security scope and validates cursors it previously issued.</summary>
 /// <remarks>Signatures are deterministic. They do not conceal keys stored in the cursor or replace authorization.</remarks>
 public sealed class KeysetCursorSigning {
     private const byte Marker = 0x53;
@@ -55,6 +54,7 @@ public sealed class KeysetCursorSigning {
             exceptionFactory: static name => new ArgumentException("A cursor signing purpose must be 1 to 256 visible ASCII characters.", name),
             state: nameof(purpose));
 
+        // Keep the original Querying EF domain so already-issued cursors retain their exact signature.
         // No embedded NUL is possible in purpose; the delimiter makes domain and envelope unambiguous.
         this._domain = Encoding.ASCII.GetBytes($"Wiaoj.Querying.EF.KeysetCursor\0{purpose}\0");
         this._keys = keys;
@@ -63,15 +63,32 @@ public sealed class KeysetCursorSigning {
     internal static bool IsValidPurpose(string purpose) =>
         purpose.Length is >= 1 and <= MaxPurposeLength && purpose.All(static c => c is >= '!' and <= '~');
 
-    internal PageSigner BeginPage() => new(this, this._keys.CurrentId);
+    /// <summary>Captures the active key ID once so all cursors on a page use the same version.</summary>
+    public PageSigner BeginPage() => new(this, this._keys.CurrentId);
 
-    internal readonly record struct PageSigner(KeysetCursorSigning Signing, string KeyId) {
-        public CursorToken Sign(ReadOnlySpan<byte> payload) => this.Signing.Sign(this.KeyId, payload);
+    /// <summary>A signer bound to the key version active at the start of a page.</summary>
+    public readonly struct PageSigner {
+        private readonly KeysetCursorSigning? _signing;
+        private readonly string _keyId;
+
+        internal PageSigner(KeysetCursorSigning signing, string keyId) {
+            this._signing = signing;
+            this._keyId = keyId;
+        }
+
+        /// <summary>Signs an opaque, nonempty payload with this page's captured key.</summary>
+        /// <exception cref="InvalidOperationException">The payload is too large or empty, or the captured key was retired.</exception>
+        public CursorToken Sign(ReadOnlySpan<byte> payload) {
+            if(this._signing is not { } signing) {
+                throw new InvalidOperationException("Capture a page signer from the cursor signing policy first.");
+            }
+            return signing.Sign(this._keyId, payload);
+        }
     }
 
     private CursorToken Sign(string id, ReadOnlySpan<byte> payload) {
         if(payload.IsEmpty || payload.Length > MaxPayloadLength) {
-            throw new InvalidOperationException("The keyset cursor payload is too large or empty. Use smaller cursor keys.");
+            throw new InvalidOperationException("The cursor payload is too large or empty. Use smaller cursor keys.");
         }
 
         int idLength = id.Length;
@@ -88,7 +105,8 @@ public sealed class KeysetCursorSigning {
         return CursorToken.FromBytes(envelope);
     }
 
-    internal bool TryVerify(CursorToken token, out byte[] payload) {
+    /// <summary>Authenticates the policy-scoped envelope and returns its opaque payload only on success.</summary>
+    public bool TryVerify(CursorToken token, out byte[] payload) {
         payload = [];
         int length = token.GetDecodedLength();
         if(length is < HeaderLength + 1 + 1 + TagLength or > MaxEnvelopeLength) {

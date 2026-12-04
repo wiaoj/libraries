@@ -1,18 +1,23 @@
 # Configure signed keyset cursor profiles
 
-Use the Querying EF integration's builder extension in your ASP.NET Core host alongside the [example configuration](appsettings.json). The integration tests use the same registration and configuration; the sample is not a standalone web application.
+Use the Pagination.Signing builder extension in your ASP.NET Core host alongside the [example configuration](appsettings.json). The integration tests use the same registration and configuration; the sample is not a standalone web application.
 
 Keep the key provider and store in the host's existing Wiaoj.Security registration. Add a dedicated Security context, then opt specific endpoints into a typed profile:
 
 ~~~csharp
+using Wiaoj.Pagination.Signing;
+
 // In the host's existing Wiaoj.Security registration, after the provider and store.
 security.AddManagedProtector<AssetCursorContext>();
 
-builder.Services.AddQuerying(querying => querying
-    .AddKeysetCursorSigning<CatalogAssetsCursor, AssetCursorContext>(
-        builder.Configuration.GetSection("CursorSigning:CatalogAssets"))
-    .AddKeysetCursorSigning<ExportAssetsCursor, AssetCursorContext>(
-        builder.Configuration.GetSection("CursorSigning:ExportAssets")));
+builder.Services.AddPagination(pagination =>
+{
+    pagination.AddAspNetCoreDefaults();
+    pagination.AddKeysetCursorSigning<CatalogAssetsCursor, AssetCursorContext>(
+        builder.Configuration.GetSection("CursorSigning:CatalogAssets"));
+    pagination.AddKeysetCursorSigning<ExportAssetsCursor, AssetCursorContext>(
+        builder.Configuration.GetSection("CursorSigning:ExportAssets"));
+});
 
 // Repeat this pattern on an export endpoint with IKeysetCursorSigning<ExportAssetsCursor> if it should sign too.
 app.MapGet("/catalog/assets", (
