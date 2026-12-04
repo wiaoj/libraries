@@ -1,7 +1,9 @@
 using Wiaoj.Http;
 using Wiaoj.Querying.Parsers;
 
+#pragma warning disable IDE0130 // Keep the extension in the public Wiaoj.Querying namespace.
 namespace Wiaoj.Querying;
+#pragma warning restore IDE0130
 
 /// <summary>Formats a query request for the GET query-string grammar.</summary>
 public static class QueryRequestUrlExtensions {
