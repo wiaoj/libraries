@@ -291,7 +291,10 @@ Declare two things on the schema:
 - `TieBreaker(e => e.Id)`, the unique key that is always ordered last;
 - `Property(e => e.CreatedAt).AsCursor()` for every field a cursor endpoint may sort by.
 
-A cursor records the sort it was issued for, and it is refused with a 400 under a different sort. See that package's README.
+A cursor records the sort it was issued for and is refused with a 400 under a different sort.
+Version 2 distinguishes a null reference key from an empty string; earlier cursors return
+`InvalidCursor`, so clients should restart at the first page without a cursor. See the
+[EF Querying/Pagination guide](Wiaoj.Querying.Pagination.EntityFrameworkCore/README.md).
 
 ---
 

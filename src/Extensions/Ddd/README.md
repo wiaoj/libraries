@@ -1,176 +1,126 @@
-﻿# Wiaoj.Ddd
+# Wiaoj.Ddd
 
-**Wiaoj.Ddd** is a comprehensive, high-performance Domain-Driven Design (DDD) framework for .NET. It provides the essential building blocks for implementing complex business logic while handling cross-cutting concerns like Domain Events, Audit Logging, and the Transactional Outbox pattern seamlessly.
+Domain building blocks, typed event dispatch and optional EF Core and Tyto integration.
+The domain packages do not require EF Core, a repository abstraction or a Unit of Work.
 
-Built on top of the **Wiaoj Ecosystem** (Primitives, Serialization, Extensions), it ensures type safety, zero-allocation best practices, and modular architecture.
+| Package | Use it for |
+| --- | --- |
+| [Wiaoj.Ddd.Abstractions](Wiaoj.Ddd.Abstractions/README.md) | Aggregates, typed IDs, domain events, audit contracts and event-handler interfaces. |
+| [Wiaoj.Ddd](Wiaoj.Ddd/README.md) | The DI builder and in-process event dispatcher. |
+| [Wiaoj.Ddd.EntityFrameworkCore](Wiaoj.Ddd.EntityFrameworkCore/README.md) | Audit and domain-event interceptors, the transactional outbox, and the processor. |
+| [Wiaoj.Ddd.Tyto](Wiaoj.Ddd.Tyto/README.md) | Mapping domain events to Tyto integration events for publication. |
 
-## 🌟 Key Features
+## Quick start: EF Core and SQLite
 
-*   **🧱 Core Building Blocks:** Robust base classes for `Aggregate<TId>`, `Entity<TId>`, and `ValueObject`.
-*   **📣 Domain Events System:**
-    *   **Pre-Commit Handlers:** Run logic *within* the same transaction (e.g., validation, cascade updates).
-    *   **Post-Commit Handlers:** Run logic *after* the transaction commits (via Outbox).
-*   **📦 Transactional Outbox Pattern:**
-    *   Automatically captures Domain Events during `SaveChanges`.
-    *   Serializes events using **Wiaoj.Serialization** (System.Text.Json, MessagePack, etc.).
-    *   Background processor guarantees at-least-once delivery.
-*   **🕵️ Audit Logging:** Automatic tracking of `CreatedAt`, `UpdatedAt`, and `DeletedAt` (Soft Delete) via EF Core Interceptors.
-*   **🔌 Pluggable Serialization:** Decoupled from specific serialization libraries. Use System.Text.Json, MessagePack, or Bson via configuration.
+Install the EF integration and a provider compatible with the EF Core version you use.
 
-## 📦 Installation
-
-```bash
-# Core Abstractions & Logic
-dotnet add package Wiaoj.Ddd
-
-# Entity Framework Core Integration (Outbox & Interceptors)
+~~~bash
 dotnet add package Wiaoj.Ddd.EntityFrameworkCore
-```
+dotnet add package Microsoft.EntityFrameworkCore.Sqlite
+~~~
 
-## 🚀 Quick Start
+Define an aggregate, a durable event alias and its handlers.
 
-### 1. Define Your Domain Model
+~~~csharp
+using Microsoft.Extensions.Logging;
+using Wiaoj.Ddd;
+using Wiaoj.Ddd.DomainEvents;
+using Wiaoj.Ddd.EntityFrameworkCore.Outbox;
+using Wiaoj.Ddd.ValueObjects;
 
-Create your Aggregates and Domain Events using the provided base classes.
+public readonly record struct InvoiceId(long Value) : IId;
 
-```csharp
-using Wiaoj.Ddd.Abstractions;
-using Wiaoj.Ddd.Abstractions.DomainEvents;
+[DomainEventAlias("billing.invoice-issued.v1")]
+public sealed record InvoiceIssued(Guid Id, long InvoiceId, DateTimeOffset OccurredAt) : IDomainEvent;
 
-// 1. Define a Domain Event
-public sealed record UserRegisteredEvent(Guid UserId, string Email) : DomainEvent;
+public sealed class Invoice : Aggregate<InvoiceId> {
+    private Invoice() { }
 
-// 2. Define an Aggregate Root
-public class User : Aggregate<UserId> // UserId is a strong typed Value Object
-{
-    public string Email { get; private set; }
-    public string Name { get; private set; }
+    public Invoice(InvoiceId id) : base(id) { }
 
-    // Enforce invariants in the constructor
-    public User(UserId id, string email, string name) : base(id)
-    {
-        Email = email;
-        Name = name;
-
-        // Raise a domain event
-        RaiseDomainEvent(new UserRegisteredEvent(id.Value, email));
-    }
-
-    public void UpdateName(string newName)
-    {
-        Name = newName;
-        // CreatedAt, UpdatedAt are handled automatically by the AuditInterceptor
-    }
+    public void Issue(DateTimeOffset now) =>
+        RaiseDomainEvent(new InvoiceIssued(Guid.CreateVersion7(now), this.Id.Value, now));
 }
-```
 
-### 2. Implement Event Handlers
+public sealed class CheckInvoice : IPreDomainEventHandler<InvoiceIssued> {
+    public ValueTask Handle(InvoiceIssued evt, CancellationToken cancellationToken) {
+        cancellationToken.ThrowIfCancellationRequested();
+        if(evt.InvoiceId <= 0) {
+            throw new InvalidOperationException("An invoice ID must be positive.");
+        }
 
-Handle events either synchronously before commit or asynchronously after commit.
-
-```csharp
-// Runs BEFORE the DB transaction commits.
-// Good for: Validations, updating other aggregates in the same transaction.
-public class UserValidationHandler : IPreDomainEventHandler<UserRegisteredEvent>
-{
-    public ValueTask Handle(UserRegisteredEvent @event, CancellationToken ct)
-    {
-        // Logic here...
         return ValueTask.CompletedTask;
     }
 }
 
-// Runs AFTER the DB transaction commits (via Outbox Processor).
-// Good for: Sending emails, publishing to Message Bus (RabbitMQ/Kafka).
-public class WelcomeEmailHandler : IPostDomainEventHandler<UserRegisteredEvent>
-{
-    public async ValueTask Handle(UserRegisteredEvent @event, CancellationToken ct)
-    {
-        await _emailService.SendWelcomeAsync(@event.Email);
+[DomainEventHandlerAlias("billing.invoice-issued.log")]
+public sealed class LogInvoice(ILogger<LogInvoice> logger) : IPostDomainEventHandler<InvoiceIssued> {
+    public ValueTask Handle(InvoiceIssued evt, CancellationToken cancellationToken) {
+        logger.LogInformation("Invoice {InvoiceId} issued", evt.InvoiceId);
+        return ValueTask.CompletedTask;
     }
 }
-```
+~~~
 
-### 3. Configure Dependency Injection
+Map the aggregate and outbox together.
 
-Wire everything up in your `Program.cs`.
+~~~csharp
+using Microsoft.EntityFrameworkCore;
+using Wiaoj.Ddd.EntityFrameworkCore.Outbox;
 
-```csharp
-using Wiaoj.Serialization.DependencyInjection; // For UseSystemTextJson
+public sealed class BillingDbContext(DbContextOptions<BillingDbContext> options) : DbContext(options) {
+    public DbSet<Invoice> Invoices => Set<Invoice>();
 
-var builder = WebApplication.CreateBuilder(args);
-
-// Register DDD Services
-builder.Services.AddDdd()
-    // Auto-scan assemblies for Event Handlers
-    .ScanDomainEventHandlers(ServiceLifetime.Scoped, typeof(Program).Assembly)
-    .AddEntityFrameworkCore<MyDbContext>(
-    // 1. Configure Serialization (Mandatory for flexibility)
-    configureSerializer: serializer => 
-    {
-        // Use System.Text.Json (or MessagePack/Bson) for Outbox payload
-        serializer.UseSystemTextJson<DddEfCoreOutboxSerializerKey>(); 
-    },
-    // 2. Configure Outbox Options (Optional)
-    configureOutbox: options =>
-    {
-        options.BatchSize = 50;
-        options.PollingInterval = TimeSpan.FromSeconds(2);
-    }
-);
-```
-
-### 4. Setup DbContext
-
-Apply the necessary configurations to your `DbContext`.
-
-```csharp
-public class MyDbContext : DbContext
-{
-    public DbSet<User> Users { get; set; }
-
-    public MyDbContext(DbContextOptions<MyDbContext> options) : base(options) { }
-
-    protected override void OnModelCreating(ModelBuilder modelBuilder)
-    {
-        base.OnModelCreating(modelBuilder);
-
-        // Maps the outbox table and the indexes the claim query needs.
+    protected override void OnModelCreating(ModelBuilder modelBuilder) {
+        modelBuilder.Entity<Invoice>(invoice => {
+            invoice.HasKey(x => x.Id);
+            invoice.Property(x => x.Id).HasConversion(x => x.Value, x => new InvoiceId(x));
+            invoice.Ignore(x => x.DomainEvents);
+            invoice.Ignore(x => x.Version);
+        });
         modelBuilder.ApplyDddOutbox();
     }
 }
-```
+~~~
 
-The table name, schema and index strategy are configurable, because they are fixed when the model is built:
+Register the services and **attach** the interceptors. System.Text.Json is the
+default serializer; explicit registration of the two handlers is enough.
 
-```csharp
-modelBuilder.ApplyDddOutbox(outbox =>
-{
-    outbox.TableName = "outbox_messages";
-    outbox.Schema = "messaging";
-    outbox.PendingIndexFilter = null;    // partial-index SQL names columns and dialects; supply your own if wanted
+~~~csharp
+using Microsoft.EntityFrameworkCore;
+using Wiaoj.Ddd;
+using Wiaoj.Ddd.DomainEvents;
+
+var builder = WebApplication.CreateBuilder(args);
+var services = builder.Services;
+
+services.AddScoped<IPreDomainEventHandler<InvoiceIssued>, CheckInvoice>();
+services.AddScoped<IPostDomainEventHandler<InvoiceIssued>, LogInvoice>();
+services.AddDdd(ddd => ddd.AddEntityFrameworkCore<BillingDbContext>(ef => ef.ConfigureOutbox(outbox => {
+    outbox.BatchSize = 50;
+    outbox.PollingInterval = TimeSpan.FromSeconds(2);
+    outbox.InitialDelay = TimeSpan.Zero; // Poll right away in this example.
+})));
+
+services.AddDbContext<BillingDbContext>((sp, options) =>
+    options.UseSqlite("Data Source=billing.db").UseDddInterceptors<BillingDbContext>(sp));
+
+var app = builder.Build();
+
+app.MapPost("/invoices/{id:long}", async (long id, BillingDbContext db, CancellationToken ct) => {
+    var invoice = new Invoice(new InvoiceId(id));
+    invoice.Issue(DateTimeOffset.UtcNow);
+    db.Invoices.Add(invoice);
+    await db.SaveChangesAsync(ct);
+    return Results.Created($"/invoices/{id}", new { id });
 });
-```
 
-Runtime behaviour — polling interval, batch size, retry policy, lock duration — stays in `OutboxOptions`, since it can change under a running process while the schema cannot.
+app.Run();
+~~~
 
-> **Attach the interceptors when registering the DbContext.** EF Core does not
-> reliably auto-discover DI-registered interceptors for every mode (notably
-> `AddDbContextFactory` and pooling), so call `UseDddInterceptors(sp)` inside the
-> registration delegate. This works the same for `AddDbContext`,
-> `AddDbContextPool`, and `AddDbContextFactory`:
->
-> ```csharp
-> services.AddDbContextFactory<MyDbContext>((sp, options) => options
->     .UseNpgsql(connectionString)
->     .UseDddInterceptors<MyDbContext>(sp)); // attaches only MyDbContext's interceptors
-> ```
->
-> Only the interceptors belonging to the specified context are attached, so in a
-> multi-context app each context opts in independently and no per-save context
-> filtering is needed.
-
----
+Apply EF migrations for the aggregate and outbox tables before starting the app.
+For the configuration of pooled and factory contexts, see the
+[EF integration guide](Wiaoj.Ddd.EntityFrameworkCore/README.md).
 
 ## 🏗️ Architecture & Concepts
 
@@ -190,7 +140,7 @@ An event with five post-commit handlers writes five rows, not one. Each is claim
 
 This is what confines a failure to the handler that failed. With a single row per event, a handler that throws sends the *whole* event back to the queue, so the four handlers that already succeeded run again on every retry — which silently requires every handler to be idempotent, whether or not anyone wrote that down.
 
-The trade-off worth knowing: the handler set is read when the row is written. A handler introduced by a later deployment does not retroactively gain rows for events already enqueued. In practice the queue drains in seconds, so the window is a deployment, and a new handler processing historical events is usually not wanted anyway — that is replay, and replay should be deliberate.
+The trade-off worth knowing: the handler set is read when the row is written. A handler introduced by a later deployment does not retroactively gain rows for events already enqueued. Historical delivery to a newly added handler is a replay; do it deliberately rather than assuming registration backfills the queue.
 
 ### Aliases, not type names
 
@@ -204,7 +154,7 @@ public sealed record OrderCreated(...) : IDomainEvent;
 public sealed class NotifyCustomer : IPostDomainEventHandler<OrderCreated> { ... }
 ```
 
-Without an alias the fallback is the type's full name, which survives an assembly rename and every version bump but still breaks when you move the type to another namespace. Give anything that reaches the outbox an alias and version it; renaming the type and hoping is how queued rows become unresolvable.
+The fallback is a compact type name built from the namespace, type and generic arguments, without assembly or version data. Moving a type to another namespace can still orphan queued rows. Give durable event and handler contracts explicit aliases and keep them resolvable for as long as older rows can remain queued.
 
 ### Retry, backoff and dead-letter
 
@@ -250,12 +200,6 @@ The one thing the library cannot write for you is the partial-index filter, beca
 outbox.PendingIndexFilter = "\"processed_at_ticks\" IS NULL AND \"dead_lettered_at_ticks\" IS NULL";
 ```
 
-### Aliases and the fallback
-
-Without an attribute the alias is a compact, stable form of the type name: namespace, type name, and generic arguments by the same rule. It deliberately carries no assembly, version or culture — `Type.FullName` embeds all three for a closed generic, which both blows past any sane column width (400+ characters for a two-argument type) and changes on a version bump, orphaning rows already written.
-
-It still changes if a type moves namespace, which is what the attribute is for.
-
 ### Timestamps
 
 Timestamps are stored as UTC ticks rather than `DateTimeOffset`, because the claim query does nothing but order and compare on them and not every provider can translate that on a `DateTimeOffset` column — SQLite refuses both. Integers work everywhere and index more cheaply.
@@ -279,6 +223,7 @@ Registering the DDD services without that options hook does not install the inte
 | `AddDbContext` | The application's scope. |
 | `AddDbContextPool` | The scope borrows one instance and returns it to the pool. |
 | `AddDbContextFactory` / `AddPooledDbContextFactory` | The caller disposes a context it explicitly obtains from the factory. |
+| Only `IDbContextFactory<TContext>` is registered | The caller and worker each create and dispose their own context. |
 | Caller-created `DbContext` | The caller attaches interceptors and disposes the context. |
 
 The outbox worker opens its own scope per batch. It prefers a registered scoped
@@ -290,6 +235,11 @@ or a factory for the worker, or disable the worker and process the outbox elsewh
 A context is never a singleton shared by operations. With pooling, one physical
 instance can serve successive independent leases; do not keep tenant or request
 state in the instance across leases.
+
+The integration suite exercises these six modes against real SQLite: audit, pre-commit
+dispatch, rollback, durable outbox and worker processing. Pooling tests check that
+the same physical object can be reused without carrying the failed lease forward.
+The matrix does not substitute for testing a different database provider.
 
 #### Migration from generic repositories and unit of work
 
@@ -305,21 +255,21 @@ that is already saving.
 
 A failure or cancellation in the EF pre-commit domain event pipeline invalidates that
 DbContext lease for further saves. The first save still throws the original error.
-The interceptor rejects any subsequent save on that lease rather than allowing cleared
+The dispatcher rejects any subsequent save on that lease rather than allowing cleared
 event queues or partially changed tracked objects to persist without their outbox rows.
 
 If you own an explicit database transaction, roll it back and dispose it yourself. Dispose
 the failed context/scope, then reload state and reapply the command in a fresh scope and
 context. A new checkout from the pool is a fresh lease, even if EF reuses the same object.
-Pre-commit handlers may be invoked again on retry. Stage changes in the live context and
-keep external side effects out of pre-commit handlers. The outbox does not promise
-exactly-once handler delivery.
+Pre-commit handlers may run again after the command is replayed. Keep them free of
+external side effects. Post-commit handlers should be idempotent: a crash after a handler
+acts but before its acknowledgement is saved can repeat that handler.
 
 ### ⚠️ Known Limitations
 
 *   **Provider coverage.** PostgreSQL, SQL Server and SQLite have hand-written claim statements; the in-memory provider has a test-grade one. Any other provider throws on the first claim rather than guessing. PostgreSQL and SQL Server are covered by tests that pin the shape of their SQL — skip-locked semantics, single statement, parameters bound rather than interpolated — but are not executed against a live server here.
 *   **Fan-out is fixed at enqueue time.** See *One row per (event, handler)* above.
-*   **Synchronous `SaveChanges()` is not intercepted.** Both interceptors override only the async path, so a synchronous save enqueues nothing and stamps nothing.
+*   **Use `SaveChangesAsync()` for DDD hooks.** Synchronous saves do not audit, dispatch or enqueue. An already invalidated context lease rejects both sync and async saves.
 
 ## 📄 License
 
