@@ -43,8 +43,25 @@ worker scheduling, storage read, and buffering/flush where applicable.
 
 This is not Redis/network performance, a multi-host sustained throughput
 measurement, or a hard 100,000-operations/second target. The separate real
-Redis fault suite verifies cross-process correctness, not an SLA. CounterKey
-formatting itself is not measured by the lookup benchmark.
+Redis fault suite verifies cross-process correctness, not an SLA.
+
+## CounterKey formatting (not lookup)
+
+```shell
+dotnet run --project benchmarks/Wiaoj.Benchmarks.DistributedCounter -c Release -- --filter '*CounterKeyFormatting*'
+```
+
+Four paths format preconstructed ASCII and multibyte Unicode keys into
+exact-size, reused UTF-16 or UTF-8 destinations. Compare only within the same
+encoding and input: typed CounterKey vs BCL copy/encoding. Global setup checks
+the exact written characters or bytes and the length before measurement.
+Parsing, validation, key construction, buffer allocation and strings returned
+by other APIs are outside the measurement. Inspect MemoryDiagnoser's allocation
+columns from a measured job; `Dry` verifies behavior only. The targeted workflow also runs these eight
+formatting scenarios as `Short`, keeping measured allocation evidence
+separate from the setup-oriented Dry job. A 0 B report for
+these cases would not guarantee zero allocations for key construction,
+undersized destinations, lookup of new keys or the entire batch API.
 
 ## Sustained acknowledged work over loopback Redis
 
