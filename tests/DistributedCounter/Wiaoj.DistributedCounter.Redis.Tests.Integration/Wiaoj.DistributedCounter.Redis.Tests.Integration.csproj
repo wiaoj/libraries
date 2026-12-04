@@ -7,11 +7,13 @@
   <ItemGroup>
     <PackageReference Include="coverlet.MTP" />
     <PackageReference Include="Testcontainers.Redis" />
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
 	<PackageReference Include="xunit.v3" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\..\..\src\DistributedCounter\Wiaoj.DistributedCounter.Redis\Wiaoj.DistributedCounter.Redis.csproj" />
+    <ProjectReference Include="../../../src/Resilience/Wiaoj.Resilience/Wiaoj.Resilience.csproj" />
   </ItemGroup>
 
   <ItemGroup>

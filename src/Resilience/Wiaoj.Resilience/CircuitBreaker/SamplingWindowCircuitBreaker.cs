@@ -10,7 +10,7 @@ namespace Wiaoj.Resilience;
 /// Implements an atomic percentage-based circuit breaker strategy calculating error rates over rolling time windows.
 /// Uses bounded concurrent probe gating during half-open recovery.
 /// </summary>
-public sealed class SamplingWindowCircuitBreaker : ICircuitBreaker {
+public sealed class SamplingWindowCircuitBreaker : ICircuitBreaker, IRevertibleCircuitAdmission {
     private const string StrategyName = "SamplingWindow"; 
 
     private readonly IDistributedCounterFactory _counterFactory;
@@ -56,50 +56,59 @@ public sealed class SamplingWindowCircuitBreaker : ICircuitBreaker {
     }
 
     /// <inheritdoc/>
-    public async ValueTask<CircuitExecutionDecision> TryAcquireAsync(string key, CancellationToken cancellationToken = default) {
+    public async ValueTask<CircuitExecutionDecision> TryAcquireAsync(string key, CancellationToken cancellationToken = default) =>
+        (await this.AcquireForCompositionAsync(key, cancellationToken).ConfigureAwait(false)).Decision;
+
+    ValueTask<CircuitProbeAdmission> IRevertibleCircuitAdmission.AcquireForCompositionAsync(string key, CancellationToken cancellationToken) =>
+        this.AcquireForCompositionAsync(key, cancellationToken);
+
+    private async ValueTask<CircuitProbeAdmission> AcquireForCompositionAsync(string key, CancellationToken cancellationToken) {
         Preca.ThrowIfNullOrWhiteSpace(key);
         cancellationToken.ThrowIfCancellationRequested();
 
-        string trippedKey = FormatTrippedKey(key);
-        IDistributedCounter trippedCounter = this._counterFactory.Create<CircuitBreakerTag, string>(trippedKey);
+        IDistributedCounter tripped = this._counterFactory.Create<CircuitBreakerTag, string>(FormatTrippedKey(key));
+        while(true) {
+            CounterValue generation = await tripped.GetValueAsync(cancellationToken).ConfigureAwait(false);
+            if(generation.Value <= 0) {
+                CircuitExecutionDecision allowed = CircuitExecutionDecision.Allowed();
+                ResilienceDiagnostics.RecordDecision(this._logger, StrategyName, key, allowed);
+                return new(allowed);
+            }
 
-        CounterValue trippedVal = await trippedCounter.GetValueAsync(cancellationToken).ConfigureAwait(false);
-
-        if(trippedVal.Value > 0) {
             DateTimeOffset now = this._timeProvider.GetUtcNow();
-            DateTimeOffset blockedUntil = new(trippedVal.Value, TimeSpan.Zero);
-
+            DateTimeOffset blockedUntil = new(generation.Value, TimeSpan.Zero);
             if(blockedUntil > now) {
-                TimeSpan retryAfter = blockedUntil - now;
-                CircuitExecutionDecision deniedDecision = CircuitExecutionDecision.Denied(retryAfter);
-                ResilienceDiagnostics.RecordDecision(this._logger, StrategyName, key, deniedDecision);
-                return deniedDecision;
+                var denied = CircuitExecutionDecision.Denied(blockedUntil - now);
+                ResilienceDiagnostics.RecordDecision(this._logger, StrategyName, key, denied);
+                return new(denied);
             }
 
-            // Half-Open: Allow up to N permitted concurrent trial probes
-            string probeKey = FormatProbeKey(key);
-            IDistributedCounter probeCounter = this._counterFactory.Create<CircuitBreakerTag, string>(probeKey);
-
-            CounterLimitResult probeClaim = await probeCounter.TryIncrementAsync(
-                amount: 1,
-                limit: this._options.PermittedNumberOfCallsInHalfOpenState,
-                expiry: CounterExpiry.From(this._options.BreakDuration * 2),
-                cancellationToken).ConfigureAwait(false);
-
-            if(probeClaim.IsAllowed) {
-                CircuitExecutionDecision probeDecision = CircuitExecutionDecision.HalfOpenProbe();
-                ResilienceDiagnostics.RecordDecision(this._logger, StrategyName, key, probeDecision);
-                return probeDecision;
+            IProbeReservation? reservation = await CircuitProbeReservations.TryReserveAsync(this._counterFactory,
+                FormatProbeKey(key), this._options.PermittedNumberOfCallsInHalfOpenState, CounterExpiry.From(this._options.BreakDuration * 2),
+                this._logger, cancellationToken).ConfigureAwait(false);
+            if(reservation is null) {
+                var deniedProbe = CircuitExecutionDecision.Denied(TimeSpan.FromSeconds(1));
+                ResilienceDiagnostics.RecordDecision(this._logger, StrategyName, key, deniedProbe);
+                return new(deniedProbe);
             }
 
-            CircuitExecutionDecision deniedProbeDecision = CircuitExecutionDecision.Denied(TimeSpan.FromSeconds(1));
-            ResilienceDiagnostics.RecordDecision(this._logger, StrategyName, key, deniedProbeDecision);
-            return deniedProbeDecision;
+            bool keep = false;
+            try {
+                if(await tripped.GetValueAsync(cancellationToken).ConfigureAwait(false) == generation) {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    CircuitExecutionDecision probe = CircuitExecutionDecision.HalfOpenProbe();
+                    ResilienceDiagnostics.RecordDecision(this._logger, StrategyName, key, probe);
+                    keep = true;
+                    return new(probe, reservation);
+                }
+            } finally {
+                if(!keep) {
+                    await CircuitProbeReservations.ReleaseAsync(reservation, this._logger, key).ConfigureAwait(false);
+                }
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
         }
-
-        CircuitExecutionDecision allowedDecision = CircuitExecutionDecision.Allowed();
-        ResilienceDiagnostics.RecordDecision(this._logger, StrategyName, key, allowedDecision);
-        return allowedDecision;
     }
 
     /// <inheritdoc/>
@@ -129,11 +138,9 @@ public sealed class SamplingWindowCircuitBreaker : ICircuitBreaker {
         long windowId = GetCurrentWindowId();
         string successKey = FormatSuccessKey(key, windowId);
         string trippedKey = FormatTrippedKey(key);
-        string probeKey = FormatProbeKey(key);
 
         IDistributedCounter successCounter = this._counterFactory.Create<CircuitBreakerTag, string>(successKey);
         IDistributedCounter trippedCounter = this._counterFactory.Create<CircuitBreakerTag, string>(trippedKey);
-        IDistributedCounter probeCounter = this._counterFactory.Create<CircuitBreakerTag, string>(probeKey);
 
         CounterExpiry expiry = CounterExpiry.From(this._options.SamplingWindow * 2);
         await successCounter.IncrementAsync(1, expiry, cancellationToken).ConfigureAwait(false);
@@ -147,7 +154,6 @@ public sealed class SamplingWindowCircuitBreaker : ICircuitBreaker {
 
             if(now >= blockedUntil) {
                 await trippedCounter.ResetAsync(cancellationToken).ConfigureAwait(false);
-                await probeCounter.ResetAsync(cancellationToken).ConfigureAwait(false);
                 ResilienceDiagnostics.RecordSuccess(this._logger, StrategyName, key, wasRecovered: true);
                 return;
             }
@@ -161,13 +167,11 @@ public sealed class SamplingWindowCircuitBreaker : ICircuitBreaker {
         Preca.ThrowIfNullOrWhiteSpace(key);
 
         string trippedKey = FormatTrippedKey(key);
-        string probeKey = FormatProbeKey(key);
         IDistributedCounter trippedCounter = this._counterFactory.Create<CircuitBreakerTag, string>(trippedKey);
-        IDistributedCounter probeCounter = this._counterFactory.Create<CircuitBreakerTag, string>(probeKey);
 
         CounterValue currentTrip = await trippedCounter.GetValueAsync(cancellationToken).ConfigureAwait(false);
         if(currentTrip.Value > 0) {
-            await TripAsync(trippedCounter, probeCounter, cancellationToken).ConfigureAwait(false);
+            await TripAsync(key, trippedCounter, cancellationToken).ConfigureAwait(false);
             return;
         }
 
@@ -188,17 +192,20 @@ public sealed class SamplingWindowCircuitBreaker : ICircuitBreaker {
         ResilienceDiagnostics.RecordFailure(this._logger, StrategyName, key, failureRate);
 
         if(totalRequests >= this._options.MinimumThroughput && failureRate >= this._options.FailureRateThreshold) {
-            await TripAsync(trippedCounter, probeCounter, cancellationToken).ConfigureAwait(false);
+            await TripAsync(key, trippedCounter, cancellationToken).ConfigureAwait(false);
             ResilienceDiagnostics.RecordTrip(this._logger, StrategyName, key, "SamplingWindowFailureRateThresholdExceeded", this._options.BreakDuration);
         }
     }
 
-    private async ValueTask TripAsync(IDistributedCounter trippedCounter, IDistributedCounter probeCounter, CancellationToken cancellationToken) {
-        DateTimeOffset blockedUntil = this._timeProvider.GetUtcNow().Add(this._options.BreakDuration);
+    private async ValueTask TripAsync(string key, IDistributedCounter trippedCounter, CancellationToken cancellationToken) {
         CounterExpiry tripExpiry = CounterExpiry.From(this._options.BreakDuration * 2);
-
+        ProbeReservationGroup? oldProbes = await CircuitProbeReservations.CaptureForTripAsync(this._counterFactory,
+            FormatProbeKey(key), this._options.PermittedNumberOfCallsInHalfOpenState, tripExpiry, this._logger, cancellationToken).ConfigureAwait(false);
+        DateTimeOffset blockedUntil = this._timeProvider.GetUtcNow().Add(this._options.BreakDuration);
         await trippedCounter.SetAsync(blockedUntil.UtcTicks, tripExpiry, cancellationToken).ConfigureAwait(false);
-        await probeCounter.ResetAsync(cancellationToken).ConfigureAwait(false);
+        if(oldProbes is not null) {
+            await oldProbes.ReleaseAsync().ConfigureAwait(false);
+        }
     }
 
     private long GetCurrentWindowId() {

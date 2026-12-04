@@ -196,6 +196,28 @@ Retry-After are handled by the separate HTTP adapter.
 - Half-open recovery admits up to `PermittedNumberOfCallsInHalfOpenState` concurrent probes.
 
 ### 3. `CompositeCircuitBreaker`
+
+
+A composite evaluates tiers in registration order. If a later tier denies, throws,
+or is cancelled before admission completes, unused half-open reservations from the
+built-in tiers are released in reverse order without recording an operation outcome.
+The built-in fail-open decorator, typed resolution, and nested composites preserve
+this behavior. A custom ICircuitBreaker can still participate with its existing
+contract; a custom half-open tier does not supply a reservation for the composite
+to release and continues to own its own cleanup.
+
+In distributed use, built-in circuit state must be backed by immediate counters
+(the resilience registration configures these). Probe slots are stable per circuit,
+bounded by configured probe capacity, and released by exact owner comparison. The
+half-open and trip paths can use up to that many slot operations; use a small probe
+capacity. The closed fast path does not scan slots. When storage is unavailable a
+neutral release is best effort and an unreleased slot expires.
+
+Upgrade note: half-open probes now use versioned internal lease keys instead of the
+legacy probe count. Old and new nodes must not concurrently claim probes with the
+same policy prefix. For a rolling upgrade use distinct policy prefixes (independent
+circuit state), or drain/stop the old workers before enabling the new ones. Do not
+delete shared state to mix generations.
 - Evaluates an ordered sequence of breaker tiers. Execution is permitted only if every tier allows it; the first denying tier short-circuits the rest and its `RetryAfter` is surfaced.
 - Useful for pairing a fast consecutive-failure trip with a slower percentage-based trip over a longer window.
 
