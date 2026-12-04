@@ -10,7 +10,7 @@ using Wiaoj.Querying.Parsers;
 namespace Wiaoj.Querying.OpenApi.Tests.Unit;
 
 /// <summary>
-/// A POST query endpoint reads its query from the body; the document describes that body, the statuses the binder
+/// POST and QUERY endpoints read their query from the body; the document describes that body, the statuses the binder
 /// returns for it, and — where QUERY is accepted — the Accept-Query response header (#145).
 /// </summary>
 [Trait("Category", "Unit")]
@@ -161,9 +161,11 @@ public sealed class QueryRequestBodyDocumentationTests {
             Assert.Contains(operation.Parameters!, p => p.Name == "Name");
         }
 
-        [Fact]
-        public void Should_Describe_Only_The_Body_When_Asked() {
-            OpenApiOperation operation = Transform("POST", ["POST"], options: new QueryOpenApiOptions {
+        [Theory]
+        [InlineData("POST")]
+        [InlineData("QUERY")]
+        public void Should_Describe_Only_The_Body_When_Asked(string method) {
+            OpenApiOperation operation = Transform(method, [method], options: new QueryOpenApiOptions {
                 RequestBodyDescription = QueryRequestBodyDescription.BodyOnly
             });
 
@@ -171,9 +173,11 @@ public sealed class QueryRequestBodyDocumentationTests {
             Assert.NotNull(operation.RequestBody);
         }
 
-        [Fact]
-        public void Should_Document_The_Statuses_The_Binder_Returns_For_A_Body() {
-            OpenApiOperation operation = Transform("POST", ["POST"]);
+        [Theory]
+        [InlineData("POST")]
+        [InlineData("QUERY")]
+        public void Should_Document_The_Statuses_The_Binder_Returns_For_A_Body(string method) {
+            OpenApiOperation operation = Transform(method, [method]);
 
             Assert.True(operation.Responses!.ContainsKey("413"));
             OpenApiResponse unsupported = Assert.IsType<OpenApiResponse>(operation.Responses["415"]);
