@@ -11,6 +11,22 @@ Keep the existing project and assembly names when moving files. Update project
 references, solution entries, test filters and documented commands as applicable.
 Use `Wiaoj.Libs.slnx` rather than adding a solution for each family.
 
+## Running tests
+
+Run the whole test suite from the repository root without selecting sample or
+benchmark projects:
+
+```sh
+dotnet test --solution .github/test-filters/all-tests.slnf -c Release -p:GeneratePackageOnBuild=false
+```
+
+The full suite includes Redis integration tests that require a container
+engine. Windows CI derives its non-container selection from the same filter.
+When adding a test project, add it to both `Wiaoj.Libs.slnx` and
+`.github/test-filters/all-tests.slnf`; CI checks that the lists match the
+tracked projects under `tests/`. The full solution remains the entry point
+for building samples and benchmarks.
+
 ## NuGet packaging
 
 - Preserve each project's target frameworks, assembly name, package ID, and
