@@ -1,4 +1,6 @@
+using System.Runtime.CompilerServices;
 using Wiaoj.Preconditions;
+using Wiaoj.Primitives.Buffers;
 
 namespace Wiaoj.Querying;
 
@@ -6,6 +8,13 @@ namespace Wiaoj.Querying;
 /// Operations on a <see cref="QueryRequest"/> that need to know which schema it is meant for.
 /// </summary>
 public static class QueryRequestSchemaExtensions {
+    // A request uses up to five sort keys by default; larger partitions still use pooled overflow.
+    private const int InlineSortCapacity = 5;
+
+    [InlineArray(InlineSortCapacity)]
+    private struct SortScratch {
+        private SortNode _first;
+    }
 
     /// <summary>
     /// Splits a request into the part <paramref name="schema"/> owns and the part it does not.
@@ -46,23 +55,21 @@ public static class QueryRequestSchemaExtensions {
             (Owns(schema, filter.Field) ? ownedFilters : otherFilters).Add(filter);
         }
 
-        List<SortNode> ownedSort = [];
-        List<SortNode> otherSort = [];
-
-        foreach(SortNode node in request.Sort.Nodes) {
-            (Owns(schema, node.Field) ? ownedSort : otherSort).Add(node);
-        }
+        Sort requestedSort = request.Sort;
+        (Sort ownedSort, Sort otherSort) = requestedSort.IsEmpty
+            ? (Sort.Empty, Sort.Empty)
+            : PartitionSort(requestedSort, schema);
 
         bool searches = schema.SearchSelectors.Count > 0;
 
         QueryRequest owned = new(
             searches ? request.Q : Q.Empty,
-            ToSort(ownedSort),
+            ownedSort,
             ownedFilters);
 
         QueryRequest remainder = new(
             searches ? Q.Empty : request.Q,
-            ToSort(otherSort),
+            otherSort,
             otherFilters);
 
         return (owned, remainder);
@@ -72,7 +79,25 @@ public static class QueryRequestSchemaExtensions {
         return !schema.IsParameterIgnored(field) && schema.TryGetProperty(field, out _);
     }
 
-    private static Sort ToSort(List<SortNode> nodes) {
-        return nodes.Count == 0 ? Sort.Empty : new Sort([.. nodes]);
+    private static (Sort Owned, Sort Remainder) PartitionSort<T>(Sort sort, QuerySchema<T> schema) {
+        SortScratch ownedScratch = default;
+        SortScratch remainderScratch = default;
+        using ValueList<SortNode> owned = new(ownedScratch);
+        using ValueList<SortNode> remainder = new(remainderScratch);
+
+        foreach(SortNode node in sort.Nodes) {
+            if(Owns(schema, node.Field)) {
+                owned.Add(node);
+            } else {
+                remainder.Add(node);
+            }
+        }
+
+        // Sort owns its result arrays; nothing can reference the stack or pooled buffers after disposal.
+        return (ToSort(owned.AsSpan()), ToSort(remainder.AsSpan()));
+    }
+
+    private static Sort ToSort(ReadOnlySpan<SortNode> nodes) {
+        return nodes.IsEmpty ? Sort.Empty : new Sort(nodes.ToArray());
     }
 }
