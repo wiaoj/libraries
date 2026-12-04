@@ -10,11 +10,14 @@ using Wiaoj.Pagination.Signing;
 // In the host's existing Wiaoj.Security registration, after the provider and store.
 security.AddManagedProtector<AssetCursorContext>();
 
-builder.Services.AddPagination()
-    .AddKeysetCursorSigning<CatalogAssetsCursor, AssetCursorContext>(
-        builder.Configuration.GetSection("CursorSigning:CatalogAssets"))
-    .AddKeysetCursorSigning<ExportAssetsCursor, AssetCursorContext>(
+builder.Services.AddPagination(pagination =>
+{
+    pagination.AddAspNetCoreDefaults();
+    pagination.AddKeysetCursorSigning<CatalogAssetsCursor, AssetCursorContext>(
+        builder.Configuration.GetSection("CursorSigning:CatalogAssets"));
+    pagination.AddKeysetCursorSigning<ExportAssetsCursor, AssetCursorContext>(
         builder.Configuration.GetSection("CursorSigning:ExportAssets"));
+});
 
 // Repeat this pattern on an export endpoint with IKeysetCursorSigning<ExportAssetsCursor> if it should sign too.
 app.MapGet("/catalog/assets", (

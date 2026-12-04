@@ -111,7 +111,8 @@ app.Run();
 Set the defaults once for the application:
 
 ```csharp
-builder.Services.AddPagination().AddAspNetCoreDefaults(options => options.EnableETag = false);
+builder.Services.AddPagination(pagination =>
+    pagination.AddAspNetCoreDefaults(options => options.EnableETag = false));
 ```
 
 Every `.WithPagination()` endpoint then uses them. An endpoint that differs states only the difference — its callback applies **on top of** the application's settings, not on top of fresh defaults:
@@ -121,7 +122,7 @@ app.MapGet("/api/logs", ...)
    .WithPagination(options => options.EnableLinkHeaders = false);   // ETag stays off, from the application
 ```
 
-Settings layer: library defaults → `AddPagination` → the endpoint. `AddPagination` is optional; an application that never calls it keeps the library defaults. The OpenAPI document is resolved the same way from the same metadata, so it never advertises an ETag the application turned off.
+Settings layer: library defaults → `AddAspNetCoreDefaults` → the endpoint. Selecting ASP.NET defaults is optional; an application that never selects them keeps the library defaults. The OpenAPI document is resolved the same way from the same metadata, so it never advertises an ETag the application turned off.
 
 ---
 

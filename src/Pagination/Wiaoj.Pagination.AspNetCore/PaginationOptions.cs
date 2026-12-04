@@ -4,7 +4,7 @@ namespace Wiaoj.Pagination.AspNetCore;
 /// Provides configuration options for ASP.NET Core pagination middleware and endpoint filters.
 /// </summary>
 /// <remarks>
-/// Set application-wide with <c>services.AddPagination().AddAspNetCoreDefaults(...)</c>; an endpoint's
+/// Set application-wide with <c>AddAspNetCoreDefaults(...)</c> on the Pagination builder; an endpoint's
 /// <c>WithPagination(options =&gt; ...)</c> then applies on top of those, not on top of fresh defaults.
 /// </remarks>
 public sealed class PaginationOptions {

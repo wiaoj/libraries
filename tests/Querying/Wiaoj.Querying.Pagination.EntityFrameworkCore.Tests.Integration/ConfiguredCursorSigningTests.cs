@@ -121,10 +121,13 @@ public sealed class ConfiguredCursorSigningTests {
         builder.Services.AddWiaojSecurity().AddManagedProtector<CursorContext>();
         builder.Services.Replace(ServiceDescriptor.Singleton<IMasterKeyProvider, FakeMasterKeyProvider>());
         builder.Services.Replace(ServiceDescriptor.Singleton<IEncryptionKeyStore, InMemoryEncryptionKeyStore>());
-        builder.Services.AddQuerying(querying => querying
-            .AddKeysetCursorSigning<CatalogAssetsCursor, CursorContext>(builder.Configuration.GetSection(CatalogSection))
-            .AddKeysetCursorSigning<ExportAssetsCursor, CursorContext>(builder.Configuration.GetSection(ExportSection))
-            .AddKeysetCursorSigning<CursorContext>(nameof(CatalogAssetsCursor), builder.Configuration.GetSection(ExportSection)));
+        builder.Services.AddQuerying();
+        builder.Services.AddPagination(pagination => {
+            pagination.AddAspNetCoreDefaults();
+            pagination.AddKeysetCursorSigning<CatalogAssetsCursor, CursorContext>(builder.Configuration.GetSection(CatalogSection));
+            pagination.AddKeysetCursorSigning<ExportAssetsCursor, CursorContext>(builder.Configuration.GetSection(ExportSection));
+            pagination.AddKeysetCursorSigning<CursorContext>(nameof(CatalogAssetsCursor), builder.Configuration.GetSection(ExportSection));
+        });
         KeysetAssetSchema schema = new();
         builder.Services.AddSingleton(schema);
         await using WebApplication app = builder.Build();

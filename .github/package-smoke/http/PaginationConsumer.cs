@@ -1,25 +1,20 @@
 using System.Net;
 using Wiaoj.Http;
 using Wiaoj.Pagination;
-using Wiaoj.Pagination.AspNetCore;
 using Wiaoj.Primitives.Collections;
-using Microsoft.Extensions.Options;
 
 var builder = WebApplication.CreateSlimBuilder();
 builder.WebHost.UseUrls("http://127.0.0.1:0");
-IPaginationBuilder pagination = builder.Services.AddPagination();
-Check(ReferenceEquals(builder.Services, pagination.Services), "Use the original service collection.");
-pagination.AddAspNetCoreDefaults(options => options.EnableETag = false);
-
-var legacyBuilder = WebApplication.CreateSlimBuilder();
-IServiceCollection legacy = legacyBuilder.Services;
-IServiceCollection legacyReturned = legacy.AddPagination(options => options.EnableLinkHeaders = false);
-Check(ReferenceEquals(legacy, legacyReturned), "The published callback overload should still return the service collection.");
-await using (var legacyHost = legacyBuilder.Build()) {
-    var legacyDefaults = legacyHost.Services.GetRequiredService<IOptions<PaginationOptions>>().Value;
-    Check(!legacyDefaults.EnableLinkHeaders && legacyDefaults.EnableETag, "The published callback still applies ASP.NET defaults.");
-}
+IServiceCollection services = builder.Services;
+IServiceCollection configured = services.AddPagination(pagination =>
+{
+    Check(ReferenceEquals(services, pagination.Services), "Use the original service collection inside the callback.");
+    pagination.AddAspNetCoreDefaults(options => options.EnableETag = false);
+});
+Check(ReferenceEquals(services, configured), "The builder callback should return the service collection.");
+configured.AddSingleton(new SmokeProbe());
 await using var app = builder.Build();
+Check(app.Services.GetRequiredService<SmokeProbe>() is not null, "Unrelated chained registration should resolve.");
 app.UsePathBase("/api");
 app.MapGet("/items", () => TypedResults.Ok(new PagedResult<string>(
     new EquatableArray<string>("answer"),
@@ -63,3 +58,5 @@ static void Check(bool condition, string message) {
         throw new InvalidOperationException(message);
     }
 }
+
+internal sealed class SmokeProbe;

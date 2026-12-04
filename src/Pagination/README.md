@@ -6,14 +6,18 @@ A modular, high-performance pagination toolkit for .NET applications supporting 
 
 ## Compose host features
 
-`services.AddPagination()` returns a transport-neutral builder over the same service collection. It registers no HTTP defaults or signing policy on its own. Select features from their adapters:
+`services.AddPagination(pagination => ...)` configures a transport-neutral builder and returns the original service collection for chaining. Select features from their adapters:
 
 ```csharp
-services.AddPagination()
-    .AddAspNetCoreDefaults(options => options.EnableETag = false);
+services.AddPagination(pagination =>
+{
+    pagination.AddAspNetCoreDefaults(options => options.EnableETag = false);
+    // If installed, configure signing here with AddKeysetCursorSigning<TProfile, TContext>(section).
+})
+.AddSingleton<OtherService>();
 ```
 
-Add `AddKeysetCursorSigning<TProfile, TContext>(section)` only for an explicitly used signing profile. The ASP.NET adapter still accepts the published `services.AddPagination(options => ...)` overload. If you previously chained another service-collection method after a no-argument `AddPagination()`, use `AddPagination().AddAspNetCoreDefaults().Services` to preserve explicit ASP.NET defaults, or `AddPagination().Services` for transport-neutral composition.
+The no-argument `services.AddPagination()` returns the same builder for fluent composition and registers no features by itself. **Migration:** the former ASP.NET-only `services.AddPagination(options => ...)` callback now receives a pagination builder, not options. Move the options callback into `pagination.AddAspNetCoreDefaults(options => ...)`. This removes the previous ASP.NET overload; recompile applications against the new version.
 
 ## Packages
 
@@ -22,7 +26,7 @@ Add `AddKeysetCursorSigning<TProfile, TContext>(section)` only for an explicitly
 | **`Wiaoj.Pagination`** | Core primitives, request/response records, cursor tokens, HMAC signing, and JSON converters. Zero external dependencies. | Domain, Application, Contracts |
 | [**`Wiaoj.Pagination.Signing`**](Wiaoj.Pagination.Signing/README.md) | Optional deterministic signing and key rotation for opaque cursor payloads, with host DI profiles. | Application, Infrastructure |
 | **`Wiaoj.Pagination.EntityFrameworkCore`** | Asynchronous LINQ query extensions (`ToPagedResultAsync`, `ToCursorResultAsync`) optimized for relational databases. | Infrastructure, Persistence |
-| **`Wiaoj.Pagination.AspNetCore`** | RFC 8288 Link headers, RFC 6648 metadata, and XxHash3 ETag evaluation (304 Not Modified) for Minimal APIs. Application-wide settings with `AddPagination().AddAspNetCoreDefaults(...)`, and envelope responses with `WithPagination<TResponse>(r => r.Metadata)`. | Web API, Presentation |
+| **`Wiaoj.Pagination.AspNetCore`** | RFC 8288 Link headers, RFC 6648 metadata, and XxHash3 ETag evaluation (304 Not Modified) for Minimal APIs. Application-wide settings with `AddPagination(pagination => pagination.AddAspNetCoreDefaults(...))`, and envelope responses with `WithPagination<TResponse>(r => r.Metadata)`. | Web API, Presentation |
 | **`Wiaoj.Pagination.OpenApi`** | Documents what `WithPagination()` does — paging parameters, `Link` / `ETag` headers, `304` — and the real shape of `PagedResult<T>` / `CursorResult<T>`. | Web API, Presentation |
 | [**`Wiaoj.Pagination.Client`**](Wiaoj.Pagination.Client/README.md) | Lazily reads typed JSON pages by following standard `Link: rel="next"` headers with `HttpClient`. | Client, SDK |
 

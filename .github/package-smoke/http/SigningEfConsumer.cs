@@ -11,8 +11,8 @@ var configuration = new ConfigurationManager();
 configuration["CursorSigning:Catalog:Purpose"] = "catalog.v1";
 var services = new ServiceCollection();
 services.AddSingleton<ISubkeyDeriver<SmokeKeyContext>>(static _ => new SmokeKeyDeriver());
-services.AddPagination().AddKeysetCursorSigning<SmokeCursorProfile, SmokeKeyContext>(
-    configuration.GetSection("CursorSigning:Catalog"));
+services.AddPagination(pagination => pagination.AddKeysetCursorSigning<SmokeCursorProfile, SmokeKeyContext>(
+    configuration.GetSection("CursorSigning:Catalog")));
 using var serviceProvider = services.BuildServiceProvider();
 KeysetCursorSigning signing = serviceProvider.GetRequiredService<IKeysetCursorSigning<SmokeCursorProfile>>().Policy;
 

@@ -24,17 +24,6 @@ public static class PaginationServiceCollectionExtensions {
         return RegisterDefaults(builder, configure);
     }
 
-    /// <summary>
-    /// Registers ASP.NET Core pagination defaults using the legacy overload.
-    /// New host code should use <c>services.AddPagination().AddAspNetCoreDefaults(configure)</c>.
-    /// </summary>
-    /// <param name="services">The host's service collection.</param>
-    /// <param name="configure">An optional configuration callback for the ASP.NET Core defaults.</param>
-    /// <returns>The same service collection.</returns>
-    public static IServiceCollection AddPagination(
-        this IServiceCollection services, Action<PaginationOptions>? configure = null) =>
-        RegisterDefaults(PaginationBuilderServiceCollectionExtensions.AddPagination(services), configure).Services;
-
     private static IPaginationBuilder RegisterDefaults(IPaginationBuilder builder, Action<PaginationOptions>? configure) {
         Preca.ThrowIfNull(builder);
         OptionsBuilder<PaginationOptions> options = builder.Services.AddOptions<PaginationOptions>();

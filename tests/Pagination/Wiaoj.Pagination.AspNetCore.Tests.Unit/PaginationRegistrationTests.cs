@@ -15,6 +15,26 @@ public sealed class PaginationRegistrationTests {
     }
 
     [Fact]
+    public void Callback_configures_pagination_once_and_allows_unrelated_service_chaining() {
+        var services = new ServiceCollection();
+        int callbacks = 0;
+        IServiceCollection configured = services.AddPagination(pagination => {
+            Assert.Same(services, pagination.Services);
+            callbacks++;
+            pagination.AddAspNetCoreDefaults(options => options.EnableETag = false);
+        });
+        configured.AddSingleton(new ChainedService());
+
+        Assert.Same(services, configured);
+        Assert.Equal(1, callbacks);
+        using ServiceProvider provider = configured.BuildServiceProvider();
+        Assert.NotNull(provider.GetRequiredService<ChainedService>());
+        Assert.False(provider.GetRequiredService<IOptions<PaginationOptions>>().Value.EnableETag);
+    }
+
+    private sealed class ChainedService;
+
+    [Fact]
     public void Aspnet_defaults_layer_in_order_and_are_isolated_per_container() {
         var firstServices = new ServiceCollection();
         IPaginationBuilder first = firstServices.AddPagination();

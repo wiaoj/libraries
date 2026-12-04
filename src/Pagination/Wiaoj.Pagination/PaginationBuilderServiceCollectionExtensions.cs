@@ -15,6 +15,17 @@ public static class PaginationBuilderServiceCollectionExtensions {
         return new PaginationBuilder(services);
     }
 
+    /// <summary>Configures explicitly selected pagination integrations and returns the original service collection.</summary>
+    /// <param name="services">The host's service collection.</param>
+    /// <param name="configure">The callback that composes pagination integrations.</param>
+    /// <returns>The original service collection for further registration.</returns>
+    public static IServiceCollection AddPagination(
+        this IServiceCollection services, Action<IPaginationBuilder> configure) {
+        Preca.ThrowIfNull(configure);
+        configure(services.AddPagination());
+        return services;
+    }
+
     private sealed class PaginationBuilder(IServiceCollection services) : IPaginationBuilder {
         public IServiceCollection Services { get; } = services;
     }
