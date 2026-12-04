@@ -1,0 +1,35 @@
+name: Serialization package wire baseline
+on:
+  pull_request:
+    paths:
+      - 'src/Serialization/**'
+      - 'src/Preconditions/**'
+      - 'src/Extensions/DependencyInjection/**'
+      - 'src/Directory.Build.*'
+      - 'Directory.Build.*'
+      - 'tests/Serialization/**'
+      - '.github/package-smoke/serialization-baseline/**'
+      - '.github/workflows/serialization-wire-baseline.yml'
+      - 'Directory.Packages.props'
+      - 'global.json'
+permissions:
+  contents: read
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          global-json-file: global.json
+      - name: Compare two isolated NuGet consumer builds in both directions
+        shell: bash
+        run: bash .github/package-smoke/serialization-baseline/run.sh
