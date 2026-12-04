@@ -1,9 +1,7 @@
-﻿using BenchmarkDotNet.Running;
+using BenchmarkDotNet.Running;
 
 namespace Wiaoj.Benchmarks.DistributedCounter;
 
-internal class Program {
-    static void Main(string[] args) {
-        var _ = BenchmarkRunner.Run(typeof(Program).Assembly);
-    }
+internal static class Program {
+    private static void Main(string[] args) => BenchmarkSwitcher.FromAssembly(typeof(Program).Assembly).Run(args);
 }
