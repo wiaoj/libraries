@@ -27,3 +27,9 @@ services.AddKeysetCursorSigning<CatalogCursorProfile, CatalogKeyContext>(
 ```
 
 Register the matching Wiaoj.Security subkey deriver in the host. Configuration contains only the non-secret `Purpose`. Inject `IKeysetCursorSigning<CatalogCursorProfile>` and pass its policy explicitly; the named registration overload remains available for apps that choose profiles at runtime. The Querying EF fluent registration delegates to the same services. Do not place raw keys in configuration.
+
+## Package boundary and upgrades
+
+Applications using only cursor signing can reference `Wiaoj.Pagination.Signing` directly. `Wiaoj.Querying.Pagination.EntityFrameworkCore` references it transitively: installing the EF adapter provides the types, but no endpoint signs cursors unless it explicitly passes a signing policy. Consumers of the pre-split drafts move their signing imports to `using Wiaoj.Pagination.Signing;`; the Querying builder call and existing signed cursors remain unchanged.
+
+The signing package and EF adapter must be included in the same separately approved release. The package smoke workflow tests local candidates only; it does not publish them.

@@ -45,6 +45,26 @@ jobs:
           done
           dotnet run --file .github/package-smoke/http/Smoke.cs -- "$feed"
           dotnet run --file .github/package-smoke/http/Smoke.cs -- "$feed" --client
+      - name: Prove signing-only and EF adapter consumption from NuGet packages
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          feed="$(mktemp -d "${RUNNER_TEMP}/wiaoj-signing-feed-XXXXX")"
+          trap 'rm -rf -- "$feed"' EXIT
+          for project in \
+            src/Preconditions/Wiaoj.Preconditions/Wiaoj.Preconditions.csproj \
+            src/Extensions/Primitives/Wiaoj.Primitives/Wiaoj.Primitives.csproj \
+            src/Extensions/Security/Wiaoj.Security.Abstractions/Wiaoj.Security.Abstractions.csproj \
+            src/Http/Wiaoj.Http/Wiaoj.Http.csproj \
+            src/Pagination/Wiaoj.Pagination/Wiaoj.Pagination.csproj \
+            src/Pagination/Wiaoj.Pagination.Signing/Wiaoj.Pagination.Signing.csproj \
+            src/Pagination/Wiaoj.Pagination.EntityFrameworkCore/Wiaoj.Pagination.EntityFrameworkCore.csproj \
+            src/Querying/Wiaoj.Querying.Abstractions/Wiaoj.Querying.Abstractions.csproj \
+            src/Querying/Wiaoj.Querying/Wiaoj.Querying.csproj \
+            src/Querying/Wiaoj.Querying.Pagination.EntityFrameworkCore/Wiaoj.Querying.Pagination.EntityFrameworkCore.csproj; do
+            dotnet pack "$project" -c Release -o "$feed" -p:GeneratePackageOnBuild=false -p:EnablePackageValidation=false
+          done
+          dotnet run --file .github/package-smoke/http/Smoke.cs -- "$feed" --signing
       - name: Validate Pagination release package
         if: ${{ !cancelled() }}
         run: dotnet pack src/Pagination/Wiaoj.Pagination/Wiaoj.Pagination.csproj -c Release -o TestResults/packages
