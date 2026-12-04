@@ -23,12 +23,29 @@ jobs:
       - run: dotnet build samples/Wiaoj.Samples.Http.AspNetCore/Wiaoj.Samples.Http.AspNetCore.csproj -c Release
       - run: dotnet build benchmarks/Wiaoj.Benchmarks.Http -c Release -p:GeneratePackageOnBuild=false
       - run: dotnet run --project benchmarks/Wiaoj.Benchmarks.Http -c Release --no-build -- --verify-only
-      - run: dotnet pack src/Pagination/Wiaoj.Pagination/Wiaoj.Pagination.csproj -c Release -o TestResults/packages
+      # These local-only artifacts verify real consumption, not release eligibility.
+      # Keep the normal package-validation commands below independent and blocking.
+      - name: Build isolated smoke candidates and test NuGet consumption
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          feed="$(mktemp -d "${RUNNER_TEMP}/wiaoj-smoke-feed-XXXXX")"
+          trap 'rm -rf -- "$feed"' EXIT
+          for project in \
+            src/Preconditions/Wiaoj.Preconditions/Wiaoj.Preconditions.csproj \
+            src/Extensions/Primitives/Wiaoj.Primitives/Wiaoj.Primitives.csproj \
+            src/Pagination/Wiaoj.Pagination/Wiaoj.Pagination.csproj \
+            src/Pagination/Wiaoj.Pagination.AspNetCore/Wiaoj.Pagination.AspNetCore.csproj; do
+            dotnet pack "$project" -c Release -o "$feed" -p:GeneratePackageOnBuild=false -p:EnablePackageValidation=false
+          done
+          dotnet run --file .github/package-smoke/http/Smoke.cs -- "$feed"
+      - name: Validate Pagination release package
+        if: ${{ !cancelled() }}
+        run: dotnet pack src/Pagination/Wiaoj.Pagination/Wiaoj.Pagination.csproj -c Release -o TestResults/packages
       - run: dotnet pack src/Pagination/Wiaoj.Pagination.AspNetCore/Wiaoj.Pagination.AspNetCore.csproj -c Release -o TestResults/packages
       - run: dotnet pack src/Pagination/Wiaoj.Pagination.EntityFrameworkCore/Wiaoj.Pagination.EntityFrameworkCore.csproj -c Release -o TestResults/packages
       - run: dotnet pack src/Preconditions/Wiaoj.Preconditions/Wiaoj.Preconditions.csproj -c Release -p:GeneratePackageOnBuild=false -o TestResults/packages
       - run: dotnet pack src/Extensions/Primitives/Wiaoj.Primitives/Wiaoj.Primitives.csproj -c Release -p:GeneratePackageOnBuild=false -o TestResults/packages
-      - run: dotnet run --file .github/package-smoke/http/Smoke.cs -- TestResults/packages
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
