@@ -143,32 +143,43 @@ public sealed class StaleJobRecoveryIntegrationTests {
             await releaseRetry.Task;
         };
 
-        WebApplication pod = CreateApp(timeProvider, sharedStore, endpointResolver, instanceId: "k8s-pod-live");
+        await using WebApplication pod = CreateApp(timeProvider, sharedStore, endpointResolver, instanceId: "k8s-pod-live");
         await pod.StartAsync(ct);
 
         WebhookDeliveryHandle handle = await pod.Services.GetRequiredService<IWebhookDispatcher>()
             .DispatchAsync(endpointId, new RecoveryTestEvent("ORD-LIVE-41", 10m), cancellationToken: ct);
-        Assert.NotNull(await WaitForJobStatusAsync(sharedStore, handle.JobId, WebhookJobStatus.Retrying, TimeSpan.FromSeconds(5), ct));
+        WebhookJobRecord? retrying = await WaitForJobStatusAsync(sharedStore, handle.JobId, WebhookJobStatus.Retrying, TimeSpan.FromSeconds(5), ct);
+        Assert.NotNull(retrying);
+        Assert.Equal(WebhookJobStatus.Retrying, retrying.Status);
 
-        // The pod is alive: its delayed scheduler fires the retry, which is now being delivered.
+        // Advance the store/recovery clock. The in-memory transport schedules
+        // its own delay on TimeProvider.System, so give the receiver time after it.
         timeProvider.Advance(TimeSpan.FromSeconds(10));
-        await retryArrived.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
 
-        // A recovery sweep while that delivery is in progress must not enqueue the job a second time.
-        int recovered = await pod.Services.GetRequiredService<StaleJobRecoveryService>().SweepAndRecoverAsync(ct);
-        releaseRetry.SetResult();
+        int recovered;
+        try {
+            await retryArrived.Task.WaitAsync(ScheduledRetryDelay + ReceiverGracePeriod, ct);
+
+            // Sweep only after the receiver confirms the retry is in progress.
+            recovered = await pod.Services.GetRequiredService<StaleJobRecoveryService>().SweepAndRecoverAsync(ct);
+        }
+        finally {
+            releaseRetry.TrySetResult();
+        }
 
         WebhookJobRecord? delivered = await WaitForJobStatusAsync(sharedStore, handle.JobId, WebhookJobStatus.Delivered, TimeSpan.FromSeconds(5), ct);
         await Task.Delay(500, ct); // let a wrongly re-enqueued copy reach the receiver
 
         Assert.Equal(0, recovered);
         Assert.NotNull(delivered);
+        Assert.Equal(WebhookJobStatus.Delivered, delivered.Status);
         Assert.Equal(2, this._endpointAttemptCounters["ep_recovery_live_01"]);
 
         await pod.StopAsync(ct);
-        await pod.DisposeAsync();
     }
 
+    private static readonly TimeSpan ScheduledRetryDelay = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan ReceiverGracePeriod = TimeSpan.FromSeconds(5);
     private Func<Task>? _beforeSecondAttemptResponds;
 
     private WebApplication CreateApp(
@@ -197,7 +208,7 @@ public sealed class StaleJobRecoveryIntegrationTests {
                     .AllowPrivateNetworks()
                     .UseExponentialBackoffRetry(new ExponentialBackoffOptions {
                         MaxAttempts = 3,
-                        InitialDelay = TimeSpan.FromSeconds(5),
+                        InitialDelay = ScheduledRetryDelay,
                         Multiplier = 1.0,
                         Jitter = null
                     })
