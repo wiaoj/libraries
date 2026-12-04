@@ -28,7 +28,7 @@ internal sealed class GzipCompressor(CompressionLevel compressionLevel, Recyclab
         using MemoryStream outputStream = streamManager.GetStream();
 
         using(GZipStream gzipStream = new(inputStream, CompressionMode.Decompress)) {
-            gzipStream.CopyTo(outputStream);
+            DecompressionReadStream.CopyFromPrivateDecoder(gzipStream, outputStream);
         }
 
         return outputStream.ToArray();

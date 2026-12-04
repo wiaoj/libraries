@@ -5,6 +5,46 @@ using System.Text.Json;
 namespace Wiaoj.Primitives.Tests.Unit;
 public sealed class Base32StringTests {
 
+    [Theory]
+    [InlineData("my======", "MY======")]
+    [InlineData("mY======", "MY======")]
+    [InlineData("", "")]
+    public void OrdinalAlternateLookup_MatchesParsedKeyAndHash(string input, string canonical) {
+        Base32String typed = Base32String.Parse(canonical);
+        IEqualityComparer<Base32String> typedComparer = Base32String.OrdinalComparer;
+        var alternate = (IAlternateEqualityComparer<ReadOnlySpan<char>, Base32String>)typedComparer;
+        Assert.Equal(typed, alternate.Create(input.AsSpan()));
+        Assert.True(alternate.Equals(input.AsSpan(), typed));
+        Assert.Equal(typedComparer.GetHashCode(typed), alternate.GetHashCode(input.AsSpan()));
+
+        Dictionary<Base32String, int> values = new(typedComparer) { [typed] = 1 };
+        var lookup = values.GetAlternateLookup<ReadOnlySpan<char>>();
+        Assert.Equal(1, lookup[input.AsSpan()]);
+        lookup[input.AsSpan()] = 2;
+        Assert.Equal(2, values[typed]);
+        Assert.Single(values);
+
+        values.Clear();
+        Assert.True(lookup.TryAdd(input.AsSpan(), 3));
+        Assert.False(lookup.TryAdd(canonical.AsSpan(), 4));
+        Assert.Equal(3, values[typed]);
+        Assert.Equal(3, lookup[input.AsSpan()]);
+        Assert.Single(values);
+    }
+
+    [Theory]
+    [InlineData("ſA======", "SA======")]
+    [InlineData("m=y=====", "MY======")]
+    [InlineData(" MY======", "MY======")]
+    public void OrdinalAlternateLookup_RejectsTextTheParserRejects(string invalid, string canonical) {
+        Assert.False(Base32String.TryParse(invalid, out _));
+        Base32String typed = Base32String.Parse(canonical);
+        Dictionary<Base32String, int> values = new(Base32String.OrdinalComparer) { [typed] = 1 };
+        Assert.False(values.GetAlternateLookup<ReadOnlySpan<char>>().ContainsKey(invalid.AsSpan()));
+        Assert.Throws<FormatException>(() => values.GetAlternateLookup<ReadOnlySpan<char>>().TryAdd(invalid.AsSpan(), 2));
+        Assert.Single(values);
+    }
+
     #region 1. Constants & Basic State
 
     [Fact]

@@ -50,12 +50,10 @@ These tests do **not** prove exactly-once delivery, recovery of in-memory state
 across a process crash, automatic drift convergence without a new acknowledged
 write, or behavior under Redis Cluster or failover.
 
-## Benchmark scope still open
+## Performance coverage is separate
 
-`Wiaoj.Benchmarks.DistributedCounter` is already in the repository solution and
-uses BenchmarkDotNet with a memory diagnoser. Its two existing benchmarks
-compare one buffered increment and one immediate increment against in-memory
-storage. The working-set recovery test is correctness evidence, not a throughput
-test. The existing benchmark does not measure alternate CounterKey lookup,
-the GetValuesAsync pooling path, or an independently sustained 100,000
-operations/second workload. No allocation or throughput SLA is claimed here.
+The [DistributedCounter benchmarks](../../../benchmarks/Wiaoj.Benchmarks.DistributedCounter/README.md)
+cover alternate lookup, public batch reads, and comparable completed immediate
+and buffered work with in-memory storage. This Redis process suite measures
+correctness only. No sustained Redis or multi-host throughput, absolute
+operations-per-second threshold, or allocation SLA is claimed by this suite.

@@ -27,7 +27,7 @@ internal sealed class BrotliCompressor(CompressionLevel compressionLevel, Recycl
         using MemoryStream inputStream = streamManager.GetStream(compressedData);
         using MemoryStream outputStream = streamManager.GetStream();
         using(BrotliStream brotliStream = new(inputStream, CompressionMode.Decompress)) {
-            brotliStream.CopyTo(outputStream);
+            DecompressionReadStream.CopyFromPrivateDecoder(brotliStream, outputStream);
         }
         return outputStream.ToArray();
     }

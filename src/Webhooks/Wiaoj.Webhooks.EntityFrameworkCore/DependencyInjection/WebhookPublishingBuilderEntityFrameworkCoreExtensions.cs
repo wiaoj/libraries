@@ -1,4 +1,7 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Wiaoj.Serialization;
+using Wiaoj.Serialization.SystemTextJson;
 using Wiaoj.Webhooks.EntityFrameworkCore.Internal;
 
 #pragma warning disable IDE0130 // Namespace does not match folder structure
@@ -25,6 +28,8 @@ public static class WebhookPublishingBuilderEntityFrameworkCoreExtensions {
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="builder"/> is <see langword="null"/>.</exception>
     public static IWebhookPublishingBuilder UseEntityFrameworkCoreStore<TDbContext>(this IWebhookPublishingBuilder builder) where TDbContext : DbContext {
         Preca.ThrowIfNull(builder);
+        builder.Services.TryAddSingleton<ISerializer<WebhookBatchTargetsSerializerKey>>(static _ =>
+            new SystemTextJsonSerializer<WebhookBatchTargetsSerializerKey>(WebhookBatchTargetsJsonContext.Default.Options));
         return builder
             .UseStore<EfCoreWebhookSubscriptionStore<TDbContext>>()
             .UseBatchStore<EfCoreWebhookBatchStore<TDbContext>>();

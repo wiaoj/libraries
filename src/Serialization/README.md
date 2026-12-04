@@ -88,7 +88,30 @@ serializers.UseSystemTextJson<LogKey>().WithGzipCompression();
 serializers.UseMessagePack<CacheKey>().WithBrotliCompression(CompressionLevel.Fastest);
 ```
 
-Data that does not decompress throws `DeserializationFormatException`.
+Install the adapter and the format package if they are not already referenced:
+
+```bash
+dotnet add package Wiaoj.Serialization.Compression
+dotnet add package Wiaoj.Serialization.SystemTextJson
+```
+
+The ceiling is opt-in, and existing registrations remain unlimited. Configure it on your existing service collection:
+
+```csharp
+using System.IO.Compression;
+using Microsoft.Extensions.DependencyInjection;
+using Wiaoj.Serialization;
+
+services.AddWiaojSerializer(serializers =>
+    serializers.UseSystemTextJson().WithGzipCompression(
+        CompressionLevel.Optimal, maxDecompressedBytes: 1_048_576));
+```
+
+The ceiling is **decode-only** for both Gzip and Brotli: it does not restrict what the serializer writes. A valid write can produce a payload which the same bounded registration subsequently rejects on read. An exact fit succeeds.
+
+A limited stream read counts decoded bytes through the platform decoder's EOF **before** invoking the inner serializer, even if that serializer would stop early. The ceiling bounds the logical decoded payload retained for one read, not total memory, pooled buffer capacity, codec working memory, inner serializer allocations, or concurrent operations. It is not a compressed-input, CPU, or network-time limit. It retains the platform's existing member/trailer handling, not stronger validation. Select a ceiling and retain the caller's cancellation policy.
+
+Compression format errors reported by the platform codec, malformed serialized data and invalid Base64 return `false` from compression's `TryDeserialize*` methods. A valid JSON `null` for a nullable target returns success with a null result. Cancellation, caller stream errors, configuration and missing metadata errors are not format failures. A limit violation throws `DecompressedByteLimitExceededException` (even for a Try method). Compression owns its codec streams and pooled buffers but does not close the caller's input or output stream. The default unlimited async read still streams into the inner serializer.
 
 ### Encryption with a Wiaoj.Security key ring
 
@@ -136,6 +159,17 @@ if(serializer is IAsyncEnumerableSerializer streaming) {
 ```
 
 The other formats, and a JSON serializer wrapped in compression or encryption, do not implement it.
+
+### System.Text.Json with Native AOT
+
+Register the existing source-generated context for the serializer key, with no fallback resolver needed:
+
+```csharp
+services.AddWiaojSerializer(serializers =>
+    serializers.UseSystemTextJson<LogKey>(MyJsonContext.Default));
+```
+
+Add each serialized type (including runtime types used by the polymorphic overloads) to the context via `[JsonSerializable]`. Missing metadata is a configuration failure, not malformed JSON: serialization reports `UnsupportedTypeException`; the generic and synchronous runtime-type deserialization paths surface the missing-metadata `NotSupportedException` even through a Try API. The underlying async runtime-type overload reports `UnsupportedTypeException`. The complete [Linux x64 package-only consumer](https://github.com/wiaoj/libraries/tree/main/.github/package-smoke/serialization) includes its [project](https://github.com/wiaoj/libraries/blob/main/.github/package-smoke/serialization/Consumer.csproj.in) (`PublishAot=true`, `JsonSerializerIsReflectionEnabledByDefault=false`), source-generated context and [runner](https://github.com/wiaoj/libraries/blob/main/.github/package-smoke/serialization/run.sh). The [workflow](https://github.com/wiaoj/libraries/blob/main/.github/workflows/serialization-native-aot.yml) packs local NuGet candidates, publishes the consumer outside the repository and executes the resulting native binary. It checks normal, malformed, null and missing-metadata JSON cases plus direct and bounded Gzip/Brotli reads, including the distinct byte-limit exception. This verifies this composition on Linux x64, not every serializer backend or platform.
 
 ## Formats
 
