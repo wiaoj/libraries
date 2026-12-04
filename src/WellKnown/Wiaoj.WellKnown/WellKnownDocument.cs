@@ -1,13 +1,10 @@
-using Microsoft.AspNetCore.Http;
-using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace Wiaoj.WellKnown;
 
 /// <summary>
-/// Writing a well-known JSON document: the standard members from a source-generated serializer, the additional ones
-/// merged in, and the response sent with a length and a cache lifetime.
+/// Serializes shared well-known metadata with unchanged standard and additional JSON fields.
 /// </summary>
 internal static class WellKnownDocument {
     /// <summary>
@@ -44,18 +41,5 @@ internal static class WellKnownDocument {
         }
 
         return JsonSerializer.SerializeToUtf8Bytes(document, WellKnownJsonContext.Default.JsonObject);
-    }
-
-    /// <summary>Writes <paramref name="body"/> as a 200 <c>application/json</c> response cached for <paramref name="cacheDuration"/>.</summary>
-    public static Task WriteAsync(HttpContext context, byte[] body, TimeSpan cacheDuration) {
-        context.Response.StatusCode = StatusCodes.Status200OK;
-        context.Response.ContentType = "application/json";
-        context.Response.Headers.CacheControl = cacheDuration > TimeSpan.Zero
-            ? $"public, max-age={((long)cacheDuration.TotalSeconds).ToString(CultureInfo.InvariantCulture)}"
-            : "no-cache";
-
-        // Buffered: a metadata document is a few hundred bytes, and the length can then be sent.
-        context.Response.ContentLength = body.Length;
-        return context.Response.Body.WriteAsync(body, context.RequestAborted).AsTask();
     }
 }

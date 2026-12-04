@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 namespace Wiaoj.WellKnown;
 
 /// <summary>
-/// Source-generated serialization for the documents this package serves, so they work under Native AOT and trimming.
+/// Source-generated serialization for the shared metadata documents, so they work under Native AOT and trimming.
 /// </summary>
 /// <remarks>
 /// Deliberately not the application's JSON options: a well-known document's member names and omission rules are fixed

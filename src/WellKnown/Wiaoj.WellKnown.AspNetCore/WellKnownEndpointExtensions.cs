@@ -111,7 +111,7 @@ public static class WellKnownEndpointExtensions {
                         .GetRequiredService<IOptionsMonitor<OAuthAuthorizationServerOptions>>()
                         .Get(name);
 
-                    return WellKnownDocument.WriteAsync(context, OAuthAuthorizationServerMetadata.FromOptions(server).ToUtf8Json(), server.CacheDuration);
+                    return WellKnownHttpDocument.WriteAsync(context, OAuthAuthorizationServerMetadata.FromOptions(server).ToUtf8Json(), server.CacheDuration);
                 })
                 .WithMetadata(new ProducesResponseTypeMetadata(StatusCodes.Status200OK, typeof(OAuthAuthorizationServerMetadata), ["application/json"]))
                 .AllowAnonymous()
@@ -182,7 +182,7 @@ public static class WellKnownEndpointExtensions {
                     .GetRequiredService<IOptionsMonitor<OAuthProtectedResourceOptions>>()
                     .Get(name);
 
-                return WellKnownDocument.WriteAsync(context, OAuthProtectedResourceMetadata.FromOptions(resource).ToUtf8Json(), resource.CacheDuration);
+                return WellKnownHttpDocument.WriteAsync(context, OAuthProtectedResourceMetadata.FromOptions(resource).ToUtf8Json(), resource.CacheDuration);
             })
             .WithMetadata(new ProducesResponseTypeMetadata(StatusCodes.Status200OK, typeof(OAuthProtectedResourceMetadata), ["application/json"]))
             .AllowAnonymous()

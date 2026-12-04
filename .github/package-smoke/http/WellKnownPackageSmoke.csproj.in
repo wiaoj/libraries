@@ -10,6 +10,6 @@
 		<PackageReference Include="$(SmokeWellKnownPackage)" Version="[$(SmokeWellKnownVersion)]" />
 		<!-- This closed feed contains current builds, not the older published dependency minima. -->
 		<PackageReference Include="Wiaoj.Preconditions" Version="[$(SmokePreconditionsVersion)]" />
-		<PackageReference Include="Wiaoj.Primitives" Version="[$(SmokePrimitivesVersion)]" />
+		<PackageReference Include="Wiaoj.Primitives" Version="[$(SmokePrimitivesVersion)]" Condition="'$(SmokeWellKnownPackage)' != 'Wiaoj.WellKnown'" />
 	</ItemGroup>
 </Project>

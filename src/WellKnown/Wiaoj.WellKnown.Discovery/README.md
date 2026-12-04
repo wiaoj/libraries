@@ -2,7 +2,20 @@
 
 Finds out, from a protected API itself, which authorization server issues its tokens and where that server's endpoints are. It reads **RFC 9728 protected resource metadata** and then **RFC 8414 authorization server metadata**. Each document is validated before it is used.
 
-It depends only on `Microsoft.Extensions.Http`, not on ASP.NET Core or a token library, so it works in a service, a worker or a CLI. It is Native AOT compatible.
+It uses `Microsoft.Extensions.Http` for HTTP client registration, `Wiaoj.Http` for HTTP primitives, and neutral `Wiaoj.WellKnown` for the shared metadata URIs and builder. Discovery does not require the ASP.NET Core server package, the ASP.NET Core shared runtime, or a JWT/token library, so it works in a service, a worker, or a CLI. It is Native AOT compatible.
+
+## Register with the WellKnown builder
+
+~~~csharp
+services.AddWellKnown(wellKnown => wellKnown.AddDiscovery(discovery => {
+    discovery.Options.Configure(options =>
+        options.TrustedAuthorizationServers.Add("https://auth.example.com"));
+    discovery.HttpClient.ConfigureHttpClient(client => client.Timeout = TimeSpan.FromSeconds(15));
+}));
+~~~
+
+Inject `OAuthDiscoveryClient` where needed. `AddWellKnown()` alone does not register it. The standalone `services.AddOAuthDiscoveryClient(...)` method configures the same named HTTP client and shared document cache. The default primary handler disables automatic redirects and response draining. If replacing it via `ConfigurePrimaryHttpMessageHandler`, preserve both settings: rejecting an already-followed redirect does not undo the outbound request.
+
 
 ## Installation
 
@@ -12,10 +25,7 @@ dotnet add package Wiaoj.WellKnown.Discovery
 
 ## Usage
 
-```csharp
-builder.Services.AddOAuthDiscoveryClient(options =>
-    options.TrustedAuthorizationServers.Add("https://vaultex.example.com"));
-```
+Use the builder registration above, then inject `OAuthDiscoveryClient` and choose how to locate the resource.
 
 ### From a known resource identifier (between our services)
 

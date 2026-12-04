@@ -10,7 +10,7 @@
 		<TreatWarningsAsErrors>true</TreatWarningsAsErrors>
 		<IsAotCompatible>true</IsAotCompatible>
 		<PackageReadmeFile>README.md</PackageReadmeFile>
-		<Description>Well-known resource metadata contracts and endpoint helpers.</Description>
+		<Description>Transport-neutral well-known document contracts, metadata URIs, and registration builder.</Description>
 	</PropertyGroup>
 
 	<ItemGroup>
@@ -18,12 +18,12 @@
 	</ItemGroup>
 
 	<ItemGroup>
-		<FrameworkReference Include="Microsoft.AspNetCore.App" />
+		<ProjectReference Include="..\..\Preconditions\Wiaoj.Preconditions\Wiaoj.Preconditions.csproj" />
 	</ItemGroup>
 
 	<ItemGroup>
-		<ProjectReference Include="..\..\Http\Wiaoj.Http\Wiaoj.Http.csproj" />
-		<ProjectReference Include="..\..\Preconditions\Wiaoj.Preconditions\Wiaoj.Preconditions.csproj" />
+		<!-- Discovery reuses the same internal URI derivation without publishing implementation helpers. -->
+		<InternalsVisibleTo Include="Wiaoj.WellKnown.Discovery" />
 	</ItemGroup>
 
 </Project>
