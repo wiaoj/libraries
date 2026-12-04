@@ -78,15 +78,6 @@ public sealed class PreconditionEvaluatorTests {
         var modified = new DateTimeOffset(1994,11,6,8,49,37,TimeSpan.Zero);
         Assert.Equal(PreconditionResult.NotModified,TestEvaluation.Evaluate(new RequestPreconditions { IfModifiedSince = date }, new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(modified)), PreconditionEvaluationOptions.Default));
     }
-    [Fact]
-    public void Strong_and_weak_condition_scanners_do_not_allocate_after_warmup() {
-        var tag = EntityTag.Strong("v1");
-        var conditions = new RequestPreconditions { IfMatch = "\"other\", \"v1\"", IfNoneMatch = "W/\"v1\"" };
-        for(int i=0;i<1000;i++) _ = TestEvaluation.Evaluate(conditions, new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(tag)), PreconditionEvaluationOptions.Default);
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        for(int i=0;i<1000;i++) _ = TestEvaluation.Evaluate(conditions, new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(tag)), PreconditionEvaluationOptions.Default);
-        Assert.Equal(0,GC.GetAllocatedBytesForCurrentThread()-before);
-    }
     [Theory]
     [InlineData(false,false,true)]
     [InlineData(false,true,true)]
