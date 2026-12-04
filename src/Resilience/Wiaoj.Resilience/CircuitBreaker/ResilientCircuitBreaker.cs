@@ -99,7 +99,7 @@ public sealed class ResilientCircuitBreaker : ICircuitBreaker, IRevertibleCircui
         }
         catch(Exception exception) when(exception is not ArgumentException) {
             this._logger.LogAcquireFailOpen(this._strategyName, key, exception);
-            return new(CircuitExecutionDecision.Allowed());
+            return new(CircuitExecutionDecision.Allowed(), Reservation: null);
         }
     }
 

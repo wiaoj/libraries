@@ -11,14 +11,14 @@ internal interface IRevertibleCircuitAdmission {
     ValueTask<CircuitProbeAdmission> AcquireForCompositionAsync(string key, CancellationToken cancellationToken);
 }
 
-internal readonly record struct CircuitProbeAdmission(CircuitExecutionDecision Decision, IProbeReservation? Reservation = null) {
+internal readonly record struct CircuitProbeAdmission(CircuitExecutionDecision Decision, IProbeReservation? Reservation) {
     public static async ValueTask<CircuitProbeAdmission> AcquireAsync(ICircuitBreaker breaker, string key,
         CancellationToken cancellationToken) {
         if(breaker is IRevertibleCircuitAdmission revertible) {
             return await revertible.AcquireForCompositionAsync(key, cancellationToken).ConfigureAwait(false);
         }
 
-        return new(await breaker.TryAcquireAsync(key, cancellationToken).ConfigureAwait(false));
+        return new(await breaker.TryAcquireAsync(key, cancellationToken).ConfigureAwait(false), Reservation: null);
     }
 }
 
