@@ -21,11 +21,17 @@ jobs:
             project: src/Pagination/Wiaoj.Pagination/Wiaoj.Pagination.csproj
     env:
       DOTNET_NOLOGO: '1'
+      PRE_MIGRATION_SHA: a6d0d79815abd1b953cd809c0e6485832906e3a4
       PACKAGE_ID: ${{ matrix.package }}
       PACKAGE_PROJECT: ${{ matrix.project }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.PRE_MIGRATION_SHA }}
+          path: .api-pre-migration
           persist-credentials: false
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
@@ -67,7 +73,36 @@ jobs:
           right_ref="$(find "$dotnet_home/packs/Microsoft.NETCore.App.Ref" -type d -path '*/ref/net11.0' | sort -V | tail -1)"
           test -d "$left_ref"
           test -d "$right_ref"
-          printf 'Comparing %s %s (net10.0) against %s (net11.0). No suppressions applied.\n' "$PACKAGE_ID" "$version" "$GITHUB_SHA"
-          "$work/tools/apicompat" --left-assembly "$baseline" --right-assembly "$candidate" \
-            --left-assembly-references "$(dirname "$baseline"),$left_ref" \
+          source_path="$GITHUB_WORKSPACE/.api-pre-migration/$PACKAGE_PROJECT"
+          test "$(git -C "$GITHUB_WORKSPACE/.api-pre-migration" rev-parse HEAD)" = "$PRE_MIGRATION_SHA"
+          dotnet build "$source_path" -c Release -p:GeneratePackageOnBuild=false -p:CopyLocalLockFileAssemblies=true
+          prior="$(dotnet msbuild "$source_path" -nologo -p:Configuration=Release -getProperty:TargetPath)"
+          test -f "$prior"
+          [[ "$prior" == */net10.0/* && "$candidate" == */net11.0/* ]]
+          printf 'Comparing source %s (net10.0) against candidate %s (net11.0).\n' "$PRE_MIGRATION_SHA" "$(git rev-parse HEAD)"
+          "$work/tools/apicompat" --left-assembly "$prior" --right-assembly "$candidate" \
+            --left-assembly-references "$(dirname "$prior"),$left_ref" \
             --right-assembly-references "$(dirname "$candidate"),$right_ref"
+
+          compare_published() {
+            local label="$1" right="$2" right_framework_ref="$3" status=0 line
+            local log="$work/$label.log"
+            "$work/tools/apicompat" --left-assembly "$baseline" --right-assembly "$right" \
+              --left-assembly-references "$(dirname "$baseline"),$left_ref" \
+              --right-assembly-references "$(dirname "$right"),$right_framework_ref" > "$log" 2>&1 || status=$?
+            printf 'Published %s %s comparison with %s (exit %s; no suppressions):\n' "$PACKAGE_ID" "$version" "$label" "$status"
+            cat "$log"
+            if [[ "$status" != 0 ]]; then
+              grep -Eq '^CP[0-9]{4}:' "$log" || return "$status"
+            fi
+            while IFS= read -r line; do
+              [[ "$line" =~ ^CP[0-9]{4}: ]] || continue
+              line="${line//"$baseline"/<published>}"
+              printf '%s\n' "${line//"$right"/<candidate>}"
+            done < "$log" | LC_ALL=C sort > "$work/$label.diagnostics"
+          }
+
+          compare_published before-migration "$prior" "$left_ref"
+          compare_published after-migration "$candidate" "$right_ref"
+          diff -u "$work/before-migration.diagnostics" "$work/after-migration.diagnostics"
+          printf 'Published API findings did not change for %s. Normal package validation remains a separate gate.\n' "$PACKAGE_ID"
