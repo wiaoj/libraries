@@ -14,8 +14,8 @@ public static class DddDbContextOptionsBuilderExtensions {
     extension(DbContextOptionsBuilder optionsBuilder) {
         /// <summary>
         /// Attaches the DDD interceptors (audit + domain event dispatcher / outbox) that were registered
-        /// in DI by <c>AddEntityFrameworkCore</c>. Call this inside your <c>AddDbContext</c> or
-        /// <c>AddDbContextFactory</c> delegate, passing the delegate's service provider.
+        /// in DI by <c>AddEntityFrameworkCore</c>. Call this in the options delegate for scoped, pooled
+        /// and factory registrations, or explicitly on the options builder of a caller-created context.
         /// </summary>
         /// <remarks>
         /// EF Core does not reliably auto-discover DI-registered interceptors for every registration mode
