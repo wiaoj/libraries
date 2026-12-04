@@ -20,7 +20,7 @@ public static class EndpointRouteBuilderExtensions {
     /// returning a <see cref="PagedResult{T}"/> or <see cref="CursorResult{T}"/>.
     /// </summary>
     /// <remarks>
-    /// Uses the application's settings from <c>services.AddPagination(...)</c>, or the library defaults when
+    /// Uses the application's settings from <c>services.AddPagination().AddAspNetCoreDefaults(...)</c>, or the library defaults when
     /// that was never called. Reuses a shared filter instance.
     /// </remarks>
     /// <typeparam name="TBuilder">The endpoint convention builder type.</typeparam>
@@ -47,7 +47,7 @@ public static class EndpointRouteBuilderExtensions {
     /// <typeparam name="TBuilder">The endpoint convention builder type.</typeparam>
     /// <param name="builder">The endpoint builder.</param>
     /// <param name="configureOptions">
-    /// Applied on top of the application's settings from <c>services.AddPagination(...)</c> — not on top of
+    /// Applied on top of the application's settings from <c>services.AddPagination().AddAspNetCoreDefaults(...)</c> — not on top of
     /// fresh defaults — so an endpoint states only what makes it different.
     /// </param>
     /// <returns>The endpoint builder for chaining.</returns>

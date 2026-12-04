@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Options;
+using Wiaoj.Pagination;
 using Wiaoj.Pagination.Signing;
 using Wiaoj.Preconditions;
 using Wiaoj.Security;
@@ -9,58 +10,60 @@ namespace Microsoft.Extensions.DependencyInjection;
 #pragma warning restore IDE0130
 
 /// <summary>Registers optional cursor signing policies without an EF or Querying dependency.</summary>
-public static class CursorSigningServiceCollectionExtensions {
+public static class CursorSigningPaginationBuilderExtensions {
     /// <summary>Registers a named Security-backed cursor signing policy and validates its configuration at host startup.</summary>
     /// <typeparam name="TContext">The application's explicit Wiaoj.Security key context.</typeparam>
-    /// <param name="services">The service collection.</param>
+    /// <param name="builder">The pagination builder.</param>
     /// <param name="profileName">The unique service key used when the endpoint requests its signing policy.</param>
     /// <param name="configuration">A section with a non-secret <c>Purpose</c> value.</param>
-    /// <returns>The service collection for fluent composition.</returns>
+    /// <returns>The same pagination builder.</returns>
     /// <exception cref="InvalidOperationException">The service key is already in use for a signing policy.</exception>
     /// <remarks>
     /// The host must register an <see cref="ISubkeyDeriver{TContext}"/> for the selected context.
     /// Configuration is fixed at startup; Security still rotates the keys. Endpoints explicitly request the keyed
     /// <see cref="KeysetCursorSigning"/> service and pass it to the signed paging overload.
     /// </remarks>
-    public static IServiceCollection AddKeysetCursorSigning<TContext>(
-        this IServiceCollection services,
+    public static IPaginationBuilder AddKeysetCursorSigning<TContext>(
+        this IPaginationBuilder builder,
         string profileName,
         IConfigurationSection configuration) where TContext : ISecretContext {
-        Preca.ThrowIfNull(services);
+        Preca.ThrowIfNull(builder);
         Preca.ThrowIfNullOrWhiteSpace(profileName);
         Preca.ThrowIfNull(configuration);
 
-        return Register<TContext, NamedProfile>(services, profileName, profileName, configuration);
+        Register<TContext, NamedProfile>(builder.Services, profileName, profileName, configuration);
+        return builder;
     }
 
     /// <summary>Registers a Security-backed cursor signing policy that endpoints explicitly inject by profile type.</summary>
     /// <typeparam name="TProfile">An application-defined marker for the endpoint's signing policy.</typeparam>
     /// <typeparam name="TContext">The application's explicit Wiaoj.Security key context.</typeparam>
-    /// <param name="services">The service collection.</param>
+    /// <param name="builder">The pagination builder.</param>
     /// <param name="configuration">A section with a non-secret <c>Purpose</c> value.</param>
-    /// <returns>The service collection for fluent composition.</returns>
+    /// <returns>The same pagination builder.</returns>
     /// <exception cref="InvalidOperationException">This marker type already has a signing profile.</exception>
     /// <remarks>
     /// The host must register an <see cref="ISubkeyDeriver{TContext}"/>. The configured purpose is fixed
     /// at startup, but Security still rotates the keys. Inject <see cref="IKeysetCursorSigning{TProfile}"/>
     /// and explicitly pass its policy to the signed paging overload.
     /// </remarks>
-    public static IServiceCollection AddKeysetCursorSigning<TProfile, TContext>(
-        this IServiceCollection services,
+    public static IPaginationBuilder AddKeysetCursorSigning<TProfile, TContext>(
+        this IPaginationBuilder builder,
         IConfigurationSection configuration)
         where TProfile : class
         where TContext : ISecretContext {
-        Preca.ThrowIfNull(services);
+        Preca.ThrowIfNull(builder);
         Preca.ThrowIfNull(configuration);
 
         Type profileType = typeof(TProfile);
+        IServiceCollection services = builder.Services;
         Register<TContext, TProfile>(services, profileType, profileType.Name, configuration);
         services.AddSingleton<IKeysetCursorSigning<TProfile>>(provider =>
             new TypedProfile<TProfile>(provider.GetRequiredKeyedService<KeysetCursorSigning>(profileType)));
-        return services;
+        return builder;
     }
 
-    private static IServiceCollection Register<TContext, TProfile>(
+    private static void Register<TContext, TProfile>(
         IServiceCollection services, object serviceKey, string profileName, IConfigurationSection configuration)
         where TContext : ISecretContext {
         Preca.ThrowIf<string, InvalidOperationException>(
@@ -84,7 +87,6 @@ public static class CursorSigningServiceCollectionExtensions {
             string purpose = provider.GetRequiredService<IOptionsMonitor<ProfileOptions<TProfile>>>().Get(profileName).Purpose;
             return KeysetCursorSigning.FromSecurity(purpose, provider.GetRequiredService<ISubkeyDeriver<TContext>>());
         });
-        return services;
     }
 
     private sealed class NamedProfile;

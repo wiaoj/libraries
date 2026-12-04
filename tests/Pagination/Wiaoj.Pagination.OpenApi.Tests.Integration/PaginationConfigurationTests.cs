@@ -90,7 +90,7 @@ public sealed class PaginationConfigurationTests {
         [Fact]
         public async Task Should_Apply_To_An_Endpoint_That_Configures_Nothing() {
             await using Host host = await Host.StartAsync(
-                services => services.AddPagination(options => options.EnableETag = false),
+                services => services.AddPagination().AddAspNetCoreDefaults(options => options.EnableETag = false),
                 app => app.MapGet("/rows", () => TypedResults.Ok(Page())).WithPagination());
 
             HttpResponseMessage response = await host.GetAsync("/rows");
@@ -118,7 +118,7 @@ public sealed class PaginationConfigurationTests {
             // The application turned ETags off; the endpoint only turns Link headers off. If the endpoint's
             // callback applied to fresh defaults, ETags would silently come back on here.
             await using Host host = await Host.StartAsync(
-                services => services.AddPagination(options => options.EnableETag = false),
+                services => services.AddPagination().AddAspNetCoreDefaults(options => options.EnableETag = false),
                 app => app.MapGet("/rows", () => TypedResults.Ok(Page()))
                     .WithPagination(options => options.EnableLinkHeaders = false));
 
@@ -290,7 +290,7 @@ public sealed class PaginationConfigurationTests {
         [Fact]
         public async Task Should_Refine_The_Application_Settings_When_Configured() {
             await using Host host = await Host.StartAsync(
-                services => services.AddPagination(options => options.EnableETag = false),
+                services => services.AddPagination().AddAspNetCoreDefaults(options => options.EnableETag = false),
                 app => app.MapGet("/assets", IResult () => TypedResults.Ok(Window()))
                     .WithPagination(PaginationStyle.Cursor, options => options.EnableLinkHeaders = false));
 

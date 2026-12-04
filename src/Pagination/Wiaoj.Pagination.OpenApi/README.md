@@ -54,7 +54,7 @@ An endpoint whose response carries the page inside an envelope says so with `Wit
 
 A handler returning `IResult` has no response type to read. `WithPagination(PaginationStyle.Cursor)` states the style for it. The statement never overrides a response type the document does know: a `Produces<PagedResult<T>>()` on an endpoint declared `Cursor` fails document generation instead of producing a document that describes parameters the endpoint does not accept.
 
-Whether `Link` and `ETag` are documented follows the settings actually in effect — `services.AddPagination(...)`, refined by the endpoint's own `WithPagination(options => ...)`. The document resolves them through the same method, on the same metadata, the filter uses at run time, so it cannot advertise an ETag the application turned off.
+Whether `Link` and `ETag` are documented follows the settings actually in effect — `services.AddPagination().AddAspNetCoreDefaults(...)`, refined by the endpoint's own `WithPagination(options => ...)`. The document resolves them through the same method, on the same metadata, the filter uses at run time, so it cannot advertise an ETag the application turned off.
 
 Existing offset query parameters are updated in place: `[AsParameters] PageRequest` is documented as `page` and `size`, with defaults and limits explained when no description was authored. Existing schemas, examples, and descriptions are preserved. Other parameter locations are unaffected. A handler taking `CursorParameters` contributes no parameters to the document, so this transformer still adds `cursor`, `limit`, and `direction` as before.
 

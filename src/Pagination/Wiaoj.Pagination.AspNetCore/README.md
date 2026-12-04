@@ -111,7 +111,7 @@ app.Run();
 Set the defaults once for the application:
 
 ```csharp
-builder.Services.AddPagination(options => options.EnableETag = false);
+builder.Services.AddPagination().AddAspNetCoreDefaults(options => options.EnableETag = false);
 ```
 
 Every `.WithPagination()` endpoint then uses them. An endpoint that differs states only the difference — its callback applies **on top of** the application's settings, not on top of fresh defaults:

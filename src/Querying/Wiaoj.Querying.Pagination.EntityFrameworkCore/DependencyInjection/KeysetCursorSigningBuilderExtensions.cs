@@ -15,7 +15,7 @@ public static class KeysetCursorSigningBuilderExtensions {
         string profileName,
         IConfigurationSection configuration) where TContext : ISecretContext {
         Preca.ThrowIfNull(builder);
-        builder.Services.AddKeysetCursorSigning<TContext>(profileName, configuration);
+        builder.Services.AddPagination().AddKeysetCursorSigning<TContext>(profileName, configuration);
         return builder;
     }
 
@@ -26,7 +26,7 @@ public static class KeysetCursorSigningBuilderExtensions {
         where TProfile : class
         where TContext : ISecretContext {
         Preca.ThrowIfNull(builder);
-        builder.Services.AddKeysetCursorSigning<TProfile, TContext>(configuration);
+        builder.Services.AddPagination().AddKeysetCursorSigning<TProfile, TContext>(configuration);
         return builder;
     }
 }

@@ -91,6 +91,21 @@ public sealed class ConfiguredCursorSigningTests {
     }
 
     [Fact]
+    public void Pagination_and_querying_share_typed_profile_identity_within_each_container() {
+        WebApplicationBuilder first = CreateBuilder();
+        WebApplicationBuilder second = CreateBuilder();
+        var section = first.Configuration.GetSection(CatalogSection);
+        IPaginationBuilder pagination = first.Services.AddPagination();
+
+        Assert.Same(pagination, pagination.AddKeysetCursorSigning<CatalogAssetsCursor, CursorContext>(section));
+        Assert.Throws<InvalidOperationException>(() => first.Services.AddQuerying()
+            .AddKeysetCursorSigning<CatalogAssetsCursor, CursorContext>(section));
+        IPaginationBuilder other = second.Services.AddPagination();
+        Assert.Same(other, other.AddKeysetCursorSigning<CatalogAssetsCursor, CursorContext>(
+            second.Configuration.GetSection(CatalogSection)));
+    }
+
+    [Fact]
     public async Task Explicit_profiles_keep_scope_boundaries_and_stable_links_while_other_endpoints_stay_unsigned() {
         CancellationToken ct = TestContext.Current.CancellationToken;
         var (db, connection, _) = AssetContext.Create();

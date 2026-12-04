@@ -22,7 +22,7 @@ You can also use `KeysetCursorSigning.FromSecurity` with a versioned `ISubkeyDer
 using Microsoft.Extensions.DependencyInjection;
 using Wiaoj.Pagination.Signing;
 
-services.AddKeysetCursorSigning<CatalogCursorProfile, CatalogKeyContext>(
+services.AddPagination().AddKeysetCursorSigning<CatalogCursorProfile, CatalogKeyContext>(
     configuration.GetSection("CursorSigning:Catalog"));
 ```
 
@@ -30,6 +30,6 @@ Register the matching Wiaoj.Security subkey deriver in the host. Configuration c
 
 ## Package boundary and upgrades
 
-Applications using only cursor signing can reference `Wiaoj.Pagination.Signing` directly. `Wiaoj.Querying.Pagination.EntityFrameworkCore` references it transitively: installing the EF adapter provides the types, but no endpoint signs cursors unless it explicitly passes a signing policy. Consumers of the pre-split drafts move their signing imports to `using Wiaoj.Pagination.Signing;`; the Querying builder call and existing signed cursors remain unchanged.
+Applications using only cursor signing can reference `Wiaoj.Pagination.Signing` directly. `Wiaoj.Querying.Pagination.EntityFrameworkCore` references it transitively: installing the EF adapter provides the types, but no endpoint signs cursors unless it explicitly passes a signing policy. Consumers of the pre-split drafts move their signing imports to `using Wiaoj.Pagination.Signing;`; the Querying builder call and existing signed cursors remain unchanged. Replace the draft-only direct registration `services.AddKeysetCursorSigning(...)` with `services.AddPagination().AddKeysetCursorSigning(...)`.
 
 The signing package and EF adapter must be included in the same separately approved release. The package smoke workflow tests local candidates only; it does not publish them.
