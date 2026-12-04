@@ -43,6 +43,14 @@ jobs:
             project: src/Extensions/Ddd/Wiaoj.Ddd/Wiaoj.Ddd.csproj
           - package: Wiaoj.Serialization.Transcoding
             project: src/Serialization/Features/Wiaoj.Serialization.Transcoding/Wiaoj.Serialization.Transcoding.csproj
+          - package: Wiaoj.Results.AspNetCore
+            project: src/Extensions/Results/Wiaoj.Results.AspNetCore/Wiaoj.Results.AspNetCore.csproj
+          - package: Wiaoj.Security.Abstractions
+            project: src/Extensions/Security/Wiaoj.Security.Abstractions/Wiaoj.Security.Abstractions.csproj
+          - package: Wiaoj.Pagination.AspNetCore
+            project: src/Pagination/Wiaoj.Pagination.AspNetCore/Wiaoj.Pagination.AspNetCore.csproj
+          - package: Wiaoj.Pagination.EntityFrameworkCore
+            project: src/Pagination/Wiaoj.Pagination.EntityFrameworkCore/Wiaoj.Pagination.EntityFrameworkCore.csproj
     env:
       DOTNET_NOLOGO: '1'
       PRE_MIGRATION_SHA: a6d0d79815abd1b953cd809c0e6485832906e3a4

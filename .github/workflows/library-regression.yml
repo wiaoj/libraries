@@ -5,6 +5,8 @@ on:
       - '**/*.csproj'
       - 'Directory.Build.props'
       - '**/Directory.Build.props'
+      - '**/Directory.Build.targets'
+      - 'Wiaoj.Publish.slnf'
       - 'Directory.Packages.props'
       - 'global.json'
       - 'Wiaoj.Libs.slnx'
@@ -15,6 +17,8 @@ on:
       - '**/*.csproj'
       - 'Directory.Build.props'
       - '**/Directory.Build.props'
+      - '**/Directory.Build.targets'
+      - 'Wiaoj.Publish.slnf'
       - 'Directory.Packages.props'
       - 'global.json'
       - 'Wiaoj.Libs.slnx'
@@ -81,3 +85,43 @@ jobs:
       - name: Validate packages against their published baselines
         if: ${{ !cancelled() }}
         run: dotnet build Wiaoj.Libs.slnx -c Release
+  pack-all:
+    name: Validate all release packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          global-json-file: global.json
+      - name: Validate every packable project without rebuilding its dependencies
+        shell: pwsh
+        run: |
+          dotnet build Wiaoj.Publish.slnf -c Release '-p:GeneratePackageOnBuild=false'
+          if ($LASTEXITCODE -ne 0) { throw "Release-filter build failed." }
+          $projects = @((Get-Content Wiaoj.Publish.slnf -Raw | ConvertFrom-Json).solution.projects)
+          if ($projects.Count -eq 0) { throw "Empty publish filter." }
+          $output = [IO.Directory]::CreateTempSubdirectory('wiaoj-packs-')
+          $failures = [Collections.Generic.List[string]]::new()
+          $passed = 0
+          $nonPackable = 0
+          try {
+            foreach ($entry in $projects) {
+              $project = $entry.Replace('\', '/')
+              $packable = dotnet msbuild $project -nologo '-p:Configuration=Release' '-getProperty:IsPackable'
+              if ($LASTEXITCODE -ne 0) { $failures.Add($project); continue }
+              if ($packable -eq 'false') { $nonPackable++; Write-Host "Not packable: $project"; continue }
+              if ($packable -ne 'true') { $failures.Add($project); continue }
+              Write-Host "::group::Validate $project"
+              dotnet pack $project -c Release --no-build --no-restore -o $output.FullName
+              $result = $LASTEXITCODE
+              Write-Host '::endgroup::'
+              if ($result -ne 0) { $failures.Add($project) } else { $passed++ }
+            }
+            Write-Host "Release packages: $passed passed, $($failures.Count) failed, $nonPackable not packable."
+            if ($failures.Count) { throw "Package validation failed: $($failures -join ', ')" }
+          } finally {
+            $output.Delete($true)
+          }
