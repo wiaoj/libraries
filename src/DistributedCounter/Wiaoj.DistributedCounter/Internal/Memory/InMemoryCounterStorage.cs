@@ -49,7 +49,7 @@ internal sealed class InMemoryCounterStorage : ICounterStorage {
             static (_, state) => new CounterEntry(state.amount, state.expiresAt),
             static (_, current, state) => current.ExpiresAt <= state.now
                 ? new CounterEntry(state.amount, state.expiresAt)
-                : new CounterEntry(current.Value + state.amount, current.ExpiresAt),
+                : new CounterEntry(checked(current.Value + state.amount), current.ExpiresAt),
             (amount, expiresAt, now));
 
         return new ValueTask<CounterValue>(entry.Value);
@@ -128,7 +128,7 @@ internal sealed class InMemoryCounterStorage : ICounterStorage {
                 static (_, state) => new CounterEntry(state.amount, state.expiresAt),
                 static (_, current, state) => current.ExpiresAt <= state.now
                     ? new CounterEntry(state.amount, state.expiresAt)
-                    : new CounterEntry(current.Value + state.amount, current.ExpiresAt),
+                    : new CounterEntry(checked(current.Value + state.amount), current.ExpiresAt),
                 (amount, expiresAt, now));
 
             dest[i] = entry.Value;
@@ -181,31 +181,32 @@ internal sealed class InMemoryCounterStorage : ICounterStorage {
             bool isExpired = exists && current.ExpiresAt <= now;
             long startValue = (!exists || isExpired) ? 0 : current.Value;
 
-            long nextValue = startValue + amount;
-            if(nextValue > limit) {
+            Int128 candidate = (Int128)startValue + amount;
+            if(candidate < long.MinValue || candidate > long.MaxValue || candidate > limit) {
                 TimeSpan? deniedTtl = (exists && !isExpired) ? ToTtl(current.ExpiresAt, now) : null;
                 return new ValueTask<CounterLimitResult>(
                     new CounterLimitResult(IsAllowed: false, CurrentValue: startValue, Remaining: 0, Ttl: deniedTtl));
             }
 
+            long nextValue = (long)candidate;
             CounterEntry nextEntry = new(nextValue, (!exists || isExpired) ? expiresAt : current.ExpiresAt);
 
             if(!exists || isExpired) {
                 if(isExpired) {
                     if(this._counters.TryUpdate(key.Value, nextEntry, current)) {
                         return new ValueTask<CounterLimitResult>(
-                            new CounterLimitResult(IsAllowed: true, CurrentValue: nextValue, Remaining: limit - nextValue, Ttl: ToTtl(nextEntry.ExpiresAt, now)));
+                            new CounterLimitResult(IsAllowed: true, CurrentValue: nextValue, Remaining: long.CreateSaturating((Int128)limit - nextValue), Ttl: ToTtl(nextEntry.ExpiresAt, now)));
                     }
                 }
                 else if(this._counters.TryAdd(key.Value, nextEntry)) {
                     return new ValueTask<CounterLimitResult>(
-                        new CounterLimitResult(IsAllowed: true, CurrentValue: nextValue, Remaining: limit - nextValue, Ttl: ToTtl(nextEntry.ExpiresAt, now)));
+                        new CounterLimitResult(IsAllowed: true, CurrentValue: nextValue, Remaining: long.CreateSaturating((Int128)limit - nextValue), Ttl: ToTtl(nextEntry.ExpiresAt, now)));
                 }
             }
             else {
                 if(this._counters.TryUpdate(key.Value, nextEntry, current)) {
                     return new ValueTask<CounterLimitResult>(
-                        new CounterLimitResult(IsAllowed: true, CurrentValue: nextValue, Remaining: limit - nextValue, Ttl: ToTtl(nextEntry.ExpiresAt, now)));
+                        new CounterLimitResult(IsAllowed: true, CurrentValue: nextValue, Remaining: long.CreateSaturating((Int128)limit - nextValue), Ttl: ToTtl(nextEntry.ExpiresAt, now)));
                 }
             }
         }
@@ -225,31 +226,32 @@ internal sealed class InMemoryCounterStorage : ICounterStorage {
             bool isExpired = exists && current.ExpiresAt <= now;
             long startValue = (!exists || isExpired) ? 0 : current.Value;
 
-            long nextValue = startValue - amount;
-            if(nextValue < minLimit) {
+            Int128 candidate = (Int128)startValue - amount;
+            if(candidate < long.MinValue || candidate > long.MaxValue || candidate < minLimit) {
                 TimeSpan? deniedTtl = (exists && !isExpired) ? ToTtl(current.ExpiresAt, now) : null;
                 return new ValueTask<CounterLimitResult>(
                     new CounterLimitResult(IsAllowed: false, CurrentValue: startValue, Remaining: 0, Ttl: deniedTtl));
             }
 
+            long nextValue = (long)candidate;
             CounterEntry nextEntry = new(nextValue, (!exists || isExpired) ? expiresAt : current.ExpiresAt);
 
             if(!exists || isExpired) {
                 if(isExpired) {
                     if(this._counters.TryUpdate(key.Value, nextEntry, current)) {
                         return new ValueTask<CounterLimitResult>(
-                            new CounterLimitResult(IsAllowed: true, CurrentValue: nextValue, Remaining: nextValue - minLimit, Ttl: ToTtl(nextEntry.ExpiresAt, now)));
+                            new CounterLimitResult(IsAllowed: true, CurrentValue: nextValue, Remaining: long.CreateSaturating((Int128)nextValue - minLimit), Ttl: ToTtl(nextEntry.ExpiresAt, now)));
                     }
                 }
                 else if(this._counters.TryAdd(key.Value, nextEntry)) {
                     return new ValueTask<CounterLimitResult>(
-                        new CounterLimitResult(IsAllowed: true, CurrentValue: nextValue, Remaining: nextValue - minLimit, Ttl: ToTtl(nextEntry.ExpiresAt, now)));
+                        new CounterLimitResult(IsAllowed: true, CurrentValue: nextValue, Remaining: long.CreateSaturating((Int128)nextValue - minLimit), Ttl: ToTtl(nextEntry.ExpiresAt, now)));
                 }
             }
             else {
                 if(this._counters.TryUpdate(key.Value, nextEntry, current)) {
                     return new ValueTask<CounterLimitResult>(
-                        new CounterLimitResult(IsAllowed: true, CurrentValue: nextValue, Remaining: nextValue - minLimit, Ttl: ToTtl(nextEntry.ExpiresAt, now)));
+                        new CounterLimitResult(IsAllowed: true, CurrentValue: nextValue, Remaining: long.CreateSaturating((Int128)nextValue - minLimit), Ttl: ToTtl(nextEntry.ExpiresAt, now)));
                 }
             }
         }

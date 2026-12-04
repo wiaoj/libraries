@@ -138,3 +138,16 @@ When enabled via `.AddAutoFlush()`, `CounterAutoFlushService`:
 ## License
 
 This project is licensed under the MIT License.
+### Storage integer boundaries
+
+Storage values, deltas and limits are signed 64-bit integers. An unconditional storage increment
+by a positive or negative delta that would overflow fails without changing the value or TTL.
+Limit-checked operations reject unrepresentable results without touching the key or TTL;
+reported capacity saturates at `long.MaxValue`. Compare-and-exchange uses the exact stored
+integer, not a rounded numeric approximation.
+
+A batch is not a transaction: the in-memory and test stores stop at the first failed update,
+while Redis pipelines the independently atomic updates and later items can still commit.
+A failure leaves that item's value and TTL unchanged. Do not use the result buffer after a
+batch fails or blindly retry the whole batch. Existing expiration policies on successful
+unconditional increments are unchanged.
