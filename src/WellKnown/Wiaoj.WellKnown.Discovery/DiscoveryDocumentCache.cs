@@ -162,8 +162,11 @@ internal sealed class DiscoveryDocumentCache(OAuthDiscoveryOptions options, Time
                 }
             }
 
-            // At least one completed entry exists by the retained-count invariant.
-            this._entries.Remove(oldestKey!.Value);
+            if(oldestKey is not { } keyToEvict || !this._entries.Remove(keyToEvict)) {
+                // If accounting and the entries ever disagree, stop without decrementing or spinning.
+                return;
+            }
+
             this._retainedCount--;
         }
     }

@@ -141,4 +141,4 @@ The registered primary handler has `AllowAutoRedirect = false`, so a cross-origi
 ## Not supported
 
 - `signed_metadata`
-- OpenID Connect's `openid-configuration` location
+- Automatic fallback between OAuth and OpenID discovery, or serving OpenID Provider configuration documents
