@@ -19,6 +19,18 @@ jobs:
             project: src/Extensions/Results/Wiaoj.Results/Wiaoj.Results.csproj
           - package: Wiaoj.Pagination
             project: src/Pagination/Wiaoj.Pagination/Wiaoj.Pagination.csproj
+          - package: Wiaoj.Abstractions
+            project: src/Extensions/Abstractions/Wiaoj.Abstractions/Wiaoj.Abstractions.csproj
+          - package: Wiaoj.Serialization.Abstractions
+            project: src/Serialization/Core/Wiaoj.Serialization.Abstractions/Wiaoj.Serialization.Abstractions.csproj
+          - package: Wiaoj.Extensions.DependencyInjection
+            project: src/Extensions/DependencyInjection/Wiaoj.Extensions.DependencyInjection/Wiaoj.Extensions.DependencyInjection.csproj
+          - package: Wiaoj.Ddd.Abstractions
+            project: src/Extensions/Ddd/Wiaoj.Ddd.Abstractions/Wiaoj.Ddd.Abstractions.csproj
+          - package: Wiaoj.Extensions
+            project: src/Extensions/Wiaoj.Extensions/Wiaoj.Extensions.csproj
+          - package: Wiaoj.Preconditions
+            project: src/Preconditions/Wiaoj.Preconditions/Wiaoj.Preconditions.csproj
     env:
       DOTNET_NOLOGO: '1'
       PRE_MIGRATION_SHA: a6d0d79815abd1b953cd809c0e6485832906e3a4
@@ -60,7 +72,7 @@ jobs:
           cp global.json "$work/global.json"
           dotnet build "$work/ContractProbe.csproj" -c Release --source https://api.nuget.org/v3/index.json -p:RestorePackagesPath="$work/packages"
           dotnet build "$PACKAGE_PROJECT" -c Release -p:GeneratePackageOnBuild=false -p:CopyLocalLockFileAssemblies=true
-          candidate="$(dotnet msbuild "$PACKAGE_PROJECT" -nologo -p:Configuration=Release -getProperty:TargetPath)"
+          candidate="$(dotnet msbuild "$PACKAGE_PROJECT" -nologo -p:Configuration=Release -p:TargetFramework=net11.0 -getProperty:TargetPath)"
           baseline="$work/bin/Release/net10.0/$PACKAGE_ID.dll"
           test -f "$baseline"
           test -f "$candidate"
@@ -76,7 +88,7 @@ jobs:
           source_path="$GITHUB_WORKSPACE/.api-pre-migration/$PACKAGE_PROJECT"
           test "$(git -C "$GITHUB_WORKSPACE/.api-pre-migration" rev-parse HEAD)" = "$PRE_MIGRATION_SHA"
           dotnet build "$source_path" -c Release -p:GeneratePackageOnBuild=false -p:CopyLocalLockFileAssemblies=true
-          prior="$(dotnet msbuild "$source_path" -nologo -p:Configuration=Release -getProperty:TargetPath)"
+          prior="$(dotnet msbuild "$source_path" -nologo -p:Configuration=Release -p:TargetFramework=net10.0 -getProperty:TargetPath)"
           test -f "$prior"
           [[ "$prior" == */net10.0/* && "$candidate" == */net11.0/* ]]
           printf 'Comparing source %s (net10.0) against candidate %s (net11.0).\n' "$PRE_MIGRATION_SHA" "$(git rev-parse HEAD)"
