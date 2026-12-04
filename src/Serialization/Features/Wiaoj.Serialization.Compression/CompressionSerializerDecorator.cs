@@ -70,26 +70,25 @@ internal sealed class CompressionSerializerDecorator<TKey> : ISerializer<TKey> w
 
     private byte[] Decode(byte[] data) {
         Preca.ThrowIfNull(data);
+        if(this._maxDecompressedBytes is not { } limit) {
+            return this._compressor.Decompress(data);
+        }
+
         using MemoryStream source = this._streamManager.GetStream(data.AsSpan());
         using Stream decoded = new DecompressionReadStream(source, this._compressor);
         using MemoryStream payload = this._streamManager.GetStream();
-        if(this._maxDecompressedBytes is { } limit) {
-            Span<byte> buffer = stackalloc byte[CopyBufferSize];
-            int remaining = limit;
-            while(true) {
-                int read = decoded.Read(buffer[..ProbeLength(remaining, buffer.Length)]);
-                if(read == 0) {
-                    break;
-                }
-                if(read > remaining) {
-                    throw new DecompressedByteLimitExceededException(limit);
-                }
-                payload.Write(buffer[..read]);
-                remaining -= read;
+        Span<byte> buffer = stackalloc byte[CopyBufferSize];
+        int remaining = limit;
+        while(true) {
+            int read = decoded.Read(buffer[..ProbeLength(remaining, buffer.Length)]);
+            if(read == 0) {
+                break;
             }
-        }
-        else {
-            decoded.CopyTo(payload);
+            if(read > remaining) {
+                throw new DecompressedByteLimitExceededException(limit);
+            }
+            payload.Write(buffer[..read]);
+            remaining -= read;
         }
         return payload.ToArray();
     }
@@ -213,7 +212,7 @@ internal sealed class CompressionSerializerDecorator<TKey> : ISerializer<TKey> w
 
     public async ValueTask<(bool Success, TValue? Value)> TryDeserializeAsync<TValue>(Stream stream, CancellationToken cancellationToken = default) {
         try {
-            TValue? result = await DeserializeAsync<TValue>(stream, cancellationToken);
+            TValue? result = await DeserializeAsync<TValue>(stream, cancellationToken).ConfigureAwait(false);
             return (true, result);
         }
         catch(DeserializationFormatException) {

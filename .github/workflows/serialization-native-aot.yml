@@ -41,9 +41,10 @@ jobs:
             src/Extensions/DependencyInjection/Wiaoj.Extensions.DependencyInjection/Wiaoj.Extensions.DependencyInjection.csproj \
             src/Serialization/Core/Wiaoj.Serialization.Abstractions/Wiaoj.Serialization.Abstractions.csproj \
             src/Serialization/Core/Wiaoj.Serialization.DependencyInjection/Wiaoj.Serialization.DependencyInjection.csproj \
+            src/Serialization/Features/Wiaoj.Serialization.Compression/Wiaoj.Serialization.Compression.csproj \
             src/Serialization/Implementations/Wiaoj.Serialization.SystemTextJson/Wiaoj.Serialization.SystemTextJson.csproj; do
-            dotnet pack "$project" -c Release -o "$RUNNER_TEMP/serialization-feed" \
+            dotnet pack "$project" -c Release -o "$RUNNER_TEMP/serialization-feed & candidates" \
               -p:PackageVersion="$SMOKE_VERSION" -p:GeneratePackageOnBuild=false
           done
       - name: Publish and run the isolated package-only Native AOT executable
-        run: bash .github/package-smoke/serialization/run.sh "$RUNNER_TEMP/serialization-feed" "$SMOKE_VERSION"
+        run: bash .github/package-smoke/serialization/run.sh "$RUNNER_TEMP/serialization-feed & candidates" "$SMOKE_VERSION"

@@ -22,7 +22,7 @@ internal sealed class DecompressionReadStream : ReadOnlyStream {
             return this._decoder.Read(buffer);
         }
         catch(Exception error) when(this.IsDecoderFormatError(error)) {
-            throw new DeserializationFormatException("The compressed data is not valid for the configured compression format.", error);
+            throw FormatError(error);
         }
         finally {
             Volatile.Write(ref this._reading, 0);
@@ -35,7 +35,7 @@ internal sealed class DecompressionReadStream : ReadOnlyStream {
             return await this._decoder.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
         }
         catch(Exception error) when(this.IsDecoderFormatError(error)) {
-            throw new DeserializationFormatException("The compressed data is not valid for the configured compression format.", error);
+            throw FormatError(error);
         }
         finally {
             Volatile.Write(ref this._reading, 0);
@@ -49,9 +49,25 @@ internal sealed class DecompressionReadStream : ReadOnlyStream {
     }
 
     private bool IsDecoderFormatError(Exception error) =>
-        !ReferenceEquals(error, this._source.ReadFailure)
-        && (error is InvalidDataException
-            || (this._decoder is BrotliStream && error.GetType() == typeof(InvalidOperationException)));
+        !ReferenceEquals(error, this._source.ReadFailure) && IsCodecFormatError(this._decoder, error);
+
+    private static bool IsCodecFormatError(Stream decoder, Exception error) =>
+        error is InvalidDataException
+        || (decoder is BrotliStream && error.GetType() == typeof(InvalidOperationException));
+
+    // The default byte-array path uses a fresh codec over private memory on both sides. No caller
+    // stream or inner serializer participates, so codec format errors can be classified directly.
+    internal static void CopyFromPrivateDecoder(Stream decoder, MemoryStream payload) {
+        try {
+            decoder.CopyTo(payload);
+        }
+        catch(Exception error) when(IsCodecFormatError(decoder, error)) {
+            throw FormatError(error);
+        }
+    }
+
+    private static DeserializationFormatException FormatError(Exception inner) =>
+        new("The compressed data is not valid for the configured compression format.", inner);
 
     protected override void Dispose(bool disposing) {
         if(disposing) {
