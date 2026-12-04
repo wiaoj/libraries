@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- Follow Wiaoj.Http's transitive minimums rather than promoting the legacy repository pins. -->
+    <CentralPackageTransitivePinningEnabled>false</CentralPackageTransitivePinningEnabled>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Microsoft.AspNetCore.TestHost" />
+    <PackageReference Include="coverlet.MTP" />
+    <PackageReference Include="xunit.v3" />
+    <Using Include="Xunit" />
+    <ProjectReference Include="../../../src/Pagination/Wiaoj.Pagination.Client/Wiaoj.Pagination.Client.csproj" />
+    <ProjectReference Include="../../../src/Pagination/Wiaoj.Pagination.AspNetCore/Wiaoj.Pagination.AspNetCore.csproj" />
+    <ProjectReference Include="../../../src/Querying/Wiaoj.Querying/Wiaoj.Querying.csproj" />
+  </ItemGroup>
+</Project>
