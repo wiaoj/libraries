@@ -3,7 +3,6 @@
 	<PropertyGroup>
 		<EnablePackageValidation>true</EnablePackageValidation>
 		<PackageValidationBaselineVersion>$(WiaojDefaultPackageValidationBaselineVersion)</PackageValidationBaselineVersion>
-		<LangVersion>preview</LangVersion>
 
 		<RootNamespace>Wiaoj.Abstractions</RootNamespace>
 		<AssemblyName>Wiaoj.Abstractions</AssemblyName>
