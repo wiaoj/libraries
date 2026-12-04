@@ -17,6 +17,8 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
           global-json-file: global.json
+      - name: Verify the C# package smoke driver offline
+        run: dotnet run --file .github/package-smoke/http/Smoke.cs -- --self-test
       - run: dotnet test --solution .github/test-filters/http-pagination.slnf -c Release -p:GeneratePackageOnBuild=false
       - run: dotnet build samples/Wiaoj.Samples.Http.AspNetCore/Wiaoj.Samples.Http.AspNetCore.csproj -c Release
       - run: dotnet build benchmarks/Wiaoj.Benchmarks.Http -c Release -p:GeneratePackageOnBuild=false
@@ -26,7 +28,7 @@ jobs:
       - run: dotnet pack src/Pagination/Wiaoj.Pagination.EntityFrameworkCore/Wiaoj.Pagination.EntityFrameworkCore.csproj -c Release -o TestResults/packages
       - run: dotnet pack src/Preconditions/Wiaoj.Preconditions/Wiaoj.Preconditions.csproj -c Release -p:GeneratePackageOnBuild=false -o TestResults/packages
       - run: dotnet pack src/Extensions/Primitives/Wiaoj.Primitives/Wiaoj.Primitives.csproj -c Release -p:GeneratePackageOnBuild=false -o TestResults/packages
-      - run: python .github/package-smoke/http/smoke.py TestResults/packages
+      - run: dotnet run --file .github/package-smoke/http/Smoke.cs -- TestResults/packages
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
