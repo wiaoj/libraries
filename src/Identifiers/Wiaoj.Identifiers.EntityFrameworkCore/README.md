@@ -58,3 +58,16 @@ await db.Orders.Where(o => o.ReviewerId == null).OrderBy(o => o.Id).ToListAsync(
 ```
 
 Don't use `o.Id.Value` inside a query. The provider sees the converted column, not the struct's members, so the expression can't be translated. Compare with an identifier instead.
+
+For `IdentifierKind.Guid` and `IdentifierKind.GuidV7` use the typed convention:
+
+```csharp
+protected override void ConfigureConventions(ModelConfigurationBuilder builder)
+    => builder.AddGuidIdentifier<ExternalId>().AddGuidIdentifier<VersionedId>();
+```
+
+The provider receives a raw `System.Guid`, not prefixed codec text.
+`AddIdentifiersFromAssemblies` configures both Snowflake and GUID-backed types.
+New unset single-column primary keys generate version-7 values; existing
+explicit values and foreign-key generation rules are unchanged. Changing an
+existing Snowflake column into a GUID column is a separate application migration.

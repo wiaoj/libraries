@@ -12,9 +12,17 @@ internal sealed record IdentifierTarget(
     string Name,
     string Accessibility,
     string Prefix,
+    IdentifierValueKind Kind,
     LocationInfo Location,
     EquatableArray<DiagnosticInfo> Diagnostics) {
     public string FullName => this.Namespace.Length == 0 ? this.Name : $"{this.Namespace}.{this.Name}";
+}
+
+// Mirrors IdentifierKind without referencing the runtime package from the Roslyn tool.
+internal enum IdentifierValueKind {
+    Snowflake = 0,
+    Guid = 1,
+    GuidV7 = 2
 }
 
 internal sealed record LocationInfo(string FilePath, TextSpan Span, LinePositionSpan LineSpan) {
@@ -58,6 +66,14 @@ internal readonly struct EquatableArray<T>(T[] items) : IEquatable<EquatableArra
 }
 
 internal static class Diagnostics {
+    public static readonly DiagnosticDescriptor InvalidKind = new(
+        "WIAOJID005",
+        "Unsupported identifier kind",
+        "The identifier kind of '{0}' is not supported",
+        "Wiaoj.Identifiers",
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
     private const string Category = "Wiaoj.Identifiers";
 
     public static readonly DiagnosticDescriptor InvalidPrefix = new(

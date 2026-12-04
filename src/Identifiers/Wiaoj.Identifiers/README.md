@@ -124,3 +124,33 @@ The database stores `Value`, the `SnowflakeId`, never the codec text. For Entity
 1. **Declare a type:** create an `[Identifier("…")]` type for each kind of identifier.
 2. **Register a codec:** call `AddIdentifiers().UseAesCodec()` with a new random key.
 3. **Plan for the text change:** existing public identifier strings change, because the construction and the key are different. Store and compare `Value`, never the text.
+
+## GUID-backed identifiers
+
+Snowflake remains the default. Opt in per identifier type:
+
+```csharp
+[Identifier("external", Kind = IdentifierKind.Guid)]
+public readonly partial record struct ExternalId;
+
+[Identifier("versioned", Kind = IdentifierKind.GuidV7)]
+public readonly partial record struct VersionedId;
+```
+
+Both `New()` factories create version-7 values. `ExternalId.Value` is a
+`System.Guid` and can store any nonempty external GUID, including v4.
+`VersionedId.Value` uses `Wiaoj.Primitives.GuidV7`; both its text parser and
+`FromGuid` reject non-v7 values. `FromGuid` and `ToGuid` are available on both
+types for persistence and explicit integration with GUID-based APIs.
+
+With `PlainIdCodec`, both types write `prefix_` followed by exactly 32
+lowercase hexadecimal characters (GUID format `N`). Only that canonical
+spelling is accepted in text, JSON, and route binding. Empty, unprefixed,
+upper-case, hyphenated, and malformed values are rejected. A plain UUIDv7
+reveals its creation timestamp; it is not an authorization token.
+
+The existing AES and key-ring codecs are Snowflake-only. With those codecs,
+GUID formatting/parsing fails rather than silently emitting or accepting
+plaintext. Use a host configured explicitly with `PlainIdCodec` for GUID-backed
+identifiers until a GUID-capable protected codec is available. Existing
+Snowflake text and database storage are unchanged.
