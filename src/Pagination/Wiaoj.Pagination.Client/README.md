@@ -26,3 +26,12 @@ truncated result. Links anchored to a different context are not followed. The de
 **Configure `AllowAutoRedirect = false`** on the caller's HTTP handler if it carries credentials or needs a strict origin
 boundary. The paginator checks each Link target before sending but cannot prevent redirects that the supplied handler
 follows internally. HTTP failures are not automatically retried.
+
+## Consuming as an SDK
+
+For paging alone, reference `Wiaoj.Pagination.Client`. To construct first-page URLs with
+`QueryRequest.CreateBuilder().Build().ToQueryString()`, also reference `Wiaoj.Querying`.
+The client uses `Wiaoj.Http` for Link parsing; the combined NuGet graph includes
+`Wiaoj.Primitives` and `Wiaoj.Preconditions`. No ASP.NET Core host or Entity Framework provider
+is needed in the consumer. The HTTP regression workflow packs the candidates and verifies a
+clean standalone console restore, build and three-page loopback exchange.
