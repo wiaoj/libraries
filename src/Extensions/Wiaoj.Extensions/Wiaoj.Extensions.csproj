@@ -1,5 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Wiaoj.Extensions.Tests.Unit" />
+  </ItemGroup>
+
 	<PropertyGroup>							 
 		<EnablePackageValidation>true</EnablePackageValidation>
 		<PackageValidationBaselineVersion>$(WiaojDefaultPackageValidationBaselineVersion)</PackageValidationBaselineVersion>

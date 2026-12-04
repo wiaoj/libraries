@@ -12,7 +12,8 @@ public static partial class TimeSpanExtensions {
         /// <param name="percentage">The maximum percentage of deviation, represented as a <see cref="Percentage"/> instance.</param>
         /// <returns>
         /// A new TimeSpan instance with the applied jitter. The resulting duration will be randomized
-        /// within +/- the specified percentage of the original TimeSpan, but will not be less than zero.
+        /// within +/- the specified percentage of the original TimeSpan. Negative inputs return zero;
+        /// results above <see cref="TimeSpan.MaxValue"/> saturate at that maximum.
         /// </returns>
         /// <remarks>
         /// This method is useful for preventing multiple concurrent operations from executing at the exact same time
@@ -21,17 +22,26 @@ public static partial class TimeSpanExtensions {
         /// </remarks>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public TimeSpan WithJitter(Percentage percentage) {
-            if (timeSpan.Ticks is 0 || percentage.IsZero)
+            if(timeSpan.Ticks <= 0) {
+                return TimeSpan.Zero;
+            }
+
+            if(percentage.IsZero)
                 return timeSpan;
 
-            double baseTicks = timeSpan.Ticks;
-            double p = percentage.Value;
-
-            double randomFactor = Random.Shared.NextDouble(-1.0, 1.0);
-
-            double jitteredTicks = baseTicks + (baseTicks * p * randomFactor);
-
-            return ((long)Math.Max(0, jitteredTicks)).Ticks();
+            return ApplyJitter(timeSpan, percentage, Random.Shared.NextDouble(-1.0, 1.0));
         }
+    }
+
+    internal static TimeSpan ApplyJitter(TimeSpan timeSpan, Percentage percentage, double sample) {
+        double baseTicks = timeSpan.Ticks;
+        double jitteredTicks = baseTicks + (baseTicks * percentage.Value * sample);
+        // The long maximum rounds up to 2^63 as a double. Test this boundary
+        // before narrowing, including when rounding alone reaches it.
+        if(jitteredTicks >= (double)long.MaxValue) {
+            return TimeSpan.MaxValue;
+        }
+
+        return TimeSpan.FromTicks((long)Math.Max(0, jitteredTicks));
     }
 }
