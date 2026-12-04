@@ -51,6 +51,8 @@ public sealed class PingPongLoopIntegrationTests {
         WebhookJobRecord dropped = await WaitForDeadLetterAsync(a.Store, ct);
         WebhookDeliveryResult.PermanentFailure failure = Assert.IsType<WebhookDeliveryResult.PermanentFailure>(Assert.Single(dropped.Attempts).Result);
         Assert.Equal(PermanentFailureReason.LoopDetected, failure.Reason);
+        await AssertDeliveredAsync(a, dropped.Id, expectedCount: 1, ct);
+        await AssertDeliveredAsync(b, excludedJobId: null, expectedCount: 1, ct);
     }
 
     [Fact]
@@ -77,6 +79,24 @@ public sealed class PingPongLoopIntegrationTests {
         WebhookJobRecord dropped = await WaitForDeadLetterAsync(a.Store, ct);
         WebhookDeliveryResult.PermanentFailure failure = Assert.IsType<WebhookDeliveryResult.PermanentFailure>(Assert.Single(dropped.Attempts).Result);
         Assert.Equal(PermanentFailureReason.LoopDetected, failure.Reason);
+        await AssertDeliveredAsync(a, dropped.Id, expectedCount: 2, ct);
+        await AssertDeliveredAsync(b, excludedJobId: null, expectedCount: 2, ct);
+    }
+
+    private static async Task AssertDeliveredAsync(
+        PingPongHost host, WebhookJobId? excludedJobId, int expectedCount, CancellationToken ct) {
+        IReadOnlyList<WebhookJobRecord> history = await host.Store.GetHistoryByEndpointAsync(host.Peer, ct);
+        WebhookJobRecord[] sent = [.. history.Where(job => job.Id != excludedJobId)];
+        Assert.Equal(expectedCount, sent.Length);
+        foreach(WebhookJobRecord job in sent) {
+            WebhookJobRecord? recorded = await JobStatusWaiter.WaitForJobStatusAsync(
+                host.Store, job.Id, WebhookJobStatus.Delivered, TimeSpan.FromSeconds(5), ct);
+            Assert.NotNull(recorded);
+            Assert.Equal(WebhookJobStatus.Delivered, recorded.Status);
+            WebhookDeliveryResult.Delivered delivery = Assert.IsType<WebhookDeliveryResult.Delivered>(
+                Assert.Single(recorded.Attempts).Result);
+            Assert.Equal(StatusCodes.Status200OK, delivery.StatusCode);
+        }
     }
 
     private async Task<PingPongHost> StartAsync(

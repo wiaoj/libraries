@@ -317,11 +317,12 @@ public sealed class WebhookHubEndpointFilter : IEndpointFilter {
         }
 
         switch(result) {
-            case Task<IResult> taskResult:
-                return await taskResult.ConfigureAwait(false);
             case Task task:
                 await task.ConfigureAwait(false);
-                return task.GetType().IsGenericType ? ((dynamic)task).Result : null;
+                // A non-result Task can be backed by a generic runtime state machine box.
+                // Only the delegate contract can tell us whether there is a result to read.
+                Type returnType = handler.GetType().GetMethod(nameof(Action.Invoke))!.ReturnType;
+                return ReadTaskResult(task, returnType);
             case ValueTask<IResult> valueTaskResult:
                 return await valueTaskResult.ConfigureAwait(false);
             case ValueTask valueTask:
@@ -330,5 +331,15 @@ public sealed class WebhookHubEndpointFilter : IEndpointFilter {
             default:
                 return result;
         }
+    }
+
+    private static object? ReadTaskResult(Task task, Type returnType) {
+        for(Type? type = returnType; type is not null && type != typeof(Task); type = type.BaseType) {
+            if(type.IsGenericType && type.GetGenericTypeDefinition() == typeof(Task<>)) {
+                return type.GetProperty(nameof(Task<object>.Result))!.GetValue(task);
+            }
+        }
+
+        return null;
     }
 }
