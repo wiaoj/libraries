@@ -1,5 +1,3 @@
-using System.Collections.Concurrent;
-
 namespace Wiaoj.WellKnown.Discovery;
 
 /// <summary>
@@ -14,16 +12,24 @@ namespace Wiaoj.WellKnown.Discovery;
 /// <para>
 /// The shared fetch does not observe any one caller's cancellation — one caller giving up must not fail the others —
 /// but each caller stops waiting when its own token is cancelled. The fetch is bounded by the HttpClient's timeout.
+/// The retention limit applies to completed documents, not to distinct URLs currently being fetched.
 /// </para>
 /// </remarks>
 internal sealed class DiscoveryDocumentCache(OAuthDiscoveryOptions options, TimeProvider timeProvider) {
-    private readonly ConcurrentDictionary<string, Entry> _entries = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
+    private int _retainedCount;
 
     public OAuthDiscoveryOptions Options { get; } = options;
 
     public TimeProvider TimeProvider { get; } = timeProvider;
 
-    internal int Count => this._entries.Count;
+    internal int Count {
+        get {
+            lock(this._entries) {
+                return this._entries.Count;
+            }
+        }
+    }
 
     /// <summary>
     /// Returns the cached document for <paramref name="url"/> while it is fresh, or fetches it.
@@ -39,111 +45,124 @@ internal sealed class DiscoveryDocumentCache(OAuthDiscoveryOptions options, Time
         CancellationToken cancellationToken) where T : class {
 
         string key = url.AbsoluteUri;
+        DateTimeOffset now = this.TimeProvider.GetUtcNow();
+        Entry entry;
+        bool ownsFetch = false;
 
-        while(true) {
-            DateTimeOffset now = this.TimeProvider.GetUtcNow();
-
+        lock(this._entries) {
             if(this._entries.TryGetValue(key, out Entry? existing)) {
-                if(!existing.Task.IsCompleted) {
-                    return (T)(await existing.Task.WaitAsync(cancellationToken).ConfigureAwait(false)).Document;
-                }
-
-                if(existing.Task.IsCompletedSuccessfully && existing.Task.Result is var cached && now < cached.ExpiresAt
-                   && (refreshIfOlderThan is not { } age || now - cached.FetchedAt < age)) {
+                if(existing.Cached is not { } cached) {
+                    entry = existing;
+                } else if(now < cached.ExpiresAt && (refreshIfOlderThan is not { } age || now - cached.FetchedAt < age)) {
                     return (T)cached.Document;
+                } else {
+                    entry = new();
+                    this._entries[key] = entry;
+                    this._retainedCount--;
+                    ownsFetch = true;
                 }
-
-                // Stale, or asked to refresh: replace it, unless another caller already did.
-                Entry replacement = this.Start(fetch);
-                if(!this._entries.TryUpdate(key, replacement, existing)) {
-                    continue;
-                }
-
-                return await this.CompleteAsync<T>(key, replacement, cancellationToken).ConfigureAwait(false);
+            } else {
+                entry = new();
+                this._entries.Add(key, entry);
+                ownsFetch = true;
             }
-
-            Entry created = this.Start(fetch);
-            if(!this._entries.TryAdd(key, created)) {
-                continue;
-            }
-
-            this.Evict(except: key);
-            return await this.CompleteAsync<T>(key, created, cancellationToken).ConfigureAwait(false);
         }
+
+        // Publish ownership first. Never call user or HTTP code while holding the cache lock.
+        if(ownsFetch) {
+            _ = this.FetchAndCompleteAsync(key, entry, fetch);
+        }
+
+        return (T)(await entry.Completion.Task.WaitAsync(cancellationToken).ConfigureAwait(false)).Document;
     }
 
     /// <summary>Forgets every cached document.</summary>
-    public void Clear() => this._entries.Clear();
-
-    private Entry Start<T>(Func<CancellationToken, Task<(T Document, TimeSpan Freshness)>> fetch) where T : class {
-        return new Entry(this.FetchAsync(fetch));
+    public void Clear() {
+        lock(this._entries) {
+            this._entries.Clear();
+            this._retainedCount = 0;
+        }
     }
 
-    private async Task<Fetched> FetchAsync<T>(Func<CancellationToken, Task<(T Document, TimeSpan Freshness)>> fetch) where T : class {
-        // Yield first, so the entry is in the dictionary before the fetch can complete and remove it.
-        await Task.Yield();
+    private async Task FetchAndCompleteAsync<T>(string key, Entry entry,
+        Func<CancellationToken, Task<(T Document, TimeSpan Freshness)>> fetch) where T : class {
 
-        (T document, TimeSpan freshness) = await fetch(CancellationToken.None).ConfigureAwait(false);
-        DateTimeOffset fetchedAt = this.TimeProvider.GetUtcNow();
-        TimeSpan lifetime = freshness > this.Options.MaxCacheDuration ? this.Options.MaxCacheDuration : freshness;
-
-        return new Fetched(document, fetchedAt, fetchedAt + lifetime);
-    }
-
-    private async Task<T> CompleteAsync<T>(string key, Entry entry, CancellationToken cancellationToken) where T : class {
+        Fetched fetched;
         try {
-            Fetched fetched = await entry.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
-
-            if(fetched.ExpiresAt <= fetched.FetchedAt) {
-                // Not cacheable: it served the callers that were waiting, and is forgotten now.
-                this._entries.TryRemove(new KeyValuePair<string, Entry>(key, entry));
-            }
-
-            return (T)fetched.Document;
-        }
-        catch when(entry.Task.IsFaulted || entry.Task.IsCanceled) {
-            this._entries.TryRemove(new KeyValuePair<string, Entry>(key, entry));
-            throw;
-        }
-    }
-
-    /// <summary>Keeps the cache within its bound: expired documents go first, then the least recently fetched.</summary>
-    private void Evict(string except) {
-        if(this._entries.Count <= this.Options.MaxCachedDocuments) {
+            (T document, TimeSpan freshness) = await fetch(CancellationToken.None).ConfigureAwait(false);
+            DateTimeOffset fetchedAt = this.TimeProvider.GetUtcNow();
+            TimeSpan lifetime = freshness > this.Options.MaxCacheDuration ? this.Options.MaxCacheDuration : freshness;
+            fetched = new Fetched(document, fetchedAt, fetchedAt + lifetime);
+        } catch(OperationCanceledException error) {
+            this.ForgetInFlight(key, entry);
+            entry.Completion.SetCanceled(error.CancellationToken);
+            return;
+        } catch(Exception error) {
+            this.ForgetInFlight(key, entry);
+            entry.Completion.SetException(error);
+            // All waiters may have independently abandoned the shared task.
+            // Observe the error without changing what a surviving waiter receives.
+            _ = entry.Completion.Task.Exception;
             return;
         }
 
-        DateTimeOffset now = this.TimeProvider.GetUtcNow();
-        foreach(KeyValuePair<string, Entry> entry in this._entries) {
-            if(entry.Key != except && entry.Value.Task is { IsCompletedSuccessfully: true, Result.ExpiresAt: var expires } && expires <= now) {
-                this._entries.TryRemove(entry);
+        lock(this._entries) {
+            if(this.IsCurrent(key, entry)) {
+                if(fetched.ExpiresAt <= fetched.FetchedAt) {
+                    this._entries.Remove(key);
+                } else {
+                    entry.Cached = fetched;
+                    this._retainedCount++;
+                    this.Evict(fetched.FetchedAt);
+                }
             }
         }
 
-        while(this._entries.Count > this.Options.MaxCachedDocuments) {
-            KeyValuePair<string, Entry>? oldest = null;
+        entry.Completion.SetResult(fetched);
+    }
 
-            foreach(KeyValuePair<string, Entry> entry in this._entries) {
-                if(entry.Key == except || !entry.Value.Task.IsCompletedSuccessfully) {
+    private void ForgetInFlight(string key, Entry entry) {
+        lock(this._entries) {
+            if(this.IsCurrent(key, entry)) {
+                this._entries.Remove(key);
+            }
+        }
+    }
+
+    private bool IsCurrent(string key, Entry entry) =>
+        this._entries.TryGetValue(key, out Entry? current) && ReferenceEquals(current, entry);
+
+    // Called under the cache lock. A pending entry never participates in eviction.
+    private void Evict(DateTimeOffset now) {
+        while(this._retainedCount > this.Options.MaxCachedDocuments) {
+            string? oldestKey = null;
+            DateTimeOffset oldestTime = DateTimeOffset.MaxValue;
+            foreach((string key, Entry entry) in this._entries) {
+                if(entry.Cached is not { } cached) {
                     continue;
                 }
 
-                if(oldest is null || entry.Value.Task.Result.FetchedAt < oldest.Value.Value.Task.Result.FetchedAt) {
-                    oldest = entry;
+                if(cached.ExpiresAt <= now) {
+                    oldestKey = key;
+                    break;
+                }
+
+                if(oldestKey is null || cached.FetchedAt < oldestTime) {
+                    oldestKey = key;
+                    oldestTime = cached.FetchedAt;
                 }
             }
 
-            if(oldest is null) {
-                return; // Everything else is still being fetched; those entries remove themselves if not cacheable.
-            }
-
-            this._entries.TryRemove(oldest.Value);
+            // At least one completed entry exists by the retained-count invariant.
+            this._entries.Remove(oldestKey!);
+            this._retainedCount--;
         }
     }
 
     private sealed record Fetched(object Document, DateTimeOffset FetchedAt, DateTimeOffset ExpiresAt);
 
-    private sealed class Entry(Task<Fetched> task) {
-        public Task<Fetched> Task { get; } = task;
+    private sealed class Entry {
+        public TaskCompletionSource<Fetched> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Fetched? Cached { get; set; }
     }
 }

@@ -1,0 +1,148 @@
+namespace Wiaoj.WellKnown.Discovery.Tests.Unit;
+
+public sealed class DiscoveryDocumentCacheTests {
+    private static readonly Uri Key = new("https://metadata.example.test/config");
+    private static readonly TimeSpan Freshness = TimeSpan.FromMinutes(1);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Simultaneous_cold_and_stale_candidates_fetch_only_once(bool stale) {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        for(int iteration = 0; iteration < 50; iteration++) {
+            var cache = new DiscoveryDocumentCache(new(), TimeProvider.System);
+            if(stale) {
+                await cache.GetAsync(Key, _ => Task.FromResult((new object(), Freshness)), null, ct);
+            }
+
+            using var beforePublication = new YieldGate();
+            using var simultaneous = new Barrier(2);
+            TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            int fetches = 0;
+            object result = new();
+            async Task<(object, TimeSpan)> Fetch(CancellationToken _) {
+                Interlocked.Increment(ref fetches);
+                await release.Task.ConfigureAwait(false);
+                return (result, Freshness);
+            }
+
+            Task<Task<object>> Start() => Task.Factory.StartNew(() => {
+                Assert.True(simultaneous.SignalAndWait(TimeSpan.FromSeconds(5), ct));
+                SynchronizationContext.SetSynchronizationContext(beforePublication);
+                try {
+                    return cache.GetAsync(Key, Fetch, stale ? TimeSpan.Zero : null, ct);
+                } finally {
+                    SynchronizationContext.SetSynchronizationContext(null);
+                }
+            }, ct, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+            var first = Start();
+            var second = Start();
+            Task<object>[] lookups;
+            try {
+                lookups = await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(10), ct);
+            } finally {
+                release.TrySetResult();
+            }
+            foreach(object document in await Task.WhenAll(lookups).WaitAsync(TimeSpan.FromSeconds(10), ct)) {
+                Assert.Same(result, document);
+            }
+            await beforePublication.DrainAsync(ct);
+            Assert.Equal(1, Volatile.Read(ref fetches));
+        }
+    }
+
+    [Fact]
+    public async Task Settled_burst_returns_to_the_retained_document_limit() {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        var cache = new DiscoveryDocumentCache(new() { MaxCachedDocuments = 2 }, TimeProvider.System);
+        TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task<(object, TimeSpan)> Fetch(CancellationToken _) {
+            await release.Task.ConfigureAwait(false);
+            return (new object(), Freshness);
+        }
+
+        Task<object>[] lookups = [.. Enumerable.Range(0, 8)
+            .Select(index => cache.GetAsync(new Uri(Key, $"/{index}"), Fetch, null, ct))];
+        release.SetResult();
+        await Task.WhenAll(lookups).WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        Assert.Equal(2, cache.Count);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Last_waiter_cancellation_does_not_leave_faulted_or_no_store_entry(bool faulted) {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        using CancellationTokenSource caller = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var cache = new DiscoveryDocumentCache(new(), TimeProvider.System);
+        TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task<(object, TimeSpan)> Fetch(CancellationToken sharedToken) {
+            Assert.False(sharedToken.CanBeCanceled);
+            entered.SetResult();
+            await release.Task.ConfigureAwait(false);
+            if(faulted) {
+                throw new InvalidOperationException("Controlled failure");
+            }
+            return (new object(), TimeSpan.Zero);
+        }
+
+        Task<object> lookup = cache.GetAsync(Key, Fetch, null, caller.Token);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        caller.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => lookup);
+        release.SetResult();
+
+        // No second waiter is allowed to run cleanup on behalf of the shared fetch.
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(2));
+        try {
+            while(cache.Count != 0) {
+                await Task.Delay(10, timeout.Token);
+            }
+        } catch(OperationCanceledException) when(!ct.IsCancellationRequested) { }
+        Assert.Equal(0, cache.Count);
+
+        object replacement = new();
+        Assert.Same(replacement, await cache.GetAsync(Key, _ => Task.FromResult((replacement, Freshness)), null, ct));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Clearing_during_a_fetch_does_not_remove_or_overwrite_the_new_entry(bool oldCacheable) {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        var cache = new DiscoveryDocumentCache(new(), TimeProvider.System);
+        TaskCompletionSource<(object, TimeSpan)> old = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<object> first = cache.GetAsync(Key, _ => old.Task, null, ct);
+
+        cache.Clear();
+        object replacement = new();
+        Assert.Same(replacement, await cache.GetAsync(Key, _ => Task.FromResult((replacement, Freshness)), null, ct));
+
+        object oldDocument = new();
+        old.SetResult((oldDocument, oldCacheable ? Freshness : TimeSpan.Zero));
+        Assert.Same(oldDocument, await first.WaitAsync(TimeSpan.FromSeconds(5), ct));
+        Assert.Same(replacement, await cache.GetAsync<object>(Key, _ => throw new InvalidOperationException("Must stay cached"), null, ct));
+        Assert.Equal(1, cache.Count);
+    }
+
+    // Force the old Task.Yield-before-publication path to make both candidates
+    // before either can publish. A cache that does not yield here never enters this gate.
+    private sealed class YieldGate : SynchronizationContext, IDisposable {
+        private readonly Barrier _bothPosts = new(2);
+        private readonly System.Collections.Concurrent.ConcurrentQueue<Task> _pending = new();
+
+        public override void Post(SendOrPostCallback callback, object? state) {
+            Assert.True(this._bothPosts.SignalAndWait(TimeSpan.FromSeconds(5)));
+            this._pending.Enqueue(Task.Run(() => callback(state), TestContext.Current.CancellationToken));
+        }
+
+        public Task DrainAsync(CancellationToken ct) =>
+            Task.WhenAll(this._pending).WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        public void Dispose() => this._bothPosts.Dispose();
+    }
+}
