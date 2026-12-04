@@ -79,12 +79,14 @@ public sealed class InMemoryIdempotencyStore : IIdempotencyStore {
     /// Sweeps and removes all expired idempotency keys from memory to reclaim resources.
     /// </summary>
     /// <returns>The total number of expired keys removed from the store.</returns>
-    public int SweepExpired() {
+    public int SweepExpired() => SweepExpired(this._entries);
+
+    internal int SweepExpired(IEnumerable<KeyValuePair<IdempotencyKey, DateTimeOffset>> observedEntries) {
         DateTimeOffset now = this._timeProvider.GetUtcNow();
         int removedCount = 0;
 
-        foreach(KeyValuePair<IdempotencyKey, DateTimeOffset> kvp in this._entries) {
-            if(kvp.Value <= now && this._entries.TryRemove(kvp.Key, out _)) {
+        foreach(KeyValuePair<IdempotencyKey, DateTimeOffset> kvp in observedEntries) {
+            if(kvp.Value <= now && this._entries.TryRemove(kvp)) {
                 removedCount++;
             }
         }
