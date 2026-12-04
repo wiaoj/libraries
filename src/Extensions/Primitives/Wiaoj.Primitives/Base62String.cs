@@ -70,7 +70,7 @@ public readonly record struct Base62String :
             int i = span.Length - 1;
 
             if(number.IsZero) {
-                span[0] = Alphabet[0];
+                span.Fill(Alphabet[0]);
                 return;
             }
 
