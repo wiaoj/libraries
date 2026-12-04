@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <EnablePackageValidation>true</EnablePackageValidation>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <Description>Optional policy-scoped cursor signing for Wiaoj Pagination.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="\" />
+    <PackageReference Include="Microsoft.Extensions.Configuration.Abstractions" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
+    <PackageReference Include="Microsoft.Extensions.Options" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Wiaoj.Pagination/Wiaoj.Pagination.csproj" />
+    <ProjectReference Include="../../Preconditions/Wiaoj.Preconditions/Wiaoj.Preconditions.csproj" />
+    <ProjectReference Include="../../Extensions/Primitives/Wiaoj.Primitives/Wiaoj.Primitives.csproj" />
+    <ProjectReference Include="../../Extensions/Security/Wiaoj.Security.Abstractions/Wiaoj.Security.Abstractions.csproj" />
+  </ItemGroup>
+</Project>

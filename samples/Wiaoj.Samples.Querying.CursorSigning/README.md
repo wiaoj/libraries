@@ -5,6 +5,8 @@ Use the Querying EF integration's builder extension in your ASP.NET Core host al
 Keep the key provider and store in the host's existing Wiaoj.Security registration. Add a dedicated Security context, then opt specific endpoints into a typed profile:
 
 ~~~csharp
+using Wiaoj.Pagination.Signing;
+
 // In the host's existing Wiaoj.Security registration, after the provider and store.
 security.AddManagedProtector<AssetCursorContext>();
 

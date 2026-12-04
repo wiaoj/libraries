@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Wiaoj.Pagination;
+using Wiaoj.Pagination.Signing;
 using Wiaoj.Pagination.AspNetCore;
 using Wiaoj.Pagination.Client;
 using Wiaoj.Querying.AspNetCore;

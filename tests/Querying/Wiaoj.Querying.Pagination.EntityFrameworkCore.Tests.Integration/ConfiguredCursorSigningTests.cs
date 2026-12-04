@@ -10,6 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Wiaoj.Pagination;
+using Wiaoj.Pagination.Signing;
 using Wiaoj.Pagination.AspNetCore;
 using Wiaoj.Querying.AspNetCore;
 using Wiaoj.Querying.Pagination.EntityFrameworkCore.Tests.Integration.Fixtures;

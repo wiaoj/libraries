@@ -1,6 +1,6 @@
 using Wiaoj.Preconditions;
 
-namespace Wiaoj.Querying;
+namespace Wiaoj.Pagination.Signing;
 
 /// <summary>An opaque, application-owned signing key for the Querying EF keyset adapter.</summary>
 public sealed class KeysetCursorSigningKey {

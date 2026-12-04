@@ -21,7 +21,7 @@
 		<ProjectReference Include="..\..\Pagination\Wiaoj.Pagination.EntityFrameworkCore\Wiaoj.Pagination.EntityFrameworkCore.csproj" />
 		<ProjectReference Include="..\..\Preconditions\Wiaoj.Preconditions\Wiaoj.Preconditions.csproj" />
 		<ProjectReference Include="..\..\Extensions\Primitives\Wiaoj.Primitives\Wiaoj.Primitives.csproj" />
-		<ProjectReference Include="..\..\Extensions\Security\Wiaoj.Security.Abstractions\Wiaoj.Security.Abstractions.csproj" />
+		<ProjectReference Include="..\..\Pagination\Wiaoj.Pagination.Signing\Wiaoj.Pagination.Signing.csproj" />
 	</ItemGroup>
 
 </Project>

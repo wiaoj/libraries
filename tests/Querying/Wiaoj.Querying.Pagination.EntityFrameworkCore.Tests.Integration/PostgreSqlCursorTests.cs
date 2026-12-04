@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Npgsql;
 using Wiaoj.Pagination;
+using Wiaoj.Pagination.Signing;
 
 namespace Wiaoj.Querying.Pagination.EntityFrameworkCore.Tests.Integration;
 

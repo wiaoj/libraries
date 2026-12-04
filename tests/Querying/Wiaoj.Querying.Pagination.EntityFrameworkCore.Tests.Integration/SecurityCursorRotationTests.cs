@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Wiaoj.Pagination;
+using Wiaoj.Pagination.Signing;
 using Wiaoj.Querying.Pagination.EntityFrameworkCore.Tests.Integration.Fixtures;
 using Wiaoj.Security;
 using Wiaoj.Security.Testing;
