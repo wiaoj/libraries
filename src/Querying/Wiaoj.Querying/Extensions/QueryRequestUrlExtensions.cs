@@ -14,7 +14,7 @@ public static class QueryRequestUrlExtensions {
     /// <param name="request">The search, sort and filter terms to encode.</param>
     /// <returns>The query string to send to the server.</returns>
     /// <exception cref="ArgumentException">
-    /// A sort or filter cannot be represented without change in the GET grammar, or a filter key occurs more than once.
+    /// A sort or filter cannot be represented without change in the GET grammar, or repeated occurrences of a key are not adjacent with identical spelling.
     /// </exception>
     /// <remarks>This does not validate endpoint schemas or alter <see cref="QueryRequest.ToString"/>.</remarks>
     public static string ToQueryString(this QueryRequest request) {
@@ -41,6 +41,7 @@ public static class QueryRequestUrlExtensions {
         }
 
         HashSet<string>? keys = filters.Count > 1 ? new(StringComparer.OrdinalIgnoreCase) : null;
+        string? previousKey = null;
         foreach(FilterConditionNode filter in filters) {
             if(filter.IsEmpty || filter.Field.AsSpan().IndexOfAny("[]=") >= 0 ||
                 (filter.IsUnary ? filter.RawValue is not null :
@@ -50,10 +51,11 @@ public static class QueryRequestUrlExtensions {
 
             string token = QuerySyntax.GetOperatorToken(filter.Operator);
             string key = $"{filter.Field}{QuerySyntax.OpenBracket}{token}{QuerySyntax.CloseBracket}";
-            // ASP.NET groups repeated query keys. Reject them rather than silently reordering the filter list.
-            if(keys is not null && !keys.Add(key)) {
-                throw new ArgumentException("A filter key occurs more than once in the GET query.", nameof(request));
+            // ASP.NET groups keys case-insensitively. Only an adjacent, identically spelled run round-trips as-is.
+            if(keys is not null && !string.Equals(key, previousKey, StringComparison.Ordinal) && !keys.Add(key)) {
+                throw new ArgumentException("Repeated filter keys must be adjacent and use identical spelling.", nameof(request));
             }
+            previousKey = key;
 
             parameters[index++] = new(key, filter.RawValue);
         }

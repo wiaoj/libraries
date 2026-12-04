@@ -113,7 +113,8 @@ internal sealed class QueryValidationOperationTransformer(QueryOpenApiOptions op
                 continue;
             }
 
-            IEnumerable<OpenApiParameter> parameters = options.FilterStyle switch {
+            // Flat form arrays are interoperable; deepObject does not define arrays nested inside an object.
+            IEnumerable<OpenApiParameter> parameters = field.AllowsRepeatedFilters ? OperatorFilters(field) : options.FilterStyle switch {
                 QueryFilterStyle.DeepObject => [DeepObjectFilter(field)],
                 QueryFilterStyle.OperatorParameters => OperatorFilters(field),
                 _ => [ProseFilter(field)]
@@ -143,13 +144,26 @@ internal sealed class QueryValidationOperationTransformer(QueryOpenApiOptions op
                 ? $"{field.Name} equals the value."
                 : $"{field.Name} {QuerySyntax.GetOperatorToken(queryOperator)} the value.";
 
-            yield return new OpenApiParameter {
+            IOpenApiSchema scalar = OperatorSchema(queryOperator, field.Type);
+            string description = field.Description is null ? $"Filter: {condition}" : $"{field.Description} Filter: {condition}";
+            if(field.AllowsRepeatedFilters) {
+                description += " Repeat the parameter to require all supplied conditions.";
+            }
+
+            OpenApiParameter parameter = new() {
                 Name = name,
                 In = ParameterLocation.Query,
                 Required = false,
-                Description = field.Description is null ? $"Filter: {condition}" : $"{field.Description} Filter: {condition}",
-                Schema = OperatorSchema(queryOperator, field.Type)
+                Description = description,
+                Schema = field.AllowsRepeatedFilters
+                    ? new OpenApiSchema { Type = JsonSchemaType.Array, Items = scalar }
+                    : scalar
             };
+            if(field.AllowsRepeatedFilters) {
+                parameter.Style = ParameterStyle.Form;
+                parameter.Explode = true;
+            }
+            yield return parameter;
         }
     }
 

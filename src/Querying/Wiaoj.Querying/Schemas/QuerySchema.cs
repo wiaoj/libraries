@@ -231,7 +231,8 @@ public class QuerySchema<T> : IQuerySchemaParameters, DependencyInjection.IQuery
                 property.IsSortable,
                 DescribeOperators(property)) {
                 Description = property.Description,
-                IsCustom = property.IsCustom
+                IsCustom = property.IsCustom,
+                AllowsRepeatedFilters = property.AllowsRepeatedFilters
             });
         }
 
@@ -819,7 +820,7 @@ public class QuerySchema<T> : IQuerySchemaParameters, DependencyInjection.IQuery
     }
 
     /// <summary>
-    /// Reports every field a caller filtered with the same operator more than once.
+    /// Reports repeated field/operator pairs unless the field opts into all-of repetition.
     /// </summary>
     /// <param name="request">A request as a caller sent it.</param>
     /// <param name="options">Global options; ignored parameters are not counted.</param>
@@ -830,6 +831,7 @@ public class QuerySchema<T> : IQuerySchemaParameters, DependencyInjection.IQuery
     /// meaning: every value, any value, or the last one. Applying it picks one silently, and a caller that sent it twice
     /// usually did not mean to: <c>UsageCount[gte]=4&amp;usageCount[gte]=2</c> applied both and returned <c>&gt;= 4</c>
     /// to a client that believed it asked for <c>&gt;= 2</c>. Different operators on one field — a range — are fine.
+    /// Fields configured with <c>AllowRepeated()</c> explicitly require every supplied condition to hold.
     /// </para>
     /// <para>
     /// This is not part of <see cref="Validate(QueryRequest, QueryOptions?)"/>, deliberately. A request composed in
@@ -845,7 +847,8 @@ public class QuerySchema<T> : IQuerySchemaParameters, DependencyInjection.IQuery
         for(int i = 0; i < request.Filters.Count; i++) {
             FilterConditionNode filter = request.Filters[i];
 
-            if(IsParameterIgnored(filter.Field, options) || !TryGetProperty(filter.Field, out QueryProperty<T>? property)) {
+            if(IsParameterIgnored(filter.Field, options) || !TryGetProperty(filter.Field, out QueryProperty<T>? property) ||
+                property.AllowsRepeatedFilters) {
                 continue;
             }
 
@@ -1382,7 +1385,8 @@ internal sealed record QueryProperty<T>(
     LambdaExpression? CustomPredicate = null,
     bool IsNotInResponse = false,
     IQueryKeyCodec? CursorCodec = null,
-    LambdaExpression? SortSelector = null);
+    LambdaExpression? SortSelector = null,
+    bool AllowsRepeatedFilters = false);
 
 /// <summary>
 /// Fluent builder for configuring fine-grained rules on a specific property.
@@ -1428,6 +1432,18 @@ public sealed class PropertyRuleBuilder<T, TProperty> {
     /// <returns>The property rule builder for method chaining.</returns>
     public PropertyRuleBuilder<T, TProperty> AllowEmpty(bool allow = true) {
         this._property = this._property with { AllowEmptyString = allow };
+        this._schema.UpdateProperty(this._property.ExposedName, this._property);
+        return this;
+    }
+
+    /// <summary>
+    /// Allows the caller to supply a permitted operator more than once on this field. All conditions must match.
+    /// </summary>
+    /// <param name="allow">Whether to accept repeated filters. Defaults to <see langword="true"/>.</param>
+    /// <returns>The property rule builder for method chaining.</returns>
+    /// <remarks>Does not grant any operators, alter the meaning of <c>in</c>, or bypass request limits.</remarks>
+    public PropertyRuleBuilder<T, TProperty> AllowRepeated(bool allow = true) {
+        this._property = this._property with { AllowsRepeatedFilters = allow };
         this._schema.UpdateProperty(this._property.ExposedName, this._property);
         return this;
     }

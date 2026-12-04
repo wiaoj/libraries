@@ -27,7 +27,8 @@ public sealed class QueryValidationOperationTransformerTests {
     private static OpenApiOperation Transform(
         QuerySchema<Product>? schema,
         bool markEndpoint = true,
-        QueryValidationEndpointOptions? endpointOptions = null) {
+        QueryValidationEndpointOptions? endpointOptions = null,
+        QueryOpenApiOptions? openApiOptions = null) {
 
         ServiceCollection services = new();
         if(schema is not null) {
@@ -57,7 +58,7 @@ public sealed class QueryValidationOperationTransformerTests {
             ApplicationServices = services.BuildServiceProvider()
         };
 
-        new QueryValidationOperationTransformer()
+        new QueryValidationOperationTransformer(openApiOptions ?? new())
             .TransformAsync(operation, context, TestContext.Current.CancellationToken)
             .GetAwaiter().GetResult();
 
@@ -68,6 +69,25 @@ public sealed class QueryValidationOperationTransformerTests {
         return operation.Parameters?
             .OfType<OpenApiParameter>()
             .FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Theory]
+    [InlineData(QueryFilterStyle.Prose)]
+    [InlineData(QueryFilterStyle.DeepObject)]
+    [InlineData(QueryFilterStyle.OperatorParameters)]
+    public void Repeatable_Operators_Are_Flat_Exploded_Arrays(QueryFilterStyle style) {
+        QuerySchema<Product> schema = new();
+        schema.Property(p => p.Name).HasName("tag").AllowFilter(QueryOperator.Equal, QueryOperator.Contains).AllowRepeated();
+        OpenApiOperation operation = Transform(schema, openApiOptions: new() { FilterStyle = style });
+
+        foreach(string name in new[] { "tag", "tag[contains]" }) {
+            OpenApiParameter parameter = Assert.IsType<OpenApiParameter>(Parameter(operation, name));
+            Assert.Equal(ParameterStyle.Form, parameter.Style);
+            Assert.True(parameter.Explode);
+            Assert.Equal(JsonSchemaType.Array, parameter.Schema?.Type);
+            Assert.Equal(JsonSchemaType.String, parameter.Schema?.Items?.Type);
+            Assert.Contains("all supplied", parameter.Description, StringComparison.Ordinal);
+        }
     }
 
     [Fact]

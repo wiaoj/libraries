@@ -31,4 +31,7 @@ public readonly record struct QueryFieldDescriptor(
     /// the schema so it is validated and described, but not necessarily applied by the query engine.
     /// </summary>
     public bool IsCustom { get; init; }
+
+    /// <summary>Whether repeated filters on this field are accepted and combined with AND.</summary>
+    public bool AllowsRepeatedFilters { get; init; }
 }
