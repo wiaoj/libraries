@@ -95,9 +95,13 @@ public sealed class RateLimitStoreGuard {
                     return guard.FailOpen(policy, "timeout", startCooldown: true);
                 }
             }
-            catch(Exception ex) when(ex is not OperationCanceledException && guard._isStoreFailure(ex)) {
+            catch(Exception ex) when(!cancellationToken.IsCancellationRequested && guard._isStoreFailure(ex)) {
                 cancellationToken.ThrowIfCancellationRequested();
                 return guard.FailOpen(policy, "store", startCooldown: true);
+            }
+            catch(Exception) when(cancellationToken.IsCancellationRequested) {
+                cancellationToken.ThrowIfCancellationRequested();
+                throw;
             }
             finally {
                 if(!deferredDispose) {

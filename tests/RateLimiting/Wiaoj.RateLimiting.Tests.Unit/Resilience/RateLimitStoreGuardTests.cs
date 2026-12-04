@@ -84,6 +84,49 @@ public sealed class RateLimitStoreGuardTests {
         Assert.Equal(2, healthy.Calls);
     }
 
+    [Fact]
+    public async Task Guard_classifies_backend_cancellation_only_when_the_configured_predicate_matches() {
+        FakeTimeProvider clock = new();
+        using CancellationTokenSource backend = new();
+        await backend.CancelAsync();
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        RecordingAlgorithm canceled = new(_ => ValueTask.FromCanceled<RateLimitDecision>(backend.Token));
+        RecordingAlgorithm synchronous = new(_ => throw new OperationCanceledException(backend.Token));
+
+        RateLimitStoreGuard unmatched = new(clock, Timeout, Cooldown, static ex => ex is TimeoutException);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            unmatched.Protect(canceled, "unmatched").TryAcquireAsync("client", 1, ct).AsTask());
+
+        RateLimitStoreGuard matchesTask = new(clock, Timeout, Cooldown, static ex => ex is TaskCanceledException);
+        Assert.Equal(RateLimitDecision.Allowed(), await matchesTask.Protect(canceled, "task").TryAcquireAsync("client", 1, ct));
+
+        RateLimitStoreGuard matchesSync = new(clock, Timeout, Cooldown, static ex => ex is OperationCanceledException);
+        Assert.Equal(RateLimitDecision.Allowed(), await matchesSync.Protect(synchronous, "sync").TryAcquireAsync("client", 1, ct));
+    }
+
+    [Fact]
+    public async Task Caller_cancellation_precedes_a_matching_failure_from_the_backend() {
+        FakeTimeProvider clock = new();
+        using CancellationTokenSource caller = new();
+        using CancellationTokenSource backend = new();
+        await backend.CancelAsync();
+        int classifierCalls = 0;
+        RateLimitStoreGuard guard = new(clock, Timeout, Cooldown, ex => {
+            classifierCalls++;
+            return ex is OperationCanceledException;
+        });
+        RecordingAlgorithm canceled = new(_ => {
+            caller.Cancel();
+            return ValueTask.FromCanceled<RateLimitDecision>(backend.Token);
+        });
+        OperationCanceledException error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            guard.Protect(canceled, "caller").TryAcquireAsync("client", 1, caller.Token).AsTask());
+        Assert.Equal(caller.Token, error.CancellationToken);
+        Assert.Equal(0, classifierCalls);
+        RecordingAlgorithm healthy = new(static _ => ValueTask.FromResult(RateLimitDecision.Denied(TimeSpan.Zero)));
+        Assert.False((await guard.Protect(healthy, "healthy").TryAcquireAsync("client", 1, TestContext.Current.CancellationToken)).IsAllowed);
+    }
+
     private sealed class RecordingAlgorithm(Func<CancellationToken, ValueTask<RateLimitDecision>> acquire) : IRateLimitAlgorithm {
         public int Calls { get; private set; }
 
