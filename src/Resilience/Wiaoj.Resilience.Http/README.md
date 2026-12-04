@@ -113,3 +113,7 @@ type, and the final outcome. Keep credentials out of paths and resilience keys.
 
 See the [core package documentation](https://github.com/wiaoj/libraries/tree/main/src/Resilience/Wiaoj.Resilience)
 for timeout strategies, distributed circuit breakers, and non-HTTP retry pipelines.
+
+`Wiaoj.Http` interprets `Retry-After`. This package still owns retry eligibility,
+backoff and the maximum delay: a usable server hint is a minimum wait, and a
+hint beyond the configured maximum prevents the retry.

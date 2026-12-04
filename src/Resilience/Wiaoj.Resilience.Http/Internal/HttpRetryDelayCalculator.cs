@@ -1,4 +1,4 @@
-using System.Net.Http.Headers;
+using Wiaoj.Http;
 
 namespace Wiaoj.Resilience.Http.Internal;
 
@@ -13,17 +13,16 @@ internal static class HttpRetryDelayCalculator {
         TimeProvider timeProvider,
         out TimeSpan delay) {
         delay = CalculateBackoff(options, retryAttempt);
-        if(!options.RespectRetryAfterHeader || response.Headers.RetryAfter is not RetryConditionHeaderValue header) {
+        if(!options.RespectRetryAfterHeader || RetryAfter.GetDelay(response.Headers, timeProvider) is not { } serverDelay) {
             return true;
         }
 
-        TimeSpan? serverDelay = header.Delta ?? (header.Date - timeProvider.GetUtcNow());
         if(serverDelay > options.MaxDelay) {
             return false;
         }
 
-        if(serverDelay is { } minimumDelay && minimumDelay > delay) {
-            delay = minimumDelay;
+        if(serverDelay > delay) {
+            delay = serverDelay;
         }
 
         return true;

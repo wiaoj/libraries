@@ -346,3 +346,8 @@ The core engine emits comprehensive telemetry:
 ## 📄 License
 
 This package is part of the **Wiaoj.Webhooks** ecosystem and is licensed under the [MIT License](../../../LICENSE).
+The outbound HTTP delivery adapter uses `Wiaoj.Http` to interpret
+`Retry-After`. On a retryable response, a usable hint (including an explicit
+zero) replaces the calculated delay once the webhook policy allows a retry.
+An absent, malformed or elapsed hint falls back to the existing retry policy.
+The webhook transport still owns durable scheduling.

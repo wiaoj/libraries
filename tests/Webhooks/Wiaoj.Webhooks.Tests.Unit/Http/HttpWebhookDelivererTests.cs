@@ -23,6 +23,29 @@ public sealed class HttpWebhookDelivererTests {
             NullLogger<HttpWebhookDeliverer>.Instance);
     }
 
+    [Theory]
+    [InlineData("0", 0)]
+    [InlineData("17", 17)]
+    [InlineData("invalid", null)]
+    [InlineData(null, null)]
+    public async Task DeliverAsync_PreservesExplicitZeroAndMissingRetryAfter(string? header, int? seconds) {
+        using var handler = new RetryAfterHandler(header);
+        var result = await CreateDeliverer(handler).DeliverAsync(WebhookTestFactory.CreateContext(), TestContext.Current.CancellationToken);
+        var failure = Assert.IsType<WebhookDeliveryResult.TransientFailure>(result);
+        TimeSpan? expected = seconds is { } value ? TimeSpan.FromSeconds(value) : null;
+        Assert.Equal(expected, failure.RetryAfter);
+    }
+
+    private sealed class RetryAfterHandler(string? header) : HttpMessageHandler {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) {
+            var response = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+            if(header is not null) {
+                response.Headers.TryAddWithoutValidation("Retry-After", header);
+            }
+            return Task.FromResult(response);
+        }
+    }
+
     // ────────────────────────────────────────────────────────────────────────
     // 1. CONSTRUCTOR & ARGUMENT VALIDATION
     // ────────────────────────────────────────────────────────────────────────

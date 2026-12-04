@@ -1,3 +1,4 @@
+using Wiaoj.Http;
 using System.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -71,7 +72,7 @@ internal sealed class HttpWebhookDeliverer : IWebhookDeliverer {
                 return WebhookDeliveryResult.Success(statusCode, responseBody);
             }
 
-            TimeSpan? retryAfter = response.Headers.ExtractRetryAfter(this._timeProvider);
+            TimeSpan? retryAfter = RetryAfter.GetDelay(response.Headers, this._timeProvider);
 
             return HttpStatusClassifier.IsTransient(statusCode)
                 ? WebhookDeliveryResult.Transient($"HTTP request failed with status code {statusCode}.", statusCode, retryAfter)

@@ -17,6 +17,7 @@
     <PackageReference Include="Microsoft.Extensions.Http" />
     <ProjectReference Include="..\Wiaoj.Resilience\Wiaoj.Resilience.csproj" />
     <ProjectReference Include="..\..\Preconditions\Wiaoj.Preconditions\Wiaoj.Preconditions.csproj" />
+    <ProjectReference Include="..\..\Http\Wiaoj.Http\Wiaoj.Http.csproj" />
   </ItemGroup>
 
 </Project>

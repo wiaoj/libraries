@@ -45,10 +45,13 @@ public sealed class RateLimitingMiddlewareTests {
 
     public sealed class TheRejectionAndRfcHeaders {
 
-        [Fact]
-        public async Task InvokeAsync_WhenRequestDenied_Emits429WithRfcHeadersAndProblemDetailsJson() {
-            // Arrange
-            MockRateLimiter limiter = new(RateLimitDecision.Denied(TimeSpan.FromSeconds(3.2), remaining: 0));
+        [Theory]
+        [InlineData(32_000_000, "4", 4)]
+        [InlineData(0, "0", 0)]
+        [InlineData(long.MaxValue, "2147483647", int.MaxValue)]
+        public async Task InvokeAsync_WhenRequestDenied_Emits429WithRfcHeadersAndProblemDetailsJson(
+            long ticks, string expectedHeader, int expectedBodySeconds) {
+            MockRateLimiter limiter = new(RateLimitDecision.Denied(TimeSpan.FromTicks(ticks), remaining: 0));
 
             RateLimiterAspNetCoreOptions options = new() {
                 UseProblemDetails = true,
@@ -68,8 +71,8 @@ public sealed class RateLimitingMiddlewareTests {
 
             // Assert: Status & RFC Headers
             Assert.Equal(StatusCodes.Status429TooManyRequests, context.Response.StatusCode);
-            Assert.Equal("4", context.Response.Headers[RateLimitConstants.Headers.RetryAfter]); // Ceil(3.2s) = 4s
-            Assert.Equal("4", context.Response.Headers[RateLimitConstants.Headers.RateLimitReset]);
+            Assert.Equal(expectedHeader, context.Response.Headers[RateLimitConstants.Headers.RetryAfter]);
+            Assert.Equal(expectedHeader, context.Response.Headers[RateLimitConstants.Headers.RateLimitReset]);
             Assert.Equal("0", context.Response.Headers[RateLimitConstants.Headers.RateLimitRemaining]);
             Assert.Equal(RateLimitConstants.ContentTypes.ProblemJson, context.Response.ContentType);
 
@@ -85,7 +88,7 @@ public sealed class RateLimitingMiddlewareTests {
             Assert.True(problem.Extensions.TryGetValue("retryAfter", out object? rawRetryAfter));
 
             JsonElement retryAfterElement = Assert.IsType<JsonElement>(rawRetryAfter);
-            Assert.Equal(4, retryAfterElement.GetInt32());
+            Assert.Equal(expectedBodySeconds, retryAfterElement.GetInt32());
         }
 
         [Fact]

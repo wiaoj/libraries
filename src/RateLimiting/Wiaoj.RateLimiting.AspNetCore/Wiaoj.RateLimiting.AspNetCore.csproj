@@ -24,6 +24,7 @@
 		<ProjectReference Include="..\Wiaoj.RateLimiting.Abstractions\Wiaoj.RateLimiting.Abstractions.csproj" />
 		<ProjectReference Include="..\Wiaoj.RateLimiting\Wiaoj.RateLimiting.csproj" />
 		<ProjectReference Include="..\..\Preconditions\Wiaoj.Preconditions\Wiaoj.Preconditions.csproj" />
+		<ProjectReference Include="..\..\Http\Wiaoj.Http\Wiaoj.Http.csproj" />
 	</ItemGroup>
 
 </Project>
