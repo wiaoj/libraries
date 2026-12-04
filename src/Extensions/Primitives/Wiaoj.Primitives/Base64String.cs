@@ -60,6 +60,39 @@ public readonly record struct Base64String :
         return bytes.IsEmpty ? Empty : new Base64String(Base64.EncodeToString(bytes));
     }
 
+    /// <summary>Gets the exact encoded length for a number of input bytes.</summary>
+    public static int GetEncodedLength(int byteCount) => Base64.GetMaxEncodedToUtf8Length(byteCount);
+
+    /// <summary>Gets the maximum decoded byte count for a text length.</summary>
+    public static int GetMaxDecodedLength(int encodedLength) => Base64.GetMaxDecodedFromUtf8Length(encodedLength);
+
+    /// <summary>Encodes bytes into a caller-provided character destination.</summary>
+    /// <remarks>On failure, the count is zero; the destination may have been modified. Spans must not overlap.</remarks>
+    public static bool TryEncode(ReadOnlySpan<byte> source, Span<char> destination, out int charsWritten) =>
+        Convert.TryToBase64Chars(source, destination, out charsWritten);
+
+    /// <summary>Encodes bytes into a caller-provided UTF-8 destination.</summary>
+    /// <remarks>On failure, the count is zero; the destination may have been modified. Spans must not overlap.</remarks>
+    public static bool TryEncode(ReadOnlySpan<byte> source, Span<byte> destination, out int bytesWritten) {
+        if(Base64.EncodeToUtf8(source, destination, out _, out bytesWritten) == OperationStatus.Done) {
+            return true;
+        }
+
+        bytesWritten = 0;
+        return false;
+    }
+
+    /// <summary>Decodes UTF-8 text into a caller-provided byte destination.</summary>
+    /// <remarks>On failure, the count is zero; the destination may have been modified. Spans must not overlap.</remarks>
+    public static bool TryDecode(ReadOnlySpan<byte> source, Span<byte> destination, out int bytesWritten) {
+        if(Base64.DecodeFromUtf8(source, destination, out _, out bytesWritten) == OperationStatus.Done) {
+            return true;
+        }
+
+        bytesWritten = 0;
+        return false;
+    }
+
     /// <summary>
     /// Encodes a UTF-8 string into a <see cref="Base64String"/>.
     /// </summary>
@@ -516,10 +549,6 @@ public readonly record struct Base64String :
             return (encoded.Length / 4 * 3) - (encoded[^2] == '=' ? 2 : 1);
         }
         return encoded.Length / 4 * 3;
-    }
-
-    private static int GetMaxDecodedLength(int encodedLength) {
-        return (encodedLength >> 2) * 3;
     }
 
     #endregion

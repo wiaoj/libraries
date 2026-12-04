@@ -229,3 +229,28 @@ All primitives (`SnowflakeId`, `Base64String`, `SemVer`, `UnixTimestamp`, etc.) 
 ## License
 
 Licensed under the MIT License.
+## Writing BaseXxx encodings into an existing buffer
+
+`Base32String`, `Base62String`, `Base64String`, and `Base64UrlString` expose
+`TryEncode` (bytes to characters or UTF-8), `TryDecode` (characters or UTF-8 to
+bytes), and an instance `TryDecode` overload. Allocate a destination based on
+`GetEncodedLength` (exact) or `GetMaxDecodedLength` (upper bound). Consume only
+the reported output length. Source and destination must not overlap. A failed
+operation reports a zero write count; do not use the destination contents, as
+parts of the destination may have changed.
+
+Base62 byte encoding preserves the historical width and alphabet
+(`0-9A-Za-z`); all-zero inputs fill that width with zero digits. Decoding yields
+an unsigned big-endian magnitude, not the original padded byte width. For
+example, `01` and `001` both decode to the single byte `0x01`. Empty text
+decodes to zero bytes and nonempty all-zero text decodes to one zero byte.
+Base32 retains its padding and case rules, while standard Base64 remains padded
+and Base64Url output remains unpadded.
+
+The APIs that return a nonempty owned string or byte array allocate that result.
+Use the Base62 BenchmarkDotNet probe to compare the owned and caller-buffer
+paths on the same runtime:
+
+```shell
+dotnet run -c Release --project benchmarks/Wiaoj.Benchmarks.Primitives -- --base62-span --filter '*'
+```
