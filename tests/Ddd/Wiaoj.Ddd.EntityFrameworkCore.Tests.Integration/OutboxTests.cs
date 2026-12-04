@@ -1,5 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Wiaoj.Ddd.DomainEvents;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
@@ -60,6 +62,83 @@ public sealed class OutboxTests {
         return await context.Set<OutboxMessage>().AsNoTracking()
             .OrderBy(m => m.HandlerAlias)
             .ToListAsync(TestContext.Current.CancellationToken);
+    }
+
+
+    public sealed class TheFailedPreCommitRetry {
+        [Theory]
+        [InlineData(false, false, false)]
+        [InlineData(true, false, false)]
+        [InlineData(true, true, false)]
+        [InlineData(true, false, true)]
+        public async Task Reject_same_lease_and_allow_a_fresh_relational_scope(
+            bool failOnChild, bool cancel, bool pooled) {
+            CancellationToken ct = TestContext.Current.CancellationToken;
+            using CancellationTokenSource firstSave = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var gate = new PreCommitRetryGate(failOnChild, cancel ? firstSave : null);
+
+            await using OutboxHarness harness = OutboxHarness.Sqlite(new FakeTimeProvider(Origin), services => {
+                services.RemoveAll<IDomainEventDispatcher>();
+                services.AddDdd();
+                services.AddSingleton(gate);
+                services.AddScoped<IPreDomainEventHandler<InvoiceRetryEvent>, RetryPreCommitHandler>();
+                services.AddScoped<IPostDomainEventHandler<InvoiceRetryEvent>, RetryPostCommitHandler>();
+            }, pooled);
+
+            OutboxTestContext first;
+            using(IServiceScope scope = harness.Services.CreateScope()) {
+                first = scope.ServiceProvider.GetRequiredService<OutboxTestContext>();
+                await using(var transaction = await first.Database.BeginTransactionAsync(ct)) {
+                    Stage(first, gate);
+                    if(cancel) {
+                        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first.SaveChangesAsync(firstSave.Token));
+                    } else {
+                        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => first.SaveChangesAsync(firstSave.Token));
+                        Assert.Equal("Controlled pre-commit failure.", failure.Message);
+                    }
+                    await transaction.RollbackAsync(ct);
+                }
+
+                Assert.False(await first.Invoices.AsNoTracking().AnyAsync(ct));
+                Assert.False(await first.Set<OutboxMessage>().AsNoTracking().AnyAsync(ct));
+
+                Exception? retryFailure = await Record.ExceptionAsync(() => first.SaveChangesAsync(ct));
+                // Query the database, never the change tracker, even when running against old code.
+                bool aggregateCommitted = await first.Invoices.AsNoTracking().AnyAsync(ct);
+                int outboxRows = await first.Set<OutboxMessage>().AsNoTracking().CountAsync(ct);
+                Assert.False(aggregateCommitted,
+                    $"A retry of the same context silently persisted an aggregate with {outboxRows} outbox rows.");
+                Assert.Equal(0, outboxRows);
+                Assert.Contains("fresh DbContext", Assert.IsType<InvalidOperationException>(retryFailure).Message);
+                Assert.Contains("fresh DbContext", Assert.Throws<InvalidOperationException>(() => first.SaveChanges()).Message);
+                Assert.False(await first.Set<OutboxMessage>().AsNoTracking().AnyAsync(ct));
+            }
+
+            using(IServiceScope newScope = harness.Services.CreateScope()) {
+                OutboxTestContext fresh = newScope.ServiceProvider.GetRequiredService<OutboxTestContext>();
+                if(pooled) {
+                    Assert.Same(first, fresh); // Same object, new EF context lease.
+                } else {
+                    Assert.NotSame(first, fresh);
+                }
+
+                Stage(fresh, gate);
+                await fresh.SaveChangesAsync(ct);
+                Assert.True(await fresh.Invoices.AsNoTracking().AnyAsync(ct));
+            }
+
+            Assert.Equal(2, (await ReadRowsAsync(harness)).Count);
+            Assert.Equal(2, await CreateProcessor(harness, new OutboxOptions()).ProcessBatchAsync(ct));
+            Assert.Equal(1, harness.Log.CountOf("retry-root"));
+            Assert.Equal(1, harness.Log.CountOf("retry-child"));
+        }
+
+        private static void Stage(OutboxTestContext context, PreCommitRetryGate gate) {
+            Invoice invoice = new(new InvoiceId(41), "INV-RETRY");
+            gate.Invoice = invoice;
+            invoice.RaiseRetryEvent(Origin);
+            context.Invoices.Add(invoice);
+        }
     }
 
     public sealed class TheFanOut {
