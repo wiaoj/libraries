@@ -63,12 +63,15 @@ if (args.Length == 2 && args[1] == "--wellknown")
             {
                 ["SmokeWellKnownPackage"] = wellKnownPackage,
                 ["SmokeWellKnownVersion"] = packageVersions[wellKnownPackage],
+                ["SmokePreconditionsVersion"] = packageVersions["Wiaoj.Preconditions"],
+                ["SmokePrimitivesVersion"] = packageVersions["Wiaoj.Primitives"],
                 ["NUGET_HTTP_CACHE_PATH"] = Path.Combine(root, "http-cache"),
             };
             RequireSuccess(root, environment, ["restore", project, "--configfile", configPath,
                 "--packages", Path.Combine(root, "packages"), "--disable-build-servers", "-m:1"]);
             string assetsPath = Path.Combine(root, "obj", "project.assets.json");
             VerifyAssets(assetsPath, currentFramework, packageVersions);
+            VerifyPackageDependency(assetsPath, currentFramework, wellKnownPackage, packageVersions[wellKnownPackage], "Wiaoj.Http");
             if (discovery)
                 VerifyClientGraph(assetsPath, currentFramework);
 
@@ -201,6 +204,15 @@ static void VerifyAssets(string assetsPath, string framework, Dictionary<string,
             item.GetProperty("type").GetString() != "package")
             throw new InvalidOperationException($"{framework} did not restore {id}/{version} as a package.");
     }
+}
+
+static void VerifyPackageDependency(string assetsPath, string framework, string package, string version, string dependency)
+{
+    using var assets = JsonDocument.Parse(File.ReadAllBytes(assetsPath));
+    var target = assets.RootElement.GetProperty("targets").GetProperty(framework);
+    if (!target.GetProperty($"{package}/{version}").TryGetProperty("dependencies", out var dependencies) ||
+        !dependencies.TryGetProperty(dependency, out _))
+        throw new InvalidOperationException($"Expected {package}/{version} to depend on {dependency}.");
 }
 
 static void VerifyClientGraph(string assetsPath, string framework)
