@@ -2,6 +2,8 @@
 
 **Durum:** İnceleme taslağı. Bu PR ürün kodu, NuGet yayını, kayıt şeması veya mevcut wire formatı değiştirmez. Kaynak anlık görüntüsü: [libraries/cf00d5d](https://github.com/wiaoj/libraries/tree/cf00d5d303609c0c1f8b201e024af723d21e74a4).
 
+**Doğrudan örnekler:** [Token URL’de nasıl görünür, kullanıcı ne görür?](#token-url-de-nasil-gorunur) · [Tipli C# kaydı, üretim ve doğrulama](#31-somut-senaryolar-çağıran-kod-ne-görür)
+
 ## 1. Önerim ve üç ayrı iş
 
 **İlk ürün bir OAuth sunucusu değil:** uygulama içi, kısa ömürlü ve belirli amaç için verilmiş doğrulanabilir handle. Örnek: bir raporun tek kayıt yetkisine bağlı indirme bağlantısı ya da kendi servislerimizin bir işleme devam etmesini sağlayan handle. Tercihim **Wiaoj.Tokens** adı ve yalnızca bu modeli somutlaştıran ilk paket; iki gerçek, ayrı iş sahibi akış aynı kurala ihtiyaç duymadan genel amaçlı motor çıkarmayalım. İlk adaylar bir indirme erişim handle’ı ile aynı güven sınırındaki bir devam etme akışı; var olanın yeniden yazılması şart değil.
@@ -131,6 +133,41 @@ return await reports.OpenDownloadResultAsync(report, ct);
 ~~~
 
 Örnek girdi: `tenant-demo`, `rpt-42`, sürüm `7`, örnek saat `2030-01-01T12:00:00Z`. İhraç yanıtı yaklaşık `{"href":"/reports/rpt-42/download?handle=ILLUSTRATIVE_NOT_A_TOKEN"}`; bu metin gerçek token veya sabit vektör değildir. Aynı tenant ve yetkiyle, sürüm hâlâ 7 ise saat 12:02'den önce indirme başarılıdır; bu örneğin sıfır saat toleransında 12:02'de geçersizdir. Uygulama link üretimi ve indirme yanıtlarında `no-store` uygular, token'lı URL'leri erişim loglarında redakte eder ve linkten dış referer çıkmasını engelleyen `Referrer-Policy: no-referrer` politikasını ayarlar. Hassas bir ortamda token'ı URL'de taşımamak ayrıca değerlendirilir.
+
+<a id="token-url-de-nasil-gorunur"></a>
+
+#### Token URL’de nasıl görünür?
+
+**Sadece gösterim:** aşağıdaki route, metin görünüşü ve header’lar örnek; `DEMO_NOT_VALID` içeren dizi bir anahtarla üretilmedi ve doğrulamadan geçmez. Prefix, ayraç, bölüm sayısı ve gerçek çıktı uzunluğu henüz wire taahhüdü değildir. İstemci yalnız `href` değerini izler; `handle` içinden alan okumaz.
+
+~~~http
+POST /reports/rpt-42/download-link HTTP/1.1
+Host: reports.example.test
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: private, no-store
+Referrer-Policy: no-referrer
+
+{"href":"/reports/rpt-42/download?handle=wt1.ZGVtby1ycHQtNDI.DEMO_NOT_VALID"}
+~~~
+
+Örnek girdinin kavramsal claim’leri: `tenant-demo`, `rpt-42`, revizyon `7`, amaç `reports.download.v1`, audience `reports-api`, süre iki dakika. Bu liste örnek dizinin çözümlenmiş hali değildir. İmzalı/MAC’li gerçek profilde içerik gizli sayılmaz.
+
+Kullanıcının gördüğü şey **“Raporu indir”** düğmesidir; oturumuyla bağlantıyı açtığında tarayıcı aşağıdaki isteği yapar. Başarı yanıtı, yalnız **gerçekten ihraç edilmiş geçerli bir handle** ile beklenen şekli gösterir; üstteki örnek diziyle değil.
+
+~~~http
+GET /reports/rpt-42/download?handle=<sunucunun-gercekte-verdigi-handle> HTTP/1.1
+Host: reports.example.test
+
+HTTP/1.1 200 OK
+Content-Type: application/pdf
+Content-Disposition: attachment; filename="report-42.pdf"
+Cache-Control: private, no-store
+Referrer-Policy: no-referrer
+~~~
+
+Süresi dolmuş, yanlış tenant’a ait veya örnekteki gibi geçersiz bir değerde kullanıcı dosya yerine 404 görür; oturum açık değilse normal giriş akışı, anahtar servisi çalışmıyorsa 503 devreye girer. V1 yalnız bu oturumlu indirme akışıdır.
 
 | Deneme | Uygulamada gözlemlenebilir sonuç |
 | --- | --- |
