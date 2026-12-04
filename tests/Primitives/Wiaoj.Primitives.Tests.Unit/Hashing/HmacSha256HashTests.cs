@@ -5,6 +5,20 @@ using Wiaoj.Primitives.Cryptography.Hashing;
 namespace Wiaoj.Primitives.Tests.Unit.Hashing;
 
 public sealed class HmacSha256HashTests {
+    [Theory]
+    [InlineData(0)]
+    [InlineData(4)]
+    [InlineData(12)]
+    public void Two_segments_match_concatenation_in_supplied_order(int split) {
+        ReadOnlySpan<byte> data = "hello world!"u8;
+        ReadOnlySpan<byte> key = "test-key-only"u8;
+
+        Assert.Equal(HmacSha256Hash.Compute(key, data), HmacSha256Hash.Compute(key, data[..split], data[split..]));
+
+        byte[] reversedSegments = [.. data[split..], .. data[..split]];
+        Assert.Equal(HmacSha256Hash.Compute(key, reversedSegments.AsSpan()), HmacSha256Hash.Compute(key, data[split..], data[..split]));
+    }
+
     // Testlerde kullanmak için rastgele byte dizisi üreten yardımcı metot
     private static byte[] GetRandomBytes(int length = 32) {
         byte[] buffer = new byte[length];

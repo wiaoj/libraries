@@ -143,9 +143,11 @@ public static class QueryKeysetExtensions {
             rows.Reverse();
         }
 
+        // A hot-reloading deriver can rotate between requests; both cursors for one page use the same version.
+        KeysetCursorSigning.PageSigner? pageSigner = signing?.BeginPage();
         CursorMetadata metadata = new(
-            WriteCursor(rows[0].Keys, fingerprint, keys, signing),
-            WriteCursor(rows[^1].Keys, fingerprint, keys, signing),
+            WriteCursor(rows[0].Keys, fingerprint, keys, pageSigner),
+            WriteCursor(rows[^1].Keys, fingerprint, keys, pageSigner),
             hasPrevious: forward ? seeking : hasMore,
             hasNext: forward ? hasMore : seeking);
 
@@ -347,7 +349,8 @@ public static class QueryKeysetExtensions {
     }
 
     /// <summary>Version, fingerprint, key count, then each key as length-prefixed UTF-8 or a null marker.</summary>
-    private static CursorToken WriteCursor(object?[] values, ulong fingerprint, IReadOnlyList<QueryCursorKey> keys, KeysetCursorSigning? signing) {
+    private static CursorToken WriteCursor(object?[] values, ulong fingerprint, IReadOnlyList<QueryCursorKey> keys,
+        KeysetCursorSigning.PageSigner? signer) {
         byte[]?[] encoded = new byte[keys.Count][];
         for(int i = 0; i < keys.Count; i++) {
             encoded[i] = values[i] is { } value ? Encoding.UTF8.GetBytes(keys[i].Codec.Encode(value)) : null;
@@ -368,7 +371,7 @@ public static class QueryKeysetExtensions {
             }
         }
 
-        return signing is null ? CursorToken.FromBytes(buffer) : signing.Sign(buffer);
+        return signer is { } pageSigner ? pageSigner.Sign(buffer) : CursorToken.FromBytes(buffer);
     }
 
     private static object?[] ReadCursor(CursorToken token, ulong fingerprint, IReadOnlyList<QueryCursorKey> keys, KeysetCursorSigning? signing) {

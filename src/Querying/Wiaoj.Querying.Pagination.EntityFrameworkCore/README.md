@@ -110,3 +110,21 @@ CursorResult<AssetSummaryResponse> page = await db.Assets
 - **Rotation:** first deploy the new ID and key to every replica as a verification-only key. Next promote it to active everywhere, retaining the old key in verificationKeys. Once the application is ready to retire outstanding cursors for the old ID, remove that key. Never assign different material to an existing key ID. Restart clients from the first page if their old key is retired.
 - **Security scope:** use separate randomly generated keys (at least 32 bytes) from a secret store. The key type copies and retains material in managed memory and does not expose it as a public property. Signing neither encrypts key values nor establishes permission to see rows; always enforce tenant, principal and visibility predicates before paging. A signature does not bind changing filters, enforce freshness or stop replay within its configured purpose.
 - **Coverage:** this opt-in is for the Querying EF keyset adapter only; separate Pagination EF keyset overloads and offset pagination are unchanged. No key or implicit global policy is added to QueryOptions.
+
+### Use Wiaoj.Security-managed keys
+
+If the application already uses Wiaoj.Security, prefer deriving a signing key rather than supplying raw key material. Configure your application's existing master-key provider and key store as described in the [Security setup](../../Extensions/Security/README.md), then register a dedicated cursor context and the policy:
+
+~~~csharp
+services.AddWiaojSecurity()
+    // Register the application's master-key provider and key store here.
+    .AddManagedProtector<AssetCursorContext>();
+
+services.AddSingleton(sp => KeysetCursorSigning.FromSecurity(
+    "catalog.assets.v1",
+    sp.GetRequiredService<ISubkeyDeriver<AssetCursorContext>>()));
+~~~
+
+Declare `AssetCursorContext` as a sealed class implementing `ISecretContext`. Inject the policy into the endpoint and pass it to the signed paging overload shown above. Keep the context and purpose stable across replicas. No concrete key store is required by the adapter, which only references the Security abstraction. The managed protector must be initialized before serving requests.
+
+The current Security version signs both cursors of a page. A retained older key verifies cursors it issued but is not used for new pages. Removing it makes its outstanding cursors invalid. The adapter derives a 32-byte purpose-specific subkey only when needed and clears the temporary buffer; it never receives the Security master key. Moving between directly configured keys and Security-derived keys is a key-source cutover: tell clients to restart pagination without a cursor.

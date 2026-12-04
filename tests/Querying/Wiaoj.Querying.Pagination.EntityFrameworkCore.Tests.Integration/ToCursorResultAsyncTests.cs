@@ -277,7 +277,8 @@ public sealed class ToCursorResultAsyncTests : IAsyncLifetime {
             CursorResult<AssetSummary> repeated = await PageAsync(signing, CursorToken.Empty);
             Assert.Equal(first.Metadata.StartCursor, repeated.Metadata.StartCursor);
             Assert.Equal(first.Metadata.EndCursor, repeated.Metadata.EndCursor);
-            Assert.NotEqual(legacy.Metadata.EndCursor, first.Metadata.EndCursor);
+            Assert.Equal("UwECazECaC0BqcPb4XoCAAAAATMAAAABN_NDwEfqywKySwVFAPYcZCDj2V_GV1J6vjUimBHPWC4z", first.Metadata.StartCursor.Value);
+            Assert.Equal("UwECazECaC0BqcPb4XoCAAAAATMAAAABNlMsFKk4bEplc8-dZoZynPzFJQXJ7BNH3d8UCwmS7f73", first.Metadata.EndCursor.Value);
 
             CursorResult<AssetSummary> next = await PageAsync(signing, CursorToken.Parse(first.Metadata.EndCursor.Value));
             Assert.Equal([5L, 4L], next.Items.AsSpan().ToArray().Select(item => item.Id).ToArray());
