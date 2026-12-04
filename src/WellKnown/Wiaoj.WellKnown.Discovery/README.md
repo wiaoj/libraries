@@ -82,14 +82,21 @@ If it is set, the first listed server that is also trusted is used. A resource t
 
 RFC 9728 §7.7 warns that fetching whatever a resource names enables server-side request forgery. Between services that know each other, the trusted list is the control. The client does not block private IP addresses itself.
 
-A client that talks to arbitrary APIs should add that check. Metadata is always fetched over https, so [Wiaoj.Net](../../Net/Wiaoj.Net/README.md)'s `WebOnly` policy fits: public addresses on ports 80 and 443 only.
+For direct connections, applications can restrict discovery traffic with the optional [Wiaoj.Net](../../Net/Wiaoj.Net/README.md) package. It is an application dependency, not a dependency of this discovery package. For known partners, configure **both** the exact trusted issuer identifier and the DNS names allowed to serve the metadata:
 
 ```csharp
-builder.Services.AddOAuthDiscoveryClient()
-    .AddOutboundNetworkPolicy(OutboundNetworkPolicy.WebOnly);
+using Wiaoj.Net;
+
+builder.Services.AddOAuthDiscoveryClient(options =>
+        options.TrustedAuthorizationServers.Add("https://login.partner.example"))
+    .AddOutboundNetworkPolicy(OutboundNetworkPolicy.WebOnly with {
+        AllowedHosts = new HashSet<string> { "api.partner.example", "login.partner.example" }
+    });
 ```
 
-`WebOnly` also refuses loopback, so leave it out when developing against `http://localhost`.
+For discovery from arbitrary public HTTPS APIs, use the same policy without the host list. `WebOnly` permits public addresses on ports 80 and 443; discovery itself requires HTTPS. A permitted DNS name is still subject to the address and port checks. Keep the discovery client's default primary handler so it can enforce its same-origin redirect rules. This policy applies to metadata fetches only: configure any separate token, resource or JWKS HTTP clients independently.
+
+For local development use a test-only HTTPS endpoint and a separate, narrow policy for its address and port; do not disable production protection to reach a development endpoint. For proxy deployments see [Wiaoj.Net's proxy guidance](../../Net/Wiaoj.Net/README.md) rather than assuming the direct connection policy checks the destination behind a proxy.
 
 ## Caching
 
