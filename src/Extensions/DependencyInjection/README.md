@@ -11,7 +11,10 @@ Built using modern C# features, it ensures type safety, preserves service lifeti
 *   **Universal Compatibility:** Works with all service registration types:
     *   Implementation Type (`AddSingleton<ISvc, Svc>`)
     *   Factory Delegates (`AddScoped(sp => new Svc())`)
-    *   Instances (`AddSingleton(new Svc())`)
+    *   Existing instances, including `AddKeyedSingleton<ISvc>(key, instance)`.
+        The decorator receives the exact supplied instance; for a distinct wrapper
+        the container owns that wrapper, not its caller-owned inner instance.
+    *   Open generic decoration is not supported; register and decorate closed generic services.
 *   **Circular Dependency Safety:** Uses `ActivatorUtilities` to instantiate original services, preventing `StackOverflowException` during resolution.
 *   **Modern Syntax:** Leverages C# "Explicit Extension" syntax for cleaner API surface.
 
@@ -77,7 +80,7 @@ services.Decorate<IUserService>((innerService, provider) => {
 
 When you call `Decorate<TService, TDecorator>()`, the library performs the following steps:
 
-1.  **Descriptor Lookup:** It finds the last registered `ServiceDescriptor` for `TService`.
+1.  **Descriptor Lookup:** It finds matching `ServiceDescriptor` entries for `TService`.
 2.  **Factory Replacement:** It replaces the original registration with a new implementation factory.
 3.  **Instance Resolution:** Inside the new factory:
     *   It resolves or creates the **Original Service** instance. Critically, if the original service was registered via type (not factory), it creates the instance using `ActivatorUtilities.CreateInstance` instead of resolving from the container recursively. This avoids the infinite loop trap common in naive decorator implementations.

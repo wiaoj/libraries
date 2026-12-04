@@ -43,7 +43,7 @@ public sealed class OrderHandler(IIdempotencyStore claims) {
 ```
 
 - **Atomic:** `TryMarkProcessedAsync` uses a compare-and-swap loop, so exactly one caller wins a key within one process.
-- **Expiry:** an entry past its window counts as absent and is replaced in place; there is no background sweep.
+- **Expiry:** an entry past its window counts as absent and is replaced in place; there is no background sweep. If you call `SweepExpired()` explicitly, it removes only the exact expired claim it observed, not a claim renewed concurrently.
 - **Time:** it takes a `TimeProvider`, so tests control expiry instead of sleeping.
 
 ## When this store is not enough

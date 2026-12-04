@@ -4,13 +4,13 @@ A high-performance, modern, and zero-allocation focused precondition and guard c
 
 [![NuGet](https://img.shields.io/nuget/v/Wiaoj.Preconditions.svg)](https://www.nuget.org/packages/Wiaoj.Preconditions/)
 ![License](https://img.shields.io/github/license/wiaoj/Preca)
-![Dotnet Version](https://img.shields.io/badge/dotnet-10.0-blue)
+![Dotnet Version](https://img.shields.io/badge/dotnet-11.0-blue)
 
 ## 🚀 Why Preca?
 
 - **Extreme Performance:** Built with `[MethodImpl(MethodImplOptions.AggressiveInlining)]` and the `Thrower` pattern to keep the "hot path" clean for the CPU cache.
 - **Clean Stack Traces:** Uses `[StackTraceHidden]` so that exceptions point directly to the caller, not the library internals.
-- **Modern .NET Core:** Native support for C# 12+ and .NET 8+ features like **Generic Math** (`ISignedNumber`, `IComparisonOperators`) and **Buffers** (`ReadOnlySpan<T>`, `Memory<T>`).
+- **Modern .NET Core:** Uses **Generic Math** (`ISignedNumber`, `IComparisonOperators`) and **Buffers** (`ReadOnlySpan<T>`, `Memory<T>`).
 - **Zero Allocation:** Designed to avoid unnecessary boxing or allocations during successful validation.
 - **Fluent & Static:** Offers both a standard static API (`Preca.ThrowIfNull`) and a fluent gateway via extensions.
 
@@ -53,6 +53,11 @@ public void ProcessOrder(int quantity, decimal price)
     Preca.ThrowIfOutOfRange(quantity, 1, 1000);
 }
 ```
+
+The inclusive `ThrowIfOutOfRange` and exclusive `ThrowIfNotBetweenExclusive`
+require successful comparisons with both bounds. They reject unordered inputs
+or bounds such as `NaN`, and reject inverted bounds. Ordered infinities are not
+treated as `NaN`: an endpoint is permitted only for the inclusive guard.
 
 ### Fluent API Extensions
 

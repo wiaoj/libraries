@@ -39,6 +39,12 @@ dotnet add package Wiaoj.BloomFilter
 
 ## Storage & Persistence
 
+`InMemoryBloomFilter.SaveAsync()` captures the header, checksum and bit array
+from one consistent in-memory snapshot. Storage I/O happens after that capture,
+so additions can continue while storage is saving. Additions made after capture
+are not part of that snapshot; a failed write does not mark dirty data as saved.
+
+
 ### `FileSystemBloomFilterStorage`
 - Persists snapshots to local disk using atomic file replacements (`File.Move` with temporary files).
 - Supports transparent GZip compression (`storage.EnableCompression = true`).
