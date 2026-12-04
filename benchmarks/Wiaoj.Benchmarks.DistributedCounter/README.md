@@ -13,9 +13,10 @@ with any reported results; do not compare allocations or throughput across
 unmatched machines or workloads.
 
 - **CounterKey lookup:** All cases retrieve the same ordinal-keyed dictionary
-  value. The two span-input cases compare materializing a string from the same
-  span with querying the typed dictionary via alternate lookup. The existing
-  string case is a separate reference for callers who already own a key.
+  value. Span-input cases compare materializing a string, the built-in
+  `Dictionary<string, long>` alternate lookup, and typed CounterKey alternate
+  lookup using the same unallocated span and cardinality. The existing string
+  case is a separate reference for callers who already own a key.
 - **Batch read:** Pre-seeded, warmed `GetValuesAsync` against the built-in
   in-memory storage, at 1, 16 and 128 keys. This measures the whole public call,
   including result and grouping allocations, not just the rented buffers.

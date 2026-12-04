@@ -28,7 +28,8 @@ public class CounterKeyLookupBenchmarks {
         this._materialized = $"{Prefix}{selected:D5}";
         this._input = "[" + this._materialized + "]";
 
-        if(this.StringFromSpan() != selected || this.ExistingString() != selected || this.CounterKeyFromSpan() != selected) {
+        if(this.StringFromSpan() != selected || this.ExistingString() != selected ||
+            this.StringAlternateFromSpan() != selected || this.CounterKeyFromSpan() != selected) {
             throw new InvalidOperationException("Lookup paths must return the same value.");
         }
     }
@@ -38,6 +39,9 @@ public class CounterKeyLookupBenchmarks {
 
     [Benchmark]
     public long ExistingString() => this._strings[this._materialized];
+
+    [Benchmark]
+    public long StringAlternateFromSpan() => this._strings.GetAlternateLookup<ReadOnlySpan<char>>()[this.Input];
 
     [Benchmark]
     public long CounterKeyFromSpan() => this._keys.GetAlternateLookup<ReadOnlySpan<char>>()[this.Input];
