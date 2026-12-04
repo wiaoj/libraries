@@ -88,30 +88,51 @@ internal sealed class EncryptingSerializer<TKey, TContext>(ISerializer<TKey> inn
             result = read();
             return true;
         }
-        catch(WiaojSerializationException) {
+        catch(WiaojSerializationException error) when(IsReadFailure(error)) {
             result = default;
             return false;
         }
     }
 
+    private static bool IsReadFailure(WiaojSerializationException error) =>
+        error is DecryptionFailedException or DeserializationFormatException;
+
     // --- Streams (the bytes format) ---
 
     public async Task SerializeAsync<TValue>(Stream stream, TValue value, CancellationToken cancellationToken = default) {
         Preca.ThrowIfNull(stream);
-        await stream.WriteAsync(this.Serialize(value), cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        byte[] plain = inner.Serialize(value);
+        cancellationToken.ThrowIfCancellationRequested();
+        // The inner serializer supplied this array; the contract does not transfer exclusive ownership.
+        await stream.WriteAsync(this.Encrypt(plain), cancellationToken).ConfigureAwait(false);
     }
 
     public async Task SerializeAsync(Stream stream, object value, Type type, CancellationToken cancellationToken = default) {
         Preca.ThrowIfNull(stream);
         Preca.ThrowIfNull(type);
 
+        cancellationToken.ThrowIfCancellationRequested();
         using MemoryStream plain = new();
-        await inner.SerializeAsync(plain, value, type, cancellationToken).ConfigureAwait(false);
-        await stream.WriteAsync(this.Encrypt(plain.ToArray()), cancellationToken).ConfigureAwait(false);
+        byte[] encrypted;
+        try {
+            await inner.SerializeAsync(plain, value, type, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            if(!plain.TryGetBuffer(out ArraySegment<byte> staged)) {
+                throw new InvalidOperationException("The private serialization staging buffer is not accessible.");
+            }
+            encrypted = this.Encrypt(staged.AsSpan());
+        }
+        finally {
+            // Clear the final decorator-owned staging buffer, not arbitrary inner serializer memory.
+            CryptographicOperations.ZeroMemory(plain.GetBuffer());
+        }
+        await stream.WriteAsync(encrypted, cancellationToken).ConfigureAwait(false);
     }
 
     public async ValueTask<TValue?> DeserializeAsync<TValue>(Stream stream, CancellationToken cancellationToken = default) {
         byte[] encrypted = await ReadAllAsync(stream, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
         return this.Deserialize<TValue>(encrypted);
     }
 
@@ -119,15 +140,24 @@ internal sealed class EncryptingSerializer<TKey, TContext>(ISerializer<TKey> inn
         Preca.ThrowIfNull(type);
 
         byte[] encrypted = await ReadAllAsync(stream, cancellationToken).ConfigureAwait(false);
-        using MemoryStream plain = new(this.Decrypt(encrypted), writable: false);
-        return await inner.DeserializeAsync(plain, type, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        byte[] decoded = this.Decrypt(encrypted);
+        try {
+            cancellationToken.ThrowIfCancellationRequested();
+            // This stream hides its backing array and grants the inner only a temporary read view.
+            using MemoryStream plain = new(decoded, writable: false);
+            return await inner.DeserializeAsync(plain, type, cancellationToken).ConfigureAwait(false);
+        }
+        finally {
+            CryptographicOperations.ZeroMemory(decoded);
+        }
     }
 
     public async ValueTask<(bool Success, TValue? Value)> TryDeserializeAsync<TValue>(Stream stream, CancellationToken cancellationToken = default) {
         try {
             return (true, await this.DeserializeAsync<TValue>(stream, cancellationToken).ConfigureAwait(false));
         }
-        catch(WiaojSerializationException) {
+        catch(WiaojSerializationException error) when(IsReadFailure(error)) {
             return (false, default);
         }
     }
@@ -179,6 +209,7 @@ internal sealed class EncryptingSerializer<TKey, TContext>(ISerializer<TKey> inn
     private static async Task<byte[]> ReadAllAsync(Stream stream, CancellationToken cancellationToken) {
         Preca.ThrowIfNull(stream);
 
+        cancellationToken.ThrowIfCancellationRequested();
         using MemoryStream buffer = new();
         await stream.CopyToAsync(buffer, cancellationToken).ConfigureAwait(false);
         return buffer.ToArray();
