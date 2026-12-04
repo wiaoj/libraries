@@ -70,6 +70,36 @@ public sealed class CompressionPolicyTests {
         Assert.True(actualInput.CanRead);
     }
 
+    [Fact]
+    public async Task Gzip_trailer_handling_remains_the_platform_policy_with_or_without_a_limit() {
+        // Removing the checksum/size trailer may still leave complete JSON in the decoded stream.
+        // Whether the platform accepts that stream is not part of the byte-budget policy.
+        byte[] wire = Compress(""complete""u8.ToArray(), brotli: false)[..^8];
+        await using var expectedInput = new MemoryStream(wire);
+        await using Stream platform = CodecReader(expectedInput, brotli: false);
+        var plain = new SystemTextJsonSerializer<ContractKey>();
+        string? expected = null;
+        Exception? platformFailure = await Record.ExceptionAsync(async () => {
+            expected = await plain.DeserializeAsync<string>(platform, Ct);
+        });
+
+        foreach(int? limit in new int?[] { null, 64 }) {
+            await using ServiceProvider provider = Build(brotli: false, limit);
+            await using var actualInput = new MemoryStream(wire);
+            var (success, value) = await Get(provider).TryDeserializeAsync<string>(actualInput, Ct);
+            if(platformFailure is null) {
+                Assert.True(success);
+                Assert.Equal(expected, value);
+            }
+            else {
+                Assert.True(platformFailure is InvalidDataException or DeserializationFormatException);
+                Assert.False(success);
+                Assert.Null(value);
+            }
+            Assert.True(actualInput.CanRead);
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
