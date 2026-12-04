@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Primitives;
+using Wiaoj.Http;
 using Wiaoj.Preconditions;
 
 namespace Wiaoj.WellKnown;
@@ -16,7 +17,7 @@ namespace Wiaoj.WellKnown;
 /// </para>
 /// <para>
 /// So the parameter is added as the response starts, after the authentication handler has written its challenge, and
-/// only to challenges of the given scheme that do not already carry one.
+/// only to challenges of the given scheme that can carry parameters and do not already carry one.
 /// </para>
 /// </remarks>
 public static class ProtectedResourceChallenge {
@@ -52,39 +53,14 @@ public static class ProtectedResourceChallenge {
     /// <param name="challenges">The <c>WWW-Authenticate</c> values.</param>
     /// <param name="metadataUrl">The absolute URL of the metadata document.</param>
     /// <param name="scheme">The authentication scheme to add the parameter to.</param>
-    /// <returns>The challenges, with the parameter added. A header without any such challenge gains a bare one.</returns>
+    /// <returns>The challenges, with the parameter added. An absent scheme is appended with the metadata parameter. Token68 and malformed fields are left unchanged.</returns>
     public static StringValues AddParameter(StringValues challenges, Uri metadataUrl, string scheme = "Bearer") {
         Preca.ThrowIfNull(metadataUrl);
         Preca.ThrowIfNull(scheme);
 
-        // AbsoluteUri percent-encodes '"' and normalises '\', so the value cannot break out of its quoted-string.
-        string parameter = $"{ParameterName}=\"{metadataUrl.AbsoluteUri}\"";
         string[] values = [.. challenges.Select(value => value ?? string.Empty)];
-        bool found = false;
-
-        for(int i = 0; i < values.Length; i++) {
-            string value = values[i];
-            if(!IsScheme(value, scheme)) {
-                continue;
-            }
-
-            found = true;
-            if(value.Contains(ParameterName + "=", StringComparison.OrdinalIgnoreCase)) {
-                continue;
-            }
-
-            string trimmed = value.TrimEnd();
-            values[i] = trimmed.Length == scheme.Length
-                ? $"{trimmed} {parameter}"
-                : $"{trimmed}, {parameter}";
-        }
-
-        return found ? new StringValues(values) : StringValues.Concat(challenges, $"{scheme} {parameter}");
-    }
-
-    private static bool IsScheme(string challenge, string scheme) {
-        string trimmed = challenge.TrimStart();
-        return trimmed.StartsWith(scheme, StringComparison.OrdinalIgnoreCase)
-            && (trimmed.Length == scheme.Length || trimmed[scheme.Length] == ' ');
+        return AuthenticationChallenges.TryAddParameter(values, scheme, ParameterName, metadataUrl.AbsoluteUri, out string[]? edited)
+            ? new StringValues(edited)
+            : challenges;
     }
 }

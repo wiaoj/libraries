@@ -249,6 +249,18 @@ public sealed class BearerChallengeTests {
                 ProtectedResourceChallenge.AddParameter("BearerX a=\"b\"", Url).ToArray());
         }
 
+        [Fact]
+        public void Should_Keep_A_Malformed_Header_Exactly_As_Received() {
+            string malformed = "Basic realm=\"unfinished";
+            Assert.Equal([malformed], ProtectedResourceChallenge.AddParameter(malformed, Url).ToArray());
+        }
+
+        [Fact]
+        public void Should_Not_Append_Named_Parameters_To_Token68_Credentials() {
+            const string credentials = "Bearer abc==";
+            Assert.Equal([credentials], ProtectedResourceChallenge.AddParameter(credentials, Url).ToArray());
+        }
+
         [Theory]
         [InlineData("https://api.example.com/a\"b", "https://api.example.com/a%22b")]
         [InlineData("https://api.example.com/a\\b", "https://api.example.com/a/b")]

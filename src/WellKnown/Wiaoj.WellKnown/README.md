@@ -219,3 +219,11 @@ If the date passes while the application is running, the file is still served, s
 ## Not supported
 
 `signed_metadata` (JWS-signed metadata, RFC 9728 §2.2 and RFC 8414 §2.1) is not supported.
+
+### Writing challenges
+
+The protected-resource metadata writer adds the quoted `resource_metadata` parameter
+to matching challenges that can carry named parameters (`Bearer` by default). It
+preserves the other schemes, error details, and already-present advertisements.
+`Token68` credentials cannot carry a parameter, and malformed field values are left
+unchanged. If the intended scheme is absent, the writer appends a new challenge for it.

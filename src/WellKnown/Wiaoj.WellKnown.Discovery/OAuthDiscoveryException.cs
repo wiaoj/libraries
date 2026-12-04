@@ -29,14 +29,17 @@ public enum OAuthDiscoveryFailure {
     /// </summary>
     IdentifierMismatch,
 
-    /// <summary>The challenges carry more than one different <c>resource_metadata</c> URL.</summary>
+    /// <summary>A challenge repeats the parameter, or the challenges carry more than one different <c>resource_metadata</c> URL.</summary>
     AmbiguousChallenge,
 
     /// <summary>The protected resource lists no authorization server.</summary>
     NoAuthorizationServer,
 
     /// <summary>None of the resource's authorization servers is in <see cref="OAuthDiscoveryOptions.TrustedAuthorizationServers"/>.</summary>
-    UntrustedAuthorizationServer
+    UntrustedAuthorizationServer,
+
+    /// <summary>The WWW-Authenticate challenge list is not valid HTTP syntax.</summary>
+    MalformedChallenge
 }
 
 /// <summary>

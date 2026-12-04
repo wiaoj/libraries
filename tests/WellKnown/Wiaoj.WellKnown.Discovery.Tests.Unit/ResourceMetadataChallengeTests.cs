@@ -13,7 +13,6 @@ public sealed class ResourceMetadataChallengeTests {
     [InlineData($"DPoP algs=\"ES256 PS256\", resource_metadata=\"{Url}\"")]
     [InlineData($"Bearer RESOURCE_METADATA=\"{Url}\"")]
     [InlineData($"Bearer resource_metadata = \"{Url}\"")]
-    [InlineData($"Bearer resource_metadata={Url}")]
     [InlineData($"Basic realm=\"x\", Bearer resource_metadata=\"{Url}\"")]
     public void Should_Find_The_Parameter_On_Any_Scheme_Beside_Other_Parameters(string header) {
         Assert.Equal(Url, ResourceMetadataChallenge.Find([header]));
@@ -51,6 +50,24 @@ public sealed class ResourceMetadataChallengeTests {
     public void Should_Refuse_Different_Urls() {
         OAuthDiscoveryException error = Assert.Throws<OAuthDiscoveryException>(() => ResourceMetadataChallenge.Find(
             [$"Bearer resource_metadata=\"{Url}\"", "DPoP resource_metadata=\"https://other.example.com/.well-known/oauth-protected-resource\""]));
+
+        Assert.Equal(OAuthDiscoveryFailure.AmbiguousChallenge, error.Failure);
+    }
+
+    [Theory]
+    [InlineData("Bearer resource_metadata=" + Url)]
+    [InlineData("Bearer realm=\"unfinished")]
+    public void Should_Reject_Malformed_Fields_Even_With_A_Separate_Valid_Advertisement(string malformed) {
+        OAuthDiscoveryException error = Assert.Throws<OAuthDiscoveryException>(() =>
+            ResourceMetadataChallenge.Find([malformed, $"DPoP resource_metadata=\"{Url}\""]));
+
+        Assert.Equal(OAuthDiscoveryFailure.MalformedChallenge, error.Failure);
+    }
+
+    [Fact]
+    public void Should_Reject_A_Repeated_Resource_Metadata_Parameter_Within_One_Challenge() {
+        OAuthDiscoveryException error = Assert.Throws<OAuthDiscoveryException>(() =>
+            ResourceMetadataChallenge.Find([$"DPoP resource_metadata=\"{Url}\", RESOURCE_METADATA=\"{Url}\""]));
 
         Assert.Equal(OAuthDiscoveryFailure.AmbiguousChallenge, error.Failure);
     }

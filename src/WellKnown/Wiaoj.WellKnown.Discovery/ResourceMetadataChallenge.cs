@@ -1,4 +1,4 @@
-using System.Text;
+using Wiaoj.Http;
 using Wiaoj.Preconditions;
 
 namespace Wiaoj.WellKnown.Discovery;
@@ -21,12 +21,12 @@ public static class ResourceMetadataChallenge {
     /// <param name="response">A response, normally a 401.</param>
     /// <returns>The advertised URL as written, or null.</returns>
     /// <exception cref="OAuthDiscoveryException">
-    /// The challenges advertise more than one different URL (<see cref="OAuthDiscoveryFailure.AmbiguousChallenge"/>).
+    /// The challenge list has malformed syntax or advertises ambiguous metadata.
     /// </exception>
     public static string? Find(HttpResponseMessage response) {
         Preca.ThrowIfNull(response);
 
-        return response.Headers.TryGetValues("WWW-Authenticate", out IEnumerable<string>? values)
+        return response.Headers.NonValidated.TryGetValues("WWW-Authenticate", out System.Net.Http.Headers.HeaderStringValues values)
             ? Find(values)
             : null;
     }
@@ -36,106 +36,31 @@ public static class ResourceMetadataChallenge {
     /// </summary>
     /// <param name="headerValues">The <c>WWW-Authenticate</c> field values.</param>
     /// <returns>The advertised URL as written, or null.</returns>
-    /// <exception cref="OAuthDiscoveryException">More than one different URL is advertised.</exception>
+    /// <exception cref="OAuthDiscoveryException">The challenge list has malformed syntax or advertises ambiguous metadata.</exception>
     public static string? Find(IEnumerable<string> headerValues) {
         Preca.ThrowIfNull(headerValues);
 
+        if(!AuthenticationChallenges.TryParse(headerValues, out IReadOnlyList<AuthenticationChallenge>? challenges)) {
+            throw new OAuthDiscoveryException(OAuthDiscoveryFailure.MalformedChallenge,
+                "The WWW-Authenticate field is not a valid authentication challenge list.");
+        }
+
         string? found = null;
-        foreach(string header in headerValues) {
-            foreach((string name, string value) in Parameters(header)) {
-                if(!name.Equals(ParameterName, StringComparison.OrdinalIgnoreCase)) {
-                    continue;
+        foreach(AuthenticationChallenge challenge in challenges) {
+            bool advertised = false;
+            foreach(AuthenticationChallengeParameter parameter in challenge.Parameters) {
+                if(!parameter.Name.Equals(ParameterName, StringComparison.OrdinalIgnoreCase)) continue;
+
+                if(advertised || (found is not null && !found.Equals(parameter.Value, StringComparison.Ordinal))) {
+                    throw new OAuthDiscoveryException(OAuthDiscoveryFailure.AmbiguousChallenge,
+                        "The response repeats resource_metadata in one challenge or advertises different metadata URLs.");
                 }
 
-                if(found is not null && !found.Equals(value, StringComparison.Ordinal)) {
-                    throw new OAuthDiscoveryException(
-                        OAuthDiscoveryFailure.AmbiguousChallenge,
-                        $"The response advertises two different resource_metadata URLs, '{found}' and '{value}'; neither can be trusted to be the resource's.");
-                }
-
-                found = value;
+                advertised = true;
+                found = parameter.Value;
             }
         }
 
         return found;
-    }
-
-    /// <summary>Yields every <c>name=value</c> pair in a field value; scheme names and token68 credentials are skipped.</summary>
-    private static IEnumerable<(string Name, string Value)> Parameters(string header) {
-        int i = 0;
-        while(i < header.Length) {
-            while(i < header.Length && (header[i] is ' ' or '\t' or ',')) {
-                i++;
-            }
-
-            int start = i;
-            while(i < header.Length && IsTokenChar(header[i])) {
-                i++;
-            }
-
-            if(i == start) {
-                i++; // Not a token — skip the character rather than loop on it.
-                continue;
-            }
-
-            string token = header[start..i];
-            int afterToken = i;
-            while(i < header.Length && (header[i] is ' ' or '\t')) {
-                i++;
-            }
-
-            if(i >= header.Length || header[i] != '=') {
-                // A scheme name, followed by whitespace and its parameters; parsing resumes after it.
-                i = afterToken;
-                continue;
-            }
-
-            i++;
-            while(i < header.Length && (header[i] is ' ' or '\t')) {
-                i++;
-            }
-
-            if(i < header.Length && header[i] == '"') {
-                (string value, int end) = QuotedString(header, i);
-                i = end;
-                yield return (token, value);
-            }
-            else {
-                int valueStart = i;
-                while(i < header.Length && header[i] is not (',' or ' ' or '\t')) {
-                    i++;
-                }
-
-                yield return (token, header[valueStart..i]);
-            }
-        }
-    }
-
-    /// <summary>Reads a quoted-string starting at the opening quote; returns its unescaped content and the index after the closing quote.</summary>
-    private static (string Value, int End) QuotedString(string header, int openingQuote) {
-        StringBuilder value = new();
-        int i = openingQuote + 1;
-
-        while(i < header.Length) {
-            char c = header[i];
-            if(c == '\\' && i + 1 < header.Length) {
-                value.Append(header[i + 1]);
-                i += 2;
-            }
-            else if(c == '"') {
-                return (value.ToString(), i + 1);
-            }
-            else {
-                value.Append(c);
-                i++;
-            }
-        }
-
-        return (value.ToString(), i);
-    }
-
-    /// <summary>RFC 9110 §5.6.2 <c>tchar</c>.</summary>
-    private static bool IsTokenChar(char c) {
-        return char.IsAsciiLetterOrDigit(c) || c is '!' or '#' or '$' or '%' or '&' or '\'' or '*' or '+' or '-' or '.' or '^' or '_' or '`' or '|' or '~';
     }
 }
