@@ -86,124 +86,7 @@ function Compare-PublishedPackages($Pairs, [string] $WorkPath) {
     foreach ($entry in $Pairs) {
         $id = $entry.Previous.PackageId
         $version = $entry.Previous.BaselineVersion
-        if ($id -notmatch '^[a-zA-Z0-9_.-]+
-$Baseline = (Resolve-Path -LiteralPath $Baseline).Path
-$actualCommit = & git -C $Baseline rev-parse HEAD
-if ($LASTEXITCODE -ne 0 -or $actualCommit -ne $ExpectedBaselineCommit) {
-    throw "Unexpected baseline commit: $actualCommit"
-}
-$projects = @(Get-ReleaseProjects $root)
-$oldProjects = @(Get-ReleaseProjects $Baseline)
-if ($projects.Count -eq 0 -or ($projects | Select-Object -Unique).Count -ne $projects.Count -or
-    ($projects -join [char]10) -cne ($oldProjects -join [char]10)) {
-    throw 'The release inventory is empty, has duplicates, or differs from the migration baseline.'
-}
-Write-Host "Comparing $($projects.Count) release-filter projects."
-foreach ($checkout in @($Baseline, $root)) {
-    Push-Location $checkout
-    try {
-        Invoke-DotNet build Wiaoj.Publish.slnf -c Release '-p:GeneratePackageOnBuild=false' '-p:CopyLocalLockFileAssemblies=true'
-    } finally {
-        Pop-Location
-    }
-}
-
-$dotnetRoot = Split-Path (Resolve-Path (Get-Command dotnet).Source).Path
-if ($env:DOTNET_ROOT) { $dotnetRoot = $env:DOTNET_ROOT }
-$nugetGlobal = (Invoke-DotNet nuget locals global-packages --list) -replace '^global-packages:\s*', ''
-$work = [IO.Directory]::CreateTempSubdirectory('wiaoj-api-all-')
-try {
-    Invoke-DotNet tool install Microsoft.DotNet.ApiCompat.Tool --tool-path $work.FullName --version 11.0.100 --source https://api.nuget.org/v3/index.json
-    $apiCompat = Join-Path $work.FullName 'apicompat'
-    $failures = [Collections.Generic.List[string]]::new()
-    $publishedPairs = [Collections.Generic.List[object]]::new()
-    foreach ($project in $projects) {
-        try {
-            $previous = Get-Assembly (Join-Path $Baseline $project) 'net10.0'
-            $candidate = Get-Assembly (Join-Path $root $project) 'net11.0'
-            if (($previous.Framework -eq 'netstandard2.0') -ne ($candidate.Framework -eq 'netstandard2.0')) {
-                throw 'An analyzer changed its netstandard2.0 host target.'
-            }
-            Write-Host "Comparing $project [$($previous.Framework) -> $($candidate.Framework)]"
-            & $apiCompat --left-assembly $previous.Path --right-assembly $candidate.Path `
-                --left-assembly-references (Get-ReferenceDirectories $previous.Framework $previous.Path) `
-                --right-assembly-references (Get-ReferenceDirectories $candidate.Framework $candidate.Path)
-            if ($LASTEXITCODE -ne 0) { throw "ApiCompat exited with $LASTEXITCODE." }
-            Write-Host "PASS: $project"
-            if ($previous.ValidationEnabled -ne $candidate.ValidationEnabled -or
-                $previous.BaselineVersion -cne $candidate.BaselineVersion -or $previous.PackageId -cne $candidate.PackageId) {
-                throw 'Package validation, package identity, or the baseline version changed.'
-            }
-            if ($previous.ValidationEnabled -and $previous.BaselineVersion -and $previous.Framework -eq 'net10.0') {
-                $publishedPairs.Add(@{ Project = $project; Previous = $previous; Candidate = $candidate })
-            } else {
-                Write-Host "No configured net10 published baseline: $project"
-            }
-        } catch {
-            $failures.Add($project)
-            Write-Host "FAIL: ${project}: $_"
-        }
-    }
-    Write-Host "API comparison: $($projects.Count - $failures.Count)/$($projects.Count) passed."
-    if ($failures.Count) { throw "API comparison failed for: $($failures -join ', ')" }
-    Compare-PublishedPackages $publishedPairs $work.FullName
-} finally {
-    $work.Delete($true)
-}
- -or $version -notmatch '^[0-9][a-zA-Z0-9.+-]*
-$Baseline = (Resolve-Path -LiteralPath $Baseline).Path
-$actualCommit = & git -C $Baseline rev-parse HEAD
-if ($LASTEXITCODE -ne 0 -or $actualCommit -ne $ExpectedBaselineCommit) {
-    throw "Unexpected baseline commit: $actualCommit"
-}
-$projects = @(Get-ReleaseProjects $root)
-$oldProjects = @(Get-ReleaseProjects $Baseline)
-if ($projects.Count -eq 0 -or ($projects | Select-Object -Unique).Count -ne $projects.Count -or
-    ($projects -join [char]10) -cne ($oldProjects -join [char]10)) {
-    throw 'The release inventory is empty, has duplicates, or differs from the migration baseline.'
-}
-Write-Host "Comparing $($projects.Count) release-filter projects."
-foreach ($checkout in @($Baseline, $root)) {
-    Push-Location $checkout
-    try {
-        Invoke-DotNet build Wiaoj.Publish.slnf -c Release '-p:GeneratePackageOnBuild=false' '-p:CopyLocalLockFileAssemblies=true'
-    } finally {
-        Pop-Location
-    }
-}
-
-$dotnetRoot = Split-Path (Resolve-Path (Get-Command dotnet).Source).Path
-if ($env:DOTNET_ROOT) { $dotnetRoot = $env:DOTNET_ROOT }
-$nugetGlobal = (Invoke-DotNet nuget locals global-packages --list) -replace '^global-packages:\s*', ''
-$work = [IO.Directory]::CreateTempSubdirectory('wiaoj-api-all-')
-try {
-    Invoke-DotNet tool install Microsoft.DotNet.ApiCompat.Tool --tool-path $work.FullName --version 11.0.100 --source https://api.nuget.org/v3/index.json
-    $apiCompat = Join-Path $work.FullName 'apicompat'
-    $failures = [Collections.Generic.List[string]]::new()
-    foreach ($project in $projects) {
-        try {
-            $previous = Get-Assembly (Join-Path $Baseline $project) 'net10.0'
-            $candidate = Get-Assembly (Join-Path $root $project) 'net11.0'
-            if (($previous.Framework -eq 'netstandard2.0') -ne ($candidate.Framework -eq 'netstandard2.0')) {
-                throw 'An analyzer changed its netstandard2.0 host target.'
-            }
-            Write-Host "Comparing $project [$($previous.Framework) -> $($candidate.Framework)]"
-            & $apiCompat --left-assembly $previous.Path --right-assembly $candidate.Path `
-                --left-assembly-references (Get-ReferenceDirectories $previous.Framework $previous.Path) `
-                --right-assembly-references (Get-ReferenceDirectories $candidate.Framework $candidate.Path)
-            if ($LASTEXITCODE -ne 0) { throw "ApiCompat exited with $LASTEXITCODE." }
-            Write-Host "PASS: $project"
-        } catch {
-            $failures.Add($project)
-            Write-Host "FAIL: ${project}: $_"
-        }
-    }
-    Write-Host "API comparison: $($projects.Count - $failures.Count)/$($projects.Count) passed."
-    if ($failures.Count) { throw "API comparison failed for: $($failures -join ', ')" }
-} finally {
-    $work.Delete($true)
-}
-) {
+        if ($id -notmatch '^[a-zA-Z0-9_.-]+$' -or $version -notmatch '^[0-9][a-zA-Z0-9.+-]*$') {
             throw "Invalid baseline identity for $($entry.Project)."
         }
         $node = [System.Xml.Linq.XElement]::new('PackageDownload')
@@ -284,6 +167,7 @@ try {
     Invoke-DotNet tool install Microsoft.DotNet.ApiCompat.Tool --tool-path $work.FullName --version 11.0.100 --source https://api.nuget.org/v3/index.json
     $apiCompat = Join-Path $work.FullName 'apicompat'
     $failures = [Collections.Generic.List[string]]::new()
+    $publishedPairs = [Collections.Generic.List[object]]::new()
     foreach ($project in $projects) {
         try {
             $previous = Get-Assembly (Join-Path $Baseline $project) 'net10.0'
@@ -296,6 +180,15 @@ try {
                 --left-assembly-references (Get-ReferenceDirectories $previous.Framework $previous.Path) `
                 --right-assembly-references (Get-ReferenceDirectories $candidate.Framework $candidate.Path)
             if ($LASTEXITCODE -ne 0) { throw "ApiCompat exited with $LASTEXITCODE." }
+            if ($previous.ValidationEnabled -ne $candidate.ValidationEnabled -or
+                $previous.BaselineVersion -cne $candidate.BaselineVersion -or $previous.PackageId -cne $candidate.PackageId) {
+                throw 'Package validation, package identity, or the baseline version changed.'
+            }
+            if ($previous.ValidationEnabled -and $previous.BaselineVersion -and $previous.Framework -eq 'net10.0') {
+                $publishedPairs.Add(@{ Project = $project; Previous = $previous; Candidate = $candidate })
+            } else {
+                Write-Host "No configured net10 published baseline: $project"
+            }
             Write-Host "PASS: $project"
         } catch {
             $failures.Add($project)
@@ -304,6 +197,7 @@ try {
     }
     Write-Host "API comparison: $($projects.Count - $failures.Count)/$($projects.Count) passed."
     if ($failures.Count) { throw "API comparison failed for: $($failures -join ', ')" }
+    Compare-PublishedPackages $publishedPairs $work.FullName
 } finally {
     $work.Delete($true)
 }
