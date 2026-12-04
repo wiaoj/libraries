@@ -47,13 +47,9 @@ internal sealed class PollingTestHarness : IAsyncDisposable {
             await svc.StopAsync(ct);
     }
 
-    public async Task AdvanceToSleepAsync(string pollerName, TimeSpan delta) {
-        await WaitUntilAsync(() => Control.GetStatus(pollerName).State == PollerState.Sleeping);
-        long before = Clock.TimerCreatedCount;
-        // Ensure timer registration has occurred if state transitioned immediately before Task.Delay
-        if(before == 0) await Clock.WaitForNewTimerAsync(0);
-        Clock.Advance(delta);
-        await Task.Yield();
+    public async Task WaitForSleepTimerAsync(string pollerName, TimeSpan dueTime, long previousCount, CancellationToken ct) {
+        await Clock.WaitForNewTimerAsync(dueTime, previousCount, ct);
+        Assert.Equal(PollerState.Sleeping, Control.GetStatus(pollerName).State);
     }
 
     public static async Task WaitUntilAsync(Func<bool> condition, TimeSpan? timeout = null) {

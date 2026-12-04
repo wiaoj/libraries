@@ -32,33 +32,41 @@ public sealed class PollerRunnerTests {
                 o.MaxSleep = TimeSpan.FromSeconds(10);
             }));
 
-        await harness.StartAsync(TestContext.Current.CancellationToken);
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        TimeSpan active = TimeSpan.FromSeconds(2);
+        TimeSpan idle = TimeSpan.FromSeconds(1);
+        TimeSpan capped = TimeSpan.FromSeconds(10);
+        long beforeActive = harness.Clock.TimerCount(active);
+        await harness.StartAsync(ct);
 
-        // Busy -> immediately runs step 2 without advancing clock
-        await tcs0.Task.WaitAsync(TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken);
-        await tcs1.Task.WaitAsync(TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken);
+        // Busy -> immediately runs step 2 without advancing clock.
+        await tcs0.Task.WaitAsync(TimeSpan.FromSeconds(2), ct);
+        await tcs1.Task.WaitAsync(TimeSpan.FromSeconds(2), ct);
 
-        // Active -> waits 2s
-        await PollingTestHarness.WaitUntilAsync(() => harness.Control.GetStatus("adaptive").State == PollerState.Sleeping);
-        harness.Clock.Advance(TimeSpan.FromSeconds(2));
-        await tcs2.Task.WaitAsync(TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken);
+        // Sleeping is a status snapshot, not a signal that Task.Delay has registered with the virtual clock.
+        await harness.WaitForSleepTimerAsync("adaptive", active, beforeActive, ct);
+        long beforeIdle = harness.Clock.TimerCount(idle);
+        harness.Clock.Advance(active);
+        await tcs2.Task.WaitAsync(TimeSpan.FromSeconds(2), ct);
 
-        // Idle #1 -> waits 1s
-        await PollingTestHarness.WaitUntilAsync(() => harness.Control.GetStatus("adaptive").State == PollerState.Sleeping);
-        harness.Clock.Advance(TimeSpan.FromSeconds(1));
-        await tcs3.Task.WaitAsync(TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken);
+        // Idle #1 -> waits 1s.
+        await harness.WaitForSleepTimerAsync("adaptive", idle, beforeIdle, ct);
+        long beforeSecondIdle = harness.Clock.TimerCount(active);
+        harness.Clock.Advance(idle);
+        await tcs3.Task.WaitAsync(TimeSpan.FromSeconds(2), ct);
 
-        // Idle #2 -> exponential backoff 2s
-        await PollingTestHarness.WaitUntilAsync(() => harness.Control.GetStatus("adaptive").State == PollerState.Sleeping);
-        harness.Clock.Advance(TimeSpan.FromSeconds(1));
+        // Idle #2 -> waits 2s; the preceding Active timer has the same duration and must not count.
+        await harness.WaitForSleepTimerAsync("adaptive", active, beforeSecondIdle, ct);
+        harness.Clock.Advance(idle);
         Assert.False(tcs4.Task.IsCompleted);
-        harness.Clock.Advance(TimeSpan.FromSeconds(1));
-        await tcs4.Task.WaitAsync(TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken);
+        long beforeNextAt = harness.Clock.TimerCount(capped);
+        harness.Clock.Advance(idle);
+        await tcs4.Task.WaitAsync(TimeSpan.FromSeconds(2), ct);
 
-        // NextAt(+5m) clamped to MaxSleep (10s)
-        await PollingTestHarness.WaitUntilAsync(() => harness.Control.GetStatus("adaptive").State == PollerState.Sleeping);
-        harness.Clock.Advance(TimeSpan.FromSeconds(10));
-        await tcs5.Task.WaitAsync(TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken);
+        // NextAt(+5m) is clamped to MaxSleep (10s).
+        await harness.WaitForSleepTimerAsync("adaptive", capped, beforeNextAt, ct);
+        harness.Clock.Advance(capped);
+        await tcs5.Task.WaitAsync(TimeSpan.FromSeconds(2), ct);
     }
 
     [Fact]

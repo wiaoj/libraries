@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Npgsql;
 using Wiaoj.Pagination;
+using Wiaoj.Pagination.Signing;
 
 namespace Wiaoj.Querying.Pagination.EntityFrameworkCore.Tests.Integration;
 
@@ -13,9 +14,11 @@ public sealed class PostgreSqlCursorTests {
     public static bool IsConfigured => !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(ConnectionVariable));
 
     [Theory(Skip = "Set WIAOJ_QUERYING_TEST_POSTGRES to a dedicated PostgreSQL test database.", SkipUnless = nameof(IsConfigured))]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Descending_and_ascending_cursor_pages_cover_nulls_and_ties(bool descending) {
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Descending_and_ascending_cursor_pages_cover_nulls_and_ties(bool descending, bool signed) {
         CancellationToken ct = TestContext.Current.CancellationToken;
         await using NpgsqlConnection connection = new(Environment.GetEnvironmentVariable(ConnectionVariable)!);
         await connection.OpenAsync(ct);
@@ -29,6 +32,7 @@ public sealed class PostgreSqlCursorTests {
         db.ChangeTracker.Clear();
 
         CursorSchema schema = new();
+        KeysetCursorSigning signing = new("test.postgres.cursor", new KeysetCursorSigningKey("k1", new byte[32]));
         QueryRequest query = descending ? QueryRequest.CreateBuilder().OrderByDescending(nameof(Row.Label)).Build()
             : QueryRequest.CreateBuilder().OrderBy(nameof(Row.Label)).Build();
         int[] expected = descending ? [6, 5, 4, 3, 2, 1, 8, 7] : [1, 2, 3, 4, 5, 6, 7, 8];
@@ -54,8 +58,10 @@ public sealed class PostgreSqlCursorTests {
 
         async Task<CursorResult<CursorRow>> FetchAsync(CursorToken token, CursorDirection direction) {
             recorder.Reads.Clear();
-            CursorResult<CursorRow> result = await db.Rows.AsNoTracking()
-                .ToCursorResultAsync(query, schema, new CursorRequest(token, 2, direction), ct);
+            CursorRequest request = new(token, 2, direction);
+            CursorResult<CursorRow> result = signed
+                ? await db.Rows.AsNoTracking().ToCursorResultAsync(query, schema, request, signing, ct)
+                : await db.Rows.AsNoTracking().ToCursorResultAsync(query, schema, request, ct);
             var command = Assert.Single(recorder.Reads);
             Assert.Contains("ORDER BY", command.Sql, StringComparison.Ordinal);
             Assert.Contains("LIMIT", command.Sql, StringComparison.Ordinal);

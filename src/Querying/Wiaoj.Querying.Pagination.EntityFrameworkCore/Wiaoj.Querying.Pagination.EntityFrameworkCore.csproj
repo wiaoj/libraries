@@ -20,6 +20,8 @@
 		<ProjectReference Include="..\Wiaoj.Querying\Wiaoj.Querying.csproj" />
 		<ProjectReference Include="..\..\Pagination\Wiaoj.Pagination.EntityFrameworkCore\Wiaoj.Pagination.EntityFrameworkCore.csproj" />
 		<ProjectReference Include="..\..\Preconditions\Wiaoj.Preconditions\Wiaoj.Preconditions.csproj" />
+		<ProjectReference Include="..\..\Extensions\Primitives\Wiaoj.Primitives\Wiaoj.Primitives.csproj" />
+		<ProjectReference Include="..\..\Pagination\Wiaoj.Pagination.Signing\Wiaoj.Pagination.Signing.csproj" />
 	</ItemGroup>
 
 </Project>

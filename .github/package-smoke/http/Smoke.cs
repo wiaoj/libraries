@@ -11,9 +11,9 @@ string[] candidatePackages = [
     "Wiaoj.Preconditions", "Wiaoj.Primitives", "Wiaoj.Http", "Wiaoj.Http.AspNetCore", "Wiaoj.Pagination", entryPackage
 ];
 
-if (args.Length < 1 || args.Length > 2 || (args.Length == 2 && args[1] is not ("--client" or "--wellknown")))
+if (args.Length < 1 || args.Length > 2 || (args.Length == 2 && args[1] is not ("--client" or "--wellknown" or "--signing")))
 {
-    Console.Error.WriteLine("Usage: dotnet run --file .github/package-smoke/http/Smoke.cs -- <package-directory [--client|--wellknown]|--self-test>");
+    Console.Error.WriteLine("Usage: dotnet run --file .github/package-smoke/http/Smoke.cs -- <package-directory [--client|--wellknown|--signing]|--self-test>");
     return 2;
 }
 
@@ -81,6 +81,52 @@ if (args.Length == 2 && args[1] == "--wellknown")
         }, "wiaoj-wellknown-smoke-");
     }
     return 0;
+}
+
+if (args.Length == 2 && args[1] == "--signing")
+{
+    const string signing = "Wiaoj.Pagination.Signing";
+    const string efAdapter = "Wiaoj.Querying.Pagination.EntityFrameworkCore";
+    string[] signingPackages = ["Wiaoj.Preconditions", "Wiaoj.Primitives", "Wiaoj.Pagination",
+        "Wiaoj.Security.Abstractions", signing];
+    VerifySigningConsumer(signing, "Signing", signingPackages, forbidServerGraph: true);
+    VerifySigningConsumer(efAdapter, "SigningEf", [.. signingPackages, "Wiaoj.Http",
+        "Wiaoj.Pagination.EntityFrameworkCore", "Wiaoj.Querying.Abstractions", "Wiaoj.Querying", efAdapter], forbidServerGraph: false);
+    return 0;
+}
+
+void VerifySigningConsumer(string entry, string fixture, string[] candidateIds, bool forbidServerGraph)
+{
+    var candidateVersions = candidateIds.ToDictionary(id => id, id => ReadCandidateVersion(feed, id), StringComparer.Ordinal);
+    InTemporaryDirectory(root =>
+    {
+        var project = fixture + "PackageSmoke.csproj";
+        File.Copy(Path.Combine(source, project + ".in"), Path.Combine(root, project));
+        File.Copy(Path.Combine(source, fixture + "Consumer.cs"), Path.Combine(root, "Program.cs"));
+        File.Copy(sdkConfiguration, Path.Combine(root, "global.json"));
+        var configPath = Path.Combine(root, "NuGet.Config");
+        WriteNuGetConfig(configPath, feed, candidateIds);
+        var environment = new Dictionary<string, string>
+        {
+            ["SigningConsumerVersion"] = candidateVersions[entry],
+            ["NUGET_HTTP_CACHE_PATH"] = Path.Combine(root, "http-cache"),
+        };
+        RequireSuccess(root, environment, ["restore", project, "--configfile", configPath,
+            "--packages", Path.Combine(root, "packages"), "--disable-build-servers", "-m:1"]);
+        string assetsPath = Path.Combine(root, "obj", "project.assets.json");
+        VerifyAssets(assetsPath, currentFramework, candidateVersions);
+        if (forbidServerGraph)
+        {
+            VerifyClientGraph(assetsPath, currentFramework);
+            using var assets = JsonDocument.Parse(File.ReadAllBytes(assetsPath));
+            foreach (var item in assets.RootElement.GetProperty("targets").GetProperty(currentFramework).EnumerateObject())
+                if (item.Name.StartsWith("Wiaoj.Querying", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException($"Querying leaked into the signing-only graph: {item.Name}.");
+        }
+
+        RequireSuccess(root, environment, ["build", project, "--no-restore", "-c", "Release", "--disable-build-servers", "-m:1"]);
+        RequireSuccess(root, environment, [Path.Combine(root, "bin", "Release", currentFramework, fixture + "PackageSmoke.dll")]);
+    }, "wiaoj-signing-smoke-");
 }
 
 if (args.Length == 2)

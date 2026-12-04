@@ -1,6 +1,7 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Wiaoj.Pagination;
+using Wiaoj.Pagination.Signing;
 using Wiaoj.Querying.Pagination.EntityFrameworkCore.Tests.Integration.Fixtures;
 
 namespace Wiaoj.Querying.Pagination.EntityFrameworkCore.Tests.Integration;
@@ -260,6 +261,85 @@ public sealed class ToCursorResultAsyncTests : IAsyncLifetime {
 
             Assert.Equal(QueryValidationErrorCode.InvalidCursor, SingleError(error).ErrorCode);
         }
+    }
+
+    public sealed class Signing(ToCursorResultAsyncTests fixture) : IClassFixture<ToCursorResultAsyncTests> {
+        private const string Purpose = "test.assets";
+        private const string Sort = "sort=-Priority";
+
+        [Fact]
+        public async Task Unsigned_defaults_are_byte_compatible_and_signed_cursors_seek_in_both_directions() {
+            CursorResult<AssetSummary> legacy = await fixture.PageAsync(new KeysetAssetSchema(), Sort, new CursorRequest(CursorToken.Empty, 2));
+            Assert.Equal("AmgtAanD2-F6AgAAAAEzAAAAATc", legacy.Metadata.StartCursor.Value);
+            Assert.Equal("AmgtAanD2-F6AgAAAAEzAAAAATY", legacy.Metadata.EndCursor.Value);
+
+            KeysetCursorSigning signing = new(Purpose, Key("k1", 1));
+            CursorResult<AssetSummary> first = await PageAsync(signing, CursorToken.Empty);
+            CursorResult<AssetSummary> repeated = await PageAsync(signing, CursorToken.Empty);
+            Assert.Equal(first.Metadata.StartCursor, repeated.Metadata.StartCursor);
+            Assert.Equal(first.Metadata.EndCursor, repeated.Metadata.EndCursor);
+            Assert.Equal("UwECazECaC0BqcPb4XoCAAAAATMAAAABN_NDwEfqywKySwVFAPYcZCDj2V_GV1J6vjUimBHPWC4z", first.Metadata.StartCursor.Value);
+            Assert.Equal("UwECazECaC0BqcPb4XoCAAAAATMAAAABNlMsFKk4bEplc8-dZoZynPzFJQXJ7BNH3d8UCwmS7f73", first.Metadata.EndCursor.Value);
+
+            CursorResult<AssetSummary> next = await PageAsync(signing, CursorToken.Parse(first.Metadata.EndCursor.Value));
+            Assert.Equal([5L, 4L], next.Items.AsSpan().ToArray().Select(item => item.Id).ToArray());
+
+            CursorResult<AssetSummary> prior = await PageAsync(signing, next.Metadata.StartCursor, CursorDirection.Backward);
+            Assert.Equal(first.Metadata.StartCursor, prior.Metadata.StartCursor);
+            Assert.Equal(first.Metadata.EndCursor, prior.Metadata.EndCursor);
+        }
+
+        [Fact]
+        public async Task Rotation_accepts_previous_key_and_issues_with_active_key_until_retirement() {
+            KeysetCursorSigningKey oldKey = Key("old", 1);
+            KeysetCursorSigningKey newKey = Key("new", 2);
+            KeysetCursorSigning before = new(Purpose, oldKey, [newKey]);
+            KeysetCursorSigning during = new(Purpose, newKey, [oldKey]);
+            KeysetCursorSigning after = new(Purpose, newKey);
+            CursorResult<AssetSummary> oldPage = await PageAsync(before, CursorToken.Empty);
+            CursorResult<AssetSummary> newPage = await PageAsync(during, CursorToken.Empty);
+            Assert.NotEqual(oldPage.Metadata.EndCursor, newPage.Metadata.EndCursor);
+
+            Assert.Equal((await PageAsync(before, oldPage.Metadata.EndCursor)).Metadata.EndCursor,
+                (await PageAsync(before, newPage.Metadata.EndCursor)).Metadata.EndCursor);
+            Assert.Equal((await PageAsync(after, newPage.Metadata.EndCursor)).Metadata.EndCursor,
+                (await PageAsync(during, oldPage.Metadata.EndCursor)).Metadata.EndCursor);
+            await AssertErrorAsync(after, oldPage.Metadata.EndCursor, QueryValidationErrorCode.InvalidCursor);
+        }
+
+        [Fact]
+        public async Task Strict_policy_rejects_old_invalid_oversize_and_other_purpose_cursors_before_querying_SQL() {
+            KeysetCursorSigningKey key = Key("k1", 1);
+            KeysetCursorSigning signing = new(Purpose, key);
+            CursorResult<AssetSummary> old = await fixture.PageAsync(new KeysetAssetSchema(), Sort, new CursorRequest(CursorToken.Empty, 2));
+            CursorResult<AssetSummary> different = await PageAsync(new KeysetCursorSigning("test.other", key), CursorToken.Empty);
+            CursorResult<AssetSummary> valid = await PageAsync(signing, CursorToken.Empty);
+            byte[] changed = valid.Metadata.EndCursor.ToBytes();
+            changed[^1] ^= 1;
+            fixture._recorder.Commands.Clear();
+
+            foreach(CursorToken token in new[] {
+                old.Metadata.EndCursor, different.Metadata.EndCursor, CursorToken.FromBytes(changed),
+                CursorToken.FromUtf8("not a signed cursor"), CursorToken.FromBytes(new byte[9000])
+            }) {
+                await AssertErrorAsync(signing, token, QueryValidationErrorCode.InvalidCursor);
+            }
+            await AssertErrorAsync(signing, valid.Metadata.EndCursor, QueryValidationErrorCode.CursorSortChanged, "sort=Priority");
+            Assert.Empty(fixture._recorder.Commands);
+        }
+
+        private async Task AssertErrorAsync(KeysetCursorSigning signing, CursorToken token, QueryValidationErrorCode code, string sort = Sort) {
+            QueryValidationException error = await Assert.ThrowsAsync<QueryValidationException>(() =>
+                PageAsync(signing, token, sort: sort));
+            Assert.Equal(code, Assert.Single(error.Errors).ErrorCode);
+        }
+
+        private Task<CursorResult<AssetSummary>> PageAsync(KeysetCursorSigning signing, CursorToken token,
+            CursorDirection direction = CursorDirection.Forward, string sort = Sort) =>
+            fixture._db.Assets.AsNoTracking().ToCursorResultAsync(QueryRequest.Parse(sort), new KeysetAssetSchema(),
+                new CursorRequest(token, 2, direction), signing, TestContext.Current.CancellationToken);
+
+        private static KeysetCursorSigningKey Key(string id, byte seed) => new(id, Enumerable.Repeat(seed, 32).ToArray());
     }
 
     public sealed class TheSort(ToCursorResultAsyncTests fixture) : IClassFixture<ToCursorResultAsyncTests> {

@@ -235,6 +235,20 @@ public unsafe struct Sha256Hash
         return new Sha256Hash(hashBuffer);
     }
 
+    /// <summary>Computes the SHA-256 hash of two consecutive data spans without concatenating them.</summary>
+    /// <param name="first">The first data segment.</param>
+    /// <param name="second">The second data segment.</param>
+    /// <returns>The hash of the concatenated bytes. Segment boundaries are not encoded.</returns>
+    [SkipLocalsInit]
+    public static Sha256Hash Compute(ReadOnlySpan<byte> first, ReadOnlySpan<byte> second) {
+        using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        hash.AppendData(first);
+        hash.AppendData(second);
+        Span<byte> result = stackalloc byte[HashSizeInBytes];
+        hash.GetHashAndReset(result);
+        return new Sha256Hash(result);
+    }
+
     /// <summary>
     /// Computes the SHA256 hash of a character span using UTF-8 encoding.
     /// </summary>

@@ -5,6 +5,19 @@ using Wiaoj.Primitives.Cryptography.Hashing;
 namespace Wiaoj.Primitives.Tests.Unit.Hashing;
 
 public sealed class Sha512HashTests {
+    [Theory]
+    [InlineData(0)]
+    [InlineData(4)]
+    [InlineData(12)]
+    public void Two_segments_match_concatenation_in_supplied_order(int split) {
+        ReadOnlySpan<byte> data = "hello world!"u8;
+
+        Assert.Equal(Sha512Hash.Compute(data), Sha512Hash.Compute(data[..split], data[split..]));
+
+        byte[] reversedSegments = [.. data[split..], .. data[..split]];
+        Assert.Equal(Sha512Hash.Compute(reversedSegments.AsSpan()), Sha512Hash.Compute(data[split..], data[..split]));
+    }
+
     private static byte[] GetRandomBytes(int length = 64) {
         byte[] buffer = new byte[length];
         RandomNumberGenerator.Fill(buffer);

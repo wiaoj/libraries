@@ -1,4 +1,7 @@
-﻿namespace Wiaoj.Concurrency.Tests.Unit;
+﻿using System.Diagnostics;
+using System.Runtime.CompilerServices;
+
+namespace Wiaoj.Concurrency.Tests.Unit;
 
 public sealed class AsyncLazyDeepEdgeCaseTests {
 
@@ -81,35 +84,42 @@ public sealed class AsyncLazyDeepEdgeCaseTests {
 
     [Fact(DisplayName = "Edge Case 4: Factory çalıştıktan sonra delegate bellekten temizlenmeli (Garbage Collection).")]
     public async Task ExecuteFactoryAsync_AfterCompletion_ClearsFactoryReference() {
-        WeakReference weakRef = null!;
-        AsyncLazy<string> lazy = null!;
+        CancellationToken runnerToken = TestContext.Current.CancellationToken;
+        using CancellationTokenSource guard = CancellationTokenSource.CreateLinkedTokenSource(runnerToken);
+        guard.CancelAfter(TimeSpan.FromSeconds(10));
+        TaskCompletionSource factoryGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        (AsyncLazy<int> lazy, WeakReference capture) = CreateLazyWithCapturedPayload(factoryGate.Task);
 
-        // 1. Devasa veriyi ve AsyncLazy'yi yaratma işlemini izole bir yerel metoda alıyoruz.
-        // Böylece "hugeData" değişkeni scope bittiğinde otomatik olarak yalıtılacak.
-        void SetupData() {
-            byte[] hugeData = new byte[10 * 1024 * 1024]; // 10 MB
-            weakRef = new WeakReference(hugeData);
+        Task<int> pending = lazy.GetValueAsync(guard.Token).AsTask();
+        try {
+            Assert.False(pending.IsCompleted);
+            GC.Collect();
+            Assert.True(capture.IsAlive, "The pending factory should still own its captured payload.");
 
-            // Factory closure'ı devasa veriyi hapseder
-            lazy = new AsyncLazy<string>(async (ct) => {
-                await Task.Delay(1, ct); // Asenkron state-machine tetiklemesi
-                return $"Veri boyutu: {hugeData.Length}";
-            });
+            factoryGate.TrySetResult();
+            Assert.Equal(32, await pending.WaitAsync(guard.Token));
+
+            // Completion wakes awaiters asynchronously; the producer can still be unwinding on another thread.
+            // Give temporary stack roots time to disappear, but never let collection of the Lazy itself pass the test.
+            long started = Stopwatch.GetTimestamp();
+            while(capture.IsAlive && Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(3)) {
+                GC.Collect();
+                if(capture.IsAlive) await Task.Delay(10, guard.Token);
+            }
+            Assert.False(capture.IsAlive, "The completed AsyncLazy retained the factory's captured payload.");
         }
+        finally {
+            factoryGate.TrySetResult();
+            GC.KeepAlive(lazy);
+        }
+    }
 
-        // Setup'ı çalıştır. Bu noktada veriyi tutan TEK şey AsyncLazy içindeki _factory delegesidir.
-        SetupData();
-
-        // 2. Factory'i çalıştır. (Artık null değil, dolu veriyi okuyacak)
-        await lazy.GetValueAsync();
-
-        // 3. Çöp Toplayıcıyı (Garbage Collector) tam güçle zorla
-        GC.Collect();
-        GC.WaitForPendingFinalizers();
-        GC.Collect(); // .NET'te asenkron state-machine temizliği için bazen çift collect gerekebilir
-
-        // 4. Assert: Senin kodundaki "Interlocked.Exchange(ref this._factory, null);" 
-        // satırı sayesinde factory delegesi silindiği için, devasa veri de GC tarafından yok edilmiş olmalı.
-        Assert.False(weakRef.IsAlive, "Factory delegate bellekten temizlenmedi! Memory Leak var.");
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static (AsyncLazy<int> Lazy, WeakReference Capture) CreateLazyWithCapturedPayload(Task release) {
+        byte[] payload = new byte[32];
+        return (new AsyncLazy<int>(async token => {
+            await release.WaitAsync(token);
+            return payload.Length;
+        }), new WeakReference(payload));
     }
 }

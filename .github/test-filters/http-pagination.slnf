@@ -8,6 +8,7 @@
       "tests/Http/Wiaoj.Http.AspNetCore.Tests.Unit/Wiaoj.Http.AspNetCore.Tests.Unit.csproj",
       "tests/Http/Wiaoj.Http.AspNetCore.Tests.Integration/Wiaoj.Http.AspNetCore.Tests.Integration.csproj",
       "tests/Pagination/Wiaoj.Pagination.Client.Tests.Unit/Wiaoj.Pagination.Client.Tests.Unit.csproj",
+      "tests/Pagination/Wiaoj.Pagination.Signing.Tests.Unit/Wiaoj.Pagination.Signing.Tests.Unit.csproj",
       "tests/Pagination/Wiaoj.Pagination.Tests.Unit/Wiaoj.Pagination.Tests.Unit.csproj",
       "tests/Pagination/Wiaoj.Pagination.AspNetCore.Tests.Unit/Wiaoj.Pagination.AspNetCore.Tests.Unit.csproj",
       "tests/Pagination/Wiaoj.Pagination.OpenApi.Tests.Unit/Wiaoj.Pagination.OpenApi.Tests.Unit.csproj",
