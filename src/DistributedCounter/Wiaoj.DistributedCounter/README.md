@@ -114,9 +114,52 @@ When enabled via `.AddAutoFlush()`, `CounterAutoFlushService`:
 1. Runs on a `PeriodicTimer` driven by `options.AutoFlushInterval` and `TimeProvider`.
 2. Gathers all active `BufferedDistributedCounter` instances from `IBufferedCounterSource`.
 3. Groups counters by their assigned `ICounterStorage` reference.
-4. Rents array buffers from `ArrayPool<T>` and executes `BatchIncrementAsync` on each storage group.
-5. Synchronizes resulting remote values with local counter base values.
+4. Rents array buffers from `ArrayPool<T>` and flushes each storage group, using per-item outcomes when supported.
+5. Settles each captured update before reporting results, retries only confirmed unapplied work, and synchronizes confirmed remote values.
 6. Performs a final batch flush when `StopAsync` is invoked during application shutdown.
+
+---
+
+### Storage integer boundaries
+
+Storage values, deltas and limits are signed 64-bit integers. An unconditional storage increment
+by a positive or negative delta that would overflow fails without changing the value or TTL.
+Limit-checked operations reject unrepresentable results without touching the key or TTL;
+reported capacity saturates at `long.MaxValue`. Compare-and-exchange uses the exact stored
+integer, not a rounded numeric approximation.
+
+The legacy `BatchIncrementAsync` method is not a transaction: the in-memory and test stores
+stop at the first failed update, while Redis pipelines the independent updates and later items
+can still commit. A rejected numeric overflow leaves that item's value and TTL unchanged.
+Do not use the legacy result buffer after a batch fails or blindly retry the whole batch.
+Existing expiration policies on successful
+unconditional increments are unchanged.
+
+### Partial buffered flushes
+
+A flush is not a transaction across counters. A confirmed update advances the
+local base and is not replayed. A confirmed unapplied update stays pending with
+its captured expiration; a newer buffered finite expiration takes precedence.
+Cancellation before dispatch does not discard pending updates. Flushes and
+storage mutations are serialized for each buffered counter instance, while later
+increments can accumulate during a pending flush.
+
+Storage providers can implement `ICounterBatchOutcomeStorage` to confirm
+individual updates even when a batch throws. For providers using only
+`ICounterStorage`, a failed batch gives no reliable per-item outcome. Redis
+successful replies are confirmed individually; an error or lost reply after
+dispatch is not assumed to mean that the command made no change. Direct
+single updates similarly do not assume that an exception means no write.
+An unknown buffered update is retained in the current counter and is **not
+retried**; reading and ordinary updates on that counter fail explicitly.
+Auto-flush logs the affected key and increments
+`distributed_counter.flush_unknown_updates`. Reconcile the value with the
+backing store before deliberately calling `SetAsync` or `ResetAsync` to clear
+the unresolved state. Do not treat either operation as a safe automatic
+replay or use it while the original remote operation may still be in flight.
+
+The buffer and unresolved state are process-local. This is not an
+exactly-once, crash-recovery, or network-partition guarantee.
 
 ---
 
@@ -126,6 +169,7 @@ When enabled via `.AddAutoFlush()`, `CounterAutoFlushService`:
 
 - `distributed_counter.increments` (`Counter<long>`): Total increment calls (tags: `distributed_counter.name`, `distributed_counter.strategy`).
 - `distributed_counter.flushes` (`Counter<long>`): Total background flush runs.
+- `distributed_counter.flush_unknown_updates` (`Counter<long>`): Buffered updates withheld from automatic retry because their outcomes are unknown.
 - `distributed_counter.flush_duration` (`Histogram<double>` in `ms`): Batch flush execution duration.
 
 ### OpenTelemetry Traces (`Wiaoj.DistributedCounter`)
@@ -138,16 +182,3 @@ When enabled via `.AddAutoFlush()`, `CounterAutoFlushService`:
 ## License
 
 This project is licensed under the MIT License.
-### Storage integer boundaries
-
-Storage values, deltas and limits are signed 64-bit integers. An unconditional storage increment
-by a positive or negative delta that would overflow fails without changing the value or TTL.
-Limit-checked operations reject unrepresentable results without touching the key or TTL;
-reported capacity saturates at `long.MaxValue`. Compare-and-exchange uses the exact stored
-integer, not a rounded numeric approximation.
-
-A batch is not a transaction: the in-memory and test stores stop at the first failed update,
-while Redis pipelines the independently atomic updates and later items can still commit.
-A failure leaves that item's value and TTL unchanged. Do not use the result buffer after a
-batch fails or blindly retry the whole batch. Existing expiration policies on successful
-unconditional increments are unchanged.

@@ -6,7 +6,7 @@ namespace Wiaoj.DistributedCounter.Testing;
 /// A controllable, thread-safe test double for <see cref="ICounterStorage"/> supporting state inspection,
 /// time-travel expiration, call tracking, flush history, key overrides, and async flush signaling.
 /// </summary>
-public sealed class FakeCounterStorage : ICounterStorage {
+public sealed class FakeCounterStorage : ICounterBatchOutcomeStorage {
     private readonly TimeProvider _timeProvider;
     private readonly Dictionary<string, Entry> _data = new(StringComparer.Ordinal);
     private readonly Dictionary<string, CounterValue> _atomicIncrementOverrides = new(StringComparer.Ordinal);
@@ -379,24 +379,54 @@ public sealed class FakeCounterStorage : ICounterStorage {
 
         lock(this._data) {
             for(int i = 0; i < span.Length; i++) {
-                CounterUpdate u = span[i];
-                this._flushedUpdates.Add(u);
-
-                DateTimeOffset? expiresAt = u.Expiry.Value.HasValue ? now + u.Expiry.Value.Value : null;
-
-                bool exists = this._data.TryGetValue(u.Key.Value, out Entry current);
-                bool isExpired = exists && current.ExpiresAt.HasValue && current.ExpiresAt.Value <= now;
-
-                long cur = (!exists || isExpired) ? 0 : current.Value;
-                long nxt = checked(cur + u.Amount);
-                DateTimeOffset? activeExp = (!exists || isExpired) ? expiresAt : current.ExpiresAt;
-
-                this._data[u.Key.Value] = new Entry(nxt, activeExp);
-                dest[i] = nxt;
+                dest[i] = this.ApplyBatchUpdate(span[i], now);
             }
         }
 
         Volatile.Read(ref this._batchIncrementSignal).TrySetResult();
         return ValueTask.CompletedTask;
     }
+    /// <inheritdoc/>
+    public ValueTask BatchIncrementWithOutcomesAsync(
+        ReadOnlyMemory<CounterUpdate> updates, Memory<CounterBatchOutcome> outcomes, CancellationToken cancellationToken) {
+        if(outcomes.Length < updates.Length) {
+            throw new ArgumentException("One outcome slot is required for each update.", nameof(outcomes));
+        }
+
+        Interlocked.Increment(ref this._batchIncrementCallCount);
+        outcomes.Span[..updates.Length].Fill(new(CounterBatchOutcomeStatus.NotApplied, 0));
+        DateTimeOffset now = this._timeProvider.GetUtcNow();
+        try {
+            lock(this._data) {
+                for(int i = 0; i < updates.Length; i++) {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if(this._atomicIncrementException is not null) throw this._atomicIncrementException;
+
+                    outcomes.Span[i] = default;
+                    try {
+                        outcomes.Span[i] = new(CounterBatchOutcomeStatus.Applied, this.ApplyBatchUpdate(updates.Span[i], now));
+                    }
+                    catch(OverflowException) {
+                        outcomes.Span[i] = new(CounterBatchOutcomeStatus.NotApplied, 0);
+                    }
+                }
+            }
+        }
+        finally {
+            Volatile.Read(ref this._batchIncrementSignal).TrySetResult();
+        }
+        return ValueTask.CompletedTask;
+    }
+
+    private long ApplyBatchUpdate(CounterUpdate update, DateTimeOffset now) {
+        this._flushedUpdates.Add(update);
+        DateTimeOffset? expiresAt = update.Expiry.Value.HasValue ? now + update.Expiry.Value.Value : null;
+        bool exists = this._data.TryGetValue(update.Key.Value, out Entry current);
+        bool isExpired = exists && current.ExpiresAt.HasValue && current.ExpiresAt.Value <= now;
+
+        long value = checked((!exists || isExpired ? 0 : current.Value) + update.Amount);
+        this._data[update.Key.Value] = new Entry(value, !exists || isExpired ? expiresAt : current.ExpiresAt);
+        return value;
+    }
+
 }

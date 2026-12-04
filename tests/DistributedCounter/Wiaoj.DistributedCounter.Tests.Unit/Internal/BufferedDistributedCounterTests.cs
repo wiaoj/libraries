@@ -179,12 +179,13 @@ public sealed class BufferedDistributedCounterTests {
             await counter.IncrementAsync(15, customExpiry, ct);
 
             // Capture delta and verify TTL propagation
-            bool captured = counter.TryCaptureDelta(out long delta, out CounterExpiry capturedExpiry);
+            bool captured = counter.TryBeginFlush(out CounterUpdate update);
 
             // Assert
             Assert.True(captured);
-            Assert.Equal(15, delta);
-            Assert.Equal(customExpiry.Value, capturedExpiry.Value);
+            Assert.Equal(15, update.Amount);
+            Assert.Equal(customExpiry, update.Expiry);
+            counter.FinishFlush(update, new(CounterBatchOutcomeStatus.NotApplied, 0));
         }
     }
 
@@ -215,7 +216,7 @@ public sealed class BufferedDistributedCounterTests {
         }
 
         [Fact]
-        public async Task FlushAsync_WhenStorageFails_RollsBackDeltaWithoutDataLoss() {
+        public async Task FlushAsync_WhenStorageOutcomeIsUnknown_DoesNotReplayOrClaimSuccess() {
             // Arrange
             FakeCounterStorage storage = new();
             CounterKey key = "buffered:critical";
@@ -229,28 +230,26 @@ public sealed class BufferedDistributedCounterTests {
             // Act & Assert
             await Assert.ThrowsAsync<TimeoutException>(() => counter.FlushAsync(ct).AsTask());
 
-            // The 50 delta MUST be rolled back into local memory!
-            CounterValue preservedValue = await counter.GetValueAsync(ct);
-            Assert.Equal(50, preservedValue.Value);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => counter.GetValueAsync(ct).AsTask());
+            await Assert.ThrowsAsync<InvalidOperationException>(() => counter.FlushAsync(ct).AsTask());
+            Assert.Equal(1, storage.AtomicIncrementCallCount);
         }
     }
 
     public sealed class TheSelfHealingAndDrift {
 
         [Fact]
-        public void SyncWithStorage_DetectsDriftFromOtherNodesCorrectly() {
-            // Arrange
+        public async Task SuccessfulFlush_DetectsDriftFromOtherNodes() {
             FakeCounterStorage storage = new();
             CounterKey key = "buffered:drift";
+            storage.SetupGetValue(key, new CounterValue(100));
             BufferedDistributedCounter counter = new(key, storage);
+            CancellationToken ct = TestContext.Current.CancellationToken;
+            await counter.IncrementAsync(20, CounterExpiry.Infinite, ct);
+            Assert.True(counter.TryBeginFlush(out CounterUpdate update));
 
-            // Simulate that local base was 100, and we flushed a delta of +20
-            counter.CommitDelta(100); // Base is now 100
+            long drift = counter.FinishFlush(update, new(CounterBatchOutcomeStatus.Applied, 130));
 
-            // Act: Storage returns 130 (another node added +10 in between!)
-            long drift = counter.SyncWithStorage(redisRealValue: 130, justFlushedDelta: 20);
-
-            // Assert: Expected 100 + 20 = 120. Actual 130. Drift: +10
             Assert.Equal(10, drift);
             Assert.Equal(130, counter.GetCurrentBaseValue());
         }

@@ -6,7 +6,7 @@ namespace Wiaoj.DistributedCounter.Internal.Memory;
 /// <summary>
 /// Thread-safe in-memory storage for testing and single-instance applications with sliding window expiration.
 /// </summary>
-internal sealed class InMemoryCounterStorage : ICounterStorage {
+internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage {
     private readonly ConcurrentDictionary<string, CounterEntry> _counters = new(StringComparer.Ordinal);
     private readonly TimeProvider _timeProvider;
 
@@ -132,6 +132,32 @@ internal sealed class InMemoryCounterStorage : ICounterStorage {
                 (amount, expiresAt, now));
 
             dest[i] = entry.Value;
+        }
+
+        return ValueTask.CompletedTask;
+    }
+
+    /// <inheritdoc/>
+    public ValueTask BatchIncrementWithOutcomesAsync(
+        ReadOnlyMemory<CounterUpdate> updates, Memory<CounterBatchOutcome> outcomes, CancellationToken cancellationToken) {
+        if(outcomes.Length < updates.Length) {
+            throw new ArgumentException("One outcome slot is required for each update.", nameof(outcomes));
+        }
+
+        // Leave any yet-unattempted entry unambiguously retryable on cancellation.
+        outcomes.Span[..updates.Length].Fill(new(CounterBatchOutcomeStatus.NotApplied, 0));
+        for(int i = 0; i < updates.Length; i++) {
+            cancellationToken.ThrowIfCancellationRequested();
+            CounterUpdate update = updates.Span[i];
+            outcomes.Span[i] = default;
+            try {
+                CounterValue result = this.AtomicIncrementAsync(update.Key, update.Amount, update.Expiry, CancellationToken.None).Result;
+                outcomes.Span[i] = new(CounterBatchOutcomeStatus.Applied, result.Value);
+            }
+            catch(OverflowException) {
+                // A checked sum cannot publish a dictionary entry or change its expiration.
+                outcomes.Span[i] = new(CounterBatchOutcomeStatus.NotApplied, 0);
+            }
         }
 
         return ValueTask.CompletedTask;
