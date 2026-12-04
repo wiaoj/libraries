@@ -153,7 +153,7 @@ internal sealed class RedisCounterStorage : ICounterStorage {
             return new CounterLimitResult(IsAllowed: false, CurrentValue: val, Remaining: 0, Ttl: ttl);
         }
 
-        long remaining = isDecrement ? (val - limitOrMin) : (limitOrMin - val);
+        long remaining = long.CreateSaturating(isDecrement ? (Int128)val - limitOrMin : (Int128)limitOrMin - val);
         return new CounterLimitResult(IsAllowed: true, CurrentValue: val, Remaining: remaining, Ttl: ttl);
     }
 

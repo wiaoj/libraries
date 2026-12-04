@@ -223,7 +223,7 @@ public sealed class FakeCounterStorage : ICounterStorage {
                 return new ValueTask<CounterValue>(new CounterValue(amount));
             }
 
-            long next = current.Value + amount;
+            long next = checked(current.Value + amount);
             this._data[key.Value] = new Entry(next, current.ExpiresAt);
             return new ValueTask<CounterValue>(new CounterValue(next));
         }
@@ -261,18 +261,19 @@ public sealed class FakeCounterStorage : ICounterStorage {
             bool isExpired = exists && current.ExpiresAt.HasValue && current.ExpiresAt.Value <= now;
 
             long startValue = (!exists || isExpired) ? 0 : current.Value;
-            long nextValue = startValue + amount;
+            Int128 candidate = (Int128)startValue + amount;
 
             DateTimeOffset? activeExpiry = (!exists || isExpired) ? expiresAt : current.ExpiresAt;
             TimeSpan? liveTtl = activeExpiry.HasValue ? activeExpiry.Value - now : null;
 
-            if(nextValue > limit) {
+            if(candidate < long.MinValue || candidate > long.MaxValue || candidate > limit) {
                 TimeSpan? deniedTtl = (exists && !isExpired && current.ExpiresAt.HasValue) ? current.ExpiresAt.Value - now : null;
                 return new ValueTask<CounterLimitResult>(new CounterLimitResult(IsAllowed: false, CurrentValue: startValue, Remaining: 0, Ttl: deniedTtl));
             }
 
+            long nextValue = (long)candidate;
             this._data[key.Value] = new Entry(nextValue, activeExpiry);
-            return new ValueTask<CounterLimitResult>(new CounterLimitResult(IsAllowed: true, CurrentValue: nextValue, Remaining: limit - nextValue, Ttl: liveTtl));
+            return new ValueTask<CounterLimitResult>(new CounterLimitResult(IsAllowed: true, CurrentValue: nextValue, Remaining: long.CreateSaturating((Int128)limit - nextValue), Ttl: liveTtl));
         }
     }
 
@@ -287,18 +288,19 @@ public sealed class FakeCounterStorage : ICounterStorage {
             bool isExpired = exists && current.ExpiresAt.HasValue && current.ExpiresAt.Value <= now;
 
             long startValue = (!exists || isExpired) ? 0 : current.Value;
-            long nextValue = startValue - amount;
+            Int128 candidate = (Int128)startValue - amount;
 
             DateTimeOffset? activeExpiry = (!exists || isExpired) ? expiresAt : current.ExpiresAt;
             TimeSpan? liveTtl = activeExpiry.HasValue ? activeExpiry.Value - now : null;
 
-            if(nextValue < minLimit) {
+            if(candidate < long.MinValue || candidate > long.MaxValue || candidate < minLimit) {
                 TimeSpan? deniedTtl = (exists && !isExpired && current.ExpiresAt.HasValue) ? current.ExpiresAt.Value - now : null;
                 return new ValueTask<CounterLimitResult>(new CounterLimitResult(IsAllowed: false, CurrentValue: startValue, Remaining: 0, Ttl: deniedTtl));
             }
 
+            long nextValue = (long)candidate;
             this._data[key.Value] = new Entry(nextValue, activeExpiry);
-            return new ValueTask<CounterLimitResult>(new CounterLimitResult(IsAllowed: true, CurrentValue: nextValue, Remaining: nextValue - minLimit, Ttl: liveTtl));
+            return new ValueTask<CounterLimitResult>(new CounterLimitResult(IsAllowed: true, CurrentValue: nextValue, Remaining: long.CreateSaturating((Int128)nextValue - minLimit), Ttl: liveTtl));
         }
     }
 
@@ -386,7 +388,7 @@ public sealed class FakeCounterStorage : ICounterStorage {
                 bool isExpired = exists && current.ExpiresAt.HasValue && current.ExpiresAt.Value <= now;
 
                 long cur = (!exists || isExpired) ? 0 : current.Value;
-                long nxt = cur + u.Amount;
+                long nxt = checked(cur + u.Amount);
                 DateTimeOffset? activeExp = (!exists || isExpired) ? expiresAt : current.ExpiresAt;
 
                 this._data[u.Key.Value] = new Entry(nxt, activeExp);

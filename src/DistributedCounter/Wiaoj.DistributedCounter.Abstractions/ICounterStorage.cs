@@ -6,6 +6,7 @@
 public interface ICounterStorage {
     /// <summary>
     /// Atomically increments a counter and optionally sets its expiration.
+    /// An unrepresentable signed 64-bit sum faults without changing that key or its expiration.
     /// </summary>
     ValueTask<CounterValue> AtomicIncrementAsync(
         CounterKey key,
@@ -14,7 +15,8 @@ public interface ICounterStorage {
         CancellationToken cancellationToken);
 
     /// <summary>
-    /// Attempts to increment a counter only if the resulting value does not exceed a limit.
+    /// Attempts to increment a counter only if the resulting signed 64-bit value is representable and does not exceed the limit.
+    /// Rejection does not change the key or its expiration.
     /// </summary>
     ValueTask<CounterLimitResult> TryIncrementAsync(
         CounterKey key,
@@ -24,7 +26,8 @@ public interface ICounterStorage {
         CancellationToken cancellationToken);
 
     /// <summary>
-    /// Attempts to decrement a counter only if the resulting value does not fall below a minimum limit.
+    /// Attempts to decrement a counter only if the resulting signed 64-bit value is representable and does not fall below the minimum limit.
+    /// Rejection does not change the key or its expiration.
     /// </summary>
     ValueTask<CounterLimitResult> TryDecrementAsync(
         CounterKey key,
@@ -95,7 +98,8 @@ public interface ICounterStorage {
         CancellationToken cancellationToken);
 
     /// <summary>
-    /// Flushes a batch of counter updates to the storage in a single operation.
+    /// Flushes counter updates to storage. Each update is atomic but the batch is not a transaction.
+    /// On failure some other updates may already be committed; do not blindly retry the batch or read the result destination.
     /// </summary>
     ValueTask BatchIncrementAsync(
         ReadOnlyMemory<CounterUpdate> updates,
