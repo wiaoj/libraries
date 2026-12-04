@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Builder;
@@ -16,8 +17,10 @@ namespace Wiaoj.Querying.Pagination.EntityFrameworkCore.Tests.Integration;
 
 [Trait("Category", "Integration")]
 public sealed class CursorPaginationHttpTests {
-    [Fact]
-    public async Task Query_builder_filters_and_sorts_SQL_across_client_followed_cursor_links() {
+    [Theory]
+    [InlineData("en-US")]
+    [InlineData("tr-TR")]
+    public async Task Query_builder_filters_and_sorts_SQL_across_client_followed_cursor_links(string culture) {
         const string name = "İzmir + A&B#";
         CancellationToken ct = TestContext.Current.CancellationToken;
         var (db, connection, recorder) = AssetContext.Create();
@@ -33,14 +36,23 @@ public sealed class CursorPaginationHttpTests {
 
         WebApplicationBuilder builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
         builder.WebHost.UseTestServer();
-        builder.Services.AddSingleton<KeysetAssetSchema>();
+        KeysetAssetSchema schema = new();
+        // This endpoint promises exact file-name equality, not Unicode case folding across CLR and SQLite.
+        // The dotted I remains in both the query and the stored value to verify transport under either culture.
+        schema.UseCaseInsensitiveText(false);
+        builder.Services.AddSingleton(schema);
         await using WebApplication app = builder.Build();
         app.UsePathBase("/catalog");
+        app.UseRequestLocalization(new RequestLocalizationOptions()
+            .SetDefaultCulture(culture)
+            .AddSupportedCultures(culture)
+            .AddSupportedUICultures(culture));
 
-        List<(string PathBase, string Filter, bool HasCursor, int Limit)> incoming = [];
-        app.MapGet("/assets", (HttpContext http, Query<Asset> query, CursorParameters page, KeysetAssetSchema schema, CancellationToken requestCt) => {
-            incoming.Add((http.Request.PathBase.Value!, http.Request.Query["FileName[eq]"].ToString(), !page.Cursor.IsEmpty, page.Limit));
-            return db.Assets.AsNoTracking().ToCursorResultAsync(query.Value, schema, page, requestCt);
+        List<(string PathBase, string Filter, bool HasCursor, int Limit, string Culture)> incoming = [];
+        app.MapGet("/assets", (HttpContext http, Query<Asset> query, CursorParameters page, KeysetAssetSchema endpointSchema, CancellationToken requestCt) => {
+            incoming.Add((http.Request.PathBase.Value!, http.Request.Query["FileName[eq]"].ToString(), !page.Cursor.IsEmpty, page.Limit,
+                CultureInfo.CurrentCulture.Name));
+            return db.Assets.AsNoTracking().ToCursorResultAsync(query.Value, endpointSchema, page, requestCt);
         })
         .WithQueryValidation<Asset, KeysetAssetSchema>(options => options.IgnoreParameters(PaginationParameters.All))
         .WithPagination(options => options.EnableETag = false);
@@ -62,7 +74,8 @@ public sealed class CursorPaginationHttpTests {
             ids => Assert.Equal([17L, 11L], ids),
             ids => Assert.Equal([4L, 5L], ids),
             ids => Assert.Equal([3L, 6L], ids));
-        Assert.Equal([("/catalog", name, false, 2), ("/catalog", name, true, 2), ("/catalog", name, true, 2)], incoming);
+        Assert.Equal([("/catalog", name, false, 2, culture), ("/catalog", name, true, 2, culture),
+            ("/catalog", name, true, 2, culture)], incoming);
         Assert.Equal(pages.Count, recorder.Commands.Count);
         Assert.All(recorder.Commands, sql => {
             Assert.Contains("WHERE", sql, StringComparison.OrdinalIgnoreCase);
