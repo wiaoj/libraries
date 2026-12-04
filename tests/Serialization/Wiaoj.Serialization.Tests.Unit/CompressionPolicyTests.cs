@@ -57,7 +57,7 @@ public sealed class CompressionPolicyTests {
     [InlineData(false)]
     [InlineData(true)]
     public async Task Seekable_source_position_matches_direct_platform_codec(bool brotli) {
-        byte[] wire = [.. Compress(""message""u8.ToArray(), brotli), .. "trailing bytes"u8.ToArray()];
+        byte[] wire = [.. Compress("\"message\""u8.ToArray(), brotli), .. "trailing bytes"u8.ToArray()];
         await using var expectedInput = new MemoryStream(wire);
         await using Stream platform = CodecReader(expectedInput, brotli);
         var plain = new SystemTextJsonSerializer<ContractKey>();
@@ -74,7 +74,7 @@ public sealed class CompressionPolicyTests {
     public async Task Gzip_trailer_handling_remains_the_platform_policy_with_or_without_a_limit() {
         // Removing the checksum/size trailer may still leave complete JSON in the decoded stream.
         // Whether the platform accepts that stream is not part of the byte-budget policy.
-        byte[] wire = Compress(""complete""u8.ToArray(), brotli: false)[..^8];
+        byte[] wire = Compress("\"complete\""u8.ToArray(), brotli: false)[..^8];
         await using var expectedInput = new MemoryStream(wire);
         await using Stream platform = CodecReader(expectedInput, brotli: false);
         var plain = new SystemTextJsonSerializer<ContractKey>();
