@@ -56,6 +56,23 @@ public sealed class CompressionPolicyTests {
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task Seekable_source_position_matches_direct_platform_codec(bool brotli) {
+        byte[] wire = [.. Compress(""message""u8.ToArray(), brotli), .. "trailing bytes"u8.ToArray()];
+        await using var expectedInput = new MemoryStream(wire);
+        await using Stream platform = CodecReader(expectedInput, brotli);
+        var plain = new SystemTextJsonSerializer<ContractKey>();
+        Assert.Equal("message", await plain.DeserializeAsync<string>(platform, Ct));
+
+        await using ServiceProvider provider = Build(brotli);
+        await using var actualInput = new MemoryStream(wire);
+        Assert.Equal("message", await Get(provider).DeserializeAsync<string>(actualInput, Ct));
+        Assert.Equal(expectedInput.Position, actualInput.Position);
+        Assert.True(actualInput.CanRead);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task Invalid_codec_json_and_base64_are_format_failures(bool brotli) {
         await using ServiceProvider provider = Build(brotli);
         ISerializer<ContractKey> serializer = Get(provider);
@@ -101,6 +118,11 @@ public sealed class CompressionPolicyTests {
         await using var canceledOutput = new NonSeekableStream();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => serializer.SerializeAsync(canceledOutput, "ok", typeof(string), cancel.Token));
         Assert.False(canceledOutput.Disposed);
+
+        var writeFailure = new IOException("destination write failed");
+        await using var failedOutput = new NonSeekableStream { WriteFailure = writeFailure };
+        Assert.Same(writeFailure, await Assert.ThrowsAsync<IOException>(() => serializer.SerializeAsync(failedOutput, "ok", Ct)));
+        Assert.False(failedOutput.Disposed);
 
         await using ServiceProvider missing = Build(brotli, bounded ? 64 : null, builder => builder
             .UseSystemTextJson<ContractKey>(new System.Text.Json.JsonSerializerOptions { TypeInfoResolver = new EmptyResolver() }));
@@ -191,6 +213,7 @@ public sealed class CompressionPolicyTests {
         private readonly MemoryStream _inner = input is null ? new() : new(input);
         public bool Disposed { get; private set; }
         public Exception? Failure { get; init; }
+        public IOException? WriteFailure { get; init; }
         public byte[] Bytes() => this._inner.ToArray();
         public override bool CanRead => !this.Disposed;
         public override bool CanSeek => false;
@@ -202,10 +225,15 @@ public sealed class CompressionPolicyTests {
             this.Failure is { } failure ? throw failure : this._inner.Read(buffer);
         public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
             this.Failure is { } failure ? ValueTask.FromException<int>(failure) : this._inner.ReadAsync(buffer, cancellationToken);
-        public override void Write(byte[] buffer, int offset, int count) => this._inner.Write(buffer, offset, count);
-        public override void Write(ReadOnlySpan<byte> buffer) => this._inner.Write(buffer);
+        public override void Write(byte[] buffer, int offset, int count) => this.Write(buffer.AsSpan(offset, count));
+        public override void Write(ReadOnlySpan<byte> buffer) {
+            if(this.WriteFailure is { } failure) {
+                throw failure;
+            }
+            this._inner.Write(buffer);
+        }
         public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default) =>
-            this._inner.WriteAsync(buffer, cancellationToken);
+            this.WriteFailure is { } failure ? ValueTask.FromException(failure) : this._inner.WriteAsync(buffer, cancellationToken);
         public override void Flush() => this._inner.Flush();
         public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
         public override void SetLength(long value) => throw new NotSupportedException();
