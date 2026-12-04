@@ -66,7 +66,125 @@ if (!result.IsValid)
 return await SendAuthorizedReportAsync(result.Claims, cancellationToken);
 ~~~
 
-Bu örnek indirme izni olarak bearer değerini kabul eden bir **iş profiline** aittir; başka rotalar kullanıcı oturumunu, tenant üyeliğini ve güncel kaynak durumunu ayrıca denetler. Profilden önceden beklenen tenant/audience/amaç, doğrulanmamış payload’dan türetilmez. Codec yalnız izinli şemayı okur; genel amaçlı JSON deserialize, runtime Type bilgisi veya polymorphic model seçimi v1 kapsamında değildir. Ayrı profile ekleme kullanıcı politikasıdır, Cryptography algoritma menüsü değildir.
+Bu kısa kesit yalnız taşıyıcı kontrolünü gösterir; HTTP authorization ve güncel kaynak denetimi atlanmaz. V1'de aşağıdaki oturumlu akış kullanılır; oturumsuz bearer linki bu kapsama girmez. Profilden önceden beklenen tenant/audience/amaç, doğrulanmamış payload’dan türetilmez. Codec yalnız izinli şemayı okur; genel amaçlı JSON deserialize, runtime Type bilgisi veya polymorphic model seçimi v1 kapsamında değildir. Ayrı profile ekleme kullanıcı politikasıdır, Cryptography algoritma menüsü değildir.
+
+### 3.1. Somut senaryolar: çağıran kod ne görür?
+
+Aşağıdaki **öneri kodunda** `ITokenIssuer<TProfile, TClaims>`, `ITokenVerifier<TProfile, TClaims>`, `AddWiaojTokens` ve sonuç tipleri henüz mevcut değildir. `reports`, `access` ve `currentTenant` uygulamanın kendi servisleridir. `TimeProvider`, ASP.NET Core `Results` ve yukarıda bağlantısı verilen `ISubkeyDeriver<TContext>` mevcut yüzeylerdir. Amaç, aynı profilin kaydını, üretimini ve tüketimini tek örnekte incelemek; wire formatını burada sabitlemek değil.
+
+#### A. İlk dilim: oturum gerektiren rapor dışa aktarma bağlantısı (MAC)
+
+Uygulama rapor hazır olduğunda iki dakikalık, belirli tenant ve rapor sürümüne bağlı bir bağlantı verir. Link **oturumun yerine geçmez**; başka bir kullanıcıya iletilmesi yetki kazandırmaz. Claim'ler örnek, gizli olmayan tanımlayıcılardır; rapor içeriği veya kişisel veri taşıyıcıya konmaz.
+
+~~~csharp
+// Host, kendi Security yapılandırmasından
+// ISubkeyDeriver<ReportTokenKeyContext> kaydını ayrıca sağlar.
+builder.Services.AddWiaojTokens(tokens => tokens
+    .AddProfile<ReportDownloadProfile, ReportDownloadClaims>(profile => profile
+        .UseVersionedKeys<ReportTokenKeyContext>()
+        .WithPurpose("reports.download.v1")
+        .WithAudience("reports-api")
+        .WithMaximumLifetime(TimeSpan.FromMinutes(5))
+        .WithPayloadCodec(ReportDownloadClaimsCodec.Instance)));
+
+internal sealed class ReportDownloadProfile { }
+internal sealed class ReportTokenKeyContext { }
+
+internal sealed record ReportDownloadClaims(
+    string TenantId, string ReportId, int Revision);
+~~~
+
+~~~csharp
+// Yetkili link üretim endpoint'inde; route tenant'ı değil,
+// oturumdan ve üyelik kaydından çözülmüş tenant kullanılır.
+var report = await reports.FindReadyAsync(currentTenant.Id, reportId, ct);
+if (report is null || !await access.CanDownloadAsync(user, report, ct))
+    return Results.NotFound();
+
+var token = issuer.Issue(
+    new ReportDownloadClaims(currentTenant.Id, report.Id, report.Revision),
+    TokenLifetime.FromMinutes(2));
+var href = linkGenerator.GetPathByName("report-download",
+    new { reportId = report.Id, handle = token.Value })
+    ?? throw new InvalidOperationException("The report-download route is not mapped.");
+return Results.Ok(new { href });
+~~~
+
+~~~csharp
+// "report-download" adlı, RequireAuthorization() ile eşlenmiş endpoint.
+// issuer/verifier constructor veya endpoint parametresinden, tipli DI ile gelir:
+// ITokenIssuer<ReportDownloadProfile, ReportDownloadClaims>
+// ITokenVerifier<ReportDownloadProfile, ReportDownloadClaims>
+var report = await reports.FindReadyAsync(currentTenant.Id, reportId, ct);
+if (report is null || !await access.CanDownloadAsync(user, report, ct))
+    return Results.NotFound();
+
+var verification = verifier.Validate(handle,
+    ReportDownloadScope.For(currentTenant.Id, report.Id, report.Revision));
+if (verification.Status == TokenValidationStatus.KeyServiceUnavailable)
+    return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+if (!verification.IsValid)
+    return Results.NotFound();
+
+http.Response.Headers.CacheControl = "private, no-store";
+return await reports.OpenDownloadResultAsync(report, ct);
+~~~
+
+Örnek girdi: `tenant-demo`, `rpt-42`, sürüm `7`, örnek saat `2030-01-01T12:00:00Z`. İhraç yanıtı yaklaşık `{"href":"/reports/rpt-42/download?handle=ILLUSTRATIVE_NOT_A_TOKEN"}`; bu metin gerçek token veya sabit vektör değildir. Aynı tenant ve yetkiyle, sürüm hâlâ 7 ise saat 12:02'den önce indirme başarılıdır; bu örneğin sıfır saat toleransında 12:02'de geçersizdir. Uygulama link üretimi ve indirme yanıtlarında `no-store` uygular, token'lı URL'leri erişim loglarında redakte eder ve linkten dış referer çıkmasını engelleyen `Referrer-Policy: no-referrer` politikasını ayarlar. Hassas bir ortamda token'ı URL'de taşımamak ayrıca değerlendirilir.
+
+| Deneme | Uygulamada gözlemlenebilir sonuç |
+| --- | --- |
+| Doğru profil, tenant, kaynak ve oturum | 200 ve istenen rapor sürümü; hâlen yetkili kullanıcının yeniden indirmesi TTL içinde serbest. |
+| Süresi dolmuş veya bozuk taşıyıcı; yanlış tenant, rapor/sürüm veya profil; üyelik geri alınmış | Yetkili oturum için aynı dış 404, dosya akışı başlamaz. Oturum yoksa normal authentication challenge, token bir login yöntemi değildir. |
+| Anahtar servisi hazır değil | Geçici 503 ve operatör sinyali; token veya ham claim loglanmaz, unsigned fallback yok. |
+| Tek kullanım istendi | MAC profili bu garantiyi vermez; aşağıdaki referans tasarımı gerekir. |
+
+#### B. Sonraki aday: doğrulamalı şifreli iş devam ettirme
+
+Gizli bir işlem adımını taşımak gerçekten zorunlu ve sunucu referansı yeterli değilse, aynı `ITokenIssuer` / `ITokenVerifier` şekli farklı bir tipli profile bağlanabilir. **Öneri, v1 kaydı değildir**:
+
+~~~csharp
+tokens.AddProfile<JobResumeProfile, JobResumeClaims>(profile => profile
+    .UseAuthenticatedEncryption<JobResumeKeyContext>()
+    .WithPurpose("jobs.resume.v1")
+    .WithAudience("jobs-api")
+    .WithMaximumLifetime(TimeSpan.FromMinutes(3))
+    .WithPayloadCodec(JobResumeClaimsCodec.Instance));
+
+var token = resumeIssuer.Issue(
+    new JobResumeClaims("tenant-demo", "job-12", "review"),
+    TokenLifetime.FromMinutes(1));
+var verified = resumeVerifier.Validate(token.Value,
+    JobResumeScope.For(currentTenant.Id, jobId));
+~~~
+
+Dış taşıyıcı örneği `ILLUSTRATIVE_ENCRYPTED_HANDLE`; aynı girişin aynı metni üreteceği, boyutu veya prefix'i garanti edilmez. `review` yalnız örnek bir claim'dir. Kontrol geçse de host güncel iş durumunu, kullanıcı rolünü ve geçişin yetkili olduğunu doğrulamadan işi ilerletmez; süresi geçmiş veya başka tenant'a ait taşıyıcı işi değiştirmez. Şifreleme URL sızıntısını ya da replay'i çözmez. V1'de AEAD profili, nonce/format API'si veya genel kripto seçicisi yok.
+
+#### C. Tek kullanım gerekiyorsa: sunucu referansı, iki ayrı işlem
+
+Örneğin bir davetin **bir kez** kabul edilmesi gerekiyorsa sunucu yüksek entropili rastgele bir referans üretir, amaç/tenant/son tarih ve tüketim durumunu kendi deposunda tutar. GET kullanıcıya onay gösterir ve tüketmez; yetkili POST iş kaydını koşullu olarak tüketir. Bu **uygulama seviyesi öneri**; yeni Tokens store arayüzü veya Redis bağımlılığı kararı değildir:
+
+~~~csharp
+// İhraç: token içeriği yerine sunucu kaydına işaret eden bir değer.
+var handle = await inviteGrants.IssueAsync(
+    new InviteGrant("tenant-demo", "invite-8", lifetime), ct);
+
+// Tüketim: host authorization sonrası POST; kayıt tüketimi ve
+// davet etkisi aynı transaction'da, gerekirse outbox ile işlenir.
+var outcome = await inviteGrants.ConsumeAndAcceptAsync(
+    handle, currentTenant.Id, currentUser.Id, ct);
+return outcome == InviteOutcome.Accepted ? Results.NoContent() : Results.NotFound();
+~~~
+
+`ILLUSTRATIVE_REFERENCE` istemci için opaktır. Uygun ilk POST 204; aynı handle ile eşzamanlı ikinci POST yeni bir kabul etkisi üretmez. Süresi bitmiş, iptal edilmiş, yanlış tenant veya daha önce tüketilmiş kayıt dışarıya aynı reddi verir; store arızası geçersiz kayıt diye yutulmaz. Bu garanti ancak gerçek depoda iki ayrı süreç ve transaction testi ile kanıtlanır.
+
+#### Birlikte kullanım, ama yerlerine geçmez
+
+- **Security:** host mevcut `ISubkeyDeriver<ReportTokenKeyContext>` kaydını bir adapter ile sağlar; yeni sürüm üretir, tutulan eski sürüm doğrular. Ham master key host ayarına veya DTO'ya girmez. Rapor MAC amaç etiketi ile iş AEAD ve cursor amaçları ayrıdır.
+- **Pagination:** kullanıcı raporlar listesinin mevcut `next` cursor'ını normal şekilde izler; listedeki rapor için indirme linkini ayrı yetkili endpoint'ten alır. Signed cursor yalnız sayfalama kontratıdır, indirme yetkisi değildir. Cursor'un mevcut wire/ETag kararlılığı ve yeni token'ın TTL'i birbirinden bağımsızdır.
+- **Webhooks:** `ReportReady` ile rapor ID’si taşınabilir; alıcı kendi yetkisiyle link ister. Mevcut teslimat imzası, retry ve idempotency devam eder. Özellikle teslimat gecikebiliyorken iki dakikalık download handle'ını webhook payload'ına koymak ilk tasarım değildir.
+
+**V1 kararı:** Önce tek uygulamada **oturumlu rapor indirme + tek MAC profili** ile kullanım ve operasyon maliyetini ölç. Stateless link bu akışa anlamlı katkı vermiyorsa sunucu referansını host içinde tut ve genel paket çıkarma. Şifreli profil, tek kullanımlı store, anonim paylaşım/davet, üçüncü taraf doğrulama/OAuth, mevcut cursor veya Webhooks değişikliği ve NuGet yayını v1 dışında; ikinci somut tüketici, genel paketi sabitleme kapısıdır. #252/#260 ayrı kalır ve bu çalışmayla yeniden açılmaz.
 
 ### Wire kararı ve uyumluluk
 
