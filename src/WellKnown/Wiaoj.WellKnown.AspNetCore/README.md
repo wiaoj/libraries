@@ -149,7 +149,7 @@ RFC 8414 removes the **terminating slash** of the issuer's path. RFC 9728 remove
 | `https://vaultex.example.com/tenant1` | `/.well-known/oauth-authorization-server/tenant1` |
 | `https://vaultex.example.com/tenant1/` | `/.well-known/oauth-authorization-server/tenant1` |
 
-Several issuers are registered by name, as resources are. Two issuers that differ only by that slash derive the same path, so mapping them throws. `AuthorizationServerMetadataUri.For(issuer)` returns the document URL.
+Register an additional issuer with `wellKnown.AddOAuthAuthorizationServer("tenant", configure)`, or call `AddOAuthAuthorizationServer()` when the default options are configured separately. Two issuers that differ only by that slash derive the same path, so mapping them throws. `AuthorizationServerMetadataUri.For(issuer)` returns the document URL.
 
 ### Parameters
 
