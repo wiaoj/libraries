@@ -66,6 +66,8 @@ internal sealed class CounterAutoFlushService : BackgroundService {
 
     /// <inheritdoc/>
     public override async Task StopAsync(CancellationToken cancellationToken) {
+        // Stop periodic admissions before taking the last snapshot.
+        await base.StopAsync(cancellationToken).ConfigureAwait(false);
         this._logger.LogInformation("Application is stopping. Performing final distributed counter flush...");
         try {
             await FlushAllStoragesAsync(cancellationToken).ConfigureAwait(false);
@@ -73,7 +75,6 @@ internal sealed class CounterAutoFlushService : BackgroundService {
         catch(Exception ex) {
             this._logger.LogError(ex, "Final batch flush failed during shutdown.");
         }
-        await base.StopAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private async Task FlushAllStoragesAsync(CancellationToken cancellationToken) {
@@ -87,99 +88,105 @@ internal sealed class CounterAutoFlushService : BackgroundService {
         }
     }
 
-    private async Task FlushStorageBatchAsync(
+    internal async Task FlushStorageBatchAsync(
         ICounterStorage storage,
         IEnumerable<BufferedDistributedCounter> counters,
         CancellationToken cancellationToken) {
 
         using Activity? activity = DistributedCounterTracing.Source.StartActivity("distributed_counter.flush_batch");
+        BufferedDistributedCounter[] candidates = counters.ToArray();
+        if(candidates.Length == 0) return;
 
-        int countEstimate = counters is ICollection<BufferedDistributedCounter> c ? c.Count : 128;
-        if(countEstimate == 0) return;
-
-        activity?.SetTag("distributed_counter.batch.estimate_count", countEstimate);
-
-        ArrayPool<CounterUpdate> updatesPool = ArrayPool<CounterUpdate>.Shared;
-        ArrayPool<(BufferedDistributedCounter Counter, long Delta)> contextPool = ArrayPool<(BufferedDistributedCounter Counter, long Delta)>.Shared;
-        ArrayPool<long> resultsPool = ArrayPool<long>.Shared;
-
-        CounterUpdate[] updatesBuffer = updatesPool.Rent(countEstimate);
-        (BufferedDistributedCounter Counter, long Delta)[] contextBuffer = contextPool.Rent(countEstimate);
-        long[] resultsBuffer = resultsPool.Rent(countEstimate);
-
-        int actualCount = 0;
-
+        CounterUpdate[] updates = ArrayPool<CounterUpdate>.Shared.Rent(candidates.Length);
+        BufferedDistributedCounter[] owners = ArrayPool<BufferedDistributedCounter>.Shared.Rent(candidates.Length);
+        CounterBatchOutcome[] outcomes = ArrayPool<CounterBatchOutcome>.Shared.Rent(candidates.Length);
+        long[] values = ArrayPool<long>.Shared.Rent(candidates.Length);
+        int captured = 0;
+        int rejected = 0;
+        int unknown = 0;
+        Exception? failure = null;
+        long startTimestamp = Stopwatch.GetTimestamp();
         try {
-            foreach(BufferedDistributedCounter counter in counters) {
-                if(counter.TryCaptureDelta(out long delta, out CounterExpiry expiry)) {
-                    if(actualCount >= updatesBuffer.Length) {
-                        Resize(ref updatesBuffer, updatesPool);
-                        Resize(ref contextBuffer, contextPool);
-                        Resize(ref resultsBuffer, resultsPool);
-                    }
-
-                    updatesBuffer[actualCount] = new CounterUpdate(counter.Key, delta, expiry);
-                    contextBuffer[actualCount] = (counter, delta);
-                    actualCount++;
-                }
-            }
-
-            if(actualCount == 0) return;
-
-            activity?.SetTag("distributed_counter.batch.actual_count", actualCount);
-            long startTimestamp = Stopwatch.GetTimestamp();
-
             try {
-                await storage.BatchIncrementAsync(
-                    updatesBuffer.AsMemory(0, actualCount),
-                    resultsBuffer.AsMemory(0, actualCount),
-                    cancellationToken).ConfigureAwait(false);
-
-                for(int i = 0; i < actualCount; i++) {
-                    (BufferedDistributedCounter counter, long delta) = contextBuffer[i];
-                    long redisVal = resultsBuffer[i];
-
-                    long drift = counter.SyncWithStorage(redisVal, delta);
-                    if(drift != 0) {
-                        long expected = redisVal - drift;
-                        this._logger.LogSelfHealing(counter.Key.Value, expected, redisVal, drift);
-
-                        activity?.AddEvent(new ActivityEvent("SelfHealingDrift", tags: new ActivityTagsCollection {
-                            { "key", counter.Key.Value },
-                            { "drift", drift }
-                        }));
+                foreach(BufferedDistributedCounter counter in candidates) {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if(counter.TryBeginFlush(out CounterUpdate update)) {
+                        updates[captured] = update;
+                        owners[captured] = counter;
+                        outcomes[captured] = new(CounterBatchOutcomeStatus.NotApplied, 0);
+                        captured++;
                     }
                 }
 
-                DistributedCounterMetrics.RecordFlush();
-                TimeSpan elapsed = Stopwatch.GetElapsedTime(startTimestamp);
-                DistributedCounterMetrics.RecordFlushDuration(elapsed.TotalMilliseconds);
-
-                this._logger.LogBatchFlushCompleted(actualCount, elapsed.TotalMilliseconds);
+                if(captured == 0) return;
+                cancellationToken.ThrowIfCancellationRequested();
+                // From here, a provider must give positive evidence before an update can be retried.
+                outcomes.AsSpan(0, captured).Clear();
+                if(storage is ICounterBatchOutcomeStorage reporting) {
+                    await reporting.BatchIncrementWithOutcomesAsync(updates.AsMemory(0, captured),
+                        outcomes.AsMemory(0, captured), cancellationToken).ConfigureAwait(false);
+                }
+                else {
+                    await storage.BatchIncrementAsync(updates.AsMemory(0, captured),
+                        values.AsMemory(0, captured), cancellationToken).ConfigureAwait(false);
+                    for(int i = 0; i < captured; i++) {
+                        outcomes[i] = new(CounterBatchOutcomeStatus.Applied, values[i]);
+                    }
+                }
             }
             catch(Exception ex) {
-                activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
-                this._logger.LogFlushFailed(actualCount, ex);
-
-                for(int i = 0; i < actualCount; i++) {
-                    (BufferedDistributedCounter counter, long delta) = contextBuffer[i];
-                    counter.RollbackDelta(delta);
-                }
-                throw;
+                failure = ex;
             }
+            finally {
+                // Release every acquired per-key lease before diagnostics; diagnostic code cannot requeue a success.
+                for(int i = 0; i < captured; i++) {
+                    CounterBatchOutcome outcome = outcomes[i];
+                    values[i] = owners[i].FinishFlush(updates[i], outcome);
+                    if(outcome.Status == CounterBatchOutcomeStatus.NotApplied) rejected++;
+                    else if(outcome.Status != CounterBatchOutcomeStatus.Applied) unknown++;
+                }
+            }
+
+            for(int i = 0; i < captured; i++) {
+                if(outcomes[i].Status is not (CounterBatchOutcomeStatus.Applied or CounterBatchOutcomeStatus.NotApplied)) {
+                    this._logger.LogWarning("Buffered counter {CounterKey} has an unknown storage outcome for delta {Delta}.",
+                        updates[i].Key.Value, updates[i].Amount);
+                }
+                if(values[i] != 0) {
+                    long drift = values[i];
+                    long actual = outcomes[i].Value;
+                    this._logger.LogSelfHealing(updates[i].Key.Value, actual - drift, actual, drift);
+                    activity?.AddEvent(new ActivityEvent("SelfHealingDrift", tags: new ActivityTagsCollection {
+                        { "key", updates[i].Key.Value }, { "drift", drift }
+                    }));
+                }
+            }
+
+            if(unknown > 0 || rejected > 0) {
+                this._logger.LogWarning(
+                    "Distributed counter flush returned {NotApplied} unapplied updates and {Unknown} unknown outcomes. " +
+                    "Only confirmed unapplied updates are eligible for automatic retry.",
+                    rejected, unknown);
+                if(unknown > 0) DistributedCounterMetrics.RecordUnknownFlushUpdates(unknown);
+            }
+
+            if(failure is not null) {
+                activity?.SetStatus(ActivityStatusCode.Error, failure.Message);
+                this._logger.LogFlushFailed(captured, failure);
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
+            }
+
+            if(unknown > 0 || rejected > 0) activity?.SetStatus(ActivityStatusCode.Error, "Partial flush outcome");
+            DistributedCounterMetrics.RecordFlush();
+            TimeSpan elapsed = Stopwatch.GetElapsedTime(startTimestamp);
+            DistributedCounterMetrics.RecordFlushDuration(elapsed.TotalMilliseconds);
+            this._logger.LogBatchFlushCompleted(captured - rejected - unknown, elapsed.TotalMilliseconds);
         }
         finally {
-            updatesPool.Return(updatesBuffer);
-            contextPool.Return(contextBuffer);
-            resultsPool.Return(resultsBuffer);
+            ArrayPool<CounterUpdate>.Shared.Return(updates, clearArray: true);
+            ArrayPool<BufferedDistributedCounter>.Shared.Return(owners, clearArray: true);
+            ArrayPool<CounterBatchOutcome>.Shared.Return(outcomes);
+            ArrayPool<long>.Shared.Return(values);
         }
-    }
-
-    private static void Resize<T>(ref T[] buffer, ArrayPool<T> pool) {
-        int newSize = buffer.Length * 2;
-        T[] newBuffer = pool.Rent(newSize);
-        Array.Copy(buffer, newBuffer, buffer.Length);
-        pool.Return(buffer);
-        buffer = newBuffer;
     }
 }

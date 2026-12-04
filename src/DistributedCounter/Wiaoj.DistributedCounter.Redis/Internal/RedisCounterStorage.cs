@@ -15,7 +15,7 @@ namespace Wiaoj.DistributedCounter.Redis.Internal;
 /// short-circuits before a network call is issued, keeping behavior consistent with the other
 /// <see cref="ICounterStorage"/> implementations.
 /// </remarks>
-internal sealed class RedisCounterStorage : ICounterStorage {
+internal sealed class RedisCounterStorage : ICounterBatchOutcomeStorage {
     private readonly IConnectionMultiplexer _redis;
     private readonly int? _dbIndex = null;
 
@@ -270,6 +270,41 @@ internal sealed class RedisCounterStorage : ICounterStorage {
         Span<long> destSpan = resultDestination.Span;
         for(int i = 0; i < tasks.Length; i++) {
             destSpan[i] = (long)tasks[i].Result;
+        }
+    }
+
+    /// <inheritdoc/>
+    public async ValueTask BatchIncrementWithOutcomesAsync(
+        ReadOnlyMemory<CounterUpdate> updates, Memory<CounterBatchOutcome> outcomes, CancellationToken cancellationToken) {
+        if(outcomes.Length < updates.Length) {
+            throw new ArgumentException("One outcome slot is required for each update.", nameof(outcomes));
+        }
+
+        outcomes.Span[..updates.Length].Fill(new(CounterBatchOutcomeStatus.NotApplied, 0));
+        cancellationToken.ThrowIfCancellationRequested();
+        if(updates.IsEmpty) return;
+
+        IBatch batch = this.Db.CreateBatch();
+        Task<RedisResult>[] tasks = new Task<RedisResult>[updates.Length];
+        for(int i = 0; i < tasks.Length; i++) {
+            CounterUpdate update = updates.Span[i];
+            tasks[i] = batch.ScriptEvaluateAsync(DistributedCounterRedisLuaScripts.IncrementWithExpire,
+                [update.Key.Value], [update.Amount, update.Expiry.GetTtlMilliseconds()]);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        // After dispatch begins a failed command or transport reply is not proof of non-application.
+        outcomes.Span[..updates.Length].Clear();
+        batch.Execute();
+        try {
+            await Task.WhenAll(tasks).ConfigureAwait(false);
+        }
+        finally {
+            for(int i = 0; i < tasks.Length; i++) {
+                if(tasks[i].IsCompletedSuccessfully) {
+                    outcomes.Span[i] = new(CounterBatchOutcomeStatus.Applied, (long)tasks[i].Result);
+                }
+            }
         }
     }
 
