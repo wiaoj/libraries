@@ -186,6 +186,13 @@ internal sealed class InMemoryDelayedScheduler : IAsyncDisposable, IDisposable {
 
                 // If due time has passed, dequeue and flush immediately
                 if(dueTimestamp <= now) {
+                    // A job may have been admitted after the drain but before the clock sample.
+                    // Read the inbox once more before committing the priority decision.
+                    if(reader.TryRead(out ScheduledJobItem newlyAdmitted)) {
+                        this._queue.Enqueue(newlyAdmitted, newlyAdmitted.DueTimestamp);
+                        continue;
+                    }
+
                     this._queue.Dequeue();
 
                     if(nextItem.CancellationToken.IsCancellationRequested) {
