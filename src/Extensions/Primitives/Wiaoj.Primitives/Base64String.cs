@@ -52,36 +52,12 @@ public readonly record struct Base64String :
     #region Creation
 
     /// <summary>
-    /// Encodes a span of bytes into a <see cref="Base64String"/> using high-performance buffer manipulation.
+    /// Encodes a span of bytes into a <see cref="Base64String"/> using the runtime encoder.
     /// </summary>
     /// <param name="bytes">The raw bytes to encode.</param>
     /// <returns>A new <see cref="Base64String"/> instance containing the encoded data.</returns>
-    [SkipLocalsInit]
     public static Base64String FromBytes(ReadOnlySpan<byte> bytes) {
-        if(bytes.IsEmpty) {
-            return Empty;
-        }
-
-        int requiredLength = Base64.GetMaxEncodedToUtf8Length(bytes.Length);
-        byte[]? rentedBytes = null;
-
-        // Use stack memory for small buffers (<= 256 bytes), pool for larger ones.
-        Span<byte> utf8Buffer = requiredLength <= 256
-            ? stackalloc byte[requiredLength]
-            : (rentedBytes = ArrayPool<byte>.Shared.Rent(requiredLength));
-
-        try {
-            if(Base64.EncodeToUtf8(bytes, utf8Buffer, out _, out int bytesWritten, isFinalBlock: true) == OperationStatus.Done) {
-                return new Base64String(Encoding.UTF8.GetString(utf8Buffer[..bytesWritten]));
-            }
-
-            throw new InvalidOperationException("Failed to encode bytes to Base64.");
-        }
-        finally {
-            if(rentedBytes is not null) {
-                ArrayPool<byte>.Shared.Return(rentedBytes);
-            }
-        }
+        return bytes.IsEmpty ? Empty : new Base64String(Base64.EncodeToString(bytes));
     }
 
     /// <summary>
