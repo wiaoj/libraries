@@ -44,16 +44,22 @@ var source = Path.GetDirectoryName(SourcePath())!;
 var sdkConfiguration = Path.GetFullPath(Path.Combine(source, "..", "..", "..", "global.json"));
 if (args.Length == 2 && args[1] == "--wellknown")
 {
-    foreach (string wellKnownPackage in new[] { "Wiaoj.WellKnown.Discovery", "Wiaoj.WellKnown" })
+    const string core = "Wiaoj.WellKnown";
+    const string discoveryPackage = "Wiaoj.WellKnown.Discovery";
+    const string serverPackage = "Wiaoj.WellKnown.AspNetCore";
+    foreach (string wellKnownPackage in new[] { core, discoveryPackage, serverPackage })
     {
-        const string neutralBuilder = "Wiaoj.WellKnown.DependencyInjection";
-        string[] packages = ["Wiaoj.Preconditions", "Wiaoj.Primitives", "Wiaoj.Http", neutralBuilder, wellKnownPackage];
+        bool coreOnly = wellKnownPackage == core;
+        bool discovery = wellKnownPackage == discoveryPackage;
+        string[] packages = coreOnly
+            ? ["Wiaoj.Preconditions", core]
+            : ["Wiaoj.Preconditions", "Wiaoj.Primitives", "Wiaoj.Http", core, wellKnownPackage];
         var packageVersions = packages.ToDictionary(id => id, id => ReadCandidateVersion(feed, id), StringComparer.Ordinal);
-        bool discovery = wellKnownPackage.EndsWith(".Discovery", StringComparison.Ordinal);
         InTemporaryDirectory(root =>
         {
             const string project = "WellKnownPackageSmoke.csproj";
-            string consumer = discovery ? "WellKnownDiscoveryConsumer.cs" : "WellKnownServerConsumer.cs";
+            string consumer = coreOnly ? "WellKnownCoreConsumer.cs"
+                : discovery ? "WellKnownDiscoveryConsumer.cs" : "WellKnownServerConsumer.cs";
             File.Copy(Path.Combine(source, project + ".in"), Path.Combine(root, project));
             File.Copy(Path.Combine(source, consumer), Path.Combine(root, "Program.cs"));
             File.Copy(sdkConfiguration, Path.Combine(root, "global.json"));
@@ -65,18 +71,31 @@ if (args.Length == 2 && args[1] == "--wellknown")
                 ["SmokeWellKnownPackage"] = wellKnownPackage,
                 ["SmokeWellKnownVersion"] = packageVersions[wellKnownPackage],
                 ["SmokePreconditionsVersion"] = packageVersions["Wiaoj.Preconditions"],
-                ["SmokePrimitivesVersion"] = packageVersions["Wiaoj.Primitives"],
+                ["SmokePrimitivesVersion"] = coreOnly ? string.Empty : packageVersions["Wiaoj.Primitives"],
                 ["NUGET_HTTP_CACHE_PATH"] = Path.Combine(root, "http-cache"),
             };
             RequireSuccess(root, environment, ["restore", project, "--configfile", configPath,
                 "--packages", Path.Combine(root, "packages"), "--disable-build-servers", "-m:1"]);
             string assetsPath = Path.Combine(root, "obj", "project.assets.json");
             VerifyAssets(assetsPath, currentFramework, packageVersions);
-            VerifyPackageDependency(assetsPath, currentFramework, wellKnownPackage, packageVersions[wellKnownPackage], "Wiaoj.Http");
-            VerifyPackageDependency(assetsPath, currentFramework, wellKnownPackage, packageVersions[wellKnownPackage], neutralBuilder);
-            RequireMissingPackage(assetsPath, currentFramework, discovery ? "Wiaoj.WellKnown" : "Wiaoj.WellKnown.Discovery");
-            if (discovery)
+            if (!coreOnly)
+            {
+                VerifyPackageDependency(assetsPath, currentFramework, wellKnownPackage, packageVersions[wellKnownPackage], "Wiaoj.Http");
+                VerifyPackageDependency(assetsPath, currentFramework, wellKnownPackage, packageVersions[wellKnownPackage], core);
+            }
+            if (coreOnly || discovery)
+            {
+                RequireMissingPackage(assetsPath, currentFramework, serverPackage);
+                RequireMissingPackage(assetsPath, currentFramework, "Wiaoj.WellKnown.JwtBearer");
                 VerifyClientGraph(assetsPath, currentFramework);
+            }
+            if (!discovery)
+                RequireMissingPackage(assetsPath, currentFramework, discoveryPackage);
+            if (coreOnly)
+            {
+                RequireMissingPackage(assetsPath, currentFramework, "Wiaoj.Http");
+                RequireMissingPackage(assetsPath, currentFramework, "Microsoft.Extensions.Http");
+            }
 
             RequireSuccess(root, environment,
                 ["build", project, "--no-restore", "-c", "Release", "--disable-build-servers", "-m:1"]);

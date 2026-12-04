@@ -63,7 +63,7 @@
       "src\\Resilience\\Wiaoj.Resilience\\Wiaoj.Resilience.csproj",
       "src\\Resilience\\Wiaoj.Resilience.Http\\Wiaoj.Resilience.Http.csproj",
       "src\\WellKnown\\Wiaoj.WellKnown\\Wiaoj.WellKnown.csproj",
-      "src\\WellKnown\\Wiaoj.WellKnown.DependencyInjection\\Wiaoj.WellKnown.DependencyInjection.csproj",
+      "src\\WellKnown\\Wiaoj.WellKnown.AspNetCore\\Wiaoj.WellKnown.AspNetCore.csproj",
       "src\\WellKnown\\Wiaoj.WellKnown.Discovery\\Wiaoj.WellKnown.Discovery.csproj",
       "src\\WellKnown\\Wiaoj.WellKnown.JwtBearer\\Wiaoj.WellKnown.JwtBearer.csproj"
     ]

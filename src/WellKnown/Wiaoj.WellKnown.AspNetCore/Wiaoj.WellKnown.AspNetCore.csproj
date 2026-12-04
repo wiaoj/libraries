@@ -6,10 +6,13 @@
     <IsAotCompatible>true</IsAotCompatible>
     <EnablePackageValidation>true</EnablePackageValidation>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <Description>Transport-neutral dependency injection composition for Wiaoj.WellKnown.</Description>
+    <Description>ASP.NET Core hosting for well-known OAuth metadata and security.txt.</Description>
   </PropertyGroup>
   <ItemGroup>
     <None Include="README.md" Pack="true" PackagePath="\" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="..\Wiaoj.WellKnown\Wiaoj.WellKnown.csproj" />
+    <ProjectReference Include="..\..\Http\Wiaoj.Http\Wiaoj.Http.csproj" />
     <ProjectReference Include="..\..\Preconditions\Wiaoj.Preconditions\Wiaoj.Preconditions.csproj" />
   </ItemGroup>
 </Project>

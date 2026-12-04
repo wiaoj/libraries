@@ -2,6 +2,8 @@
 
 Advertises a protected resource's RFC 9728 metadata in the `WWW-Authenticate` challenge that JwtBearer sends on a 401.
 
+The adapter depends on `Wiaoj.WellKnown.AspNetCore`, which owns server endpoint registration, and uses the shared URI helpers from the neutral core. It does not install Discovery.
+
 ## Installation
 
 ```bash

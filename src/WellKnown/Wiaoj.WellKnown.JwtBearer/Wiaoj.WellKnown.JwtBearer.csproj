@@ -22,7 +22,7 @@
 	</ItemGroup>
 
 	<ItemGroup>
-		<ProjectReference Include="..\Wiaoj.WellKnown\Wiaoj.WellKnown.csproj" />
+		<ProjectReference Include="..\Wiaoj.WellKnown.AspNetCore\Wiaoj.WellKnown.AspNetCore.csproj" />
 		<ProjectReference Include="..\..\Preconditions\Wiaoj.Preconditions\Wiaoj.Preconditions.csproj" />
 	</ItemGroup>
 
