@@ -232,3 +232,19 @@ public sealed class InMemoryWebhookTransportOptions {
 ## 📄 License
 
 This package is part of the **Wiaoj.Webhooks** ecosystem and is licensed under the [MIT License](../../../LICENSE).
+### Partition-fair scheduling
+
+Enable fair scheduling on bounded in-memory queues when a high-volume partition must not make quieter partitions wait for its backlog:
+
+```csharp
+webhooks.UseInMemoryTransport(options => {
+    options.Capacity = 2_000;
+    options.Concurrency = 4;
+    options.FairQueueing = new() {
+        MaxBufferedJobsPerPartition = 250,
+        MaxConcurrentExecutionsPerPartition = 1
+    };
+});
+```
+
+For the sharded transport, pass the same fair options into the overload taking `shardCount`, `capacityPerShard` and `fairQueueing`. Limits apply per shard, which continues to execute one job at a time. A single partition cannot fill the entire buffer, but independent partitions can fill it collectively. Full buffers still apply cancellable backpressure. The scheduler rotates among eligible, nonempty partitions with a quantum of one job. This bounds turns rather than wall-clock latency: already-running handlers are not preempted. After jobs become ready, FIFO is by admission; increasing per-partition concurrency above one does not guarantee completion order. Due retries blocked by a full partition remain in the delayed scheduler and are reconsidered without stopping unrelated due work. This is not a durable or cross-process fair scheduler.

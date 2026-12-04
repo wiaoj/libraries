@@ -7,6 +7,9 @@ public sealed class InMemoryWebhookTransportOptions {
     /// <summary>The default number of delayed jobs held in memory (50,000).</summary>
     public const int DefaultMaxDelayedCapacity = 50_000;
 
+    /// <summary>When set, schedules ready jobs fairly by partition. Requires an explicit total <see cref="Capacity"/>.</summary>
+    public FairWebhookQueueOptions? FairQueueing { get; set; }
+
     private int _concurrency = Math.Max(Environment.ProcessorCount * 2, 4);
     private int? _capacity;
     private TimeSpan _drainTimeout = TimeSpan.FromSeconds(5);

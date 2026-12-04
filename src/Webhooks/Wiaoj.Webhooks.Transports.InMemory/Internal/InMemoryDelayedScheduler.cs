@@ -28,6 +28,8 @@ internal sealed class InMemoryDelayedScheduler : IAsyncDisposable, IDisposable {
     private readonly Task _processingTask;
     private readonly DisposeState _disposeState = new();
 
+    private static readonly TimeSpan FairQueueRetryDelay = TimeSpan.FromMilliseconds(100);
+    private readonly bool _deferWhenWriterFull;
     private readonly int? _capacity;
     private readonly DelayedQueueOverflowPolicy _overflowPolicy;
 
@@ -58,7 +60,8 @@ internal sealed class InMemoryDelayedScheduler : IAsyncDisposable, IDisposable {
         TimeProvider timeProvider,
         ILogger logger,
         int? maxCapacity,
-        DelayedQueueOverflowPolicy overflowPolicy) {
+        DelayedQueueOverflowPolicy overflowPolicy,
+        bool deferWhenWriterFull = false) {
         Preca.ThrowIfNull(writer);
         Preca.ThrowIfNull(timeProvider);
         Preca.ThrowIfNull(logger);
@@ -71,6 +74,7 @@ internal sealed class InMemoryDelayedScheduler : IAsyncDisposable, IDisposable {
         this._logger = logger;
         this._capacity = maxCapacity;
         this._overflowPolicy = overflowPolicy;
+        this._deferWhenWriterFull = deferWhenWriterFull;
         this._processingTask = Task.Run(ProcessQueueAsync);
     }
 
@@ -191,7 +195,17 @@ internal sealed class InMemoryDelayedScheduler : IAsyncDisposable, IDisposable {
                     }
 
                     try {
-                        await this._writer.WriteAsync(nextItem.Job, ct).ConfigureAwait(false);
+                        if(this._deferWhenWriterFull) {
+                            if(!this._writer.TryWrite(nextItem.Job)) {
+                                // Revisit later without blocking other partitions behind this due job.
+                                MonotonicTimestamp retryAt = this._timeProvider.GetMonotonicTimestamp().Add(FairQueueRetryDelay);
+                                this._queue.Enqueue(nextItem with { DueTimestamp = retryAt }, retryAt);
+                                continue;
+                            }
+                        }
+                        else {
+                            await this._writer.WriteAsync(nextItem.Job, ct).ConfigureAwait(false);
+                        }
                         Interlocked.Decrement(ref this._pending);
                         this._logger.LogDelayedJobFlushed(nextItem.Job.Id.ToString(), nextItem.Job.EndpointId.Value);
                     }

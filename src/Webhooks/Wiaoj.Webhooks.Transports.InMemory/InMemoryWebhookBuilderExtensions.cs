@@ -1,4 +1,4 @@
-using Microsoft.Extensions.DependencyInjection;
+﻿using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -90,6 +90,13 @@ public static partial class InMemoryWebhookBuilderExtensions {
         int shardCount,
         int? capacityPerShard) {
 
+        return UseShardedInMemoryTransport(builder, shardCount, capacityPerShard, fairQueueing: null);
+    }
+
+    /// <summary>Configures per-shard total and optional per-partition scheduling limits. Shards execute one job at a time.</summary>
+    public static IWebhookBuilder UseShardedInMemoryTransport(
+        this IWebhookBuilder builder, int shardCount, int? capacityPerShard, FairWebhookQueueOptions? fairQueueing) {
+
         Preca.ThrowIfNull(builder);
         Preca.ThrowIfLessThan(shardCount, 1);
         if(capacityPerShard.HasValue) {
@@ -102,7 +109,7 @@ public static partial class InMemoryWebhookBuilderExtensions {
             InMemoryWebhookTransport[] shards = new InMemoryWebhookTransport[shardCount];
 
             for(int i = 0; i < shardCount; i++) {
-                InMemoryWebhookTransportOptions shardOpts = new() { Capacity = capacityPerShard, Concurrency = 1 };
+                InMemoryWebhookTransportOptions shardOpts = new() { Capacity = capacityPerShard, Concurrency = 1, FairQueueing = fairQueueing };
                 shards[i] = new InMemoryWebhookTransport(shardOpts, logger);
             }
 

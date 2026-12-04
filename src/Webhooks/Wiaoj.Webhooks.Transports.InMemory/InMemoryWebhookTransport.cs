@@ -44,7 +44,11 @@ public sealed class InMemoryWebhookTransport : IWebhookTransport, IDisposable {
 
         this._logger = logger;
 
-        if(options.Capacity.HasValue) {
+        if(options.FairQueueing is { } fair) {
+            this._channel = new FairWebhookChannel(options.Capacity
+                ?? throw new ArgumentException("Fair queueing requires bounded total Capacity.", nameof(options)), fair);
+        }
+        else if(options.Capacity.HasValue) {
             this._channel = Channel.CreateBounded<WebhookDeliveryJob>(new BoundedChannelOptions(options.Capacity.Value) {
                 FullMode = BoundedChannelFullMode.Wait,
                 SingleReader = false,
@@ -63,7 +67,7 @@ public sealed class InMemoryWebhookTransport : IWebhookTransport, IDisposable {
             TimeProvider.System,
             logger,
             options.MaxDelayedCapacity,
-            options.DelayedOverflowPolicy);
+            options.DelayedOverflowPolicy, deferWhenWriterFull: options.FairQueueing is not null);
     }
 
     /// <summary>
@@ -75,6 +79,12 @@ public sealed class InMemoryWebhookTransport : IWebhookTransport, IDisposable {
     /// Gets the writer side of the channel.
     /// </summary>
     internal ChannelWriter<WebhookDeliveryJob> Writer => this._channel.Writer;
+
+    internal void CompleteExecution(WebhookPartitionKey key) {
+        if(this._channel is FairWebhookChannel fair) {
+            fair.Release(key);
+        }
+    }
 
     /// <inheritdoc/>
     public Task EnqueueAsync(WebhookDeliveryJob job, CancellationToken cancellationToken) {
