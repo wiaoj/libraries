@@ -8,6 +8,7 @@ namespace Wiaoj.Webhooks.Idempotency;
 /// Webhook delivery middleware that prevents duplicate deliveries using an <see cref="IIdempotencyStore"/> and <see cref="IIdempotencyKeyGenerator"/>.
 /// </summary>
 public sealed class IdempotencyMiddleware : IWebhookMiddleware {
+    internal static readonly TimeSpan FinalizationTimeout = TimeSpan.FromSeconds(2);
     private readonly IIdempotencyStore _store;
     private readonly IIdempotencyKeyGenerator _keyGenerator;
     private readonly IdempotencyOptions _options;
@@ -117,9 +118,19 @@ public sealed class IdempotencyMiddleware : IWebhookMiddleware {
 
     private async Task UpdateOwnedAsync(IOwnedIdempotencyStore store, IdempotencyKey key, Guid owner, bool complete) {
         try {
-            _ = complete
-                ? await store.TryCompleteAsync(key, owner, CancellationToken.None).ConfigureAwait(false)
-                : await store.TryReleaseAsync(key, owner, CancellationToken.None).ConfigureAwait(false);
+            using CancellationTokenSource deadline = new(FinalizationTimeout);
+            Task<bool> update = (complete
+                ? store.TryCompleteAsync(key, owner, deadline.Token)
+                : store.TryReleaseAsync(key, owner, deadline.Token)).AsTask();
+            try {
+                _ = await update.WaitAsync(deadline.Token).ConfigureAwait(false);
+            }
+            catch(OperationCanceledException) when(deadline.IsCancellationRequested) {
+                // Observe a late fault without keeping the request open for an uncooperative custom store.
+                _ = update.ContinueWith(static failed => { _ = failed.Exception; }, CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                throw;
+            }
         }
         catch(Exception error) {
             LogReservationUpdateFailed(this._logger, error);

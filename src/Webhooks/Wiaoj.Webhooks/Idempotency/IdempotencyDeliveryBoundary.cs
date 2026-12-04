@@ -16,6 +16,11 @@ internal sealed class IdempotencyDeliveryBoundary {
         "Webhook delivery could not be confirmed. Automatic retry was suppressed; verify the recipient before replaying.",
         PermanentFailureReason.DeliveryOutcomeUnknown);
 
+    internal static bool IsUnknown(WebhookDeliveryResult? result) =>
+        result is WebhookDeliveryResult.PermanentFailure { Reason: PermanentFailureReason.DeliveryOutcomeUnknown };
+
+    internal static bool CanHaveDispatched(WebhookDeliveryContext context) => Get(context) is { Started: true, Protected: true };
+
     // A genuine returned status keeps the existing response-based retry policy. Timeout
     // results can carry a synthetic HTTP status, so checking for a status alone is unsafe.
     internal static bool IsExplicitRejection(WebhookDeliveryResult result) => result switch {

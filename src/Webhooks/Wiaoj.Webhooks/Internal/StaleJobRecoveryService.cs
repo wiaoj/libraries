@@ -1,3 +1,4 @@
+using Wiaoj.Webhooks.Idempotency;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -116,6 +117,12 @@ internal sealed class StaleJobRecoveryService : BackgroundService {
             }
 
             try {
+                WebhookJobRecord? current = await this._store.GetJobAsync(job.Id, cancellationToken).ConfigureAwait(false);
+                if(current?.Attempts.LastOrDefault() is { } prior && IdempotencyDeliveryBoundary.IsUnknown(prior.Result)) {
+                    await this._store.UpdateStatusAsync(job.Id, WebhookJobStatus.DeadLettered, cancellationToken).ConfigureAwait(false);
+                    continue;
+                }
+
                 if(!this._eventRegistry.TryGetEventType(job.EventType, out Type? eventType) || eventType is null) {
                     this._logger.LogEndpointResolutionFailed(null, job.Id, job.EndpointId);
                     await this._store.UpdateStatusAsync(job.Id, WebhookJobStatus.DeadLettered, cancellationToken).ConfigureAwait(false);

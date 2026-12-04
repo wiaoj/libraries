@@ -67,7 +67,15 @@ internal sealed class WebhookPipelineRunner : IWebhookDeliveryPipeline {
         if(this._tracksIdempotency) {
             IdempotencyDeliveryBoundary.StartPipeline(context);
         }
-        await this._pipeline(context, cancellationToken);
+        try {
+            await this._pipeline(context, cancellationToken);
+        }
+        catch(Exception error) when(IdempotencyDeliveryBoundary.CanHaveDispatched(context)
+            && IsNonFatalDispatchFailure(error, cancellationToken)) {
+            if(!context.HasSuccessResult()) {
+                context.SetResult(IdempotencyDeliveryBoundary.Unknown());
+            }
+        }
         TimeSpan duration = Stopwatch.GetElapsedTime(startTimestamp);
         double durationMs = duration.TotalMilliseconds;
 
@@ -128,6 +136,10 @@ internal sealed class WebhookPipelineRunner : IWebhookDeliveryPipeline {
                                           context.IsReplay());
     }
 
+    private static bool IsNonFatalDispatchFailure(Exception error, CancellationToken token) =>
+        error is not (OutOfMemoryException or AccessViolationException)
+        && !(error is OperationCanceledException && token.IsCancellationRequested);
+
     private static WebhookDelegate BuildPipeline(IReadOnlyList<IWebhookMiddleware> middleware, IWebhookDeliverer deliverer) {
         WebhookDelegate terminal = async (ctx, ct) => {
             IdempotencyDeliveryBoundary? boundary = IdempotencyDeliveryBoundary.Get(ctx);
@@ -136,7 +148,13 @@ internal sealed class WebhookPipelineRunner : IWebhookDeliveryPipeline {
                 boundary.Started = true;
             }
 
-            WebhookDeliveryResult result = await deliverer.DeliverAsync(ctx, ct);
+            WebhookDeliveryResult result;
+            try {
+                result = await deliverer.DeliverAsync(ctx, ct);
+            }
+            catch(Exception error) when(boundary?.Protected == true && IsNonFatalDispatchFailure(error, ct)) {
+                result = IdempotencyDeliveryBoundary.Unknown();
+            }
             if(boundary?.Protected == true && result is WebhookDeliveryResult.TransientFailure
                 && !IdempotencyDeliveryBoundary.IsExplicitRejection(result)) {
                 result = IdempotencyDeliveryBoundary.Unknown();
