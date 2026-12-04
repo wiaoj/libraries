@@ -1,8 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net11.0</TargetFramework>
-    <OutputType>Exe</OutputType>
     <!-- The stores live in Wiaoj.Webhooks.EntityFrameworkCore.Internal, which EF Core's analyzer takes for its own internals. -->
     <NoWarn>$(NoWarn);EF1001</NoWarn>
   </PropertyGroup>

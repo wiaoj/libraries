@@ -1,7 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
 	<PropertyGroup>
-		<TargetFramework>net11.0</TargetFramework>
 		<RootNamespace>Wiaoj.DistributedCounter.Testing</RootNamespace>
 		<AssemblyName>Wiaoj.DistributedCounter.Testing</AssemblyName>
 		<PackageId>Wiaoj.DistributedCounter.Testing</PackageId>

@@ -1,7 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net11.0</TargetFramework>
     <RootNamespace>Wiaoj.Webhooks.EntityFrameworkCore</RootNamespace>
     <AssemblyName>Wiaoj.Webhooks.EntityFrameworkCore</AssemblyName>
     <PackageId>Wiaoj.Webhooks.EntityFrameworkCore</PackageId>

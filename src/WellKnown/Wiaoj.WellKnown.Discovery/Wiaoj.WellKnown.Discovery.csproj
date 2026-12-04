@@ -2,8 +2,7 @@
 
 	<PropertyGroup>
 		<EnablePackageValidation>true</EnablePackageValidation>
-		<PackageValidationBaselineVersion>0.3.0-alpha.1</PackageValidationBaselineVersion>
-		<TargetFramework>net11.0</TargetFramework>
+		<PackageValidationBaselineVersion>$(WiaojDefaultPackageValidationBaselineVersion)</PackageValidationBaselineVersion>
 		<RootNamespace>Wiaoj.WellKnown.Discovery</RootNamespace>
 		<AssemblyName>Wiaoj.WellKnown.Discovery</AssemblyName>
 		<PackageId>Wiaoj.WellKnown.Discovery</PackageId>

@@ -1,0 +1,8 @@
+<Project>
+  <PropertyGroup>
+    <!-- A project can replace this with its own TargetFramework. For TargetFrameworks,
+         clear the inherited singular value in the project before setting the list. -->
+    <WiaojDefaultTargetFramework>net11.0</WiaojDefaultTargetFramework>
+    <TargetFramework Condition="'$(TargetFramework)' == '' and '$(TargetFrameworks)' == ''">$(WiaojDefaultTargetFramework)</TargetFramework>
+  </PropertyGroup>
+</Project>

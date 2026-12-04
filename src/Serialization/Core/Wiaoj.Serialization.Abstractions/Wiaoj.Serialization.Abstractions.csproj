@@ -1,8 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 	<PropertyGroup>
 		<EnablePackageValidation>true</EnablePackageValidation>
-		<PackageValidationBaselineVersion>0.3.0-alpha.1</PackageValidationBaselineVersion>
-		<TargetFramework>net11.0</TargetFramework>
+		<PackageValidationBaselineVersion>$(WiaojDefaultPackageValidationBaselineVersion)</PackageValidationBaselineVersion>
 		
 		<RootNamespace>Wiaoj.Serialization</RootNamespace>
 		<AssemblyName>Wiaoj.Serialization.Abstractions</AssemblyName>
