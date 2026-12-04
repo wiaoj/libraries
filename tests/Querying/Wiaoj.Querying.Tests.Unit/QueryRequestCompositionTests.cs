@@ -277,6 +277,33 @@ public sealed class QueryRequestCompositionTests {
             Assert.Equal(["hasScreenshot", "statuses"], remainder.Filters.Select(f => f.Field));
         }
 
+        [Theory]
+        [InlineData(1)]
+        [InlineData(5)]
+        [InlineData(12)]
+        public void Should_Preserve_Sort_Order_Direction_And_Owned_Storage_Across_Inline_And_Pooled_Sizes(int countPerSide) {
+            SortNode[] local = [.. Enumerable.Range(0, countPerSide)
+                .Select(i => i % 2 == 0 ? SortNode.Descending("keyId") : SortNode.Ascending("locale"))];
+            SortNode[] foreign = [.. Enumerable.Range(0, countPerSide)
+                .Select(i => i % 2 == 0 ? SortNode.Ascending($"external{i}") : SortNode.Descending($"external{i}"))];
+
+            QueryRequest incoming = new(new Sort([.. local.Zip(foreign).SelectMany(pair => new[] { pair.Second, pair.First })]));
+            (QueryRequest owned, QueryRequest remainder) = incoming.Partition(Schema);
+            // Exercise both temporary pools again before observing the previous results.
+            _ = new QueryRequest(new Sort([.. foreign.Reverse(), .. local.Reverse()])).Partition(Schema);
+
+            Assert.Equal(local, owned.Sort.Nodes);
+            Assert.Equal(foreign, remainder.Sort.Nodes);
+        }
+
+        [Fact]
+        public void Should_Keep_Both_Sorts_Empty_When_The_Request_Does_Not_Sort() {
+            (QueryRequest owned, QueryRequest remainder) = QueryRequest.Empty.Partition(Schema);
+
+            Assert.True(owned.Sort.IsEmpty);
+            Assert.True(remainder.Sort.IsEmpty);
+        }
+
         [Fact]
         public void Should_Keep_An_Owned_Field_Local_Even_When_Its_Operator_Is_Refused() {
             // locale does not allow Contains. Forwarding it would turn a 400 into a different query elsewhere.
