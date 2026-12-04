@@ -16,6 +16,7 @@ internal static class Program {
         foreach(bool skewed in new[] { false, true })
             VerifyDistribution(skewed);
         ObserveAllocations();
+        SpaceSavingVerification.Run();
 
         Console.WriteLine($"Count-Min Sketch experiment: {_checks} checks passed ({RuntimeInformation.FrameworkDescription}; " +
             $"{RuntimeInformation.OSDescription}; {RuntimeInformation.ProcessArchitecture}).");
