@@ -66,11 +66,10 @@ XML
         for id in "${packages[@]}"; do
             archive="$NUGET_PACKAGES/$id/$version/$id.$version.nupkg"
             test -f "$archive"
-            if [[ "$mode" == released ]]; then
-                printf '%s/%s ' "$id" "$version"
-                sha512sum "$archive" | cut -d' ' -f1
-            fi
         done
+        if [[ "$mode" == released ]]; then
+            (cd "$NUGET_PACKAGES" && sha512sum --strict --check "$fixture/released.sha512")
+        fi
     )
 }
 

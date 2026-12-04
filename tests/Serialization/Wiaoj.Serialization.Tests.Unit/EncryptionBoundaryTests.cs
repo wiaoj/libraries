@@ -17,7 +17,8 @@ public sealed class EncryptionBoundaryTests {
         ISerializer<ContractKey> serializer = Get(provider);
         byte[] bytes = serializer.Serialize("synthetic");
         string text = serializer.SerializeToString("synthetic");
-        var unsupported = new UnsupportedTypeException("The custom serializer does not have this model.");
+        var unsupported = new UnsupportedTypeException("The custom serializer does not have this model.",
+            new NotSupportedException("Synthetic model registration failure."));
         probe.ReadFault = unsupported;
 
         Assert.Same(unsupported, Assert.Throws<UnsupportedTypeException>(() => serializer.TryDeserialize(bytes, out string? _)));
@@ -29,7 +30,8 @@ public sealed class EncryptionBoundaryTests {
             await serializer.TryDeserializeAsync<string>(input, Ct)));
         Assert.True(input.CanRead);
 
-        probe.ReadFault = new DeserializationFormatException("Not a model.");
+        probe.ReadFault = new DeserializationFormatException("Not a model.",
+            new FormatException("Synthetic invalid model representation."));
         Assert.False(serializer.TryDeserialize(bytes, out string? _));
         Assert.False(serializer.TryDeserializeFromString(text, out string? _));
         byte[] tampered = (byte[])bytes.Clone();
