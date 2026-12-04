@@ -101,6 +101,7 @@
     <Project Path="src/Net/Wiaoj.Net/Wiaoj.Net.csproj" />
   </Folder>
   <Folder Name="/src/Pagination/">
+    <Project Path="src/Pagination/Wiaoj.Pagination.Client/Wiaoj.Pagination.Client.csproj" />
     <File Path="src/Pagination/README.md" />
     <Project Path="src/Pagination/Wiaoj.Pagination.AspNetCore/Wiaoj.Pagination.AspNetCore.csproj" Id="b8d74104-ba78-4714-8e61-157b463f4df0" />
     <Project Path="src/Pagination/Wiaoj.Pagination.EntityFrameworkCore/Wiaoj.Pagination.EntityFrameworkCore.csproj" Id="83a406d7-b838-4da3-9723-3fde8d8f7423" />
@@ -213,6 +214,7 @@
     <Project Path="tests/Net/Wiaoj.Net.Tests.Unit/Wiaoj.Net.Tests.Unit.csproj" />
   </Folder>
   <Folder Name="/tests/Pagination/">
+    <Project Path="tests/Pagination/Wiaoj.Pagination.Client.Tests.Unit/Wiaoj.Pagination.Client.Tests.Unit.csproj" />
     <Project Path="tests/Pagination/Wiaoj.Pagination.AspNetCore.Tests.Unit/Wiaoj.Pagination.AspNetCore.Tests.Unit.csproj" Id="ef9b1df9-7f0d-462c-9aba-20828ad594aa" />
     <Project Path="tests/Pagination/Wiaoj.Pagination.EntityFrameworkCore.Tests.Integration/Wiaoj.Pagination.EntityFrameworkCore.Tests.Integration.csproj" Id="206a98a6-a728-43a8-8108-e6758bc91af3" />
     <Project Path="tests/Pagination/Wiaoj.Pagination.OpenApi.Tests.Integration/Wiaoj.Pagination.OpenApi.Tests.Integration.csproj" />

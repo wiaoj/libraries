@@ -45,6 +45,7 @@
       "src\\Identifiers\\Wiaoj.Identifiers.EntityFrameworkCore\\Wiaoj.Identifiers.EntityFrameworkCore.csproj",
       "src\\Net\\Wiaoj.Net\\Wiaoj.Net.csproj",
       "src\\Pagination\\Wiaoj.Pagination\\Wiaoj.Pagination.csproj",
+      "src\\Pagination\\Wiaoj.Pagination.Client\\Wiaoj.Pagination.Client.csproj",
       "src\\Pagination\\Wiaoj.Pagination.AspNetCore\\Wiaoj.Pagination.AspNetCore.csproj",
       "src\\Pagination\\Wiaoj.Pagination.EntityFrameworkCore\\Wiaoj.Pagination.EntityFrameworkCore.csproj",
       "src\\Pagination\\Wiaoj.Pagination.OpenApi\\Wiaoj.Pagination.OpenApi.csproj",
