@@ -39,6 +39,8 @@ public sealed class RetryOptions : IDeepCloneable<RetryOptions>, IMergeable<Retr
     private bool _hasRetryOnCircuitOpen;
     private bool _hasShouldRetry;
     private bool _hasOnRetry;
+    private IRetryBudget? _budget;
+    private bool _hasBudget;
 
     /// <summary>Gets or sets the maximum number of retry attempts after the initial execution fails. Default is 3.</summary>
     public int MaxRetryAttempts {
@@ -123,6 +125,25 @@ public sealed class RetryOptions : IDeepCloneable<RetryOptions>, IMergeable<Retr
         }
     }
 
+    internal IRetryBudget? EffectiveBudget => this._budget;
+
+    /// <summary>
+    /// Uses the specified budget for extra attempts, replacing any inherited budget.
+    /// The operation key is not automatically used as a budget key.
+    /// </summary>
+    /// <param name="budget">The reusable budget for the application-defined scope.</param>
+    public void UseRetryBudget(IRetryBudget budget) {
+        Preca.ThrowIfNull(budget);
+        this._budget = budget;
+        this._hasBudget = true;
+    }
+
+    /// <summary>Runs extra attempts without a budget, overriding any inherited budget.</summary>
+    public void DisableRetryBudget() {
+        this._budget = null;
+        this._hasBudget = true;
+    }
+
     /// <summary>
     /// Validates the configuration values.
     /// </summary>
@@ -152,6 +173,7 @@ public sealed class RetryOptions : IDeepCloneable<RetryOptions>, IMergeable<Retr
             _retryOnCircuitOpen = this._retryOnCircuitOpen,
             _shouldRetry = this._shouldRetry,
             _onRetry = this._onRetry,
+            _budget = this._budget,
             _hasMaxRetryAttempts = this._hasMaxRetryAttempts,
             _hasDelay = this._hasDelay,
             _hasMaxDelay = this._hasMaxDelay,
@@ -159,7 +181,8 @@ public sealed class RetryOptions : IDeepCloneable<RetryOptions>, IMergeable<Retr
             _hasJitter = this._hasJitter,
             _hasRetryOnCircuitOpen = this._hasRetryOnCircuitOpen,
             _hasShouldRetry = this._hasShouldRetry,
-            _hasOnRetry = this._hasOnRetry
+            _hasOnRetry = this._hasOnRetry,
+            _hasBudget = this._hasBudget
         };
     }
 
@@ -178,6 +201,10 @@ public sealed class RetryOptions : IDeepCloneable<RetryOptions>, IMergeable<Retr
         if(other._hasRetryOnCircuitOpen) clone.RetryOnCircuitOpen = other._retryOnCircuitOpen;
         if(other._hasShouldRetry) clone.ShouldRetry = other._shouldRetry;
         if(other._hasOnRetry) clone.OnRetry = other._onRetry;
+        if(other._hasBudget) {
+            clone._budget = other._budget;
+            clone._hasBudget = true;
+        }
 
         clone.Validate();
         return clone;
