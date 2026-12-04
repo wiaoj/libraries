@@ -8,18 +8,48 @@ An in-process backend selector for .NET 11. It ranks eligible backends, reserves
 | `Wiaoj.LoadBalancing` | The pool, selectors, built-in policies, optional coalescing, and opt-in DI registration. |
 | `Wiaoj.LoadBalancing.Http` | An asynchronous HTTP adapter for configured application backends. |
 | `Wiaoj.LoadBalancing.HealthChecks` | An optional, explicitly started readiness monitor and a fixed-path HTTP probe. |
+| [`Wiaoj.LoadBalancing.RateLimiting`](Wiaoj.LoadBalancing.RateLimiting/README.md) | Optional, per-registration, in-process token quotas. Independent of the HTTP adapter. |
+| [`Wiaoj.LoadBalancing.Testing`](Wiaoj.LoadBalancing.Testing/README.md) | Non-packable synthetic backend fixture for local tests and demos. |
+
+## Architecture and defaults
+
+```mermaid
+flowchart LR
+    Host["Host: configuration, cancellation and optional resilience"] --> Entry["Application or opt-in HTTP adapter"]
+    Entry --> Selector["ILoadBalancer: select and acquire"]
+    Selector --> Pool["Shared EndpointPool: eligibility, accounting and registration"]
+    Policy["Policy: rank eligible candidates"] --> Selector
+    Admin["IEndpointPool: refresh, enable and drain"] --> Pool
+    Monitor["Optional active monitor: completed readiness probes"] --> Pool
+    Selector --> Owner["Lease owner: run work and release"]
+    Owner --> Transport["Optional application-owned HTTP transport and egress policy"]
+```
+
+**Text equivalent:** The host chooses the entry point and configures the pool. The selector asks a policy to rank eligible registrations and reserves one through that pool. The work owner releases the lease. Management and optional readiness update the same pool. The caller or configured transport, not the pool, performs the actual operation.
+
+| Start with | Default unless explicitly configured |
+| --- | --- |
+| `EndpointDefinition<T>` | Weight 1, enabled, no per-registration `MaxInFlight`. A weight is not a concurrency limit. |
+| `EndpointPoolOptions` | No active readiness, passive cooldown, slow start, or latency collection; pool clock is `TimeProvider.System`. |
+| Opt in to `new PassiveHealthOptions()` | Threshold 3, failure window 30 seconds, cooldown 30 seconds. Latency tracking is separate; its default half-life when enabled is 10 seconds. |
+| `LoadBalancedHttpOptions` | No custom context factory; the lease ends at headers. This does not configure the primary handler, TLS, redirects, cookies, proxy, or an overall deadline. |
+| DI | No implicit HTTP transport, active monitor, quotas, coalescing, exporter, retries or cross-process coordination. |
+
+This is an incubation solution, not an installation or release announcement. From this working tree use project references or the local candidate-package smoke below. Selectors and pool state are local to a process. Do not use this package as a load balancer for public inbound requests, a service registry, a global fair scheduler, or a network isolation boundary.
+
 
 ## Run and debug the examples
 
 From the solution directory, with the .NET 11 SDK:
 
 ```powershell
-dotnet build .\LoadBalancing.slnx -c Release
-dotnet test .\LoadBalancing.slnx -c Release --no-build --no-restore
-dotnet run --project .\LoadBalancing.Console -c Release --no-build --no-restore
+dotnet restore LoadBalancing.slnx
+dotnet build LoadBalancing.slnx -c Release --no-restore -p:GeneratePackageOnBuild=false
+dotnet test --solution LoadBalancing.slnx -c Release --no-build --no-restore
+dotnet run --project LoadBalancing.Console -c Release --no-build --no-restore -- manual
 ```
 
-The console runs all five scenarios without prompts, production configuration, or network calls. Pass one name after `--` to isolate it; for example, `dotnet run --project .\LoadBalancing.Console -c Release --no-build --no-restore -- coalescing`. For debugger stepping, launch the console project in **Debug**, optionally with a scenario name, and put a breakpoint in its `RunAsync` method.
+With no scenario, the console runs the local demos (`manual`, `http`, `di`, `coalescing`, `readiness`, `slow-start`, and `telemetry`) without live backend or collector calls. Only explicitly named `telemetry-otlp` and `chaos-otlp` opt into loopback export. Pass one name after `--` to isolate it; for example, `dotnet run --project .\LoadBalancing.Console -c Release --no-build --no-restore -- coalescing`. For debugger stepping, launch the console project in **Debug**, optionally with a scenario name, and put a breakpoint in its `RunAsync` method.
 
 | Argument | Source | What to inspect |
 | --- | --- | --- |
@@ -95,6 +125,8 @@ flowchart LR
     E --> F["Subtract total eligible weight from winner"]
 ```
 
+No built-in policy promises global or tenant fairness. Round robin spreads nominations across a stable eligible set, not completed work; weighted policies target relative preferences among eligible registrations, not exact shares over every short interval. Rendezvous trades even distribution for key affinity and can concentrate hot keys. Two-choice is randomized, and Peak EWMA uses local header-latency observations. To verify fairness, pin membership, weights, and workload first, then separately measure any effects of saturation, health, churn, and unequal request costs.
+
 Both rendezvous policies break ties by ordinal ID. Reordering unchanged candidates does not change the keyed winner. If `SessionKey` is missing or blank, the fallback defaults to round robin. Affinity cannot override drain, capacity, or other eligibility rules.
 
 ```mermaid
@@ -118,6 +150,26 @@ Configure an absolute HTTP(S) backend base URI without credentials, query, or fr
 - Set `LoadBalancedHttpOptions.ContextFactory` to supply selection context from the original request. `TryGetSelectedEndpointId` reads the latest validated selection on that request. The marker is not sent as an HTTP header and does not prove a response arrived. The handler restores the original URI.
 - The lease normally ends at response headers. Set `HoldLeaseThroughResponseBody` to hold it through buffering, copying, or reading the body to EOF. Disposing the body or response, or a body read/copy failure or cancellation, releases it. HEAD, 204, 205, 304, and known zero-length responses do not transfer accounting to the body. Always dispose unread responses.
 - Configure the underlying transport separately. For example, disable its automatic redirects if requests must remain with the selected backend. The adapter itself does not retry or start checks.
+
+### Request flow and cancellation
+
+```mermaid
+flowchart TD
+    A["Async handler entry: clear prior selected endpoint marker"] --> B{"Caller already canceled?"}
+    B -->|Yes| C["Cancel without calling context, policy, or transport"]
+    B -->|No| D["Evaluate optional context, then try to acquire"]
+    D -->|No eligible backend| E["HttpRequestException unless caller cancellation wins"]
+    D -->|Lease| F{"Cancellation before send?"}
+    F -->|Yes| G["Release lease and restore original URI"]
+    F -->|No| H["Send to configured backend"]
+    H --> I["Release at headers or transfer ownership to body"]
+    I --> J["Completion, error, cancellation, or disposal ends ownership"]
+```
+
+**Text equivalent:** A pre-canceled invocation clears a previous diagnostic selection but invokes no callback, selector, or transport. A cancellation observed after acquisition and before sending releases the lease without forwarding. An HTTP response either releases at headers or carries the lease with its body. A request canceled after dispatch might already have reached the backend.
+
+Cancellation checks are cooperative boundaries, not an atomic guarantee against an overlapping transport start. A handler records the selected identifier only for a validated route; the marker is local, never a receipt, and may describe a request canceled after selection. Use a new request per real operation. Do not retry a non-idempotent operation just because local cancellation happened or no response was observed. The transport or caller must own the actual deadline and retry decision.
+
 
 ### Passive health and latency
 
@@ -236,22 +288,61 @@ flowchart TD
 
 ## Require active readiness when needed
 
-Opt in with `EndpointPoolOptions.RequireActiveReadiness = true` and explicitly run `EndpointReadinessMonitor<T>.RunAsync` with the application shutdown token. The core pool has no probe I/O or timers. The monitor checks configured backends sequentially, applies an individual timeout to each probe, and waits the configured interval after each round. Only one monitor runs per pool. A custom probe must honor cancellation; cancel and await the monitor before disposing the probe.
+Opt in with `EndpointPoolOptions.RequireActiveReadiness = true` and explicitly run `EndpointReadinessMonitor<T>.RunAsync` with the application shutdown token. The core pool has no probe I/O or timers. The monitor checks configured backends sequentially, applies an individual timeout to each probe, and waits the configured interval after each round. Only one monitor runs per pool. A custom probe must honor cancellation; cancel and await the monitor before disposing the probe. The timeout requests cancellation through a timer; it is not a hard wall-clock deadline. A probe that ignores cancellation still owns its turn until it exits, even if the host requests shutdown. The monitor cannot terminate or detach it, and a permanently hung delegate stalls that pool's readiness rounds. Transient or configuration exceptions affect that backend only; subsequent probes continue after it returns. An optional monitor logger reports only a bounded reason, not exception text or backend addresses.
 
 ```mermaid
 flowchart TD
     A["New, re-enabled, or cooldown-invalidated backend"] --> B["Unready while waiting for a fresh probe"]
     B --> C["Caller explicitly runs readiness monitor"]
     C --> D{"Probe succeeds for current registration?"}
-    D -->|No| B
+    D -->|False or isolated probe failure| B
     D -->|Yes| E["Ready for normal eligibility checks"]
     E --> F["Disable, drain, passive cooldown, or monitor stop invalidates readiness"]
     F --> B
 ```
 
+**Text equivalent:** Active readiness starts unready. A successful result for the current registration permits ordinary eligibility checks. A false or isolated failing result keeps that backend unready; disable, drain, cooldown, and shutdown invalidate readiness. A new probe cannot revive a previous registration.
+
 `HttpEndpointReadinessProbe` checks one configured origin-root path, such as `/ready`, on each configured HTTP(S) backend. It accepts only 2xx, uses no redirects, proxies, cookies, or request credentials, and is not the HTTP request adapter. Use only operator-configured backends. Disable, drain, and passive cooldown still take priority. After a cooldown, a fresh successful probe is required before a normal request can test passive recovery; a successful probe is not proof that application traffic will succeed, and it does not clear the passive failure streak. Stopping the monitor clears readiness. The console example uses a fake callback, not the HTTP probe.
 
 See [synchronization and benchmark results](synchronization.md) for the active synchronization design and earlier experiments.
+
+## Two owned backends: opt-in integration recipe
+
+Run the [executable pilot](Wiaoj.LoadBalancing.Tests.Integration/Configuration/TwoBackendPilotTests.cs) from this directory. It starts exactly two Kestrel backends on ephemeral IPv4 loopback ports and needs no production data, network credentials, or external services:
+
+```powershell
+dotnet test --project Wiaoj.LoadBalancing.Tests.Integration/Wiaoj.LoadBalancing.Tests.Integration.csproj -c Release -- --filter-method '*TwoOwnedBackendsShareTransportPolicyAndDistinguishQuotaFromNoRoute'
+```
+
+The pilot uses the ordinary selector through the existing quota adapter, **not** a second balancing engine or a quota-aware mode in the HTTP handler. The following is the essential registration from the executable test; `firstAddress` and `secondAddress` are the two started fixture URIs. Imports also include `System.Net`, `Microsoft.Extensions.DependencyInjection`, `Wiaoj.Net`, `Wiaoj.LoadBalancing`, `Wiaoj.LoadBalancing.Policies` and `Wiaoj.LoadBalancing.RateLimiting`.
+
+```csharp
+services.AddLoadBalancing(lb => {
+    lb.AddPool<Uri>([
+        new(EndpointId.From("first"), firstAddress),
+        new(EndpointId.From("second"), secondAddress)
+    ], _ => new RoundRobinPolicy<Uri>());
+    lb.AddEndpointRateLimiting<Uri>(1, TimeSpan.FromHours(1));
+});
+
+services.AddHttpClient("owned-pilot", client => client.Timeout = Timeout.InfiniteTimeSpan)
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler {
+        UseProxy = false, UseCookies = false, AllowAutoRedirect = false
+    })
+    .AddOutboundNetworkPolicy(OutboundNetworkPolicy.PublicOnly with {
+        AllowedScopes = new HashSet<IPAddressScope>(),
+        AllowedNetworks = [IPNetwork.Parse("127.0.0.1/32")],
+        AllowedPorts = new HashSet<int> { firstAddress.Port, secondAddress.Port }
+    });
+```
+
+Resolve `IEndpointRateLimitedLoadBalancer<Uri>`, call `AcquireAsync(default, cancellationToken)`, and hold the returned lease through a single buffered HTTP send. With no lease, branch on the result before calling the transport. In the test the expected sequence is two successful responses (one from each backend), local 429 with positive Retry-After advice when quota is exhausted, and 503 without advice once both are disabled. Local rejections issue **zero** backend requests. This mapping is the pilot's host policy, not a library-wide status contract. The unwrapped HTTP handler's no-route result is a local `HttpRequestException`, and one upstream 429 is a distinct actual backend response.
+
+- **Wiaoj.Net** restricts the explicitly registered named transport to the approved loopback address and ports. This is an example for disposable fixture backends, not a general production allowlist. Give production transports an independently reviewed egress policy and explicit proxy/redirect/TLS settings. The selection handler's URI checks are not network authorization. The built-in readiness probe owns a separate client; the named transport policy does **not** automatically apply to its traffic.
+- **Wiaoj.Http** supplies `RetryAfter.ToDeltaSeconds` for composing typed advice and `RetryAfter.GetDelay` for reading it. It does not retry. The pilot forwards the test runner's cancellation token; an application must choose its own finite outer deadline even when the underlying client timeout is intentionally infinite.
+- **RateLimiting** spends one permit per admitted operation and owns quota, not backend health. Lease disposal returns in-flight capacity, not the quota permit. **Resilience** is opt-in host policy for deadlines, retries and application fallback, with idempotency and unknown-send outcomes explicitly considered. No pilot retry, Resilience dependency, or default transport change is introduced.
+
 
 ## Benchmarks
 
@@ -276,6 +367,15 @@ One reported operation is one successful acquisition and disposal. The six-worke
 
 Unit tests cover selection, ownership, and configuration. Integration tests cover routing, lifecycle, readiness, and DI; shared HTTP fixtures use ephemeral loopback ports and require no external service. The readiness cases are in their own folder and retain the Lifecycle test category.
 
+| Layer | Current evidence and responsibility |
+| --- | --- |
+| Unit | [Concurrent publication](Wiaoj.LoadBalancing.Tests.Unit/Acquisition/ConcurrentPublicationTests.cs), policy fairness/invariants, ownership and configuration. Keep state-machine races deterministic with gates and fake clocks. |
+| Integration | [Readiness](Wiaoj.LoadBalancing.Tests.Integration/Readiness/ActiveReadinessTests.cs), [HTTP cancellation](Wiaoj.LoadBalancing.Tests.Integration/Lifecycle/HttpCancellationTests.cs), [body ownership](Wiaoj.LoadBalancing.Tests.Integration/Lifecycle/ResponseBodyLeaseTests.cs), DI and the real two-backend pilot. Use actual ephemeral loopback only where transport behavior matters. |
+| Planned, not in CI | A separate opt-in, seeded local lifecycle/chaos test: two owned backends, fail one, verify controlled drain/replacement and recovery; record seed and ordered replayable events. The console's `chaos-otlp` demo is diagnostic, not this test project. No external fault targets and no throughput assertions here. |
+| Performance | Standalone synthetic BDN workloads above; not functional test thresholds or an end-to-end latency/load certification. |
+
+The [Ubuntu](https://github.com/wiaoj/libraries/actions/runs/47431282809/job/145384923930) and [Windows](https://github.com/wiaoj/libraries/actions/runs/47431282809/job/145384924270) standalone jobs at commit `2a16cb28a0583a0f986f46f64bc84ed2e3eadbf5` each passed **177 tests, zero failures or skips**, and packed and consumed five local candidates with SDK 11.0.100, outside the repo with a fresh NuGet cache. This evidence belongs to Load Balancing, not the broader repository regression or unrelated package tests. To reproduce packaging after the Release build, run the [package smoke script](package-smoke/Test-Packages.ps1) with an explicitly chosen scratch directory outside the repository. It needs the restored public dependencies and does not publish anything.
+
 ```powershell
 dotnet test --project .\Wiaoj.LoadBalancing.Tests.Integration\Wiaoj.LoadBalancing.Tests.Integration.csproj -c Release -- --filter-trait Category=Routing
 ```
@@ -291,6 +391,7 @@ The library does not configure an exporter or open a network connection. Provide
 | 2102 | `Wiaoj.LoadBalancing` | Warning | Ready → unready or entry into cooldown. Initial unready and repeated rejections do not warn. |
 | 2103 | `Wiaoj.LoadBalancing` | Debug | Owner start, join, capacity, waiter cancellation, success, no backend, owner timeout, stop, or operation failure. |
 | 2104 | `Wiaoj.LoadBalancing.Http` | Debug | Response, 429, backend failure, unobserved response, cancellation, denial, or local failure. |
+| 1 | Optional readiness monitor logger | Warning | Timeout, transient, configuration, or unexpected probe failure; no original exception. |
 | 2105 | `Wiaoj.LoadBalancing` | Error | Unexpected invalid index from an internally indexed built-in policy; no external details. |
 
 Expected absence of a backend, upstream failures, timeouts, and cancellation are not library errors. Caller exceptions still reach the caller; library logs do not include the exception object or its raw message.
@@ -321,31 +422,3 @@ dotnet run --project .\LoadBalancing.Console -c Release --no-build -- telemetry
 ```
 
 Use the official [Collector v0.148.0 Windows amd64 archive and published digest](https://github.com/open-telemetry/opentelemetry-collector-releases/releases/expanded_assets/v0.148.0): `otelcol_0.148.0_windows_amd64.tar.gz`, SHA-256 `0f2bc858339635d87ec3c2ee9ee3880ddc2933c509445383efb002aa03ec0655`. Check the archive with `Get-FileHash -Algorithm SHA256` before extracting it. No service installation is needed. The script uses the explicit executable, binds only its loopback receiver through the included configuration, saves synthetic output in a unique temporary directory, and stops only its own Collector. It verifies all three signals, a log-to-span link, warning and recovery, five reservations and releases, and a gauge of one held lease followed by zero. Do not use the detailed debug exporter configuration for production data.
-
-### Standalone checks and a two-backend pilot
-
-Run from this directory with the repository's pinned SDK: restore and build
-`LoadBalancing.slnx` (Release), then run
-`dotnet test --solution LoadBalancing.slnx -c Release --no-build --no-restore`.
-No main solution or native workload is required. The scoped Windows/Linux job
-also packs five candidates and runs an independent package consumer with a
-fresh cache outside the repository. That check is not publication.
-
-A custom probe is awaited serially. Cooperative timeout, transient failure,
-configuration errors and unexpected probe exceptions make only that backend
-unready; subsequent probes still run. The optional monitor logger emits a
-bounded reason, not the original exception or backend address. Caller
-cancellation stops monitoring and resets readiness. A probe that ignores
-cancellation still owns its turn until it actually returns; the monitor does
-not detach it or run overlapping probes.
-
-`TwoBackendPilotTests` demonstrates opt-in composition with exactly two owned
-loopback services. Use the existing RateLimiting adapter to acquire and hold
-the lease until a buffered HTTP response completes. Wiaoj.Net restricts that
-named transport to the two approved loopback ports (no redirect, proxy or
-cookies). Wiaoj.Http only interprets/rounds Retry-After; it does not schedule
-a retry. The sample maps exhausted local quota to 429 and no eligible endpoint
-to 503 without Retry-After, independently of any upstream HTTP status. Both
-outcomes are local and send zero requests. Retry, operation deadlines and
-fallback remain the caller's Resilience policy, not an implicit balancer action.
-The pilot does not add Net or Http dependencies to the incubation packages.
