@@ -59,3 +59,20 @@ dotnet test --project tests/Webhooks/Wiaoj.Webhooks.EntityFrameworkCore.Tests.In
 ```
 
 A test fails when a public property is added to `WebhookJobRecord` and the store does not persist it.
+
+## Optional durable endpoint quarantine
+
+Map `modelBuilder.ApplyWebhookEndpointHealth()` in the application context and deploy the resulting migration before enabling the feature:
+
+```csharp
+services.AddWebhooks()
+    .UseEntityFrameworkCoreStore<AppDbContext>()
+    .UseEntityFrameworkCoreEndpointHealth<AppDbContext>(health => {
+        health.MaxConsecutivePermanentFailures = 3;
+        health.MaxTimeWithoutSuccess = TimeSpan.FromDays(7);
+    });
+```
+
+The window is measured on observed failures, not on idle endpoints. Quarantine blocks new dispatch and replay before they write or enqueue jobs. Already accepted work is recorded as dead-lettered if the worker finds quarantine before sending. A request already in flight can finish. A successful diagnostic `PingAsync` can reopen the same destination; stale pings cannot override a newer health revision. Changing an endpoint URL uses separate health state. The durable health table uses an opaque key and never stores the destination URL.
+
+If the health store is unavailable, a worker performs at most three reads with a short cancellable delay and never sends without checking health. Exhausted reads produce an explicit `EndpointHealthUnavailable` failure; tracked work can be replayed from the dead-letter store when health storage returns. Untracked jobs use the same bounded check, but the library cannot persist or replay a job that was never tracked.

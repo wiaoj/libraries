@@ -32,4 +32,9 @@ public static class WebhookBuilderEntityFrameworkCoreExtensions {
         Preca.ThrowIfNull(builder);
         return builder.UseStore<EfCoreWebhookStore<TDbContext>>();
     }
+
+    /// <summary>Enables quarantine with health persisted in a relational context mapped by ApplyWebhookEndpointHealth.</summary>
+    public static IWebhookBuilder UseEntityFrameworkCoreEndpointHealth<TDbContext>(
+        this IWebhookBuilder builder, Action<WebhookEndpointHealthOptions> configure) where TDbContext : DbContext =>
+        builder.UseEndpointHealth<EfCoreWebhookEndpointHealthStore<TDbContext>>(configure);
 }

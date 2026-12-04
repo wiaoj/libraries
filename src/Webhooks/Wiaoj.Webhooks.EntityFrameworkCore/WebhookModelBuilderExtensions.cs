@@ -1,3 +1,4 @@
+using Wiaoj.Webhooks.EntityFrameworkCore.Internal;
 using Wiaoj.Webhooks.EntityFrameworkCore;
 
 #pragma warning disable IDE0130 // Namespace does not match folder structure
@@ -123,4 +124,21 @@ public static class WebhookModelBuilderExtensions {
 
         return modelBuilder;
     }
+
+    /// <summary>Maps the optional durable endpoint health table. Add a migration before enabling quarantine.</summary>
+    public static ModelBuilder ApplyWebhookEndpointHealth(this ModelBuilder modelBuilder, string tableName, string? schema) {
+        Preca.ThrowIfNull(modelBuilder);
+        Preca.ThrowIfNullOrWhiteSpace(tableName);
+        modelBuilder.Entity<WebhookEndpointHealthEntity>(entity => {
+            entity.ToTable(tableName, schema);
+            entity.HasKey(row => row.Key);
+            entity.Property(row => row.Key).HasMaxLength(64).ValueGeneratedNever();
+            entity.Property(row => row.Revision).IsConcurrencyToken();
+        });
+        return modelBuilder;
+    }
+
+    /// <summary>Maps endpoint health with the default table name and schema.</summary>
+    public static ModelBuilder ApplyWebhookEndpointHealth(this ModelBuilder modelBuilder) =>
+        modelBuilder.ApplyWebhookEndpointHealth("WebhookEndpointHealth", null);
 }

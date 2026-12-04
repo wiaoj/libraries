@@ -170,4 +170,8 @@ internal static class WebhookMeter {
             "wiaoj.webhooks.retention.jobs_pruned.count",
             unit: "{jobs}",
             description: "Total number of finished webhook jobs deleted by retention pruning.");
+
+    /// <summary>Counts newly persisted endpoint suspensions.</summary>
+    public static readonly Counter<long> EndpointSuspendedCount =
+        _meter.CreateCounter<long>("wiaoj.webhooks.endpoint.suspended.count");
 }
