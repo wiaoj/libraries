@@ -126,7 +126,7 @@
 
   <ItemGroup>
     <!-- Http's established minimum dependencies; do not mix new local Primitives APIs into the consumer app. -->
-    <PackageVersion Update="Wiaoj.Primitives" Version="0.4.0-alpha.3" Condition="$([System.String]::Copy('$(MSBuildProjectName)').StartsWith('Wiaoj.Http')) Or $([System.String]::Copy('$(MSBuildProjectName)').StartsWith('Wiaoj.Pagination.Client'))" />
-    <PackageVersion Update="Wiaoj.Preconditions" Version="0.4.0-alpha.3" Condition="$([System.String]::Copy('$(MSBuildProjectName)').StartsWith('Wiaoj.Http')) Or $([System.String]::Copy('$(MSBuildProjectName)').StartsWith('Wiaoj.Pagination.Client'))" />
+    <PackageVersion Update="Wiaoj.Primitives" Version="0.4.0-alpha.3" Condition="$([System.String]::Copy('$(MSBuildProjectName)').StartsWith('Wiaoj.Http'))" />
+    <PackageVersion Update="Wiaoj.Preconditions" Version="0.4.0-alpha.3" Condition="$([System.String]::Copy('$(MSBuildProjectName)').StartsWith('Wiaoj.Http'))" />
   </ItemGroup>
 </Project>
