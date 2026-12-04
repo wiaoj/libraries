@@ -6,7 +6,6 @@ using Microsoft.Extensions.Primitives;
 using Wiaoj.Http;
 using Wiaoj.Http.AspNetCore;
 using Wiaoj.Pagination;
-using Wiaoj.Pagination.AspNetCore.Compatibility;
 using Wiaoj.Pagination.AspNetCore.Linking;
 
 const int iterations = 10000, samples = 7;
@@ -16,7 +15,7 @@ foreach(int count in new[] { 3, 40 }) {
     if(expected != actual) throw new InvalidOperationException("Safe ASCII wire output changed.");
     if(args.Contains("--verify-only")) { Console.WriteLine($"Verified safe ASCII output for {count} pairs."); continue; }
     var before = Measure(() => Legacy(query)); var after = Measure(() => Current(query));
-    Console.WriteLine($"pairs={count}: legacy {before.Ns:F1} ns {before.Bytes:F0} B; Paging compatibility {after.Ns:F1} ns {after.Bytes:F0} B");
+    Console.WriteLine($"pairs={count}: legacy {before.Ns:F1} ns {before.Bytes:F0} B; shared HTTP {after.Ns:F1} ns {after.Bytes:F0} B");
     if(args.Contains("--profile")) {
         var prepared = query.ReadQuery(); var reference = HttpUriReference.ParseEncoded("/items").WithQuery(prepared);
         foreach(var scenario in new (string Name, Func<string> Action)[] {
@@ -29,9 +28,11 @@ foreach(int count in new[] { 3, 40 }) {
 
 static string Current(IQueryCollection query) {
     var context = new DefaultHttpContext(); context.Request.Path = "/items"; context.Request.Query = query;
-    var reference = PagingUri.FromRequest(context.Request);
+    HttpRequest request = context.Request;
+    var reference = HttpUriReference.ParseEncoded(request.PathBase.Add(request.Path).ToUriComponent())
+        .WithQuery(request.Query.ReadQuery());
     return Rfc8288LinkHeaderBuilder.Build(new PageMetadata(100, 3, 10), page =>
-        reference.Format("page", page.ToString(CultureInfo.InvariantCulture)));
+        reference.FormatWithQueryParameters(new QueryParameter("page", page.ToString(CultureInfo.InvariantCulture))));
 }
 // Frozen original production paths, including their complete escaping checks.
 static string Legacy(IQueryCollection query) => BenchmarkBaseline.Rfc8288LinkHeaderBuilder.Build(
