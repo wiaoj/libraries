@@ -1,0 +1,32 @@
+name: Serialization Security released package wire
+on:
+  pull_request:
+    paths:
+      - 'src/Serialization/Features/Wiaoj.Serialization.Security/**'
+      - 'src/Serialization/Core/**'
+      - 'src/Serialization/Implementations/Wiaoj.Serialization.SystemTextJson/**'
+      - 'src/Extensions/Security/**'
+      - 'src/Extensions/Primitives/**'
+      - 'src/Extensions/DependencyInjection/**'
+      - 'src/Preconditions/**'
+      - '.github/package-smoke/serialization-security/**'
+      - '.github/workflows/serialization-security-wire.yml'
+      - 'Directory.Build.*'
+      - 'src/Directory.Build.*'
+      - 'Directory.Packages.props'
+      - 'global.json'
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          global-json-file: global.json
+      - name: Run cross-version encrypted fixture in clean NuGet consumers
+        run: bash .github/package-smoke/serialization-security/run.sh
