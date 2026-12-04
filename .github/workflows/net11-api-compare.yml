@@ -162,3 +162,61 @@ jobs:
       - name: Compare all release-filter assemblies without API suppressions
         shell: pwsh
         run: ./.github/package-smoke/Compare-ReleaseApis.ps1 -Baseline .api-pre-migration -ExpectedBaselineCommit $env:PRE_MIGRATION_SHA
+  snowflake-paired-throughput:
+    name: Snowflake paired Linux measurements
+    if: github.head_ref == 'cloud/net11-runtime-migration'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DOTNET_NOLOGO: '1'
+      PRE_MIGRATION_SHA: a6d0d79815abd1b953cd809c0e6485832906e3a4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.PRE_MIGRATION_SHA }}
+          path: .api-pre-migration
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          dotnet-version: 10.0.100
+          global-json-file: global.json
+      - name: Compare five alternating fresh processes per revision
+        shell: bash
+        run: |
+          work="$(mktemp -d "${RUNNER_TEMP}/snowflake-XXXXX")"
+          trap 'rm -rf -- "$work"' EXIT
+          cp global.json "$work/global.json"
+          test "$(git -C .api-pre-migration rev-parse HEAD)" = "$PRE_MIGRATION_SHA"
+          dotnet --list-runtimes
+          printf 'baseline=%s candidate=%s\n' "$PRE_MIGRATION_SHA" "$(git rev-parse HEAD)"
+          build_probe() {
+            local label="$1" framework="$2" checkout="$3"
+            local probe="$work/$label"
+            mkdir "$probe"
+            cp .github/performance/SnowflakeThroughput.cs "$probe/Program.cs"
+            cat > "$probe/Probe.csproj" <<EOF
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>$framework</TargetFramework>
+            </PropertyGroup>
+            <ItemGroup>
+              <ProjectReference Include="$checkout/src/Extensions/Primitives/Wiaoj.Primitives/Wiaoj.Primitives.csproj" />
+            </ItemGroup>
+          </Project>
+          EOF
+            dotnet build "$probe/Probe.csproj" -c Release -p:GeneratePackageOnBuild=false
+          }
+          build_probe baseline net10.0 "$GITHUB_WORKSPACE/.api-pre-migration"
+          build_probe candidate net11.0 "$GITHUB_WORKSPACE"
+          for pair in 1 2 3 4 5; do
+            if (( pair % 2 != 0 )); then labels=(baseline candidate); else labels=(candidate baseline); fi
+            for label in "${labels[@]}"; do
+              if [[ "$label" == baseline ]]; then tfm=net10.0; else tfm=net11.0; fi
+              printf 'pair=%s variant=%s ' "$pair" "$label"
+              dotnet "$work/$label/bin/Release/$tfm/Probe.dll"
+            done
+          done
