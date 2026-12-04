@@ -168,7 +168,7 @@ public sealed class RetryStrategy : IRetryStrategy {
         string key,
         Func<TResult, bool>? shouldRetryResult) : IRetryAdapter<TResult> {
         public int MaxRetryAttempts => options.MaxRetryAttempts;
-        public IRetryBudget? Budget => options.Budget;
+        public IRetryBudget? Budget => options.EffectiveBudget;
 
         public Activity? StartActivity() {
             return RetryTracing.StartExecution(key, options.MaxRetryAttempts);
@@ -244,7 +244,7 @@ public sealed class RetryStrategy : IRetryStrategy {
         ILogger logger,
         string key) : IRetryVoidAdapter {
         public int MaxRetryAttempts => options.MaxRetryAttempts;
-        public IRetryBudget? Budget => options.Budget;
+        public IRetryBudget? Budget => options.EffectiveBudget;
 
         public Activity? StartActivity() {
             return RetryTracing.StartExecution(key, options.MaxRetryAttempts);

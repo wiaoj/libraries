@@ -182,9 +182,11 @@ IRetryBudget catalogBudget = RetryBudget.Local(
 
 IRetryStrategy retry = RetryPolicy.Create(options => {
     options.MaxRetryAttempts = 2;
-    options.Budget = catalogBudget;
+    options.UseRetryBudget(catalogBudget);
 });
 ~~~
+
+When layered options are merged, omitting both calls inherits the earlier setting. Call `UseRetryBudget(budget)` to replace it or `DisableRetryBudget()` to explicitly turn off the inherited budget.
 
 For a budget shared by replicas, pass your host's Redis-backed DistributedCounter `ICounterStorage` to `RetryBudget.Distributed(storage, new CounterKey("retry:catalog:v1"), 40, TimeSpan.FromSeconds(30))`. Give every replica the same dedicated key, capacity, and window. Use a bounded set of stable, app-owned scope keys, not untrusted request values; this is not a tenant identity policy. It calls atomic storage directly, never a buffered increment. An uncertain or failed admission denies only the extra attempt; it does not block the initial request or switch to a local budget.
 

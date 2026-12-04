@@ -125,16 +125,23 @@ public sealed class RetryOptions : IDeepCloneable<RetryOptions>, IMergeable<Retr
         }
     }
 
+    internal IRetryBudget? EffectiveBudget => this._budget;
+
     /// <summary>
-    /// Gets or sets the opt-in budget shared by extra attempts. A null value disables budget admission.
+    /// Uses the specified budget for extra attempts, replacing any inherited budget.
     /// The operation key is not automatically used as a budget key.
     /// </summary>
-    public IRetryBudget? Budget {
-        get => this._budget;
-        set {
-            this._budget = value;
-            this._hasBudget = true;
-        }
+    /// <param name="budget">The reusable budget for the application-defined scope.</param>
+    public void UseRetryBudget(IRetryBudget budget) {
+        Preca.ThrowIfNull(budget);
+        this._budget = budget;
+        this._hasBudget = true;
+    }
+
+    /// <summary>Runs extra attempts without a budget, overriding any inherited budget.</summary>
+    public void DisableRetryBudget() {
+        this._budget = null;
+        this._hasBudget = true;
     }
 
     /// <summary>
@@ -194,7 +201,10 @@ public sealed class RetryOptions : IDeepCloneable<RetryOptions>, IMergeable<Retr
         if(other._hasRetryOnCircuitOpen) clone.RetryOnCircuitOpen = other._retryOnCircuitOpen;
         if(other._hasShouldRetry) clone.ShouldRetry = other._shouldRetry;
         if(other._hasOnRetry) clone.OnRetry = other._onRetry;
-        if(other._hasBudget) clone.Budget = other._budget;
+        if(other._hasBudget) {
+            clone._budget = other._budget;
+            clone._hasBudget = true;
+        }
 
         clone.Validate();
         return clone;

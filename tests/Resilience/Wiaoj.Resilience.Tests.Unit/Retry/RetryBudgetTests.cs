@@ -111,11 +111,55 @@ public sealed class RetryBudgetTests {
         Assert.Equal(3, calls);
     }
 
-    private static RetryOptions NewOptions(IRetryBudget budget) => new() {
-        Budget = budget,
-        Delay = TimeSpan.Zero,
-        Jitter = Percentage.Zero
-    };
+    [Fact]
+    public async Task Merge_can_replace_the_budget_without_mutating_the_inherited_policy() {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        ObservedBudget inherited = new(allow: false);
+        ObservedBudget replacement = new(allow: true);
+        RetryOptions original = NewOptions(inherited);
+        RetryOptions layer = new();
+        layer.UseRetryBudget(replacement);
+
+        int calls = 0;
+        int retried = await new RetryStrategy(original.Merge(layer)).ExecuteAsync("candidate", _ =>
+            ValueTask.FromResult(++calls == 1 ? 503 : 200), status => status == 503, ct);
+        Assert.Equal(200, retried);
+        Assert.Equal(1, replacement.Checks);
+        Assert.Equal(0, inherited.Checks);
+
+        int rejected = await new RetryStrategy(original).ExecuteAsync("candidate", static _ =>
+            ValueTask.FromResult(503), status => status == 503, ct);
+        Assert.Equal(503, rejected);
+        Assert.Equal(1, inherited.Checks);
+    }
+
+    [Fact]
+    public async Task Explicit_disable_clears_inherited_budget_and_survives_clone_and_merge() {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        ObservedBudget inherited = new(allow: false);
+        RetryOptions baseline = NewOptions(inherited);
+        RetryOptions disabled = new();
+        disabled.DisableRetryBudget();
+        RetryOptions merged = baseline.Merge(baseline.Merge(disabled.DeepClone()).DeepClone()).Merge(new RetryOptions());
+
+        int calls = 0;
+        int result = await new RetryStrategy(merged).ExecuteAsync("candidate", _ =>
+            ValueTask.FromResult(++calls == 1 ? 503 : 200), status => status == 503, ct);
+        Assert.Equal(200, result);
+        Assert.Equal(0, inherited.Checks);
+    }
+
+    [Fact]
+    public void UseRetryBudget_rejects_a_null_budget() {
+        RetryOptions options = new();
+        Assert.Throws<ArgumentNullException>("budget", () => options.UseRetryBudget(null!));
+    }
+
+    private static RetryOptions NewOptions(IRetryBudget budget) {
+        RetryOptions options = new() { Delay = TimeSpan.Zero, Jitter = Percentage.Zero };
+        options.UseRetryBudget(budget);
+        return options;
+    }
 
     private sealed class ObservedBudget(bool allow) : IRetryBudget {
         public int Checks { get; private set; }

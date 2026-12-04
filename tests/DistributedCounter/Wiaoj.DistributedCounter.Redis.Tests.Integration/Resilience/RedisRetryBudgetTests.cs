@@ -78,11 +78,11 @@ public sealed class RedisRetryBudgetTests(RedisTestFixture fixture) {
         Assert.False(await retry.ExecuteAsync("catalog", _ => ValueTask.FromResult(false), ct));
     }
 
-    private static RetryStrategy CreateRetry(ICounterStorage storage, CounterKey key, int capacity) => new(new RetryOptions {
-        Budget = RetryBudget.Distributed(storage, key, capacity, Window),
-        Delay = TimeSpan.Zero,
-        Jitter = Percentage.Zero
-    });
+    private static RetryStrategy CreateRetry(ICounterStorage storage, CounterKey key, int capacity) {
+        RetryOptions options = new() { Delay = TimeSpan.Zero, Jitter = Percentage.Zero };
+        options.UseRetryBudget(RetryBudget.Distributed(storage, key, capacity, Window));
+        return new RetryStrategy(options);
+    }
 
     private static ServiceProvider CreateProvider(IConnectionMultiplexer connection) {
         ServiceCollection services = new();
