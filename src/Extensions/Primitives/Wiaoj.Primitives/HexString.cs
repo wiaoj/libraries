@@ -61,16 +61,40 @@ public readonly record struct HexString :
     /// </summary>
     /// <param name="bytes">The raw bytes to encode.</param>
     /// <returns>A new <see cref="HexString"/> instance containing the encoded data.</returns>
-    [SkipLocalsInit]
-    public static HexString FromBytes(ReadOnlySpan<byte> bytes) {
-        if(bytes.IsEmpty)
-            return Empty;
+    public static HexString FromBytes(ReadOnlySpan<byte> bytes) =>
+        bytes.IsEmpty ? Empty : new HexString(Convert.ToHexString(bytes));
 
-        // string.Create allows us to write directly into the string memory, avoiding intermediate allocations.
-        return new HexString(string.Create(bytes.Length * 2, bytes, (chars, source) => {
-            Convert.TryToHexString(source, chars, out _);
-        }));
+    /// <summary>Gets the exact hexadecimal text length for a number of input bytes.</summary>
+    public static int GetEncodedLength(int byteCount) {
+        Preca.ThrowIfNegative(byteCount);
+        return checked(byteCount * 2);
     }
+
+    /// <summary>Gets the maximum decoded byte count for a hexadecimal text length.</summary>
+    public static int GetMaxDecodedLength(int encodedLength) {
+        Preca.ThrowIfNegative(encodedLength);
+        return encodedLength / 2;
+    }
+
+    /// <summary>Encodes bytes as uppercase hexadecimal characters in a caller-provided span.</summary>
+    /// <remarks>On failure, the count is zero. Source and destination must not overlap.</remarks>
+    public static bool TryEncode(ReadOnlySpan<byte> source, Span<char> destination, out int charsWritten) =>
+        Convert.TryToHexString(source, destination, out charsWritten);
+
+    /// <summary>Encodes bytes as uppercase hexadecimal UTF-8 text in a caller-provided span.</summary>
+    /// <remarks>On failure, the count is zero. Source and destination must not overlap.</remarks>
+    public static bool TryEncode(ReadOnlySpan<byte> source, Span<byte> destination, out int bytesWritten) =>
+        Convert.TryToHexString(source, destination, out bytesWritten);
+
+    /// <summary>Encodes bytes as lowercase hexadecimal characters in a caller-provided span.</summary>
+    /// <remarks>On failure, the count is zero. Source and destination must not overlap.</remarks>
+    public static bool TryEncodeLower(ReadOnlySpan<byte> source, Span<char> destination, out int charsWritten) =>
+        Convert.TryToHexStringLower(source, destination, out charsWritten);
+
+    /// <summary>Encodes bytes as lowercase hexadecimal UTF-8 text in a caller-provided span.</summary>
+    /// <remarks>On failure, the count is zero. Source and destination must not overlap.</remarks>
+    public static bool TryEncodeLower(ReadOnlySpan<byte> source, Span<byte> destination, out int bytesWritten) =>
+        Convert.TryToHexStringLower(source, destination, out bytesWritten);
 
     /// <summary>
     /// Encodes a plain UTF-8 string into a HexString.
@@ -102,15 +126,8 @@ public readonly record struct HexString :
     /// </summary>
     /// <param name="bytes">The raw bytes to encode.</param>
     /// <returns>A new <see cref="HexString"/> instance containing the lowercase encoded data.</returns>
-    [SkipLocalsInit]
-    public static HexString FromBytesLower(ReadOnlySpan<byte> bytes) {
-        if(bytes.IsEmpty)
-            return Empty;
-
-        return new HexString(string.Create(bytes.Length * 2, bytes, (chars, source) => {
-            Convert.TryToHexStringLower(source, chars, out _);
-        }));
-    }
+    public static HexString FromBytesLower(ReadOnlySpan<byte> bytes) =>
+        bytes.IsEmpty ? Empty : new HexString(Convert.ToHexStringLower(bytes));
 
     /// <summary>
     /// Encodes a plain UTF-8 string into a lowercase HexString.
@@ -324,29 +341,29 @@ public readonly record struct HexString :
     /// <param name="destination">The buffer to receive the decoded bytes.</param>
     /// <param name="bytesWritten">The number of bytes written to the buffer.</param>
     /// <returns><see langword="true"/> if decoding was successful; otherwise, <see langword="false"/>.</returns>
-    public bool TryDecode(Span<byte> destination, out int bytesWritten) {
-        int requiredLength = GetDecodedLength();
-        if(destination.Length < requiredLength) {
-            bytesWritten = 0;
-            return false;
+    public bool TryDecode(Span<byte> destination, out int bytesWritten) =>
+        TryDecode(this.Value.AsSpan(), destination, out bytesWritten);
+
+    /// <summary>Decodes hexadecimal characters (either case) into a caller-provided byte span.</summary>
+    /// <remarks>On failure, the count is zero and the destination may have changed. Spans must not overlap.</remarks>
+    public static bool TryDecode(ReadOnlySpan<char> source, Span<byte> destination, out int bytesWritten) {
+        if(Convert.FromHexString(source, destination, out _, out bytesWritten) == OperationStatus.Done) {
+            return true;
         }
 
-        ReadOnlySpan<char> source = this.Value.AsSpan();
+        bytesWritten = 0;
+        return false;
+    }
 
-        for(int i = 0; i < requiredLength; i++) {
-            int hi = HexCharToValue(source[i * 2]);
-            int lo = HexCharToValue(source[i * 2 + 1]);
-
-            if((hi | lo) < 0) {
-                bytesWritten = 0;
-                return false;
-            }
-
-            destination[i] = (byte)((hi << 4) | lo);
+    /// <summary>Decodes hexadecimal UTF-8 text (either case) into a caller-provided byte span.</summary>
+    /// <remarks>On failure, the count is zero and the destination may have changed. Spans must not overlap.</remarks>
+    public static bool TryDecode(ReadOnlySpan<byte> source, Span<byte> destination, out int bytesWritten) {
+        if(Convert.FromHexString(source, destination, out _, out bytesWritten) == OperationStatus.Done) {
+            return true;
         }
 
-        bytesWritten = requiredLength;
-        return true;
+        bytesWritten = 0;
+        return false;
     }
 
     /// <summary>
@@ -646,14 +663,6 @@ public readonly record struct HexString :
         return Parse(s);
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static int HexCharToValue(char c) {
-        int val = c;
-        if(val is >= '0' and <= '9') return val - '0';
-        if(val is >= 'a' and <= 'f') return val - 'a' + 10;
-        if(val is >= 'A' and <= 'F') return val - 'A' + 10;
-        return -1;
-    }
 
     #endregion
 }
