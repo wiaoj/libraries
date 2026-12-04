@@ -34,7 +34,7 @@ pack() {
 # They otherwise receive the Git Bash /c/... spelling, which NuGet rejects as a source.
 native_path() {
     if command -v cygpath >/dev/null 2>&1; then
-        cygpath -am "$1"
+        cygpath -aw "$1"
     else
         printf '%s\n' "$1"
     fi
@@ -49,20 +49,23 @@ consumer() {
         cd "$app"
         export NUGET_PACKAGES="$(native_path "$app/packages")"
         export NUGET_HTTP_CACHE_PATH="$(native_path "$app/http-cache")"
-        cat > NuGet.Config <<'XML'
+        feed_xml="$(native_path "$feed" | sed -e 's/[&]/\&amp;/g' -e 's/"/\&quot;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g')"
+        cat > NuGet.Config <<XML
 <?xml version="1.0" encoding="utf-8"?>
 <configuration>
-  <packageSources><clear /></packageSources>
+  <packageSources>
+    <clear />
+    <add key="local" value="$feed_xml" />
+    <add key="nuget" value="https://api.nuget.org/v3/index.json" />
+  </packageSources>
   <packageSourceMapping>
     <packageSource key="local"><package pattern="Wiaoj.*" /></packageSource>
     <packageSource key="nuget"><package pattern="*" /></packageSource>
   </packageSourceMapping>
 </configuration>
 XML
-        # dotnet writes XML escaping for even unusual filesystem paths.
-        dotnet nuget add source "$(native_path "$feed")" --name local --configfile NuGet.Config
-        dotnet nuget add source https://api.nuget.org/v3/index.json --name nuget --configfile NuGet.Config
-        dotnet build Consumer.csproj -c Release -o "$app/out" -p:SmokeVersion="$version"
+        dotnet restore Consumer.csproj --configfile NuGet.Config --packages "$NUGET_PACKAGES" -p:SmokeVersion="$version"
+        dotnet build Consumer.csproj --no-restore -c Release -o "$app/out" -p:SmokeVersion="$version"
         for package in systemtextjson messagepack memorypack bson yamldotnet compression transcoding dependencyinjection abstractions; do
             id="wiaoj.serialization.$package"
             test -f "$app/packages/$id/$version/$id.$version.nupkg"
