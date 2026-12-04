@@ -1,0 +1,191 @@
+using System.Runtime.ExceptionServices;
+
+namespace Wiaoj.Resilience;
+
+/// <summary>Opt-in terminal fallback and overall deadline helpers for existing resilience pipelines.</summary>
+public static class ResiliencePipelineDeadlineExtensions {
+    private static readonly TimeSpan MaximumTimerDuration = TimeSpan.FromMilliseconds(uint.MaxValue - 1L);
+
+    /// <summary>Runs the pipeline and at most one caller-selected fallback for an eligible terminal outcome.</summary>
+    /// <remarks>Fallback is outside the pipeline, so its result or exception does not start retries or another fallback.</remarks>
+    public static ValueTask<TResult> ExecuteWithFallbackAsync<TResult>(
+        this IResiliencePipeline pipeline, string key, Func<CancellationToken, ValueTask<TResult>> operation,
+        ResilienceFallback<TResult> fallback, CancellationToken cancellationToken) {
+        ValidateOperation(pipeline, key, operation);
+        Preca.ThrowIfNull(fallback);
+        return ExecuteCore(ct => pipeline.ExecuteAsync(key, operation, ct), fallback, null, cancellationToken);
+    }
+
+    /// <summary>Runs the whole pipeline, including retries and delays, within one total time budget.</summary>
+    /// <remarks>
+    /// Requests cancellation and stops waiting for pending asynchronous work at the deadline. Work that ignores
+    /// cancellation may continue, and synchronous work before the first asynchronous yield cannot be interrupted.
+    /// </remarks>
+    public static ValueTask<TResult> ExecuteWithinAsync<TResult>(
+        this IResiliencePipeline pipeline, string key, Func<CancellationToken, ValueTask<TResult>> operation,
+        TimeSpan totalTimeout, TimeProvider timeProvider, CancellationToken cancellationToken) {
+        ValidateOperation(pipeline, key, operation);
+        ValidateDeadline(totalTimeout, timeProvider);
+        Deadline deadline = new(totalTimeout, TimeSpan.Zero, timeProvider);
+        return ExecuteCore(ct => pipeline.ExecuteAsync(key, operation, ct), null, deadline, cancellationToken);
+    }
+
+    /// <summary>Runs a non-returning pipeline operation with one overall time budget.</summary>
+    /// <remarks>Cancellation and waiting behavior is the same as for operations returning a result.</remarks>
+    public static async ValueTask ExecuteWithinAsync(
+        this IResiliencePipeline pipeline, string key, Func<CancellationToken, ValueTask> operation,
+        TimeSpan totalTimeout, TimeProvider timeProvider, CancellationToken cancellationToken) {
+        ValidateOperation(pipeline, key, operation);
+        ValidateDeadline(totalTimeout, timeProvider);
+        Deadline deadline = new(totalTimeout, TimeSpan.Zero, timeProvider);
+        await ExecuteCore(async ct => {
+            await pipeline.ExecuteAsync(key, operation, ct).ConfigureAwait(false);
+            return true;
+        }, null, deadline, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Runs the pipeline with one deadline that reserves part of its time for an eligible fallback.</summary>
+    /// <remarks>
+    /// The primary pipeline may spend at most totalTimeout minus fallbackReserve. Fallback may use the remaining
+    /// time only, and is never run after caller cancellation. A delegate that ignores cancellation can outlive
+    /// the deadline; only select timeout fallback when overlapping work is safe for that operation.
+    /// </remarks>
+    public static ValueTask<TResult> ExecuteWithinAsync<TResult>(
+        this IResiliencePipeline pipeline, string key, Func<CancellationToken, ValueTask<TResult>> operation,
+        TimeSpan totalTimeout, TimeSpan fallbackReserve, ResilienceFallback<TResult> fallback,
+        TimeProvider timeProvider, CancellationToken cancellationToken) {
+        ValidateOperation(pipeline, key, operation);
+        Preca.ThrowIfNull(fallback);
+        ValidateDeadline(totalTimeout, timeProvider);
+        Preca.ThrowIfNegativeOrZero(fallbackReserve);
+        Preca.ThrowIfGreaterThanOrEqualTo(fallbackReserve.Ticks, totalTimeout.Ticks, nameof(fallbackReserve));
+        Deadline deadline = new(totalTimeout, fallbackReserve, timeProvider);
+        return ExecuteCore(ct => pipeline.ExecuteAsync(key, operation, ct), fallback, deadline, cancellationToken);
+    }
+
+    private static void ValidateOperation(
+        IResiliencePipeline pipeline, string key, Delegate operation) {
+        Preca.ThrowIfNull(pipeline);
+        Preca.ThrowIfNullOrWhiteSpace(key);
+        Preca.ThrowIfNull(operation);
+    }
+
+    private static void ValidateDeadline(TimeSpan totalTimeout, TimeProvider timeProvider) {
+        Preca.ThrowIfNegativeOrZero(totalTimeout);
+        Preca.ThrowIfGreaterThan(totalTimeout.Ticks, MaximumTimerDuration.Ticks, nameof(totalTimeout));
+        Preca.ThrowIfNull(timeProvider);
+    }
+
+    private static async ValueTask<TResult> ExecuteCore<TResult>(
+        Func<CancellationToken, ValueTask<TResult>> primary, ResilienceFallback<TResult>? fallback,
+        Deadline? deadline, CancellationToken cancellationToken) {
+        cancellationToken.ThrowIfCancellationRequested();
+        TResult result = default!;
+        Exception? failure = null;
+        try {
+            result = await RunStage(primary, deadline, primaryStage: true, cancellationToken).ConfigureAwait(false);
+        } catch(Exception error) when(error is not (OutOfMemoryException or AccessViolationException)) {
+            failure = error;
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if(deadline is { } time && time.Remaining(primaryStage: false) <= TimeSpan.Zero) {
+            throw new TimeoutException("The total resilience deadline expired.");
+        }
+
+        Func<CancellationToken, ValueTask<TResult>>? alternative = failure is { } exception
+            ? fallback?.Select(exception)
+            : fallback?.Select(result);
+        if(alternative is not null) {
+            return await RunStage(alternative, deadline, primaryStage: false, cancellationToken).ConfigureAwait(false);
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+        if(deadline is { } afterSelection && afterSelection.Remaining(primaryStage: false) <= TimeSpan.Zero) {
+            throw new TimeoutException("The total resilience deadline expired.");
+        }
+        if(failure is not null) {
+            ExceptionDispatchInfo.Throw(failure);
+        }
+        return result;
+    }
+
+    private static async ValueTask<TResult> RunStage<TResult>(
+        Func<CancellationToken, ValueTask<TResult>> operation, Deadline? deadline, bool primaryStage,
+        CancellationToken cancellationToken) {
+        cancellationToken.ThrowIfCancellationRequested();
+        if(deadline is not { } time) {
+            try {
+                TResult result = await operation(cancellationToken).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                return result;
+            } catch(Exception error) when(cancellationToken.IsCancellationRequested && error is not (OutOfMemoryException or AccessViolationException)) {
+                cancellationToken.ThrowIfCancellationRequested();
+                throw;
+            }
+        }
+
+        TimeSpan remaining = time.Remaining(primaryStage);
+        if(remaining <= TimeSpan.Zero) {
+            throw CreateTimeout(primaryStage, time.FallbackReserve);
+        }
+
+        using CancellationTokenSource stageTimer = new(remaining, time.Clock);
+        using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, stageTimer.Token);
+        Task<TResult>? pending = null;
+        try {
+            linked.Token.ThrowIfCancellationRequested();
+            ValueTask<TResult> work = operation(linked.Token);
+            TResult result;
+            if(work.IsCompletedSuccessfully) {
+                result = work.Result;
+            } else {
+                pending = work.AsTask();
+                result = await pending.WaitAsync(linked.Token).ConfigureAwait(false);
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+            if(stageTimer.IsCancellationRequested || time.Remaining(primaryStage) <= TimeSpan.Zero) {
+                throw CreateTimeout(primaryStage, time.FallbackReserve);
+            }
+            return result;
+        } catch(Exception error) when(cancellationToken.IsCancellationRequested && error is not (OutOfMemoryException or AccessViolationException)) {
+            ObserveDetachedFault(pending);
+            cancellationToken.ThrowIfCancellationRequested();
+            throw;
+        } catch(OperationCanceledException) when(stageTimer.IsCancellationRequested) {
+            ObserveDetachedFault(pending);
+            throw CreateTimeout(primaryStage, time.FallbackReserve);
+        }
+    }
+
+    private static TimeoutException CreateTimeout(bool primaryStage, TimeSpan reserve) =>
+        new(primaryStage && reserve > TimeSpan.Zero
+            ? "The primary resilience time budget expired."
+            : "The total resilience deadline expired.");
+
+    private static void ObserveDetachedFault(Task? pending) {
+        if(pending is not null) {
+            _ = pending.ContinueWith(static failed => { _ = failed.Exception; },
+                CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+        }
+    }
+
+    private readonly record struct Deadline {
+        private readonly long _started;
+        private readonly TimeSpan _totalTimeout;
+        public TimeSpan FallbackReserve { get; }
+        public TimeProvider Clock { get; }
+
+        public Deadline(TimeSpan totalTimeout, TimeSpan fallbackReserve, TimeProvider clock) {
+            this._totalTimeout = totalTimeout;
+            this.FallbackReserve = fallbackReserve;
+            this.Clock = clock;
+            this._started = clock.GetTimestamp();
+        }
+
+        public TimeSpan Remaining(bool primaryStage) {
+            TimeSpan allowance = primaryStage ? this._totalTimeout - this.FallbackReserve : this._totalTimeout;
+            return allowance - this.Clock.GetElapsedTime(this._started);
+        }
+    }
+}

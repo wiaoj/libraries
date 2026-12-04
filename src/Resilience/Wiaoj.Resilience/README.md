@@ -406,6 +406,25 @@ public sealed class ReportService(ITimeoutStrategy<ReportPolicy> timeout) {
 
 Named strategies are resolved through `ITimeoutStrategyFactory`, and `ExecuteWithFallbackAsync` overloads mirror the circuit breaker ones.
 
+### End-to-end deadline and explicit fallback
+
+The existing timeout strategy requests cooperative cancellation for a single stage. To bound the caller's wait around the entire pipeline, use `ExecuteWithinAsync`. A read fallback is opt-in and outside all retry/circuit stages:
+
+~~~csharp
+var fallback = ResilienceFallback<Catalog>.WhenException(
+    error => error is TimeoutException,
+    (_, ct) => catalogCache.ReadAsync(ct));
+
+Catalog data = await pipeline.ExecuteWithinAsync(
+    "catalog", ct => source.LoadAsync(ct), totalTimeout: TimeSpan.FromSeconds(5),
+    fallbackReserve: TimeSpan.FromSeconds(1), fallback, TimeProvider.System, requestAborted);
+~~~
+
+Here the primary pipeline, including backoff and retries, has at most four seconds. An eligible fallback uses the time still left under the original five-second deadline. Without the optional fallback overload the primary can use the entire budget. `WhenResult` can instead select eligible terminal return values. The typed `ExecuteWithFallbackAsync` overload uses the same explicit policy without adding a timer. No fallback runs after caller cancellation, no fallback outcome re-enters the pipeline, and an unselected failure remains observable.
+
+The deadline signals cancellation and stops awaiting incomplete asynchronous work. It cannot abort synchronous work or a dependency that ignores cancellation. Only configure timeout fallback for operations where a possibly still-running primary is safe; cancellation or a lost response does not prove a write had no effect.
+
+
 ---
 
 ## Configuration Reference
