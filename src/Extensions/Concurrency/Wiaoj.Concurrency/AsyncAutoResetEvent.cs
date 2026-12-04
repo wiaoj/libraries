@@ -8,8 +8,7 @@
 /// When it is set, only one waiting task is released, and the event automatically resets to a non-signaled state.
 /// </remarks>
 public class AsyncAutoResetEvent {
-    // A queue of TaskCompletionSource objects representing the waiting tasks.
-    private readonly Queue<TaskCompletionSource<bool>> _waiters = new();
+    private readonly LinkedList<Waiter> _waiters = new();
 
     // A flag indicating whether the event is currently in a set (signaled) state.
     private bool _isSet;
@@ -27,33 +26,31 @@ public class AsyncAutoResetEvent {
     /// <summary>
     /// Asynchronously waits for the event to be set.
     /// </summary>
+    /// <param name="cancellationToken">Cancels this wait without consuming the signal if cancellation wins.</param>
     /// <returns>A task that completes when the event is set.</returns>
     public Task WaitAsync(CancellationToken cancellationToken = default) {
-        // The lock protects the _waiters queue and the _isSet flag.
         lock(this._waiters) {
-            // If the event is already set, we can complete immediately.
+            if(cancellationToken.IsCancellationRequested) {
+                return Task.FromCanceled(cancellationToken);
+            }
+
             if(this._isSet) {
-                // Consume the signal and return a completed task.
                 this._isSet = false;
                 return Task.CompletedTask;
             }
 
-            TaskCompletionSource<bool> tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            CancellationTokenRegistration registration = default;
-
-            if(cancellationToken.IsCancellationRequested) {
-                tcs.SetCanceled(cancellationToken);
-            }
-            else {
-                registration = cancellationToken.Register(static state => {
-                    ((TaskCompletionSource<bool>)state!).TrySetCanceled();
-                }, tcs);
-                tcs.Task.ContinueWith(static (_, state) => ((CancellationTokenRegistration)state!).Dispose(),
-                    registration, TaskContinuationOptions.ExecuteSynchronously);
+            Waiter waiter = new(this);
+            this._waiters.AddLast(waiter.Node);
+            if(cancellationToken.CanBeCanceled) {
+                // The callback can run synchronously during registration. In that case
+                // the lock is reentrant and the linked node has already been published.
+                waiter.Registration = cancellationToken.UnsafeRegister(static (state, token) => {
+                    Waiter cancelled = (Waiter)state!;
+                    cancelled.Owner.Cancel(cancelled, token);
+                }, waiter);
             }
 
-            this._waiters.Enqueue(tcs);
-            return tcs.Task;
+            return waiter.Completion.Task;
         }
     }
 
@@ -65,20 +62,43 @@ public class AsyncAutoResetEvent {
     /// If no tasks are waiting, the event becomes signaled and will release the next task that waits.
     /// </remarks>
     public void Set() {
-        TaskCompletionSource<bool>? toRelease = null;
-
+        Waiter waiter;
         lock(this._waiters) {
-            // If there are tasks waiting in the queue, dequeue the next one to release it.
-            if(this._waiters.Count > 0) {
-                toRelease = this._waiters.Dequeue();
-            }
-            // If no tasks are waiting, set the flag so the next waiter completes immediately.
-            else if(!this._isSet) {
+            if(this._waiters.First is not { } first) {
                 this._isSet = true;
+                return;
             }
+
+            waiter = first.Value;
+            this._waiters.RemoveFirst();
+            waiter.Completion.SetResult(true);
         }
 
-        // Release the waiter outside the lock to avoid potential deadlocks.
-        toRelease?.TrySetResult(true);
+        // Cancellation and Set arbitrate under the same lock. Never wait for
+        // a concurrent cancellation callback while holding that lock.
+        waiter.Registration.Unregister();
+    }
+
+    private void Cancel(Waiter waiter, CancellationToken cancellationToken) {
+        lock(this._waiters) {
+            if(waiter.Node.List is null) {
+                return;
+            }
+
+            this._waiters.Remove(waiter.Node);
+            waiter.Completion.SetCanceled(cancellationToken);
+        }
+    }
+
+    private sealed class Waiter {
+        public Waiter(AsyncAutoResetEvent owner) {
+            this.Owner = owner;
+            this.Node = new(this);
+        }
+
+        public AsyncAutoResetEvent Owner { get; }
+        public LinkedListNode<Waiter> Node { get; }
+        public TaskCompletionSource<bool> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public CancellationTokenRegistration Registration { get; set; }
     }
 }
