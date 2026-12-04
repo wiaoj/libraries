@@ -20,7 +20,8 @@ internal static class IdentifierEmitter {
             : "global::Wiaoj.Identifiers.IdCodec.Current";
         string codecDoc = usePlain ? "global::Wiaoj.Identifiers.PlainIdCodec" : "global::Wiaoj.Identifiers.IdCodec.Current";
         string codecSuffix = isGuid ? "Guid" : "";
-        string codecValue = isStrict ? "this.Value.ToGuid()" : "this.Value";
+        string codecMember = isStrict ? "Value.ToGuid()" : "Value";
+        string codecValue = "this." + codecMember;
         string comparisonValue = isGuid ? "Value" : "Value.Value";
         string emptyCheck = isGuid ? $"{codecValue} == {guid}.Empty" : "this.Value.Value == 0";
         string newValue = isStrict ? $"{guidV7}.Create()" : isGuid ? $"{guidV7}.Create().ToGuid()" : $"{snowflake}.NewId()";
@@ -47,6 +48,28 @@ internal static class IdentifierEmitter {
         }
 
         return value;
+    }
+""" : "";
+
+        string alternateComparer = usePlain && isGuid ? $$"""
+
+    /// <summary>Compares identifiers by value and supports lookup with canonical identifier text without creating a string.</summary>
+    public static global::System.Collections.Generic.IEqualityComparer<{{name}}> OrdinalComparer { get; } = new OrdinalTextComparer();
+
+    private sealed class OrdinalTextComparer :
+        global::System.Collections.Generic.IEqualityComparer<{{name}}>,
+        global::System.Collections.Generic.IAlternateEqualityComparer<global::System.ReadOnlySpan<char>, {{name}}> {
+        public bool Equals({{name}} left, {{name}} right) => left == right;
+
+        public int GetHashCode({{name}} value) => value.GetHashCode();
+
+        public bool Equals(global::System.ReadOnlySpan<char> text, {{name}} value) =>
+            TryParse(text, out {{name}} parsed) && parsed == value;
+
+        public int GetHashCode(global::System.ReadOnlySpan<char> text) =>
+            TryParse(text, out {{name}} parsed) ? parsed.GetHashCode() : 0;
+
+        public {{name}} Create(global::System.ReadOnlySpan<char> text) => Parse(text);
     }
 """ : "";
 
@@ -77,6 +100,7 @@ internal static class IdentifierEmitter {
     static string global::Wiaoj.Identifiers.{{interfaceName}}<{{name}}>.Prefix => Prefix;
 
 {{valueMembers}}
+{{alternateComparer}}
     /// <summary>The identifier whose value is {{emptyDescription}}.</summary>
     public static readonly {{name}} Empty = default;
 
@@ -195,7 +219,7 @@ internal static class IdentifierEmitter {
         }
 
         public override void Write(global::System.Text.Json.Utf8JsonWriter writer, {{name}} value, global::System.Text.Json.JsonSerializerOptions options) {
-            writer.WriteStringValue(value.ToString());
+            WriteText(writer, value, asPropertyName: false);
         }
 
         public override {{name}} ReadAsPropertyName(ref global::System.Text.Json.Utf8JsonReader reader, global::System.Type typeToConvert, global::System.Text.Json.JsonSerializerOptions options) {
@@ -203,7 +227,34 @@ internal static class IdentifierEmitter {
         }
 
         public override void WriteAsPropertyName(global::System.Text.Json.Utf8JsonWriter writer, {{name}} value, global::System.Text.Json.JsonSerializerOptions options) {
-            writer.WritePropertyName(value.ToString());
+            WriteText(writer, value, asPropertyName: true);
+        }
+
+        private const int StackBufferLimit = 128;
+
+        private static void WriteText(global::System.Text.Json.Utf8JsonWriter writer, {{name}} value, bool asPropertyName) {
+            global::Wiaoj.Identifiers.IdCodec codec = {{codecExpression}};
+            int length = codec.GetMaxEncoded{{codecSuffix}}Length(Prefix);
+
+            if(length is > 0 and <= StackBufferLimit) {
+                global::System.Span<char> text = stackalloc char[length];
+                if(codec.TryEncode{{codecSuffix}}(Prefix, value.{{codecMember}}, text, out int written)) {
+                    WriteEncodedText(writer, text[..written], asPropertyName);
+                    return;
+                }
+            }
+
+            // Preserve the configured codec's existing behavior for unsupported, malformed or large values.
+            WriteEncodedText(writer, global::System.MemoryExtensions.AsSpan(codec.Encode{{codecSuffix}}(Prefix, value.{{codecMember}})), asPropertyName);
+        }
+
+        private static void WriteEncodedText(
+            global::System.Text.Json.Utf8JsonWriter writer, global::System.ReadOnlySpan<char> text, bool asPropertyName) {
+            if(asPropertyName) {
+                writer.WritePropertyName(text);
+            } else {
+                writer.WriteStringValue(text);
+            }
         }
 
         private static {{name}} ReadText(ref global::System.Text.Json.Utf8JsonReader reader) {
