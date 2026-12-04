@@ -1,0 +1,159 @@
+using System.Net;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
+using Wiaoj.Pagination;
+using Wiaoj.Pagination.AspNetCore;
+using Wiaoj.Querying.AspNetCore;
+using Wiaoj.Querying.Pagination.EntityFrameworkCore.Tests.Integration.Fixtures;
+using Wiaoj.Samples.Querying.CursorSigning;
+using Wiaoj.Security;
+using Wiaoj.Security.Testing;
+
+namespace Wiaoj.Querying.Pagination.EntityFrameworkCore.Tests.Integration;
+
+[Trait("Category", "Integration")]
+public sealed class ConfiguredCursorSigningTests {
+    private const string CatalogProfile = "CatalogAssets";
+    private const string ExportProfile = "ExportAssets";
+    private const string CatalogPurposeKey = "CursorSigning:CatalogAssets:Purpose";
+    private const string CatalogPurpose = "catalog-assets.v1";
+    private const string QueryString = "sort=-Priority&limit=2";
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("contains spaces")]
+    [InlineData("contrôle")]
+    public async Task Invalid_or_missing_purpose_prevents_signed_host_startup(string? purpose) {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        WebApplicationBuilder builder = CreateBuilder();
+        if(purpose is not null) {
+            builder.Configuration[CatalogPurposeKey] = purpose;
+        }
+        builder.Services.AddCursorSigningProfile<CursorContext>(CatalogProfile);
+        await using WebApplication app = builder.Build();
+
+        OptionsValidationException exception = await Assert.ThrowsAsync<OptionsValidationException>(() => app.StartAsync(ct));
+        Assert.Equal(CatalogProfile, exception.OptionsName);
+        Assert.Contains(CatalogPurposeKey, exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Registered_profile_without_security_deriver_prevents_host_startup() {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        WebApplicationBuilder builder = CreateBuilder();
+        builder.Configuration[CatalogPurposeKey] = CatalogPurpose;
+        builder.Services.AddCursorSigningProfile<CursorContext>(CatalogProfile);
+        await using WebApplication app = builder.Build();
+
+        OptionsValidationException exception = await Assert.ThrowsAsync<OptionsValidationException>(() => app.StartAsync(ct));
+        Assert.Equal(CatalogProfile, exception.OptionsName);
+        Assert.Contains("registered Wiaoj.Security deriver", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Explicit_profiles_keep_scope_boundaries_and_stable_links_while_other_endpoints_stay_unsigned() {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        var (db, connection, _) = AssetContext.Create();
+        await using var ownedConnection = connection;
+        await using var ownedDb = db;
+        db.Assets.AddRange(new() { Id = 17, Priority = 3 }, new() { Id = 11, Priority = 3 }, new() { Id = 5, Priority = 2 });
+        await db.SaveChangesAsync(ct);
+
+        WebApplicationBuilder builder = CreateBuilder();
+        builder.Configuration.AddJsonFile(Path.Combine(AppContext.BaseDirectory, "CursorSigningExample.appsettings.json"),
+                optional: false, reloadOnChange: false)
+            .AddInMemoryCollection();
+        builder.Services.AddWiaojSecurity().AddManagedProtector<CursorContext>();
+        builder.Services.Replace(ServiceDescriptor.Singleton<IMasterKeyProvider, FakeMasterKeyProvider>());
+        builder.Services.Replace(ServiceDescriptor.Singleton<IEncryptionKeyStore, InMemoryEncryptionKeyStore>());
+        builder.Services.AddCursorSigningProfile<CursorContext>(CatalogProfile);
+        builder.Services.AddCursorSigningProfile<CursorContext>(ExportProfile);
+        KeysetAssetSchema schema = new();
+        builder.Services.AddSingleton(schema);
+        await using WebApplication app = builder.Build();
+
+        app.MapGet("/catalog", ([FromKeyedServices(CatalogProfile)] KeysetCursorSigning signing, Query<Asset> query, CursorParameters page, CancellationToken requestCt) =>
+            db.Assets.AsNoTracking().ToCursorResultAsync(query.Value, schema, page, signing, requestCt))
+            .WithQueryValidation<Asset, KeysetAssetSchema>(options => options.IgnoreParameters(PaginationParameters.All))
+            .WithPagination();
+        app.MapGet("/export", ([FromKeyedServices(ExportProfile)] KeysetCursorSigning signing, Query<Asset> query, CursorParameters page, CancellationToken requestCt) =>
+            db.Assets.AsNoTracking().ToCursorResultAsync(query.Value, schema, page, signing, requestCt))
+            .WithQueryValidation<Asset, KeysetAssetSchema>(options => options.IgnoreParameters(PaginationParameters.All))
+            .WithPagination();
+        app.MapGet("/unsigned", (Query<Asset> query, CursorParameters page, CancellationToken requestCt) =>
+            db.Assets.AsNoTracking().ToCursorResultAsync(query.Value, schema, page, requestCt))
+            .WithQueryValidation<Asset, KeysetAssetSchema>(options => options.IgnoreParameters(PaginationParameters.All))
+            .WithPagination();
+        await app.StartAsync(ct);
+
+        KeysetCursorSigning expected = KeysetCursorSigning.FromSecurity(CatalogPurpose,
+            app.Services.GetRequiredService<ISubkeyDeriver<CursorContext>>());
+        QueryRequest query = QueryRequest.Parse("sort=-Priority");
+        CursorRequest firstPage = new(CursorToken.Empty, 2);
+        CursorResult<AssetSummary> expectedCatalog = await db.Assets.AsNoTracking().ToCursorResultAsync(query, schema, firstPage, expected, ct);
+        CursorResult<AssetSummary> expectedUnsigned = await db.Assets.AsNoTracking().ToCursorResultAsync(query, schema, firstPage, ct);
+
+        // Change configuration before the keyed singleton is used by its first request.
+        app.Configuration[CatalogPurposeKey] = "different-catalog-scope";
+        ((IConfigurationRoot)app.Configuration).Reload();
+        Assert.Equal("different-catalog-scope", app.Configuration[CatalogPurposeKey]);
+
+        using HttpClient client = app.GetTestClient();
+        using HttpResponseMessage catalog = await client.GetAsync($"/catalog?{QueryString}", ct);
+        using HttpResponseMessage export = await client.GetAsync($"/export?{QueryString}", ct);
+        using HttpResponseMessage unsigned = await client.GetAsync($"/unsigned?{QueryString}", ct);
+        string catalogLink = NextLink(catalog);
+        string catalogCursor = CursorFromLink(catalogLink);
+        string exportCursor = CursorFromLink(NextLink(export));
+        string unsignedCursor = CursorFromLink(NextLink(unsigned));
+        Assert.Equal(expectedCatalog.Metadata.EndCursor.Value, catalogCursor);
+        Assert.Equal(expectedUnsigned.Metadata.EndCursor.Value, unsignedCursor);
+        Assert.NotEqual(catalogCursor, exportCursor);
+        Assert.NotEqual(catalogCursor, unsignedCursor);
+
+        using HttpRequestMessage conditional = new(HttpMethod.Get, $"/catalog?{QueryString}");
+        conditional.Headers.IfNoneMatch.Add(Assert.IsType<System.Net.Http.Headers.EntityTagHeaderValue>(catalog.Headers.ETag));
+        using HttpResponseMessage unchanged = await client.SendAsync(conditional, ct);
+        Assert.Equal(HttpStatusCode.NotModified, unchanged.StatusCode);
+        Assert.Equal(catalog.Headers.ETag, unchanged.Headers.ETag);
+        Assert.Equal(catalogLink, Assert.Single(unchanged.Headers.GetValues("Link")));
+
+        using HttpResponseMessage next = await client.GetAsync($"/catalog?{QueryString}&cursor={catalogCursor}", ct);
+        Assert.Equal(HttpStatusCode.OK, next.StatusCode);
+        foreach(string refused in new[] { exportCursor, unsignedCursor }) {
+            using HttpResponseMessage response = await client.GetAsync($"/catalog?{QueryString}&cursor={refused}", ct);
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        }
+    }
+
+    private static WebApplicationBuilder CreateBuilder() {
+        WebApplicationBuilder builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
+        builder.WebHost.UseTestServer();
+        builder.Configuration.Sources.Clear();
+        builder.Configuration.AddInMemoryCollection();
+        return builder;
+    }
+
+    private static string NextLink(HttpResponseMessage response) {
+        response.EnsureSuccessStatusCode();
+        return Assert.Single(response.Headers.GetValues("Link"));
+    }
+
+    private static string CursorFromLink(string link) {
+        Assert.Contains("rel=\"next\"", link, StringComparison.Ordinal);
+        Uri url = new(link[1..link.IndexOf('>')], UriKind.RelativeOrAbsolute);
+        string query = url.IsAbsoluteUri ? url.Query : url.OriginalString[url.OriginalString.IndexOf('?')..];
+        return QueryHelpers.ParseQuery(query)["cursor"].ToString();
+    }
+
+    private sealed class CursorContext : ISecretContext;
+}

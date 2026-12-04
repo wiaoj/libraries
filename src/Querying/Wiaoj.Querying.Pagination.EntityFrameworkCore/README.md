@@ -128,3 +128,5 @@ services.AddSingleton(sp => KeysetCursorSigning.FromSecurity(
 Declare `AssetCursorContext` as a sealed class implementing `ISecretContext`. Inject the policy into the endpoint and pass it to the signed paging overload shown above. Keep the context and purpose stable across replicas. No concrete key store is required by the adapter, which only references the Security abstraction. The managed protector must be initialized before serving requests.
 
 The current Security version signs both cursors of a page. A retained older key verifies cursors it issued but is not used for new pages. Removing it makes its outstanding cursors invalid. The adapter derives a 32-byte purpose-specific subkey only when needed and clears the temporary buffer; it never receives the Security master key. Moving between directly configured keys and Security-derived keys is a key-source cutover: tell clients to restart pagination without a cursor.
+
+For startup-validated appsettings and explicit per-endpoint profile selection, see the [host composition sample](../../../samples/Wiaoj.Samples.Querying.CursorSigning/README.md). It does not change the adapter API or add a dependency.
