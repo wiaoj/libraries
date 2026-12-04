@@ -39,7 +39,13 @@ public enum OAuthDiscoveryFailure {
     UntrustedAuthorizationServer,
 
     /// <summary>The WWW-Authenticate challenge list is not valid HTTP syntax.</summary>
-    MalformedChallenge
+    MalformedChallenge,
+
+    /// <summary>The shared whole-document refresh exceeded <see cref="OAuthDiscoveryOptions.RefreshTimeout"/>.</summary>
+    RefreshTimedOut,
+
+    /// <summary>Another refresh could not start because the local concurrency limit was reached.</summary>
+    RefreshSaturated
 }
 
 /// <summary>

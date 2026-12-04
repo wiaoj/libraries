@@ -48,7 +48,6 @@ public sealed class OAuthDiscoveryClient {
         Preca.ThrowIfNull(httpClient);
         Preca.ThrowIfNull(cache);
 
-        cache.Options.Validate();
         this._http = httpClient;
         this._cache = cache;
         this._options = cache.Options;
@@ -244,6 +243,7 @@ public sealed class OAuthDiscoveryClient {
             expectedIdentifier,
             async ct => {
                 (JsonElement json, TimeSpan freshness) = await this.FetchAsync(url, ct).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
                 return (parse(url, json), freshness);
             },
             refreshIfOlderThan,
@@ -254,6 +254,7 @@ public sealed class OAuthDiscoveryClient {
         Uri current = url;
 
         for(int redirects = 0; ; redirects++) {
+            cancellationToken.ThrowIfCancellationRequested();
             using HttpRequestMessage request = new(HttpMethod.Get, current);
             request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
 
@@ -332,6 +333,7 @@ public sealed class OAuthDiscoveryClient {
             body = buffer.ToArray();
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         try {
             using JsonDocument document = JsonDocument.Parse(body);
             return document.RootElement.ValueKind == JsonValueKind.Object

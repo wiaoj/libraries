@@ -44,7 +44,11 @@ public static class OAuthDiscoveryServiceExtensions {
             provider.GetService<TimeProvider>() ?? TimeProvider.System));
 
         return services.AddHttpClient(nameof(OAuthDiscoveryClient))
-            .ConfigurePrimaryHttpMessageHandler(static () => new SocketsHttpHandler { AllowAutoRedirect = false })
+            .ConfigurePrimaryHttpMessageHandler(static () => new SocketsHttpHandler {
+                AllowAutoRedirect = false,
+                // An abandoned body must not keep doing background socket work after a refresh releases its slot.
+                MaxResponseDrainSize = 0
+            })
             .AddTypedClient(static (http, provider) => new OAuthDiscoveryClient(http, provider.GetRequiredService<DiscoveryDocumentCache>()));
     }
 }
