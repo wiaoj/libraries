@@ -51,7 +51,10 @@ public readonly struct EntityTag : IEquatable<EntityTag> {
         foreach(char c in value) if(c is < '\x21' or HttpSyntax.Quote or '\x7f' or > '\xff') return false;
         return true;
     }
-    public static bool IsAny(string? condition) => condition.AsSpan().Trim(HttpSyntax.OptionalWhitespace).SequenceEqual(HttpSyntax.Wildcard);
+    public static bool IsAny(string? condition) => IsWildcard(condition);
+
+    private static bool IsWildcard(ReadOnlySpan<char> condition) =>
+        condition.Trim(HttpSyntax.OptionalWhitespace).SequenceEqual(HttpSyntax.Wildcard);
 
     public static IReadOnlyList<EntityTag> ParseList(string? condition) => ParseList(condition,HttpInputLimits.Unlimited,HttpParseMode.Strict);
     public static IReadOnlyList<EntityTag> ParseList(string? condition, HttpParseMode mode) => ParseList(condition,HttpInputLimits.Unlimited,mode);
@@ -88,11 +91,24 @@ public readonly struct EntityTag : IEquatable<EntityTag> {
 
     /// <summary>Scans a raw condition without allocating tags, substrings, or a list. Wildcard is caller policy.</summary>
     public static bool MatchesAnyCondition(ReadOnlySpan<char> condition, in EntityTag current) => MatchesCondition(condition, current, false);
-    internal static bool MatchesCondition(ReadOnlySpan<char> condition, in EntityTag current, bool strong) {
-        if(current.IsEmpty) return false;
+    /// <summary>
+    /// Tests an If-None-Match field against an existing representation's formatted entity-tag.
+    /// Uses weak comparison and accepts a standalone wildcard, without allocating an entity-tag or list.
+    /// Returns false if the current tag is invalid. For existence without an entity-tag, use the precondition evaluator.
+    /// </summary>
+    public static bool MatchesIfNoneMatch(ReadOnlySpan<char> condition, ReadOnlySpan<char> currentTag) {
+        if(!TryRead(currentTag, out var currentOpaque, out _, HttpParseMode.Strict)) return false;
+        return IsWildcard(condition) || MatchesOpaqueCondition(condition, currentOpaque, strong: false);
+    }
+
+    internal static bool MatchesCondition(ReadOnlySpan<char> condition, in EntityTag current, bool strong) =>
+        !current.IsEmpty && (!strong || !current.IsWeak) && MatchesOpaqueCondition(condition, current.OpaqueTag, strong);
+
+    private static bool MatchesOpaqueCondition(ReadOnlySpan<char> condition, ReadOnlySpan<char> currentOpaque, bool strong) {
         var enumerator = new ConditionEnumerator(condition);
         while(enumerator.MoveNext()) {
-            if(TryRead(enumerator.Current, out var opaque, out bool weak, HttpParseMode.Strict) && (!strong || (!weak && !current.IsWeak)) && opaque.SequenceEqual(current.OpaqueTag)) return true;
+            if(TryRead(enumerator.Current, out var opaque, out bool weak, HttpParseMode.Strict)
+                && (!strong || !weak) && opaque.SequenceEqual(currentOpaque)) return true;
         }
         return false;
     }

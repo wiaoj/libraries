@@ -1,6 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
-using Wiaoj.Pagination.AspNetCore.Compatibility;
+using Wiaoj.Http;
 using Wiaoj.Primitives.Cryptography.Hashing;
 using Wiaoj.Primitives.Hashing;
 
@@ -24,8 +24,8 @@ public static class ETagGenerator {
     private const string LowercaseHexFormat = "x";
     private const int XxHash3HexLength = XxHash3.SizeInBytes * HexCharsPerByte;
     private const int Sha256HexLength = SHA256.HashSizeInBytes * HexCharsPerByte;
-    private static readonly int WeakETagTotalLength = PagingEntityTag.GetFormattedLength(XxHash3HexLength, isWeak: true);
-    private static readonly int StrongETagTotalLength = PagingEntityTag.GetFormattedLength(Sha256HexLength, isWeak: false);
+    private static readonly int WeakETagTotalLength = EntityTag.GetFormattedLength(XxHash3HexLength, isWeak: true);
+    private static readonly int StrongETagTotalLength = EntityTag.GetFormattedLength(Sha256HexLength, isWeak: false);
 
     /// <summary>
     /// Generates an RFC 9110 compliant weak <c>ETag</c> (<c>W/"{xxhash64_hex}"</c>) from a UTF-8 byte payload using <see cref="XxHash3"/>.
@@ -82,7 +82,7 @@ public static class ETagGenerator {
             return false;
         }
 
-        return PagingEntityTag.TryFormat(opaqueTag, isWeak: true, destination, out charsWritten);
+        return EntityTag.TryFormat(opaqueTag, isWeak: true, destination, out charsWritten);
     }
 
     /// <summary>
@@ -96,7 +96,7 @@ public static class ETagGenerator {
         Span<char> opaqueTag = stackalloc char[Sha256HexLength];
         Span<char> wire = stackalloc char[StrongETagTotalLength];
         if(!hash.TryFormat(opaqueTag, out int hexWritten, LowercaseHexFormat) || hexWritten != opaqueTag.Length
-            || !PagingEntityTag.TryFormat(opaqueTag, isWeak: false, wire, out int written)) {
+            || !EntityTag.TryFormat(opaqueTag, isWeak: false, wire, out int written)) {
             throw new InvalidOperationException("Could not format the computed SHA-256 ETag.");
         }
         return new string(wire[..written]);
@@ -113,6 +113,6 @@ public static class ETagGenerator {
     /// <param name="currentETag">The current computed ETag for the response.</param>
     /// <returns><see langword="true"/> if the content is not modified; otherwise, <see langword="false"/>.</returns>
     public static bool IsNotModified(string? ifNoneMatchHeader, string currentETag) {
-        return PagingEntityTag.Matches(ifNoneMatchHeader, currentETag);
+        return EntityTag.MatchesIfNoneMatch(ifNoneMatchHeader, currentETag);
     }
 }
