@@ -31,6 +31,18 @@ jobs:
             project: src/Extensions/Wiaoj.Extensions/Wiaoj.Extensions.csproj
           - package: Wiaoj.Preconditions
             project: src/Preconditions/Wiaoj.Preconditions/Wiaoj.Preconditions.csproj
+          - package: Wiaoj.Serialization.SystemTextJson
+            project: src/Serialization/Implementations/Wiaoj.Serialization.SystemTextJson/Wiaoj.Serialization.SystemTextJson.csproj
+          - package: Wiaoj.Serialization.MemoryPack
+            project: src/Serialization/Implementations/Wiaoj.Serialization.MemoryPack/Wiaoj.Serialization.MemoryPack.csproj
+          - package: Wiaoj.Serialization.YamlDotNet
+            project: src/Serialization/Implementations/Wiaoj.Serialization.YamlDotNet/Wiaoj.Serialization.YamlDotNet.csproj
+          - package: Wiaoj.Serialization.MessagePack
+            project: src/Serialization/Implementations/Wiaoj.Serialization.MessagePack/Wiaoj.Serialization.MessagePack.csproj
+          - package: Wiaoj.Ddd
+            project: src/Extensions/Ddd/Wiaoj.Ddd/Wiaoj.Ddd.csproj
+          - package: Wiaoj.Serialization.Transcoding
+            project: src/Serialization/Features/Wiaoj.Serialization.Transcoding/Wiaoj.Serialization.Transcoding.csproj
     env:
       DOTNET_NOLOGO: '1'
       PRE_MIGRATION_SHA: a6d0d79815abd1b953cd809c0e6485832906e3a4
