@@ -99,6 +99,36 @@ Generated identifiers use `IdCodec.Current`, so these all work without injection
 
 - **Explicit use:** a codec can also be used directly, for tools that handle several keys: `codec.Encode(id)`, `codec.TryDecode<UserId>(text, out UserId id)`.
 
+## ASP.NET Core and Native AOT
+
+Minimal API route and query binding use generated `TryParse` methods, not JSON.
+For JSON bodies and responses, register your application's `JsonSerializerContext`
+through `ConfigureHttpJsonOptions`. Include the DTOs you send and receive in the
+context (or include the ID type itself if it is the root). The generated ID
+converter writes a JSON string and also handles IDs used as dictionary keys.
+
+For Native AOT and request-delegate source generation, declare the generated IDs in
+a referenced contracts project. The JSON and ASP.NET Core generators then see the
+ID's compiled converter attribute and parsing APIs. Do not depend on one source
+generator seeing another generator's newly emitted members in the same compilation.
+
+```csharp
+builder.Services.ConfigureHttpJsonOptions(options =>
+    options.SerializerOptions.TypeInfoResolverChain.Insert(0, AppJsonContext.Default));
+
+app.MapGet("/orders/{id}", (OrderId id) => id.ToString());
+app.MapPost("/orders", (OrderDto dto) => dto);
+
+// In the application; OrderId is declared in a referenced project.
+[JsonSerializable(typeof(OrderDto))]
+internal partial class AppJsonContext : JsonSerializerContext { }
+```
+
+For GUID/GUID v7 types declared with `Codec = IdentifierCodec.Plain`, use
+`new Dictionary<OrderId, Order>(OrderId.OrdinalComparer)` to enable
+`GetAlternateLookup<ReadOnlySpan<char>>()`. Text lookup accepts only the same
+canonical spelling as normal parsing. The comparer never uses the host's current codec.
+
 ## Upgrading generic Snowflake code
 
 Replace `IIdentifier<TSelf>` with `ISnowflakeIdentifier<TSelf>` in generic constraints
