@@ -3,8 +3,8 @@ using Wiaoj.Primitives.Snowflake;
 namespace Wiaoj.Identifiers;
 
 /// <summary>
-/// A strongly typed, prefixed identifier over a <see cref="SnowflakeId"/>. Implemented by the source generator for every
-/// struct marked with <see cref="IdentifierAttribute"/>.
+/// A strongly typed, prefixed identifier over a <see cref="SnowflakeId"/>. Implemented by the source generator for Snowflake-backed
+/// structs marked with <see cref="IdentifierAttribute"/>.
 /// </summary>
 /// <typeparam name="TSelf">The identifier type.</typeparam>
 public interface IIdentifier<TSelf> where TSelf : struct, IIdentifier<TSelf> {

@@ -5,7 +5,7 @@ namespace Wiaoj.Identifiers;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The struct wraps a <see cref="Primitives.Snowflake.SnowflakeId"/> and is written publicly as <c>prefix_…</c> by the
+/// By default the struct wraps a <see cref="Primitives.Snowflake.SnowflakeId"/>. It is written as <c>prefix_…</c> by the
 /// installed <see cref="IdCodec"/>:
 /// </para>
 /// <code>
@@ -26,4 +26,7 @@ namespace Wiaoj.Identifiers;
 public sealed class IdentifierAttribute(string prefix) : Attribute {
     /// <summary>Gets the prefix written before every identifier of this type.</summary>
     public string Prefix { get; } = prefix;
+
+    /// <summary>Gets or sets the backing value for this identifier. The default is Snowflake.</summary>
+    public IdentifierKind Kind { get; set; }
 }

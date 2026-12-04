@@ -3,6 +3,7 @@ using System.Reflection;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Microsoft.EntityFrameworkCore.Metadata.Conventions;
+using Microsoft.EntityFrameworkCore.ValueGeneration;
 using Wiaoj.Identifiers;
 using Wiaoj.Identifiers.EntityFrameworkCore;
 using Wiaoj.Preconditions;
@@ -12,11 +13,14 @@ namespace Microsoft.EntityFrameworkCore;
 #pragma warning restore IDE0130 // Namespace does not match folder structure
 
 /// <summary>
-/// Maps identifiers to <c>bigint</c> columns, in <see cref="DbContext.ConfigureConventions"/>.
+/// Maps Snowflake identifiers to <c>bigint</c> and GUID identifiers to provider-native GUID columns, in <see cref="DbContext.ConfigureConventions"/>.
 /// </summary>
 public static class IdentifierModelConfigurationExtensions {
     private static readonly MethodInfo AddIdentifierMethod =
         typeof(IdentifierModelConfigurationExtensions).GetMethod(nameof(AddIdentifier))!;
+
+    private static readonly MethodInfo AddGuidIdentifierMethod =
+        typeof(IdentifierModelConfigurationExtensions).GetMethod(nameof(AddGuidIdentifier))!;
 
     /// <summary>
     /// Stores every <typeparamref name="TId"/> property as its Snowflake value, and generates a new identifier for a
@@ -38,12 +42,25 @@ public static class IdentifierModelConfigurationExtensions {
         Preca.ThrowIfNull(configurationBuilder);
 
         configurationBuilder.Properties<TId>().HaveConversion<IdentifierValueConverter<TId>>();
-        configurationBuilder.Conventions.Add(static _ => new IdentifierKeyConvention<TId>());
+        configurationBuilder.Conventions.Add(static _ => new IdentifierKeyConvention<TId>(static () => new IdentifierValueGenerator<TId>()));
+        return configurationBuilder;
+    }
+
+    /// <summary>Stores this identifier as a provider-native GUID and generates unset primary keys.</summary>
+    /// <typeparam name="TId">The GUID-backed identifier type.</typeparam>
+    /// <param name="configurationBuilder">The model configuration builder.</param>
+    /// <returns>The builder, for chaining.</returns>
+    public static ModelConfigurationBuilder AddGuidIdentifier<TId>(this ModelConfigurationBuilder configurationBuilder)
+        where TId : struct, IGuidIdentifier<TId> {
+        Preca.ThrowIfNull(configurationBuilder);
+
+        configurationBuilder.Properties<TId>().HaveConversion<GuidIdentifierValueConverter<TId>>();
+        configurationBuilder.Conventions.Add(static _ => new IdentifierKeyConvention<TId>(static () => new GuidIdentifierValueGenerator<TId>()));
         return configurationBuilder;
     }
 
     /// <summary>
-    /// Calls <see cref="AddIdentifier{TId}"/> for every identifier type declared in <paramref name="assemblies"/>.
+    /// Registers each Snowflake or GUID-backed identifier declared in <paramref name="assemblies"/>.
     /// </summary>
     /// <param name="configurationBuilder">The model configuration builder.</param>
     /// <param name="assemblies">The assemblies to scan.</param>
@@ -55,17 +72,26 @@ public static class IdentifierModelConfigurationExtensions {
         Preca.ThrowIfNull(configurationBuilder);
         Preca.ThrowIfNull(assemblies);
 
-        foreach(Type type in assemblies.SelectMany(assembly => assembly.GetTypes()).Where(IsIdentifier).Distinct()) {
-            AddIdentifierMethod.MakeGenericMethod(type).Invoke(null, [configurationBuilder]);
+        foreach(Type type in assemblies.SelectMany(assembly => assembly.GetTypes()).Distinct()) {
+            if(type is not { IsValueType: true, ContainsGenericParameters: false }) {
+                continue;
+            }
+
+            if(ImplementsIdentifier(type, typeof(IIdentifier<>))) {
+                AddIdentifierMethod.MakeGenericMethod(type).Invoke(null, [configurationBuilder]);
+            }
+
+            if(ImplementsIdentifier(type, typeof(IGuidIdentifier<>))) {
+                AddGuidIdentifierMethod.MakeGenericMethod(type).Invoke(null, [configurationBuilder]);
+            }
         }
 
         return configurationBuilder;
     }
 
     [RequiresUnreferencedCode("Reads implemented interfaces with reflection.")]
-    private static bool IsIdentifier(Type type) {
-        return type is { IsValueType: true, IsGenericTypeDefinition: false }
-               && type.GetInterfaces().Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IIdentifier<>) && i.GetGenericArguments()[0] == type);
+    private static bool ImplementsIdentifier(Type type, Type contract) {
+        return type.GetInterfaces().Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == contract && i.GetGenericArguments()[0] == type);
     }
 }
 
@@ -73,7 +99,7 @@ public static class IdentifierModelConfigurationExtensions {
 /// Makes a single-property primary key of type <typeparamref name="TId"/> generated on add, by <c>TId.New()</c> — unless
 /// the model configures its value generation explicitly or the key is also a foreign key.
 /// </summary>
-internal sealed class IdentifierKeyConvention<TId> : IModelFinalizingConvention where TId : struct, IIdentifier<TId> {
+internal sealed class IdentifierKeyConvention<TId>(Func<ValueGenerator> createGenerator) : IModelFinalizingConvention where TId : struct {
     public void ProcessModelFinalizing(IConventionModelBuilder modelBuilder, IConventionContext<IConventionModelBuilder> context) {
         foreach(IConventionEntityType entityType in modelBuilder.Metadata.GetEntityTypes()) {
             if(entityType.FindPrimaryKey() is not { Properties: [IConventionProperty property] }
@@ -84,7 +110,7 @@ internal sealed class IdentifierKeyConvention<TId> : IModelFinalizingConvention 
             }
 
             if(property.Builder.ValueGenerated(ValueGenerated.OnAdd) is not null) {
-                property.Builder.HasValueGenerator(static (_, _) => new IdentifierValueGenerator<TId>());
+                property.Builder.HasValueGenerator((_, _) => createGenerator());
             }
         }
     }

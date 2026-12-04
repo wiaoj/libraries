@@ -137,6 +137,59 @@ public abstract class IdCodec {
     /// </returns>
     public abstract bool TryDecode(string prefix, ReadOnlySpan<char> text, out SnowflakeId value);
 
+    /// <summary>Gets the maximum GUID text length, or zero when GUIDs are unsupported.</summary>
+    public virtual int GetMaxEncodedGuidLength(string prefix) => 0;
+
+    /// <summary>Writes a GUID when supported by this codec. The default does not write plaintext.</summary>
+    public virtual bool TryEncodeGuid(string prefix, Guid value, Span<char> destination, out int charsWritten) {
+        charsWritten = 0;
+        return false;
+    }
+
+    /// <summary>Reads a GUID when supported by this codec. The default refuses the input.</summary>
+    public virtual bool TryDecodeGuid(string prefix, ReadOnlySpan<char> text, out Guid value) {
+        value = default;
+        return false;
+    }
+
+    /// <summary>Reads an ASCII UTF-8 GUID identifier when supported by this codec.</summary>
+    public bool TryDecodeGuid(string prefix, ReadOnlySpan<byte> utf8Text, out Guid value) {
+        int length = this.GetMaxEncodedGuidLength(prefix);
+        if(length <= 0 || utf8Text.Length > length) {
+            value = default;
+            return false;
+        }
+
+        Span<char> text = utf8Text.Length <= 128 ? stackalloc char[utf8Text.Length] : new char[utf8Text.Length];
+        for(int i = 0; i < utf8Text.Length; i++) {
+            if(utf8Text[i] > 0x7f) {
+                value = default;
+                return false;
+            }
+
+            text[i] = (char)utf8Text[i];
+        }
+
+        return this.TryDecodeGuid(prefix, text, out value);
+    }
+
+    /// <summary>Writes a GUID using this codec, without falling back to another codec.</summary>
+    /// <exception cref="NotSupportedException">This codec does not support GUID identifiers.</exception>
+    public string EncodeGuid(string prefix, Guid value) {
+        int length = this.GetMaxEncodedGuidLength(prefix);
+        if(length <= 0) {
+            throw new NotSupportedException($"{this.GetType().Name} does not support GUID identifiers.");
+        }
+
+        Span<char> text = length <= 128 ? stackalloc char[length] : new char[length];
+        if(!this.TryEncodeGuid(prefix, value, text, out int written)) {
+            throw new InvalidOperationException("The GUID identifier cannot be formatted by the configured codec.");
+        }
+
+        return new string(text[..written]);
+    }
+
+
     /// <summary>Returns <paramref name="value"/> with <paramref name="prefix"/> as text.</summary>
     /// <param name="prefix">The identifier's prefix.</param>
     /// <param name="value">The identifier's value.</param>

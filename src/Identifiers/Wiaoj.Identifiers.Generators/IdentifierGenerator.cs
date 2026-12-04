@@ -33,6 +33,16 @@ public sealed class IdentifierGenerator : IIncrementalGenerator {
         LocationInfo location = LocationInfo.From(context.TargetNode.GetLocation());
 
         List<DiagnosticInfo> diagnostics = [];
+        IdentifierValueKind kind = IdentifierValueKind.Snowflake;
+        foreach(KeyValuePair<string, TypedConstant> argument in attribute.NamedArguments) {
+            if(argument.Key == "Kind" && argument.Value.Value is int selected) {
+                kind = (IdentifierValueKind)selected;
+            }
+        }
+
+        if(kind is not (IdentifierValueKind.Snowflake or IdentifierValueKind.Guid or IdentifierValueKind.GuidV7)) {
+            diagnostics.Add(new DiagnosticInfo(Diagnostics.InvalidKind, location, symbol.Name));
+        }
 
         if(!IsValidPrefix(prefix)) {
             diagnostics.Add(new DiagnosticInfo(Diagnostics.InvalidPrefix, location, symbol.Name, prefix ?? "null"));
@@ -49,7 +59,7 @@ public sealed class IdentifierGenerator : IIncrementalGenerator {
         string ns = symbol.ContainingNamespace.IsGlobalNamespace ? "" : symbol.ContainingNamespace.ToDisplayString();
         string accessibility = symbol.DeclaredAccessibility == Accessibility.Public ? "public" : "internal";
 
-        return new IdentifierTarget(ns, symbol.Name, accessibility, prefix ?? "", location, new EquatableArray<DiagnosticInfo>([.. diagnostics]));
+        return new IdentifierTarget(ns, symbol.Name, accessibility, prefix ?? "", kind, location, new EquatableArray<DiagnosticInfo>([.. diagnostics]));
     }
 
     /// <summary>Every declaration must be a <c>readonly partial record struct</c> with no parameter list of its own.</summary>
