@@ -37,7 +37,7 @@ about every version published to NuGet. No shipping APIs or codecs change in thi
 | MessagePack | Binary and direct sequence decode; public string transport wraps the bytes in Base64. Runtime/generic depend on resolver options and model metadata. | Pin package and fixture inputs; preserve resolver order, trust configuration and layout. |
 | MemoryPack | Binary and direct sequence decode, Base64 string transport; generated model contract and separate runtime-type path. | Pin generator input; a simple representative model is not a version-tolerant migration guarantee. |
 | Bson | BSON bytes and Base64 text. Sequences flatten. Stream read uses MongoDB's reader synchronously inside the async-shaped API. | Test generic/runtime/wire in packages. Follow up on caller I/O classification, non-seekable compatibility and positioning before considering a segmented adapter. |
-| YamlDotNet | YAML text / UTF-8 bytes. Single-segment reader fast path; multi-segment flattens. Stream reads text before parsing. | Split at every byte in the fixture, including multibyte text; aliases/BOM/error behavior must match before proposing a different adapter. |
+| YamlDotNet | YAML text / UTF-8 bytes. Single-segment reader fast path; multi-segment flattens. Stream reads text before parsing. | Split at every byte in the fixture containing a Unicode value; aliases/BOM/error behavior must match before proposing a different adapter. |
 | Compression | Gzip/Brotli decorate the inner format, Base64 text, sync contiguous conversion, staged writes and async wrapped reads. | Cross-check both output encodings and old/new valid data in this fixture. #412 owns fault identity, limits and Native AOT; completion/framing are the platform policy, not a stricter parser. |
 | Security | Bytes/streams use 4-byte big-endian key version plus ciphertext; text uses the compact Secret envelope. Whole-input buffering plus authenticated decrypt before handing plaintext to the inner format. | Existing managed key-ring tests cover envelope and rotation. Add published package old↔new fixture in its own slice with exact package versions/feed/hash and a synthetic context/key; compare by reading and framing, never random ciphertext equality. |
 | Transcoding | `From<TSourceKey>(byte[])` borrows the input until `To<TDestinationKey,TModel>()`. Conversion materializes a model and returns an owned destination array. | Test wrong/missing keys, wrong model and borrow/ownership; do not assume the boxed context matters without a measurement. |
@@ -50,7 +50,7 @@ source mapping that forces Wiaoj packages to its own local feed. The build pins 
 revision and builds the current candidate separately. Both directions compare deterministic bytes and
 text for JSON (defaults and named camel-case), MessagePack, MemoryPack, BSON, YAML, Gzip/JSON and
 Brotli/JSON; readers include runtime/generic, byte-split sequence, text, stream ownership and Try.
-It logs the SHA-256 of each sample per runner. Tests run on Windows and Linux with the two
+It logs the SHA-256 of each sample per runner. The Unicode model value exercises the formats' own encodings, but a byte-split sequence does not prove raw multibyte UTF-8 for encodings that escape the characters (notably default STJ). Tests run on Windows and Linux with the two
 versions paired on the **same** host. This does not assert byte equality across different OS/runtime
 or dependency versions, or prove arbitrary registered options. Encryption is not in this fixture.
 

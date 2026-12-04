@@ -3,6 +3,10 @@ on:
   pull_request:
     paths:
       - 'src/Serialization/**'
+      - 'src/Preconditions/**'
+      - 'src/Extensions/DependencyInjection/**'
+      - 'src/Directory.Build.*'
+      - 'Directory.Build.*'
       - 'tests/Serialization/**'
       - '.github/package-smoke/serialization-baseline/**'
       - '.github/workflows/serialization-wire-baseline.yml'
