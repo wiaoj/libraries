@@ -1,0 +1,28 @@
+# Source projects absent from Wiaoj.Publish.slnf. See README.md here.
+
+# Polling pilot: not yet in the publish solution (see src/Polling/README.md).
+src/Polling/Wiaoj.Polling.Abstractions/Wiaoj.Polling.Abstractions.csproj
+src/Polling/Wiaoj.Polling.Tyto.Locking/Wiaoj.Polling.Tyto.Locking.csproj
+src/Polling/Wiaoj.Polling/Wiaoj.Polling.csproj
+
+# Dedicated test-support packages not in this release train.
+src/BloomFilter/Wiaoj.BloomFilter.Testing/Wiaoj.BloomFilter.Testing.csproj
+src/DistributedCounter/Wiaoj.DistributedCounter.Testing/Wiaoj.DistributedCounter.Testing.csproj
+
+# Current filter gaps; this inventory does not decide future eligibility.
+src/BloomFilter/Wiaoj.BloomFilter.Redis/Wiaoj.BloomFilter.Redis.csproj
+src/Endpoints/Wiaoj.Endpoints/Wiaoj.Endpoints.csproj
+src/Mediator/Wiaoj.Mediator/Wiaoj.Mediator.csproj
+src/Modulith/Wiaoj.Modulith.AspNetCore/Wiaoj.Modulith.AspNetCore.csproj
+src/Modulith/Wiaoj.Modulith/Wiaoj.Modulith.csproj
+src/Webhooks/Wiaoj.Webhooks.Abstractions/Wiaoj.Webhooks.Abstractions.csproj
+src/Webhooks/Wiaoj.Webhooks.AspNetCore/Wiaoj.Webhooks.AspNetCore.csproj
+src/Webhooks/Wiaoj.Webhooks.BloomFilter/Wiaoj.Webhooks.BloomFilter.csproj
+src/Webhooks/Wiaoj.Webhooks.EntityFrameworkCore/Wiaoj.Webhooks.EntityFrameworkCore.csproj
+src/Webhooks/Wiaoj.Webhooks.Publishing/Wiaoj.Webhooks.Publishing.csproj
+src/Webhooks/Wiaoj.Webhooks.RateLimiting/Wiaoj.Webhooks.RateLimiting.csproj
+src/Webhooks/Wiaoj.Webhooks.Resilience/Wiaoj.Webhooks.Resilience.csproj
+src/Webhooks/Wiaoj.Webhooks.Signing.Asymmetric/Wiaoj.Webhooks.Signing.Asymmetric.csproj
+src/Webhooks/Wiaoj.Webhooks.Testing/Wiaoj.Webhooks.Testing.csproj
+src/Webhooks/Wiaoj.Webhooks.Transports.InMemory/Wiaoj.Webhooks.Transports.InMemory.csproj
+src/Webhooks/Wiaoj.Webhooks/Wiaoj.Webhooks.csproj

@@ -1,0 +1,26 @@
+name: Release input regression
+
+on:
+  pull_request:
+    paths:
+      - '.github/release/**'
+      - '.github/workflows/publish.yml'
+      - '.github/workflows/release-input-regression.yml'
+      - 'src/**/*.csproj'
+      - 'Wiaoj.Libs.slnx'
+      - 'Wiaoj.Publish.slnf'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify release inputs without publishing
+        run: |
+          python3 .github/release/verify.py --version
+          python3 .github/release/verify.py --scope
