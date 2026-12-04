@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Buffers.Text;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
@@ -111,6 +112,17 @@ public readonly record struct Percentage :
     }
 
     #endregion
+
+    /// <summary>
+    /// Writes the normalized fraction, not the percentage multiplied by 100, as eight big-endian IEEE 754 binary64 bytes.
+    /// </summary>
+    /// <remarks>
+    /// Positive and negative zero have the same encoding: positive zero. The stored value is not changed.
+    /// </remarks>
+    /// <param name="destination">The destination span. Only its first eight bytes are written.</param>
+    /// <returns><see langword="true"/> if written; otherwise <see langword="false"/> and the span is unchanged.</returns>
+    public bool TryWriteBytes(Span<byte> destination) =>
+        BinaryPrimitives.TryWriteDoubleBigEndian(destination, this.IsZero ? 0.0 : this.Value);
 
     #region Math Operations
 
