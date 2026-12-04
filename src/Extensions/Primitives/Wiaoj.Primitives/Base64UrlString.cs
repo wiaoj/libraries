@@ -71,25 +71,12 @@ public readonly record struct Base64UrlString :
     #region Creation
 
     /// <summary>
-    /// Encodes a span of bytes into a <see cref="Base64UrlString"/> using high-performance buffer manipulation.
+    /// Encodes a span of bytes into a <see cref="Base64UrlString"/> using the runtime encoder.
     /// </summary>
     /// <param name="bytes">The raw bytes to encode.</param>
     /// <returns>A new <see cref="Base64UrlString"/> instance containing the encoded data.</returns>
-    [SkipLocalsInit]
     public static Base64UrlString FromBytes(ReadOnlySpan<byte> bytes) {
-        if(bytes.IsEmpty) {
-            return Empty;
-        }
-
-        int requiredLength = Base64Url.GetEncodedLength(bytes.Length);
-
-        using ValueBuffer<byte> utf8Buffer = ValueBuffer.Create(requiredLength, stackalloc byte[1024]);
-
-        if(Base64Url.EncodeToUtf8(bytes, utf8Buffer, out _, out int bytesWritten) == OperationStatus.Done) {
-            return new Base64UrlString(Encoding.UTF8.GetString(utf8Buffer[..bytesWritten]));
-        }
-
-        throw new InvalidOperationException("Failed to encode bytes to Base64Url.");
+        return bytes.IsEmpty ? Empty : new Base64UrlString(Base64Url.EncodeToString(bytes));
     }
 
     /// <summary>
