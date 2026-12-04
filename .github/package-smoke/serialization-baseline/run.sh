@@ -30,6 +30,16 @@ pack() {
     )
 }
 
+# Native dotnet/NuGet on Windows needs a drive-qualified path in settings and environment variables.
+# They otherwise receive the Git Bash /c/... spelling, which NuGet rejects as a source.
+native_path() {
+    if command -v cygpath >/dev/null 2>&1; then
+        cygpath -am "$1"
+    else
+        printf '%s\n' "$1"
+    fi
+}
+
 consumer() {
     local app="$1" feed="$2" version="$3"
     mkdir -p "$app"
@@ -37,8 +47,8 @@ consumer() {
     cp "$fixture/Program.cs" "$repo/global.json" "$app/"
     (
         cd "$app"
-        export NUGET_PACKAGES="$app/packages"
-        export NUGET_HTTP_CACHE_PATH="$app/http-cache"
+        export NUGET_PACKAGES="$(native_path "$app/packages")"
+        export NUGET_HTTP_CACHE_PATH="$(native_path "$app/http-cache")"
         cat > NuGet.Config <<'XML'
 <?xml version="1.0" encoding="utf-8"?>
 <configuration>
@@ -50,12 +60,12 @@ consumer() {
 </configuration>
 XML
         # dotnet writes XML escaping for even unusual filesystem paths.
-        dotnet nuget add source "$feed" --name local --configfile NuGet.Config
+        dotnet nuget add source "$(native_path "$feed")" --name local --configfile NuGet.Config
         dotnet nuget add source https://api.nuget.org/v3/index.json --name nuget --configfile NuGet.Config
         dotnet build Consumer.csproj -c Release -o "$app/out" -p:SmokeVersion="$version"
         for package in systemtextjson messagepack memorypack bson yamldotnet compression transcoding dependencyinjection abstractions; do
             id="wiaoj.serialization.$package"
-            test -f "$NUGET_PACKAGES/$id/$version/$id.$version.nupkg"
+            test -f "$app/packages/$id/$version/$id.$version.nupkg"
         done
     )
 }
