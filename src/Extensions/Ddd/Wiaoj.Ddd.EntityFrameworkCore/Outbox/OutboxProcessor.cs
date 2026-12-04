@@ -86,7 +86,14 @@ internal sealed class OutboxProcessor<TContext>(
         OutboxOptions currentOptions = options.CurrentValue;
 
         await using AsyncServiceScope scope = serviceProvider.CreateAsyncScope();
-        TContext dbContext = scope.ServiceProvider.GetRequiredService<TContext>();
+        // Prefer the scoped registration when present, including an application-configured
+        // scoped adapter around a pool. Only this worker owns contexts it creates via a factory.
+        TContext? fromScope = scope.ServiceProvider.GetService<TContext>();
+        await using TContext? fromFactory = fromScope is null
+            ? await scope.ServiceProvider.GetRequiredService<IDbContextFactory<TContext>>()
+                .CreateDbContextAsync(cancellationToken).ConfigureAwait(false)
+            : null;
+        TContext dbContext = fromScope ?? fromFactory!;
         TimeProvider timeProvider = scope.ServiceProvider.GetRequiredService<TimeProvider>();
 
         DateTimeOffset now = timeProvider.GetUtcNow();
