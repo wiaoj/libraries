@@ -1,0 +1,152 @@
+using Microsoft.Extensions.DependencyInjection;
+using Wiaoj.Polling.Tests.Unit.Infrastructure;
+
+namespace Wiaoj.Polling.Tests.Unit;
+
+public sealed class PublicationRegressionTests {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LeaseDeadlineStopsTicksEvenWhenRenewalIsLate(bool cooperativeFailure) {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        var renewalStarted = Signal();
+        var tickStarted = Signal();
+        var released = Signal();
+        var pending = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var lease = new FakeLeaderElector.FakeLease(() => released.TrySetResult()) {
+            OnRenew = _ => {
+                renewalStarted.TrySetResult();
+                return new(pending.Task);
+            },
+        };
+        int acquired = 0;
+        var elector = new FakeLeaderElector {
+            CustomAcquire = (_, _, _) => Task.FromResult<ILeaderLease?>(
+                Interlocked.Increment(ref acquired) == 1 ? lease : null),
+        };
+
+        await using var h = PollingTestHarness.Create(p => {
+            p.UseLeaderElector(elector);
+            p.AddPoller("lease-deadline", async token => {
+                tickStarted.TrySetResult();
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                return PollResult.Idle;
+            }, o => o.Leader("lease-deadline", TimeSpan.FromMilliseconds(300)));
+        });
+        await h.StartAsync(ct);
+        try {
+            await tickStarted.Task.WaitAsync(TimeSpan.FromSeconds(2), ct);
+            await h.Clock.WaitForNewTimerAsync(0, ct);
+            long beforeRenew = h.Clock.TimerCreatedCount;
+            h.Clock.Advance(TimeSpan.FromMilliseconds(100));
+            await renewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(2), ct);
+            await h.Clock.WaitForNewTimerAsync(beforeRenew, ct);
+            if(!cooperativeFailure) h.Clock.JumpUtc(TimeSpan.FromHours(-2));
+
+            if(cooperativeFailure) {
+                h.Clock.Advance(TimeSpan.FromMilliseconds(120));
+                long beforeRetry = h.Clock.TimerCreatedCount;
+                pending.SetException(new IOException("Temporary lease-store failure"));
+                await h.Clock.WaitForNewTimerAsync(beforeRetry, ct);
+                h.Clock.Advance(TimeSpan.FromMilliseconds(20));
+            } else {
+                h.Clock.Advance(TimeSpan.FromMilliseconds(140));
+            }
+
+            await released.Task.WaitAsync(TimeSpan.FromSeconds(2), ct);
+            Assert.True(lease.IsDisposed);
+        } finally {
+            pending.TrySetResult(true);
+        }
+    }
+
+    [Fact]
+    public async Task HostStopReturnsAtDeadlineWhenWakeSourceDoesNotObserveCancellation() {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        var wake = new BlockingWakeSource();
+        await using var h = PollingTestHarness.Create(
+            static _ => { },
+            services => services.AddSingleton<IWakeSource>(wake));
+        await h.StartAsync(ct);
+        try {
+            await wake.Started.Task.WaitAsync(TimeSpan.FromSeconds(2), ct);
+            using var deadline = new CancellationTokenSource();
+            Task shutdown = h.StopAsync(deadline.Token);
+            Assert.False(shutdown.IsCompleted);
+            deadline.Cancel();
+            await shutdown.WaitAsync(TimeSpan.FromSeconds(2), ct);
+        } finally {
+            wake.Finish.TrySetResult();
+        }
+    }
+
+    [Fact]
+    public async Task OversizedFetchIsRejectedBeforeHandlingAnyItem() {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        int handled = 0;
+        await using var h = PollingTestHarness.Create(p => p.AddItemPoller<Item>("oversized", o => {
+            o.MaxBatch = 2;
+            o.DueAt = i => i.Due;
+            o.Key = i => i.Id;
+            o.Fetch = (_, _, _, _) => Task.FromResult(new List<Item> {
+                new(1, DateTimeOffset.UnixEpoch), new(2, DateTimeOffset.UnixEpoch), new(3, DateTimeOffset.UnixEpoch)
+            });
+            o.Handle = (_, _, _) => {
+                Interlocked.Increment(ref handled);
+                return Task.CompletedTask;
+            };
+        }));
+        await h.StartAsync(ct);
+        await PollingTestHarness.WaitUntilAsync(() =>
+            h.Control.GetStatus("oversized").LastError is not null || Volatile.Read(ref handled) > 0);
+        Assert.Equal(0, Volatile.Read(ref handled));
+        Assert.Contains("MaxBatch", h.Control.GetStatus("oversized").LastError);
+        Assert.Equal(0, h.Control.GetStatus("oversized").HeapCount);
+    }
+
+    [Fact]
+    public async Task FullOverlappingFetchKeepsEarliestItemsWithinCapacity() {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        var handled = new System.Collections.Concurrent.ConcurrentQueue<int>();
+        DateTimeOffset now = default;
+        int reads = 0;
+        await using var h = PollingTestHarness.Create(p => p.AddItemPoller<Item>("bounded", o => {
+            o.MaxBatch = 2;
+            o.DueAt = i => i.Due;
+            o.Key = i => i.Id;
+            o.Fetch = (_, _, _, _) => Task.FromResult(Interlocked.Increment(ref reads) == 1
+                ? new List<Item> { new(3, now.AddSeconds(40)), new(4, now.AddSeconds(50)) }
+                : new List<Item> { new(1, now.AddSeconds(10)), new(2, now.AddSeconds(20)) });
+            o.Handle = (_, i, _) => {
+                handled.Enqueue(i.Id);
+                return Task.CompletedTask;
+            };
+        }));
+        now = h.Clock.GetUtcNow();
+        await h.StartAsync(ct);
+        await PollingTestHarness.WaitUntilAsync(() => h.Control.GetStatus("bounded").HeapCount == 2 &&
+            h.Clock.TimerCreatedCount >= 1);
+        long timer = h.Clock.TimerCreatedCount;
+        h.Control.Wake("bounded");
+        await h.Clock.WaitForNewTimerAsync(timer, ct);
+        Assert.Equal(2, Volatile.Read(ref reads));
+        Assert.Equal(2, h.Control.GetStatus("bounded").HeapCount);
+        h.Clock.Advance(TimeSpan.FromSeconds(10));
+        await PollingTestHarness.WaitUntilAsync(() => !handled.IsEmpty);
+        Assert.Equal(new[] { 1 }, handled.ToArray());
+    }
+
+    private sealed record Item(int Id, DateTimeOffset Due);
+
+    private sealed class BlockingWakeSource : IWakeSource {
+        public TaskCompletionSource Started { get; } = Signal();
+        public TaskCompletionSource Finish { get; } = Signal();
+
+        public Task RunAsync(IPollingControl control, CancellationToken ct) {
+            Started.TrySetResult();
+            return Finish.Task;
+        }
+    }
+
+    private static TaskCompletionSource Signal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+}

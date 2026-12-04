@@ -84,6 +84,7 @@
       the versions they already resolve to today.
     -->
     <PackageVersion Include="Tyto.Abstractions" Version="0.0.1-alpha.20" Condition="'$(MSBuildProjectName)' != 'Wiaoj.Benchmarks.Webhooks'" />
+    <PackageVersion Include="Tyto.Locking.Abstractions" Version="0.1.0-alpha.16" />
     <PackageVersion Include="Tyto.Transports.InMemory" Version="0.0.1-alpha.106" />
     <PackageVersion Include="Wiaoj.Preconditions" Version="0.1.0-alpha.9" />
     <PackageVersion Include="Wiaoj.Primitives" Version="0.1.0-alpha.9" />

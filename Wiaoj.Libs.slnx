@@ -120,6 +120,12 @@
     <Project Path="src/Querying/Wiaoj.Querying.Pagination.EntityFrameworkCore/Wiaoj.Querying.Pagination.EntityFrameworkCore.csproj" />
     <Project Path="src/Querying/Wiaoj.Querying/Wiaoj.Querying.csproj" Id="e6109869-8592-4b25-aa38-1e394e98392f" />
   </Folder>
+  <Folder Name="/src/Polling/">
+    <File Path="src/Polling/README.md" />
+    <Project Path="src/Polling/Wiaoj.Polling.Abstractions/Wiaoj.Polling.Abstractions.csproj" />
+    <Project Path="src/Polling/Wiaoj.Polling.Tyto.Locking/Wiaoj.Polling.Tyto.Locking.csproj" />
+    <Project Path="src/Polling/Wiaoj.Polling/Wiaoj.Polling.csproj" />
+  </Folder>
   <Folder Name="/src/RateLimiting/">
     <File Path="src/RateLimiting/README.md" />
     <File Path="src/RateLimiting/_build.md" />
@@ -236,6 +242,9 @@
     <Project Path="tests/Querying/Wiaoj.Querying.Pagination.EntityFrameworkCore.Tests.Integration/Wiaoj.Querying.Pagination.EntityFrameworkCore.Tests.Integration.csproj" />
     <Project Path="tests/Querying/Wiaoj.Querying.Tests.Integration/Wiaoj.Querying.Tests.Integration.csproj" Id="114e3316-eebd-41ce-987b-e528d4b7136b" />
     <Project Path="tests/Querying/Wiaoj.Querying.Tests.Unit/Wiaoj.Querying.Tests.Unit.csproj" Id="28500331-19a0-440a-9400-2f19e2a2c489" />
+  </Folder>
+  <Folder Name="/tests/Polling/">
+    <Project Path="tests/Polling/Wiaoj.Polling.Tests.Unit/Wiaoj.Polling.Tests.Unit.csproj" />
   </Folder>
   <Folder Name="/tests/RateLimiting/">
     <Project Path="tests/RateLimiting/Wiaoj.RateLimiting.Tests.Unit/Wiaoj.RateLimiting.Tests.Unit.csproj" Id="a0e5a3bd-5e5a-4a9d-91bb-313fbd1af895" />

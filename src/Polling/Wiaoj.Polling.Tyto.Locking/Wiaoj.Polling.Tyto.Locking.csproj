@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Optional Tyto.Locking leader elector for Wiaoj.Polling.</Description>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageTags>polling;leader-election;distributed-lock;tyto</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Update="README.md" Pack="true" PackagePath="/" />
+    <PackageReference Include="Tyto.Locking.Abstractions" />
+    <ProjectReference Include="../Wiaoj.Polling/Wiaoj.Polling.csproj" />
+  </ItemGroup>
+</Project>
