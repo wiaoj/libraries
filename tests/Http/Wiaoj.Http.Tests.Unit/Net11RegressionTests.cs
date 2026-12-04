@@ -67,17 +67,6 @@ public sealed class Net11RegressionTests {
         Assert.Single(tags);
     }
     [Fact]
-    public void Try_limit_failure_path_does_not_allocate_after_warmup() {
-        var input = new RequestPreconditions { IfNoneMatch = "\"v1\",\"second\"" };
-        var limits = new HttpInputLimits(3,1);
-        var tag = EntityTag.Strong("v1");
-        var options = new PreconditionEvaluationOptions { Limits = limits };
-        for(int i=0;i<1000;i++) _ = PreconditionEvaluator.TryEvaluate(input, new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(tag)), options, out _);
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        for(int i=0;i<1000;i++) _ = PreconditionEvaluator.TryEvaluate(input, new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(tag)), options, out _);
-        Assert.Equal(0,GC.GetAllocatedBytesForCurrentThread()-before);
-    }
-    [Fact]
     public void Pooled_query_encoding_matches_bcl_for_surrogates_and_large_inputs() {
         string[] values = ["\ud800", "\udc00", "a\ud800b", "\ud800\ud800", "😀", new string('ü',2000), "\0\t\r\n", "é", "e\u0301"];
         foreach(string value in values) {

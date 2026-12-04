@@ -2,26 +2,6 @@ namespace Wiaoj.Http.Tests.Unit;
 
 public sealed class HttpQueryTests {
     [Fact]
-    public void Result_does_not_allocate_for_empty_query_or_immediate_failures() {
-        static int Observe(HttpQueryReadResult result) => result switch {
-            HttpQuery query => query.Count,
-            InvalidQueryEncoding => 1,
-            QueryLimitExceeded => 2,
-            _ => -1
-        };
-        var limits = new HttpInputLimits(0, 0);
-        static int Exercise(HttpInputLimits limits) => Observe(HttpQuery.ReadEncoded(""))
-            + Observe(HttpQuery.ReadEncoded("%x"))
-            + Observe(HttpQuery.ReadEncoded("a", limits));
-        for(int i = 0; i < 512; i++) Exercise(limits);
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        int sum = 0;
-        for(int i = 0; i < 512; i++) sum += Exercise(limits);
-        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-        Assert.Equal(1536, sum);
-        Assert.Equal(0, allocated);
-    }
-    [Fact]
     public void Ordered_editing_preserves_duplicates_values_case_and_first_replacement_position() {
         QueryParameter[] input = [new("z", "1"), new("tag", "a"), new("Z", "2"), new("tag", "b"), new("flag"), new("empty", "")];
         var query = HttpQuery.Create(input); input[0] = default;

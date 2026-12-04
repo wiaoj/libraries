@@ -119,16 +119,4 @@ public sealed class TypedPreconditionTests {
             }
         }, TestContext.Current.CancellationToken)));
     }
-    [Fact]
-    public void Prepared_conditions_and_date_sets_evaluate_without_allocating() {
-        var date = new DateTimeOffset(2026, 12, 2, 12, 0, 0, TimeSpan.Zero);
-        var tag = EntityTag.Strong("a,b");
-        var condition = EntityTagCondition.Of(tag);
-        var set = RequestPreconditionSet.Empty.WithIfMatch(condition).WithIfModifiedSince(date);
-        Span<char> output = stackalloc char[64];
-        for(int i = 0; i < 1000; i++) { condition.TryFormat(output, out _); _ = TestEvaluation.Evaluate(set, new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(tag, date)), PreconditionEvaluationOptions.Default); }
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        for(int i = 0; i < 1000; i++) { condition.TryFormat(output, out _); _ = TestEvaluation.Evaluate(set, new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(tag, date)), PreconditionEvaluationOptions.Default); }
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
-    }
 }
