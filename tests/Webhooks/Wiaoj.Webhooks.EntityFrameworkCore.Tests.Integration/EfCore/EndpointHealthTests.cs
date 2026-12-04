@@ -1,6 +1,7 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
 using Wiaoj.Security.Testing;
 
 namespace Wiaoj.Webhooks.EntityFrameworkCore.Tests.Integration.EfCore;
@@ -137,6 +138,89 @@ public sealed class EndpointHealthTests {
         Assert.Null(await store.GetJobAsync(untracked.Id, ct));
     }
 
+    [Theory]
+    [InlineData(-1, false)]
+    [InlineData(0, true)]
+    [InlineData(1, true)]
+    public async Task ElapsedQuarantineRequiresAnObservedFailureAtOrBeyondTheThreshold(int offsetTicks, bool shouldSuspend) {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        await using SqliteConnection connection = new("Data Source=:memory:");
+        await connection.OpenAsync(ct);
+        FakeTimeProvider time = new();
+        FixtureTransport transport = new();
+        FixtureDeliverer deliverer = new() { NextResult = TemporarilyUnavailable() };
+        WebhookEndpoint endpoint = MakeEndpoint();
+        WebhookEndpointId idleId = new("idle");
+        WebhookEndpoint idle = new(idleId, new Uri("https://idle.example.test/events"), endpoint.Secret);
+        await using ServiceProvider provider = BuildProvider(connection, [endpoint, idle], transport, deliverer, null, time);
+        await InitializeAsync(provider, ct);
+        IWebhookDispatcher dispatcher = provider.GetRequiredService<IWebhookDispatcher>();
+        IWebhookJobHandler worker = provider.GetRequiredService<IWebhookJobHandler>();
+
+        await DispatchAndHandleAsync(dispatcher, worker, transport, endpoint.Id, ct);
+        time.Advance(TimeSpan.FromDays(7).Add(TimeSpan.FromTicks(offsetTicks)));
+
+        // Crossing time alone must not reject admission. This failed send performs the transition.
+        await DispatchAndHandleAsync(dispatcher, worker, transport, endpoint.Id, ct);
+        Assert.Equal(2, deliverer.SendCount);
+
+        if(shouldSuspend) {
+            await Assert.ThrowsAsync<WebhookEndpointSuspendedException>(() =>
+                dispatcher.DispatchAsync(endpoint.Id, new HealthTestEvent(1), WebhookPartitionKey.From(endpoint.Id), ct));
+            Assert.Empty(transport.Jobs);
+        }
+        else {
+            await dispatcher.DispatchAsync(endpoint.Id, new HealthTestEvent(1), WebhookPartitionKey.From(endpoint.Id), ct);
+            Assert.Equal(endpoint.Id, transport.Jobs.Dequeue().EndpointId);
+        }
+
+        // A destination with no previous attempt is unaffected even after advancing beyond the entire window.
+        time.Advance(TimeSpan.FromDays(7));
+        await DispatchAndHandleAsync(dispatcher, worker, transport, idleId, ct);
+        await dispatcher.DispatchAsync(idleId, new HealthTestEvent(1), WebhookPartitionKey.From(idleId), ct);
+        Assert.Equal(idleId, Assert.Single(transport.Jobs).EndpointId);
+    }
+
+    [Fact]
+    public async Task SuccessfulDeliveryResetsElapsedFailureWindow() {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        await using SqliteConnection connection = new("Data Source=:memory:");
+        await connection.OpenAsync(ct);
+        FakeTimeProvider time = new();
+        FixtureTransport transport = new();
+        FixtureDeliverer deliverer = new() { NextResult = TemporarilyUnavailable() };
+        WebhookEndpoint endpoint = MakeEndpoint();
+        await using ServiceProvider provider = BuildProvider(connection, [endpoint], transport, deliverer, null, time);
+        await InitializeAsync(provider, ct);
+        IWebhookDispatcher dispatcher = provider.GetRequiredService<IWebhookDispatcher>();
+        IWebhookJobHandler worker = provider.GetRequiredService<IWebhookJobHandler>();
+
+        await DispatchAndHandleAsync(dispatcher, worker, transport, endpoint.Id, ct);
+        time.Advance(TimeSpan.FromDays(6));
+        deliverer.NextResult = new WebhookDeliveryResult.Delivered(204);
+        await DispatchAndHandleAsync(dispatcher, worker, transport, endpoint.Id, ct);
+
+        time.Advance(TimeSpan.FromDays(2));
+        deliverer.NextResult = TemporarilyUnavailable();
+        await DispatchAndHandleAsync(dispatcher, worker, transport, endpoint.Id, ct);
+        // Past the original threshold, but the successful send reset that failure window.
+        await DispatchAndHandleAsync(dispatcher, worker, transport, endpoint.Id, ct);
+        time.Advance(TimeSpan.FromDays(7));
+        await DispatchAndHandleAsync(dispatcher, worker, transport, endpoint.Id, ct);
+        await Assert.ThrowsAsync<WebhookEndpointSuspendedException>(() =>
+            dispatcher.DispatchAsync(endpoint.Id, new HealthTestEvent(1), WebhookPartitionKey.From(endpoint.Id), ct));
+        Assert.Equal(5, deliverer.SendCount);
+    }
+
+    private static WebhookDeliveryResult TemporarilyUnavailable() =>
+        new WebhookDeliveryResult.TransientFailure("Fixture destination unavailable", 503);
+
+    private static async Task DispatchAndHandleAsync(IWebhookDispatcher dispatcher, IWebhookJobHandler worker,
+        FixtureTransport transport, WebhookEndpointId endpointId, CancellationToken cancellationToken) {
+        await dispatcher.DispatchAsync(endpointId, new HealthTestEvent(1), WebhookPartitionKey.From(endpointId), cancellationToken);
+        await worker.HandleAsync(transport.Jobs.Dequeue(), cancellationToken);
+    }
+
     private static async Task InitializeAsync(ServiceProvider provider, CancellationToken cancellationToken) {
         await using AsyncServiceScope scope = provider.CreateAsyncScope();
         await scope.ServiceProvider.GetRequiredService<HealthDbContext>().Database.EnsureCreatedAsync(cancellationToken);
@@ -166,9 +250,13 @@ public sealed class EndpointHealthTests {
     }
 
     private static ServiceProvider BuildProvider(SqliteConnection connection, WebhookEndpoint[] endpoints,
-        FixtureTransport transport, FixtureDeliverer deliverer, IWebhookEndpointHealthStore? healthStore = null) {
+        FixtureTransport transport, FixtureDeliverer deliverer, IWebhookEndpointHealthStore? healthStore = null,
+        TimeProvider? timeProvider = null) {
         ServiceCollection services = new();
         services.AddLogging();
+        if(timeProvider is not null) {
+            services.AddSingleton(timeProvider);
+        }
         services.AddDbContext<HealthDbContext>(options => options.UseSqlite(connection));
         services.AddSingleton<IWebhookTransport>(transport);
         services.AddWebhooks()
