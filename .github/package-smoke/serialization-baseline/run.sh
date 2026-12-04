@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+fixture="$(cd "$(dirname "$0")" && pwd -P)"
+repo="$(cd "$fixture/../../.." && pwd -P)"
+baseline=8bef0407d36ae22b2ef339b45340799ffedcf2c0
+work="$(mktemp -d)"
+trap 'git -C "$repo" worktree remove --force "$work/baseline" 2>/dev/null || true; rm -rf -- "$work"' EXIT
+git -C "$repo" worktree add --detach "$work/baseline" "$baseline"
+
+pack() {
+    local root="$1" feed="$2" version="$3"
+    (
+        cd "$root"
+        for project in \
+            src/Preconditions/Wiaoj.Preconditions \
+            src/Extensions/DependencyInjection/Wiaoj.Extensions.DependencyInjection \
+            src/Serialization/Core/Wiaoj.Serialization.Abstractions \
+            src/Serialization/Core/Wiaoj.Serialization.DependencyInjection \
+            src/Serialization/Implementations/Wiaoj.Serialization.SystemTextJson \
+            src/Serialization/Implementations/Wiaoj.Serialization.MessagePack \
+            src/Serialization/Implementations/Wiaoj.Serialization.MemoryPack \
+            src/Serialization/Implementations/Wiaoj.Serialization.Bson \
+            src/Serialization/Implementations/Wiaoj.Serialization.YamlDotNet \
+            src/Serialization/Features/Wiaoj.Serialization.Compression \
+            src/Serialization/Features/Wiaoj.Serialization.Transcoding; do
+            dotnet pack "$project/${project##*/}.csproj" -c Release -o "$feed" \
+                -p:PackageVersion="$version" -p:GeneratePackageOnBuild=false
+        done
+    )
+}
+
+consumer() {
+    local app="$1" feed="$2" version="$3"
+    mkdir -p "$app"
+    cp "$fixture/Consumer.csproj.in" "$app/Consumer.csproj"
+    cp "$fixture/Program.cs" "$repo/global.json" "$app/"
+    (
+        cd "$app"
+        export NUGET_PACKAGES="$app/packages"
+        export NUGET_HTTP_CACHE_PATH="$app/http-cache"
+        cat > NuGet.Config <<'XML'
+<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <packageSources><clear /></packageSources>
+  <packageSourceMapping>
+    <packageSource key="local"><package pattern="Wiaoj.*" /></packageSource>
+    <packageSource key="nuget"><package pattern="*" /></packageSource>
+  </packageSourceMapping>
+</configuration>
+XML
+        # dotnet writes XML escaping for even unusual filesystem paths.
+        dotnet nuget add source "$feed" --name local --configfile NuGet.Config
+        dotnet nuget add source https://api.nuget.org/v3/index.json --name nuget --configfile NuGet.Config
+        dotnet build Consumer.csproj -c Release -o "$app/out" -p:SmokeVersion="$version"
+        for package in systemtextjson messagepack memorypack bson yamldotnet compression transcoding dependencyinjection abstractions; do
+            id="wiaoj.serialization.$package"
+            test -f "$NUGET_PACKAGES/$id/$version/$id.$version.nupkg"
+        done
+    )
+}
+
+pack "$work/baseline" "$work/baseline-feed" 1.0.0-wire-baseline
+pack "$repo" "$work/candidate-feed" 1.0.0-wire-candidate
+consumer "$work/old-app" "$work/baseline-feed" 1.0.0-wire-baseline
+consumer "$work/new-app" "$work/candidate-feed" 1.0.0-wire-candidate
+
+echo "Baseline writer -> candidate reader"
+dotnet "$work/old-app/out/Consumer.dll" write "$work/old-fixtures"
+dotnet "$work/new-app/out/Consumer.dll" read "$work/old-fixtures"
+echo "Candidate writer -> baseline reader"
+dotnet "$work/new-app/out/Consumer.dll" write "$work/new-fixtures"
+dotnet "$work/old-app/out/Consumer.dll" read "$work/new-fixtures"
