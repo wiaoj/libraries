@@ -97,7 +97,7 @@ Documents are cached by URL, according to their response:
 
 - **Freshness.** A document is cached for `max-age` minus `Age`, capped at `MaxCacheDuration`. It is never served after that.
 - **Not cached.** Nothing is cached under `no-store` or `no-cache`, or when `max-age` is missing. Failures are not cached either.
-- **Size bound.** At most `MaxCachedDocuments` documents are kept. When the cache is full, expired documents go first, then the ones fetched longest ago.
+- **Size bound.** At most `MaxCachedDocuments` completed documents are kept. This is not an admission limit on distinct URLs being fetched. When the cache is full, expired documents go first, then the ones fetched longest ago.
 - **Concurrent requests.** Concurrent requests for the same document share one fetch. One caller cancelling does not fail the others.
 - **Challenges.** A new `resource_metadata` challenge means the metadata may have changed (§5.2). It re-fetches the document if the cached copy is older than `ChallengeRefreshInterval` (30 seconds). A burst of 401s therefore causes at most one fetch.
 
