@@ -61,6 +61,30 @@ public sealed class ResultJsonHttpMappingTests {
             HttpStatusCode.NotFound, "application/problem+json");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CancellationBeforeWritingDoesNotMutateProblemResponse(bool cancelDuringSerialization) {
+        using CancellationTokenSource abort = new();
+        DefaultHttpContext context = new() { RequestAborted = abort.Token };
+        using MemoryStream body = new();
+        context.Response.Body = body;
+        Result<Receipt> failure = Error.Validation("Order.Aborted")
+            .WithMetadata("abort", new AbortPayload(abort));
+        HttpResult response = failure.ToJsonHttpResult(ResultMappingJsonContext.Default.Receipt,
+            ResultMappingJsonContext.Default.ProblemDetails);
+        if(!cancelDuringSerialization) {
+            abort.Cancel();
+        }
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => response.ExecuteAsync(context));
+        Assert.True(abort.IsCancellationRequested);
+        Assert.False(context.Response.HasStarted);
+        Assert.Equal(StatusCodes.Status200OK, context.Response.StatusCode);
+        Assert.Null(context.Response.ContentType);
+        Assert.Equal(0, body.Length);
+    }
+
     private static async Task CheckHttpPairAsync(Func<HttpResult> legacy, Func<HttpResult> typed,
         HttpStatusCode expectedStatus, string? expectedMediaType) {
         CancellationToken ct = TestContext.Current.CancellationToken;
@@ -94,6 +118,19 @@ public sealed class ResultJsonHttpMappingTests {
 
     public sealed record Receipt(int Id);
     public sealed record Inventory(string Warehouse, int Remaining);
+
+    [JsonConverter(typeof(AbortPayloadConverter))]
+    public sealed record AbortPayload(CancellationTokenSource Abort);
+
+    public sealed class AbortPayloadConverter : JsonConverter<AbortPayload> {
+        public override AbortPayload Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+            throw new NotSupportedException();
+
+        public override void Write(Utf8JsonWriter writer, AbortPayload value, JsonSerializerOptions options) {
+            value.Abort.Cancel();
+            writer.WriteStringValue("canceled during serialization");
+        }
+    }
 }
 
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web, GenerationMode = JsonSourceGenerationMode.Metadata)]
@@ -101,4 +138,5 @@ public sealed class ResultJsonHttpMappingTests {
 [JsonSerializable(typeof(ProblemDetails))]
 [JsonSerializable(typeof(ResultProblemViolation[]))]
 [JsonSerializable(typeof(ResultJsonHttpMappingTests.Inventory))]
+[JsonSerializable(typeof(ResultJsonHttpMappingTests.AbortPayload))]
 internal sealed partial class ResultMappingJsonContext : JsonSerializerContext { }

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -63,5 +64,26 @@ public static class ResultJsonHttpExtensions {
     private static Microsoft.AspNetCore.Http.IResult WriteProblem(
         ProblemDetails problem,
         JsonTypeInfo<ProblemDetails> problemTypeInfo) =>
-        TypedResults.Json(problem, problemTypeInfo, contentType: ProblemJsonContentType, statusCode: problem.Status);
+        new TypedProblemHttpResult(problem, problemTypeInfo);
+
+    private sealed class TypedProblemHttpResult(ProblemDetails problem,
+        JsonTypeInfo<ProblemDetails> problemTypeInfo) : Microsoft.AspNetCore.Http.IResult {
+        public async Task ExecuteAsync(HttpContext httpContext) {
+            ArgumentNullException.ThrowIfNull(httpContext);
+            CancellationToken cancellationToken = httpContext.RequestAborted;
+            cancellationToken.ThrowIfCancellationRequested();
+
+            // Resolve and serialize the full extension graph before committing the response.
+            // A missing runtime shape or a failing converter must not publish half a problem.
+            using MemoryStream buffer = new();
+            await JsonSerializer.SerializeAsync(buffer, problem, problemTypeInfo, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            HttpResponse response = httpContext.Response;
+            response.StatusCode = problem.Status ?? StatusCodes.Status500InternalServerError;
+            response.ContentType = ProblemJsonContentType;
+            buffer.Position = 0;
+            await buffer.CopyToAsync(response.Body, cancellationToken).ConfigureAwait(false);
+        }
+    }
 }

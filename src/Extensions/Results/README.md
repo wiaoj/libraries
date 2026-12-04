@@ -343,8 +343,15 @@ type the endpoint exposes, including values inside each violation's metadata.
 For example, `WithMetadata("inventory", new InventoryExtension("north", 3))`
 uses the `InventoryExtension` registration above. Do not include secrets or
 standard problem member names in error metadata. If a value's runtime type has
-no metadata, serialization fails; the adapter neither silently drops it nor
-falls back to reflection. JSON property naming follows the supplied context;
+no metadata, serialization fails before the typed problem writer touches the
+HTTP response; it neither silently drops it nor falls back to reflection.
+
+The typed problem body is serialized to a private buffer first. Its memory
+cost grows with the encoded body, so expose only small, intentional error
+metadata, not arbitrary caller payloads. The writer observes the request
+cancellation token. Once writing to the transport starts, a disconnect or
+transport error can still interrupt delivery. Typed success uses the usual
+streaming JSON writer. JSON property naming follows the supplied context;
 JSON member order is not a wire guarantee.
 
 The original `ToHttpResult`, task helpers, Created/Accepted helpers and

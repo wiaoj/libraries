@@ -64,22 +64,33 @@ using HttpResponseMessage empty = await client.GetAsync("/empty", ct);
 Check(empty.StatusCode == HttpStatusCode.NoContent && empty.Content.Headers.ContentType is null &&
     (await empty.Content.ReadAsByteArrayAsync(ct)).Length == 0, "Marker success must be empty.");
 
-DefaultHttpContext negative = new() { RequestServices = app.Services };
-using MemoryStream body = new();
-negative.Response.Body = body;
-HttpResult unregistered = Result.Failure<Receipt>(Error.Validation("Order.Unknown")
-    .WithMetadata("custom", new NotInJsonContext("unregistered")))
-    .ToJsonHttpResult(SmokeJsonContext.Default.Receipt, SmokeJsonContext.Default.ProblemDetails);
-try {
-    await unregistered.ExecuteAsync(negative);
-    throw new InvalidOperationException("Unregistered extension unexpectedly serialized.");
-}
-catch(NotSupportedException ex) when(ex.Message.Contains(nameof(NotInJsonContext), StringComparison.Ordinal)) {
-    // A missing host registration is a serialization error; it must not select reflection.
-}
+await CheckMissingMetadataAsync(Result.Failure<Receipt>(Error.Validation("Order.Unknown")
+    .WithMetadata("custom", new NotInJsonContext("unregistered"))), app.Services);
+
+Result<Receipt> lateFailure = new List<Error> {
+    Error.Validation("Order.First").WithMetadata("large", new string('x', 65_536)),
+    Error.Validation("Order.Second").WithMetadata("late", new NotInJsonContext("nested"))
+};
+await CheckMissingMetadataAsync(lateFailure, app.Services);
 
 await app.StopAsync(ct);
 Console.WriteLine("Results Native AOT smoke passed: package-only typed success, multi-error problem and typed extension, 204, missing metadata.");
+
+static async Task CheckMissingMetadataAsync(Result<Receipt> failure, IServiceProvider services) {
+    DefaultHttpContext context = new() { RequestServices = services };
+    using MemoryStream body = new();
+    context.Response.Body = body;
+    HttpResult response = failure.ToJsonHttpResult(SmokeJsonContext.Default.Receipt, SmokeJsonContext.Default.ProblemDetails);
+    try {
+        await response.ExecuteAsync(context);
+        throw new InvalidOperationException("Unregistered extension unexpectedly serialized.");
+    }
+    catch(NotSupportedException ex) when(ex.Message.Contains(nameof(NotInJsonContext), StringComparison.Ordinal)) {
+        Check(!context.Response.HasStarted && context.Response.StatusCode == StatusCodes.Status200OK &&
+              context.Response.ContentType is null && body.Length == 0,
+            "Missing metadata must not start or mutate the HTTP response.");
+    }
+}
 
 static Result<Receipt> InvalidOrder() => new List<Error> {
     Error.Validation("Order.Quantity", "Quantity is required.").WithMetadata("inventory", new Inventory("north", 3)),
