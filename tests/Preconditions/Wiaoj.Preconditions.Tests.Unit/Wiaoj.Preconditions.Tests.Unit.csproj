@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" />
+    <ProjectReference Include="../../../src/Preconditions/Wiaoj.Preconditions/Wiaoj.Preconditions.csproj" />
+    <Using Include="Xunit" />
+  </ItemGroup>
+</Project>

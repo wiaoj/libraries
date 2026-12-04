@@ -27,6 +27,7 @@
       "tests/Pagination/Wiaoj.Pagination.OpenApi.Tests.Integration/Wiaoj.Pagination.OpenApi.Tests.Integration.csproj",
       "tests/Pagination/Wiaoj.Pagination.OpenApi.Tests.Unit/Wiaoj.Pagination.OpenApi.Tests.Unit.csproj",
       "tests/Pagination/Wiaoj.Pagination.Tests.Unit/Wiaoj.Pagination.Tests.Unit.csproj",
+      "tests/Preconditions/Wiaoj.Preconditions.Tests.Unit/Wiaoj.Preconditions.Tests.Unit.csproj",
       "tests/Primitives/Wiaoj.Primitives.Tests.Unit/Wiaoj.Primitives.Tests.Unit.csproj",
       "tests/Querying/Wiaoj.Querying.AspNetCore.Tests.Unit/Wiaoj.Querying.AspNetCore.Tests.Unit.csproj",
       "tests/Querying/Wiaoj.Querying.OpenApi.Tests.Unit/Wiaoj.Querying.OpenApi.Tests.Unit.csproj",

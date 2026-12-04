@@ -11,9 +11,9 @@ public static partial class Preca {
     /// <param name="minimum">The exclusive lower bound.</param>
     /// <param name="maximum">The exclusive upper bound.</param>
     /// <param name="paramName">The name of the parameter being validated. This parameter is automatically populated by the compiler.</param>
-    /// <exception cref="PrecaArgumentOutOfRangeException">Thrown when <paramref name="argument"/> is less than or equal to <paramref name="minimum"/>, or greater than or equal to <paramref name="maximum"/>. Inherits from <see cref="ArgumentOutOfRangeException"/>.</exception>
+    /// <exception cref="PrecaArgumentOutOfRangeException">Thrown when <paramref name="argument"/> does not compare strictly within the range. Inherits from <see cref="ArgumentOutOfRangeException"/>.</exception>
     /// <remarks>
-    /// Use this method to ensure numeric values fall strictly between specified bounds without including the boundary endpoints.
+    /// Unordered values or bounds (such as NaN) and inverted bounds are rejected.
     /// </remarks>
     [DebuggerStepThrough, StackTraceHidden]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -24,7 +24,7 @@ public static partial class Preca {
         Preca.ThrowIfNull(minimum, nameof(minimum));
         Preca.ThrowIfNull(maximum, nameof(maximum));
 
-        if(argument <= minimum || argument >= maximum) {
+        if(!(argument > minimum && argument < maximum)) {
             Thrower.ThrowPrecaArgumentOutOfRangeException(paramName, argument, $"Value must be strictly between {minimum} and {maximum} (exclusive).");
         }
     }
@@ -54,7 +54,7 @@ public static partial class Preca {
         Preca.ThrowIfNull(maximum, nameof(maximum));
         Preca.ThrowIfNull(exceptionFactory);
 
-        if(argument <= minimum || argument >= maximum) {
+        if(!(argument > minimum && argument < maximum)) {
             Thrower.ThrowFromFactory(exceptionFactory);
         }
     }
@@ -85,7 +85,7 @@ public static partial class Preca {
         Preca.ThrowIfNull(exceptionFactory);
         Preca.ThrowIfNull(state);
 
-        if(argument <= minimum || argument >= maximum) {
+        if(!(argument > minimum && argument < maximum)) {
             Thrower.ThrowFromFactory(state, exceptionFactory);
         }
     }
@@ -113,7 +113,7 @@ public static partial class Preca {
         Preca.ThrowIfNull(minimum, nameof(minimum));
         Preca.ThrowIfNull(maximum, nameof(maximum));
 
-        if(argument <= minimum || argument >= maximum) {
+        if(!(argument > minimum && argument < maximum)) {
             Thrower.ThrowException<TException>();
         }
     }
