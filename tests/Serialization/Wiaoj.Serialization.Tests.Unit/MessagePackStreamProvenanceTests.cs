@@ -47,6 +47,28 @@ public sealed class MessagePackStreamProvenanceTests {
         Assert.True(runtime.CanWrite);
     }
 
+    [Theory]
+    [InlineData("CanSeek", "io")]
+    [InlineData("CanSeek", "canceled")]
+    [InlineData("Length", "io")]
+    [InlineData("Length", "canceled")]
+    [InlineData("Position", "io")]
+    [InlineData("Position", "canceled")]
+    public async Task CallerSeekMetadataFaultSurvivesGenericAndRuntimeReading(string member, string kind) {
+        using ServiceProvider provider = Build();
+        ISerializer<ContractKey> serializer = provider.GetRequiredService<ISerializer<ContractKey>>();
+        byte[] payload = serializer.Serialize("sample");
+        Exception fault = CreateFault(kind);
+
+        using var generic = new FaultingSeekMetadata(payload, member, fault);
+        await AssertIdentity(fault, async () => await serializer.TryDeserializeAsync<string>(generic, Ct));
+        Assert.True(generic.CanRead);
+
+        using var runtime = new FaultingSeekMetadata(payload, member, fault);
+        await AssertIdentity(fault, async () => await serializer.DeserializeAsync(runtime, typeof(string), Ct));
+        Assert.True(runtime.CanRead);
+    }
+
     [Fact]
     public async Task CodecTruncationStillReturnsFalseWithoutClosingTheCallerStream() {
         using ServiceProvider provider = Build();
@@ -194,6 +216,16 @@ public sealed class MessagePackStreamProvenanceTests {
 
         public string Deserialize(ref global::MessagePack.MessagePackReader reader,
             global::MessagePack.MessagePackSerializerOptions options) => throw failure;
+    }
+
+    private sealed class FaultingSeekMetadata(byte[] payload, string member, Exception fault)
+        : MemoryStream(payload, writable: false) {
+        public override bool CanSeek => member == nameof(CanSeek) ? throw fault : base.CanSeek;
+        public override long Length => member == nameof(Length) ? throw fault : base.Length;
+        public override long Position {
+            get => member == nameof(Position) ? throw fault : base.Position;
+            set => base.Position = value;
+        }
     }
 
     private sealed class SeekableSource(byte[] bytes) : MemoryStream(bytes, writable: false);

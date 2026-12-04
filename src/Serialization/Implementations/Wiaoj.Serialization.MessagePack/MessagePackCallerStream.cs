@@ -6,12 +6,40 @@ namespace Wiaoj.Serialization.MessagePack;
 // Never owns the caller's stream and never classifies a codec exception by type alone.
 internal sealed class MessagePackCallerStream(Stream stream) : Stream {
     public override bool CanRead => stream.CanRead;
-    public override bool CanSeek => stream.CanSeek;
+
+    public override bool CanSeek {
+        get {
+            try {
+                return stream.CanSeek;
+            }
+            catch(Exception ex) when(IsCallerFailure(ex)) {
+                throw new Failure(ex);
+            }
+        }
+    }
+
     public override bool CanWrite => stream.CanWrite;
-    public override long Length => stream.Length;
+
+    public override long Length {
+        get {
+            try {
+                return stream.Length;
+            }
+            catch(Exception ex) when(IsCallerFailure(ex)) {
+                throw new Failure(ex);
+            }
+        }
+    }
 
     public override long Position {
-        get => stream.Position;
+        get {
+            try {
+                return stream.Position;
+            }
+            catch(Exception ex) when(IsCallerFailure(ex)) {
+                throw new Failure(ex);
+            }
+        }
         set {
             try {
                 stream.Position = value;
