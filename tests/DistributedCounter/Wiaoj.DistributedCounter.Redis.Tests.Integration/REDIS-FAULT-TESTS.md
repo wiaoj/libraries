@@ -8,7 +8,7 @@ Do not point this suite at a shared or production Redis instance.
 
 ```shell
 dotnet test --project tests/DistributedCounter/Wiaoj.DistributedCounter.Redis.Tests.Integration \
-  --configuration Release -- --filter-class '*RedisBufferedCounterRecoveryTests'
+  --configuration Release --filter-class '*RedisCrossProcessRecoveryTests'
 ```
 
 - **Healthy concurrent writes:** Three isolated DI providers, counters and
@@ -32,7 +32,30 @@ dotnet test --project tests/DistributedCounter/Wiaoj.DistributedCounter.Redis.Te
   Redis batch with successful siblings and one overflow. Successful replies are
   retained and the error's outcome is unknown, not assumed non-applied.
 
+## Three-process proof
+
+`RedisCrossProcessRecoveryTests` launches three independent .NET processes,
+each owning a distinct DI container, buffered counter, and Redis connection.
+The parent verifies three different child PIDs and waits for all initial reads
+before authorizing writes. Each child flushes at its own deterministic batch
+boundaries; the test does not depend on background-timer ordering. The same
+fixture relay isolates one child while the other two remain connected. The
+parent independently confirms the exact persisted sum and both outage outcomes:
+a known-unsent mutation is requeued, while a committed mutation with no returned
+acknowledgement is quarantined. After the other writers stop at a barrier, the
+faulted child explicitly reconciles from the observed value. All three
+acknowledge the final Redis value before exiting with status zero.
+
 These tests do **not** prove exactly-once delivery, recovery of in-memory state
 across a process crash, automatic drift convergence without a new acknowledged
-write, or behavior of separate application processes, Redis Cluster or failover.
-They also do not add a latency, throughput or allocation SLA.
+write, or behavior under Redis Cluster or failover.
+
+## Benchmark scope still open
+
+`Wiaoj.Benchmarks.DistributedCounter` is already in the repository solution and
+uses BenchmarkDotNet with a memory diagnoser. Its two existing benchmarks
+compare one buffered increment and one immediate increment against in-memory
+storage. The working-set recovery test is correctness evidence, not a throughput
+test. The existing benchmark does not measure alternate CounterKey lookup,
+the GetValuesAsync pooling path, or an independently sustained 100,000
+operations/second workload. No allocation or throughput SLA is claimed here.
