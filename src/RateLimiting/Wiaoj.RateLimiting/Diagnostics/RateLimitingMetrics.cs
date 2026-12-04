@@ -32,6 +32,17 @@ internal static class RateLimitingMetrics {
         unit: "ms",
         description: "Time in milliseconds requests spent waiting in traffic-shaping queues before execution.");
 
+    private static readonly Counter<long> StoreFallbackCounter = Meter.CreateCounter<long>(
+        name: "rate_limit.store.fail_open",
+        unit: "{decision}",
+        description: "Rate limit decisions allowed without a confirmed counter result.");
+
+    public static void RecordStoreFallback(string policy, string reason) {
+        if(StoreFallbackCounter.Enabled) {
+            StoreFallbackCounter.Add(1, new("rate_limit.policy", policy), new("rate_limit.failure", reason));
+        }
+    }
+
     public static void RecordDecision(string policy, string algorithm, bool isAllowed, int cost) {
         if(!DecisionsCounter.Enabled && !CostCounter.Enabled) {
             return;

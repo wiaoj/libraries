@@ -13,6 +13,12 @@ public sealed class RateLimiterAspNetCoreOptions {
     public IRateLimitKeySelector<HttpContext> KeySelector { get; set; } = new ClientIpKeySelector();
 
     /// <summary>
+    /// Optionally supplies ordered named policy/key pairs for a request. A null result uses normal endpoint routing.
+    /// A nonempty result replaces the normal policy and key, using the same resolved cost for every tier.
+    /// </summary>
+    public Func<HttpContext, IReadOnlyList<RateLimitTier>?>? ResolveTiers { get; set; }
+
+    /// <summary>
     /// Gets or sets the default fallback cost resolver when no endpoint metadata is specified.
     /// </summary>
     public Func<HttpContext, int> DefaultCostResolver { get; set; } = static _ => 1;
@@ -26,11 +32,6 @@ public sealed class RateLimiterAspNetCoreOptions {
     /// Gets or sets whether to write IETF RateLimit-* draft headers.
     /// </summary>
     public bool EnableIetfHeaders { get; set; } = true;
-
-    /// <summary>
-    /// Gets or sets whether to return an RFC 7807/9457 ProblemDetails JSON payload on 429 rejections.
-    /// </summary>
-    public bool UseProblemDetails { get; set; } = true;
 
     /// <summary>
     /// Custom delegate to enrich or modify the generated <see cref="ProblemDetails"/> before it is serialized.

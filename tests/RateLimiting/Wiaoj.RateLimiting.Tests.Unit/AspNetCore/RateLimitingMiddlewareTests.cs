@@ -54,7 +54,6 @@ public sealed class RateLimitingMiddlewareTests {
             MockRateLimiter limiter = new(RateLimitDecision.Denied(TimeSpan.FromTicks(ticks), remaining: 0));
 
             RateLimiterAspNetCoreOptions options = new() {
-                UseProblemDetails = true,
                 EnableIetfHeaders = true
             };
 
@@ -75,6 +74,7 @@ public sealed class RateLimitingMiddlewareTests {
             Assert.Equal(expectedHeader, context.Response.Headers[RateLimitConstants.Headers.RateLimitReset]);
             Assert.Equal("0", context.Response.Headers[RateLimitConstants.Headers.RateLimitRemaining]);
             Assert.Equal(RateLimitConstants.ContentTypes.ProblemJson, context.Response.ContentType);
+            Assert.Equal("no-store", context.Response.Headers.CacheControl.ToString());
 
             // Assert: RFC 7807/9457 ProblemDetails Payload
             context.Response.Body.Seek(0, SeekOrigin.Begin);
@@ -96,8 +96,7 @@ public sealed class RateLimitingMiddlewareTests {
             // Arrange
             MockRateLimiter limiter = new(RateLimitDecision.Denied(TimeSpan.FromSeconds(10)));
             RateLimiterAspNetCoreOptions options = new() {
-                StatusCode = StatusCodes.Status503ServiceUnavailable,
-                UseProblemDetails = false
+                StatusCode = StatusCodes.Status503ServiceUnavailable
             };
 
             RateLimitingMiddleware middleware = new(
@@ -120,7 +119,6 @@ public sealed class RateLimitingMiddlewareTests {
             // Arrange
             MockRateLimiter limiter = new(RateLimitDecision.Denied(TimeSpan.FromSeconds(10)));
             RateLimiterAspNetCoreOptions options = new() {
-                UseProblemDetails = true,
                 ProblemDetailsCustomizer = (problem, _, _) => {
                     problem.Extensions["securityViolation"] = true;
                     problem.Extensions["traceId"] = "trace_abc_999";
@@ -289,6 +287,76 @@ public sealed class RateLimitingMiddlewareTests {
             // Assert: Targeted named policy was evaluated
             Assert.Equal("strict_auth", limiter.LastPolicyAcquired);
         }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RequestTiers_UseDistinctKeys_AndShortCircuitInOrder(bool denyFirst) {
+        TierRecordingLimiter limiter = new(denyFirst);
+        RateLimiterAspNetCoreOptions options = new() {
+            ResolveTiers = static _ => [
+                new("client", "client-a"),
+                new("organization", "org-b")
+            ],
+            DefaultCostResolver = static _ => 2,
+        };
+        int next = 0;
+        RateLimitingMiddleware middleware = new(_ => {
+            next++;
+            return Task.CompletedTask;
+        }, limiter, new TestOptionsMonitor<RateLimiterAspNetCoreOptions>(options));
+        DefaultHttpContext context = new();
+        using MemoryStream response = new();
+        context.Response.Body = response;
+
+        await middleware.InvokeAsync(context);
+
+        Assert.Equal(("client", "client-a", 2), limiter.Calls[0]);
+        if(denyFirst) {
+            Assert.Single(limiter.Calls);
+            Assert.Equal(429, context.Response.StatusCode);
+            Assert.Equal("3", context.Response.Headers.RetryAfter.ToString());
+            Assert.Equal(0, next);
+        }
+        else {
+            Assert.Equal(2, limiter.Calls.Count);
+            Assert.Equal(("organization", "org-b", 2), limiter.Calls[1]);
+            Assert.Equal(1, next);
+        }
+    }
+
+    [Fact]
+    public async Task RequestTiers_ValidatesAllTiersBeforeChargingAndNullKeepsDefaultPolicy() {
+        TierRecordingLimiter limiter = new(denyFirst: false);
+        RateLimiterAspNetCoreOptions options = new() {
+            ResolveTiers = static _ => [new("client", "client-a"), default]
+        };
+        RateLimitingMiddleware middleware = new(static _ => Task.CompletedTask, limiter,
+            new TestOptionsMonitor<RateLimiterAspNetCoreOptions>(options));
+
+        await Assert.ThrowsAnyAsync<ArgumentException>(() => middleware.InvokeAsync(new DefaultHttpContext()));
+        Assert.Empty(limiter.Calls);
+
+        options.ResolveTiers = static _ => null;
+        await middleware.InvokeAsync(new DefaultHttpContext());
+        Assert.Equal(("default", "ip:unknown_ip", 1), Assert.Single(limiter.Calls));
+    }
+
+    private sealed class TierRecordingLimiter(bool denyFirst) : IRateLimiter {
+        public List<(string Policy, string Key, int Cost)> Calls { get; } = [];
+
+        public ValueTask<RateLimitDecision> TryAcquireAsync(string key, int cost = 1, CancellationToken cancellationToken = default) {
+            return this.TryAcquireAsync("default", key, cost, cancellationToken);
+        }
+
+        public ValueTask<RateLimitDecision> TryAcquireAsync(
+            string policyName, string key, int cost = 1, CancellationToken cancellationToken = default) {
+            this.Calls.Add((policyName, key, cost));
+            return ValueTask.FromResult(denyFirst ? RateLimitDecision.Denied(TimeSpan.FromSeconds(3)) : RateLimitDecision.Allowed());
+        }
+
+        public IRateLimitAlgorithm GetPolicy(string policyName) => throw new NotSupportedException();
     }
 
     private sealed class MockRateLimiter(RateLimitDecision outcome) : IRateLimiter {

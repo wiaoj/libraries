@@ -64,12 +64,7 @@ internal sealed class RateLimitingMiddleware {
             cost = Math.Max(1, options.DefaultCostResolver(context));
         }
 
-        string key = options.KeySelector.GetKey(context);
-
-        // 3. Policy Seçimi ve Limit Kontrolü (Named vs Default)
-        RateLimitDecision decision = metadata?.PolicyName is not null
-            ? await this._rateLimiter.TryAcquireAsync(metadata.PolicyName, key, cost, context.RequestAborted).ConfigureAwait(false)
-            : await this._rateLimiter.TryAcquireAsync(key, cost, context.RequestAborted).ConfigureAwait(false);
+        RateLimitDecision decision = await this.AcquireAsync(context, options, metadata, cost).ConfigureAwait(false);
 
         // 4. İzin Verildi (200 OK Path)
         if(decision.IsAllowed) {
@@ -105,13 +100,23 @@ internal sealed class RateLimitingMiddleware {
             return;
         }
 
-        if(options.UseProblemDetails) {
-            await WriteProblemDetailsResponseAsync(context, options, decision, retryAfterSeconds).ConfigureAwait(false);
-            return;
+        context.Response.Headers.CacheControl = "no-store";
+        await WriteProblemDetailsResponseAsync(context, options, decision, retryAfterSeconds).ConfigureAwait(false);
+    }
+
+    private async ValueTask<RateLimitDecision> AcquireAsync(
+        HttpContext context, RateLimiterAspNetCoreOptions options, RateLimitMetadata? metadata, int cost) {
+        IReadOnlyList<RateLimitTier>? tiers = options.ResolveTiers?.Invoke(context);
+        if(tiers is null) {
+            string key = options.KeySelector.GetKey(context);
+            return metadata?.PolicyName is not null
+                ? await this._rateLimiter.TryAcquireAsync(metadata.PolicyName, key, cost, context.RequestAborted).ConfigureAwait(false)
+                : await this._rateLimiter.TryAcquireAsync(key, cost, context.RequestAborted).ConfigureAwait(false);
         }
 
-        context.Response.ContentType = RateLimitConstants.ContentTypes.PlainText;
-        await context.Response.WriteAsync("Too Many Requests. Please try again later.", context.RequestAborted).ConfigureAwait(false);
+        RateLimitTierDecision result = await this._rateLimiter.TryAcquireTiersAsync(
+            tiers, cost, context.RequestAborted).ConfigureAwait(false);
+        return result.Decision;
     }
 
     private static async Task WriteProblemDetailsResponseAsync(

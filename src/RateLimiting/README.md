@@ -179,7 +179,6 @@ builder.Services.AddWiaojRateLimiting(limiter => {
     // Configure ASP.NET Core middleware options
     limiter.WithAspNetCore(options => {
         options.KeySelector = new ClientIpKeySelector(prefix: "ip:");
-        options.UseProblemDetails = true;
     });
 });
 

@@ -55,7 +55,6 @@ builder.Services.AddWiaojRateLimiting(limiter => {
         options.KeySelector = new ClientIpKeySelector(prefix: "ip:");
         options.StatusCode = StatusCodes.Status429TooManyRequests;
         options.EnableIetfHeaders = true;
-        options.UseProblemDetails = true;
     });
 });
 
@@ -172,7 +171,6 @@ When a request is rejected, the middleware formats the response according to con
 
 ```csharp
 limiter.WithAspNetCore(options => {
-    options.UseProblemDetails = true;
     options.ProblemDetailsCustomizer = (problem, context, decision) => {
         problem.Extensions["traceId"] = context.TraceIdentifier;
         problem.Extensions["policy"] = "auth";
@@ -196,3 +194,25 @@ limiter.WithAspNetCore(options => {
 ## License
 
 This project is licensed under the MIT License.
+### Edge policies: address keys and ordered tiers
+
+Set `KeySelector = new ClientIpKeySelector("edge-v2:", groupIpv6By64: true)`
+to group native IPv6 addresses by /64. In this mode IPv4 and mapped IPv4
+produce the same full-address key. The default still uses the full address.
+This selector reads the connection address; configure trusted forwarding in
+your application before rate limiting if needed. Use a new prefix when
+changing key formats if old and new clients share a store.
+
+Use `ResolveTiers` from application code to select ordered `RateLimitTier`
+policy/key pairs (for example, client then organization). Return null to keep
+the existing default or named policy. Each tier uses the normal request cost.
+A rejection stops evaluation immediately; earlier accepted tiers are not
+rolled back if a later tier rejects, and the remaining header is for the
+deciding tier, not an aggregate. Configure routing/identity rules in the host.
+
+
+The built-in rejection is RFC 9457 Problem Details (`application/problem+json`)
+and is not cacheable. Keep default 429 and use `ProblemDetailsCustomizer`
+to add public metadata; `Retry-After` is written when the decision supplies a
+delay. An explicitly configured `OnRejectedAsync` replaces the response
+body, so the application's handler owns its format.

@@ -177,3 +177,37 @@ The in-process sliding-window log prunes idle keys automatically, including keys
 Maintenance examines up to 256 tracked keys per tick, with a tick interval of one quarter of the window clamped to
 1–30 seconds. Larger key sets can need multiple ticks; this is not a hard cap on keys that still have live quota state.
 A timestamp exactly at the rolling-window boundary still counts, even during cleanup. No Redis or policy changes apply.
+
+### Opt-in counter-store timeout and cooldown
+
+Create one `RateLimitStoreGuard` per counter store to share the cooldown among
+all its policies. Pass it to `WithStoreFailureGuard(guard)` when constructing
+those policies. Supply the clock, asynchronous wait bound, positive cooldown
+and a predicate specific to that backend's failures. Do not add an outer
+`WithFailOpen()` if you want only those selected failures to fall back.
+
+While paused, requests are allowed without a confirmed count; a missing or
+late count is not a quota guarantee. Cancellation of a timed-out backend
+operation is best effort and the guard does not retry it. Caller cancellation
+still propagates. Observe `rate_limit.store.fail_open`, tagged by policy and
+cause, before opting a policy into this availability tradeoff.
+
+
+### Ordered policies with different keys
+
+A worker can call the same ordered tier API as ASP.NET Core:
+
+```csharp
+RateLimitTierDecision result = await limiter.TryAcquireTiersAsync(
+    [new("client", clientId), new("organization", organizationId)],
+    cost: 1,
+    cancellationToken);
+
+if (!result.Decision.IsAllowed) {
+    // Handle denial using this worker's retry or queue policy.
+}
+```
+
+The first denial ends evaluation. Earlier successful tiers are not rolled
+back. The result identifies the denying policy, not the counter key, and
+contains the deciding tier's remaining quota rather than a combined quota.
