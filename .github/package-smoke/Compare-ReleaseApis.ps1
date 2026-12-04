@@ -18,7 +18,7 @@ function Get-ReleaseProjects([string] $Root) {
 }
 
 function Get-Assembly([string] $Project, [string] $ExpectedFramework) {
-    $properties = Invoke-DotNet msbuild $Project -nologo -p:Configuration=Release '-getProperty:TargetFramework,TargetFrameworks,TargetPath' |
+    $properties = Invoke-DotNet msbuild $Project -nologo '-p:Configuration=Release' '-getProperty:TargetFramework,TargetFrameworks,TargetPath' |
         ConvertFrom-Json
     $framework = $properties.Properties.TargetFramework
     if (-not $framework) {
@@ -26,7 +26,7 @@ function Get-Assembly([string] $Project, [string] $ExpectedFramework) {
             throw "Unexpected target framework list for ${Project}: $($properties.Properties.TargetFrameworks)"
         }
         $framework = $ExpectedFramework
-        $target = Invoke-DotNet msbuild $Project -nologo -p:Configuration=Release "-p:TargetFramework=$framework" -getProperty:TargetPath
+        $target = Invoke-DotNet msbuild $Project -nologo '-p:Configuration=Release' "-p:TargetFramework=$framework" '-getProperty:TargetPath'
     } else {
         $target = $properties.Properties.TargetPath
     }
@@ -74,7 +74,7 @@ Write-Host "Comparing $($projects.Count) release-filter projects."
 foreach ($checkout in @($Baseline, $root)) {
     Push-Location $checkout
     try {
-        Invoke-DotNet build Wiaoj.Publish.slnf -c Release -p:GeneratePackageOnBuild=false -p:CopyLocalLockFileAssemblies=true
+        Invoke-DotNet build Wiaoj.Publish.slnf -c Release '-p:GeneratePackageOnBuild=false' '-p:CopyLocalLockFileAssemblies=true'
     } finally {
         Pop-Location
     }
