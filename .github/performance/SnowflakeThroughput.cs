@@ -4,8 +4,8 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using Wiaoj.Primitives.Snowflake;
 
-// Diagnostic only: use the same workload as node 7 in SnowflakePerformanceTests.
-// The original integration with the test runner and its threshold stay unchanged.
+// Diagnostic only: retain the workload from the retired single-thread test case.
+// The historical threshold is printed as context, never enforced.
 const int warmup = 50_000;
 const int operations = 3_000_000;
 const int minimum = 8_000_000;
