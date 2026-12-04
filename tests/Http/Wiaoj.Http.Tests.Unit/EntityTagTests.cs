@@ -2,6 +2,24 @@ namespace Wiaoj.Http.Tests.Unit;
 
 public sealed class EntityTagTests {
     [Theory]
+    [InlineData(null, "\"v1\"", false)]
+    [InlineData("\t* ", "W/\"v1\"", true)]
+    [InlineData("*", "invalid", false)]
+    [InlineData("*", null, false)]
+    [InlineData("*, \"other\"", "\"v1\"", false)]
+    [InlineData("\"v1\"", "W/\"v1\"", true)]
+    [InlineData("W/\"v1\"", "\"v1\"", true)]
+    [InlineData("w/\"v1\"", "\"v1\"", false)]
+    [InlineData("\"v1\"", "w/\"v1\"", false)]
+    [InlineData("\"V1\"", "W/\"v1\"", false)]
+    [InlineData(", invalid, W/\"old,tag\", \"new,tag\",", " W/\"new,tag\"\t", true)]
+    [InlineData("W/\"\"", "\"\"", true)]
+    [InlineData("\"a b\"", "\"a b\"", false)]
+    public void Raw_if_none_match_preserves_strict_weak_matching(string? condition, string? current, bool expected) {
+        Assert.Equal(expected, EntityTag.MatchesIfNoneMatch(condition, current));
+    }
+
+    [Theory]
     [InlineData("\"abc\"", "abc", false)]
     [InlineData("W/\"abc\"", "abc", true)]
     [InlineData(" \tW/\"abc\" \t", "abc", true)]

@@ -8,6 +8,24 @@ public sealed class HttpAllocationCollection;
 [Collection(nameof(HttpAllocationCollection))]
 public sealed class HttpAllocationTests {
     [Fact]
+    public void Raw_if_none_match_scans_without_materializing_the_current_or_candidate_tags() {
+        const int iterations = 1000;
+        const string condition = "\"other\", W/\"target,tag\"";
+        const string current = "\"target,tag\"";
+        for(int i = 0; i < iterations; i++) _ = EntityTag.MatchesIfNoneMatch(condition, current);
+
+        int matches = 0;
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for(int i = 0; i < iterations; i++) {
+            if(EntityTag.MatchesIfNoneMatch(condition, current)) matches++;
+        }
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Equal(iterations, matches);
+        Assert.Equal(0, allocated);
+    }
+
+    [Fact]
     public void Strong_and_weak_condition_scanners_do_not_allocate_after_warmup() {
         var tag = EntityTag.Strong("v1");
         var conditions = new RequestPreconditions { IfMatch = "\"other\", \"v1\"", IfNoneMatch = "W/\"v1\"" };
