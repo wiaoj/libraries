@@ -738,4 +738,63 @@ public sealed class StaleJobRecoveryServiceTests {
     }
 
     #endregion
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Reload_failure_defers_recovery_and_missing_row_is_not_enqueued(bool missing) {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        FakeTimeProvider clock = new();
+        InMemoryWebhookStore backing = new(clock);
+        FakeWebhookTransport transport = new();
+        WebhookJobRecord stale = new(WebhookJobId.New(), WebhookTestFactory.CreateEndpointId("reload-case"),
+            "order.created", "{\"OrderId\":\"ORD-1\",\"Amount\":42.50}", clock.GetUtcNow().AddMinutes(-5)) {
+            Status = WebhookJobStatus.InFlight,
+            LockedBy = "prior",
+            LockExpiresAt = clock.GetUtcNow().AddMinutes(-1)
+        };
+        await backing.SaveAsync(stale, ct);
+        ReloadingStore store = new(backing, missing);
+        StaleJobRecoveryService recovery = WebhookTestFactory.CreateRecoveryService(store, transport, timeProvider: clock,
+            recoveryOptions: new WebhookRecoveryOptions { RecoveryLeaseDuration = TimeSpan.FromSeconds(10) });
+
+        Assert.Equal(0, await recovery.SweepAndRecoverAsync(ct));
+        Assert.Empty(transport.EnqueuedJobs);
+        Assert.Equal(WebhookJobStatus.InFlight, (await backing.GetJobAsync(stale.Id, ct))!.Status);
+
+        if(!missing) {
+            clock.Advance(TimeSpan.FromMinutes(1));
+            Assert.Equal(1, await recovery.SweepAndRecoverAsync(ct));
+            Assert.Equal(stale.Id, Assert.Single(transport.EnqueuedJobs).Job.Id);
+        }
+    }
+
+    private sealed class ReloadingStore(InMemoryWebhookStore inner, bool missing) : IWebhookStore {
+        private int _reloads;
+        public Task SaveAsync(WebhookJobRecord job, CancellationToken cancellationToken = default) => inner.SaveAsync(job, cancellationToken);
+        public Task SaveBatchAsync(IReadOnlyList<WebhookJobRecord> jobs, CancellationToken cancellationToken = default) => inner.SaveBatchAsync(jobs, cancellationToken);
+        public Task<WebhookJobRecord?> GetJobAsync(WebhookJobId jobId, CancellationToken cancellationToken = default) =>
+            Interlocked.Increment(ref this._reloads) == 1
+                ? missing ? Task.FromResult<WebhookJobRecord?>(null) : Task.FromException<WebhookJobRecord?>(new IOException("temporary reload failure"))
+                : inner.GetJobAsync(jobId, cancellationToken);
+        public Task<IReadOnlyList<WebhookJobRecord>> GetHistoryByEndpointAsync(WebhookEndpointId endpointId, CancellationToken cancellationToken = default) =>
+            inner.GetHistoryByEndpointAsync(endpointId, cancellationToken);
+        public Task UpdateStatusAsync(WebhookJobId jobId, WebhookJobStatus status, CancellationToken cancellationToken = default) =>
+            inner.UpdateStatusAsync(jobId, status, cancellationToken);
+        public Task UpdateStatusAsync(WebhookJobId jobId, WebhookJobStatus status, DateTimeOffset? nextAttemptAt, CancellationToken cancellationToken = default) =>
+            inner.UpdateStatusAsync(jobId, status, nextAttemptAt, cancellationToken);
+        public Task<bool> TryClaimLeaseAsync(WebhookJobId jobId, string instanceId, TimeSpan duration, CancellationToken cancellationToken = default) =>
+            inner.TryClaimLeaseAsync(jobId, instanceId, duration, cancellationToken);
+        public Task RecordAttemptAsync(WebhookJobId jobId, WebhookDeliveryAttempt attempt, CancellationToken cancellationToken = default) =>
+            inner.RecordAttemptAsync(jobId, attempt, cancellationToken);
+        public Task<IReadOnlyList<WebhookJobRecord>> GetStaleJobsAsync(DateTimeOffset? inFlightThreshold,
+            DateTimeOffset? queuedThreshold, DateTimeOffset? retryingDueThreshold, int maxCount, CancellationToken cancellationToken = default) =>
+            inner.GetStaleJobsAsync(inFlightThreshold, queuedThreshold, retryingDueThreshold, maxCount, cancellationToken);
+        public Task<IReadOnlyList<WebhookJobRecord>> GetDeadLetteredJobsAsync(int maxCount, CancellationToken cancellationToken = default) =>
+            inner.GetDeadLetteredJobsAsync(maxCount, cancellationToken);
+        public Task<IReadOnlyList<WebhookJobRecord>> GetDeadLetteredJobsAsync(WebhookEndpointId endpointId, int maxCount, CancellationToken cancellationToken = default) =>
+            inner.GetDeadLetteredJobsAsync(endpointId, maxCount, cancellationToken);
+        public Task<int> PruneJobsAsync(DateTimeOffset deliveredBefore, DateTimeOffset deadLetteredBefore, int batchSize, CancellationToken cancellationToken = default) =>
+            inner.PruneJobsAsync(deliveredBefore, deadLetteredBefore, batchSize, cancellationToken);
+    }
 }
