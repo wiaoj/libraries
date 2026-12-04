@@ -34,10 +34,21 @@ public sealed class IdentifierGenerator : IIncrementalGenerator {
 
         List<DiagnosticInfo> diagnostics = [];
         IdentifierValueKind kind = IdentifierValueKind.Snowflake;
+        IdentifierCodecKind codec = IdentifierCodecKind.Current;
         foreach(KeyValuePair<string, TypedConstant> argument in attribute.NamedArguments) {
-            if(argument.Key == "Kind" && argument.Value.Value is int selected) {
-                kind = (IdentifierValueKind)selected;
+            if(argument.Value.Value is not int selected) {
+                continue;
             }
+
+            if(argument.Key == "Kind") {
+                kind = (IdentifierValueKind)selected;
+            } else if(argument.Key == "Codec") {
+                codec = (IdentifierCodecKind)selected;
+            }
+        }
+
+        if(codec is not (IdentifierCodecKind.Current or IdentifierCodecKind.Plain)) {
+            diagnostics.Add(new DiagnosticInfo(Diagnostics.InvalidCodec, location, symbol.Name));
         }
 
         if(kind is not (IdentifierValueKind.Snowflake or IdentifierValueKind.Guid or IdentifierValueKind.GuidV7)) {
@@ -59,7 +70,7 @@ public sealed class IdentifierGenerator : IIncrementalGenerator {
         string ns = symbol.ContainingNamespace.IsGlobalNamespace ? "" : symbol.ContainingNamespace.ToDisplayString();
         string accessibility = symbol.DeclaredAccessibility == Accessibility.Public ? "public" : "internal";
 
-        return new IdentifierTarget(ns, symbol.Name, accessibility, prefix ?? "", kind, location, new EquatableArray<DiagnosticInfo>([.. diagnostics]));
+        return new IdentifierTarget(ns, symbol.Name, accessibility, prefix ?? "", kind, codec, location, new EquatableArray<DiagnosticInfo>([.. diagnostics]));
     }
 
     /// <summary>Every declaration must be a <c>readonly partial record struct</c> with no parameter list of its own.</summary>

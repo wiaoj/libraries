@@ -52,7 +52,7 @@ internal sealed class EfCoreWebhookSubscriptionStore<TDbContext> : IWebhookSubsc
         await using WebhookDbContextLease<TDbContext> lease = Open();
         DbSet<WebhookSubscriptionEntity> set = lease.Context.Set<WebhookSubscriptionEntity>();
 
-        string id = subscription.Id.Value;
+        string id = subscription.Id.ToString();
         WebhookSubscriptionEntity? existing = await set
             .FirstOrDefaultAsync(s => s.Id == id, cancellationToken)
             .ConfigureAwait(false);
@@ -72,7 +72,7 @@ internal sealed class EfCoreWebhookSubscriptionStore<TDbContext> : IWebhookSubsc
     public async ValueTask DeleteSubscriptionAsync(WebhookSubscriptionId subscriptionId, CancellationToken cancellationToken = default) {
         await using WebhookDbContextLease<TDbContext> lease = Open();
 
-        string id = subscriptionId.Value;
+        string id = subscriptionId.ToString();
         await lease.Context.Set<WebhookSubscriptionEntity>()
             .Where(s => s.Id == id)
             .ExecuteDeleteAsync(cancellationToken)
@@ -83,7 +83,7 @@ internal sealed class EfCoreWebhookSubscriptionStore<TDbContext> : IWebhookSubsc
     public async ValueTask<WebhookSubscription?> GetSubscriptionAsync(WebhookSubscriptionId subscriptionId, CancellationToken cancellationToken = default) {
         await using WebhookDbContextLease<TDbContext> lease = Open();
 
-        string id = subscriptionId.Value;
+        string id = subscriptionId.ToString();
         WebhookSubscriptionEntity? entity = await lease.Context.Set<WebhookSubscriptionEntity>()
             .AsNoTracking()
             .FirstOrDefaultAsync(s => s.Id == id, cancellationToken)

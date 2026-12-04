@@ -9,12 +9,12 @@ Pure contracts, zero-allocation value objects, polymorphic delivery outcomes, an
 
 ## 📦 Features & Design Principles
 
-- **Zero-Allocation Domain Value Objects:** All primary identifiers (`WebhookPartitionKey`, `WebhookEndpointId`, `WebhookJobId`, `IdempotencyKey`, and `WebhookSignature`) are strongly-typed, immutable `readonly record struct`s implementing .NET 10 zero-allocation span parsing:
+- **Zero-Allocation Domain Value Objects:** All primary identifiers (`WebhookPartitionKey`, `WebhookEndpointId`, `WebhookJobId`, `IdempotencyKey`, and `WebhookSignature`) are strongly-typed, immutable `readonly record struct`s supporting span parsing and formatting:
   - `ISpanParsable<T>` & `IUtf8SpanParsable<T>`
   - `ISpanFormattable` & `IUtf8SpanFormattable`
-- **High-Performance Dictionary Lookups:** Implements `IAlternateEqualityComparer<ReadOnlySpan<char>, T>` across all value objects, enabling zero-allocation lookups in maps and caches via `.GetAlternateLookup<ReadOnlySpan<char>>()`.
+- **High-Performance Dictionary Lookups:** Text-backed value objects such as `WebhookEndpointId` expose alternate span comparers. Generated `WebhookJobId` uses typed GUID equality.
 - **Closed Polymorphic Result Hierarchy:** `WebhookDeliveryResult` defines an exhaustive, Native AOT-compliant discriminated union (`Delivered`, `Deduplicated`, `TransientFailure`, `PermanentFailure`).
-- **Pure Abstraction:** Zero external runtime dependencies. Built exclusively on modern BCL primitives and `Wiaoj.Primitives`.
+- **Pure Abstraction:** Uses the BCL and Wiaoj libraries, including `Wiaoj.Identifiers.Abstractions` for the generated job ID.
 
 ---
 

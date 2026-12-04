@@ -98,7 +98,7 @@ internal sealed class InMemoryDelayedScheduler : IAsyncDisposable, IDisposable {
 
         MonotonicTimestamp dueTimestamp = this._timeProvider.GetMonotonicTimestamp().Add(delay);
 
-        this._logger.LogJobScheduledDelayed(job.Id.Value, job.EndpointId.Value, delay.TotalMilliseconds);
+        this._logger.LogJobScheduledDelayed(job.Id.ToString(), job.EndpointId.Value, delay.TotalMilliseconds);
 
         if(!this._inbox.Writer.TryWrite(new ScheduledJobItem(job, dueTimestamp, cancellationToken))) {
             Interlocked.Decrement(ref this._pending);
@@ -123,7 +123,7 @@ internal sealed class InMemoryDelayedScheduler : IAsyncDisposable, IDisposable {
         }
 
         Interlocked.Decrement(ref this._pending);
-        this._logger.LogDelayedQueueFull(job.Id.Value, job.EndpointId.Value, capacity, this._overflowPolicy.ToString());
+        this._logger.LogDelayedQueueFull(job.Id.ToString(), job.EndpointId.Value, capacity, this._overflowPolicy.ToString());
 
         return this._overflowPolicy != DelayedQueueOverflowPolicy.Reject
             ? false
@@ -157,7 +157,7 @@ internal sealed class InMemoryDelayedScheduler : IAsyncDisposable, IDisposable {
             WebhookDeliveryJob dropped = items[i].Item.Job;
             Interlocked.Decrement(ref this._pending);
             this._logger.LogDelayedQueueFull(
-                dropped.Id.Value,
+                dropped.Id.ToString(),
                 dropped.EndpointId.Value,
                 capacity,
                 DelayedQueueOverflowPolicy.DropOldest.ToString());
@@ -186,14 +186,14 @@ internal sealed class InMemoryDelayedScheduler : IAsyncDisposable, IDisposable {
 
                     if(nextItem.CancellationToken.IsCancellationRequested) {
                         Interlocked.Decrement(ref this._pending);
-                        this._logger.LogDelayedJobCancelled(nextItem.Job.Id.Value, nextItem.Job.EndpointId.Value);
+                        this._logger.LogDelayedJobCancelled(nextItem.Job.Id.ToString(), nextItem.Job.EndpointId.Value);
                         continue;
                     }
 
                     try {
                         await this._writer.WriteAsync(nextItem.Job, ct).ConfigureAwait(false);
                         Interlocked.Decrement(ref this._pending);
-                        this._logger.LogDelayedJobFlushed(nextItem.Job.Id.Value, nextItem.Job.EndpointId.Value);
+                        this._logger.LogDelayedJobFlushed(nextItem.Job.Id.ToString(), nextItem.Job.EndpointId.Value);
                     }
                     catch(ChannelClosedException) {
                         break;

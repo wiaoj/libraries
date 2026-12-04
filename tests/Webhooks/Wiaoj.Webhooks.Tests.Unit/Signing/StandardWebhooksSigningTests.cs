@@ -19,6 +19,11 @@ public sealed class StandardWebhooksSigningTests {
     private const string SpecBody = """{"test": 2432232314}""";
     private const string SpecSignature = "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE=";
 
+    // Outbound policy requires a generated UUIDv7 job ID. Keep the upstream vector above unchanged.
+    private const string JobId = "job_01944ba0d00070008000000000000001";
+    private const string JobSignature = "v1,Bxj2+o2fJ0dXMxb3jIJxOYjIN2YYscnnxwB306NyED0=";
+    private const string SecondaryJobSignature = "v1,rFfaFNN3QwOZxhK0pIqEigK950tFqHgkBxMWiX9itko=";
+
     private static byte[] SpecKey => StandardWebhooksSignature.KeyOf(Encoding.UTF8.GetBytes(SpecSecret));
 
     [Fact]
@@ -56,7 +61,7 @@ public sealed class StandardWebhooksSigningTests {
         FakeTimeProvider time = new(DateTimeOffset.FromUnixTimeSeconds(SpecTimestamp));
         StandardWebhooksSigningMiddleware middleware = new(protector, time);
         WebhookDeliveryContext context = WebhookTestFactory.CreateContext(
-            jobId: WebhookJobId.Parse(SpecId),
+            jobId: WebhookJobId.Parse(JobId),
             endpoint: WebhookTestFactory.CreateEndpoint(protector.Protect(SpecSecret)),
             serializedPayload: SpecBody);
 
@@ -65,9 +70,9 @@ public sealed class StandardWebhooksSigningTests {
 
         Assert.True(called);
         IReadOnlyDictionary<string, string> headers = context.GetHeaders();
-        Assert.Equal(SpecId, headers[StandardWebhooksSignature.IdHeader]);
+        Assert.Equal(JobId, headers[StandardWebhooksSignature.IdHeader]);
         Assert.Equal(SpecTimestamp.ToString(System.Globalization.CultureInfo.InvariantCulture), headers[StandardWebhooksSignature.TimestampHeader]);
-        Assert.Equal(SpecSignature, headers[StandardWebhooksSignature.SignatureHeader]);
+        Assert.Equal(JobSignature, headers[StandardWebhooksSignature.SignatureHeader]);
     }
 
     [Fact]
@@ -79,15 +84,15 @@ public sealed class StandardWebhooksSigningTests {
         WebhookEndpoint endpoint = WebhookTestFactory.CreateEndpoint(protector.Protect(SpecSecret)) with {
             SecondarySecret = protector.Protect(next),
         };
-        WebhookDeliveryContext context = WebhookTestFactory.CreateContext(jobId: WebhookJobId.Parse(SpecId), endpoint: endpoint, serializedPayload: SpecBody);
+        WebhookDeliveryContext context = WebhookTestFactory.CreateContext(jobId: WebhookJobId.Parse(JobId), endpoint: endpoint, serializedPayload: SpecBody);
 
         await middleware.InvokeAsync(context, static (_, _) => Task.CompletedTask, TestContext.Current.CancellationToken);
 
         string header = context.GetHeaders()[StandardWebhooksSignature.SignatureHeader];
         byte[] body = Encoding.UTF8.GetBytes(SpecBody);
         DateTimeOffset now = time.GetUtcNow();
-        Assert.StartsWith(SpecSignature + " v1,", header);
-        Assert.True(StandardWebhooksSignature.Verify(SpecId, SpecTimestamp, body, header,
+        Assert.Equal(JobSignature + " " + SecondaryJobSignature, header);
+        Assert.True(StandardWebhooksSignature.Verify(JobId, SpecTimestamp, body, header,
             StandardWebhooksSignature.KeyOf(Encoding.UTF8.GetBytes(next)), TimeSpan.FromMinutes(5), now));
     }
 

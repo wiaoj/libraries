@@ -81,7 +81,7 @@ internal sealed class StaleBatchRecoveryService : BackgroundService {
             try {
                 // 1. Resolve actual CLR type using the Event Registry
                 if(!this._eventRegistry.TryGetEventType(batch.EventName, out Type? eventType) || eventType is null) {
-                    this._logger.LogError("Cannot recover batch '{BatchId}': Event type '{EventName}' is not registered in the event registry.", batch.Id.Value, batch.EventName);
+                    this._logger.LogError("Cannot recover batch '{BatchId}': Event type '{EventName}' is not registered in the event registry.", batch.Id.ToString(), batch.EventName);
                     await this._batchStore.UpdateBatchProgressAsync(batch.Id, batch.DispatchedCount, WebhookBatchStatus.Failed, cancellationToken).ConfigureAwait(false);
                     continue;
                 }
@@ -89,7 +89,7 @@ internal sealed class StaleBatchRecoveryService : BackgroundService {
                 // 2. Deserialize payload back into strongly-typed domain event instance
                 object? deserialized = this._serializer.DeserializeFromString(batch.SerializedPayload, eventType);
                 if(deserialized is not IWebhookEvent domainEvent) {
-                    this._logger.LogError("Cannot recover batch '{BatchId}': Deserialized object does not implement IWebhookEvent.", batch.Id.Value);
+                    this._logger.LogError("Cannot recover batch '{BatchId}': Deserialized object does not implement IWebhookEvent.", batch.Id.ToString());
                     await this._batchStore.UpdateBatchProgressAsync(batch.Id, batch.DispatchedCount, WebhookBatchStatus.Failed, cancellationToken).ConfigureAwait(false);
                     continue;
                 }
@@ -106,7 +106,7 @@ internal sealed class StaleBatchRecoveryService : BackgroundService {
                 recoveredBatchCount++;
             }
             catch(Exception ex) {
-                this._logger.LogError(ex, "Failed to recover publish batch '{BatchId}'.", batch.Id.Value);
+                this._logger.LogError(ex, "Failed to recover publish batch '{BatchId}'.", batch.Id.ToString());
             }
         }
 

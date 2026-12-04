@@ -63,7 +63,7 @@ internal sealed class WebhookDispatcher : IWebhookDispatcher {
         using Activity? activity = WebhookActivitySource.StartDispatchActivity(endpointId, eventName);
 
         try {
-            WebhookJobId jobId = WebhookJobId.NewJobId();
+            WebhookJobId jobId = WebhookJobId.New();
             string serializedPayload = this._serializer.SerializeToString(payload, payload.GetType());
 
             cancellationToken.ThrowIfCancellationRequested();
@@ -133,7 +133,7 @@ internal sealed class WebhookDispatcher : IWebhookDispatcher {
         }
 
         string eventName = this._eventRegistry.GetEventName<TEvent>();
-        string batchId = $"batch_{Guid.CreateVersion7():N}";
+        string batchId = WebhookDispatchBatchId.New().ToString();
         DateTimeOffset now = this._timeProvider.GetUtcNow();
         WebhookCausality causality = WebhookCausalityScope.Current;
 
@@ -151,7 +151,7 @@ internal sealed class WebhookDispatcher : IWebhookDispatcher {
                 TEvent payload = eventArray[i];
                 Preca.ThrowIfNull(payload);
 
-                WebhookJobId jobId = WebhookJobId.NewJobId();
+                WebhookJobId jobId = WebhookJobId.New();
                 WebhookPartitionKey partitionKey = partitionKeySelector?.Invoke(payload) ?? WebhookPartitionKey.From(endpointId);
                 string serialized = this._serializer.SerializeToString(payload, payload.GetType());
 
@@ -246,7 +246,7 @@ internal sealed class WebhookDispatcher : IWebhookDispatcher {
         string serialized = this._serializer.SerializeToString<WebhookPingEvent>(pingPayload);
 
         WebhookDeliveryContext context = new() {
-            JobId = WebhookJobId.NewJobId(),
+            JobId = WebhookJobId.New(),
             Endpoint = endpoint,
             PartitionKey = WebhookPartitionKey.From(endpointId),
             EventType = "webhook.ping",

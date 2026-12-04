@@ -10,3 +10,4 @@ WIAOJID002 | Wiaoj.Identifiers | Error | Identifier must be a readonly partial r
 WIAOJID003 | Wiaoj.Identifiers | Error | Identifier prefix used more than once
 WIAOJID004 | Wiaoj.Identifiers | Error | Identifier must not be nested or generic
 WIAOJID005 | Wiaoj.Identifiers | Error | Unsupported identifier kind
+WIAOJID006 | Wiaoj.Identifiers | Error | Identifier codec must be supported

@@ -71,14 +71,14 @@ public sealed class ShardedWebhookTransportTests {
 
             const string partitionKey = "order-group-alpha";
             WebhookDeliveryJob job1 = WebhookTestFactory.CreateJob(
-                WebhookJobId.NewJobId(),
+                WebhookJobId.New(),
                 WebhookTestFactory.CreateEndpointId(),
                 new WebhookPartitionKey(partitionKey),
                 "order.created",
                 WebhookTestFactory.CreateEvent());
 
             WebhookDeliveryJob job2 = WebhookTestFactory.CreateJob(
-                WebhookJobId.NewJobId(),
+                WebhookJobId.New(),
                 WebhookTestFactory.CreateEndpointId(),
                 new WebhookPartitionKey(partitionKey),
                 "order.paid",
@@ -109,14 +109,14 @@ public sealed class ShardedWebhookTransportTests {
 
             const string partitionKey = "tenant-billing-odd-shards";
             WebhookDeliveryJob job1 = WebhookTestFactory.CreateJob(
-                WebhookJobId.NewJobId(),
+                WebhookJobId.New(),
                 WebhookTestFactory.CreateEndpointId(),
                 new WebhookPartitionKey(partitionKey),
                 "invoice.created",
                 WebhookTestFactory.CreateEvent());
 
             WebhookDeliveryJob job2 = WebhookTestFactory.CreateJob(
-                WebhookJobId.NewJobId(),
+                WebhookJobId.New(),
                 WebhookTestFactory.CreateEndpointId(),
                 new WebhookPartitionKey(partitionKey),
                 "invoice.finalized",
@@ -146,7 +146,7 @@ public sealed class ShardedWebhookTransportTests {
 
             const string partitionKey = "cross-restart-determinism-key";
             WebhookDeliveryJob job = WebhookTestFactory.CreateJob(
-                WebhookJobId.NewJobId(),
+                WebhookJobId.New(),
                 WebhookTestFactory.CreateEndpointId(),
                 new WebhookPartitionKey(partitionKey),
                 "test.event",
@@ -185,7 +185,7 @@ public sealed class ShardedWebhookTransportTests {
             // Act & Assert: All keys must hash and route without throwing
             foreach(string key in complexKeys) {
                 WebhookDeliveryJob job = WebhookTestFactory.CreateJob(
-                    WebhookJobId.NewJobId(),
+                    WebhookJobId.New(),
                     WebhookTestFactory.CreateEndpointId(),
                     new WebhookPartitionKey(key),
                     "unicode.test",
@@ -210,7 +210,7 @@ public sealed class ShardedWebhookTransportTests {
 
             string longKey = new('x', 10_000);
             WebhookDeliveryJob job = WebhookTestFactory.CreateJob(
-                WebhookJobId.NewJobId(),
+                WebhookJobId.New(),
                 WebhookTestFactory.CreateEndpointId(),
                 new WebhookPartitionKey(longKey),
                 "long.key.test",
@@ -237,7 +237,7 @@ public sealed class ShardedWebhookTransportTests {
             WebhookDeliveryJob[] batchJobs = Enumerable.Range(1, 40).Select(i => {
                 string partKey = $"tenant-batch-{i}";
                 return WebhookTestFactory.CreateJob(
-                    WebhookJobId.NewJobId(),
+                    WebhookJobId.New(),
                     WebhookTestFactory.CreateEndpointId($"ep-{i}"),
                     new WebhookPartitionKey(partKey),
                     "order.created",
@@ -272,7 +272,7 @@ public sealed class ShardedWebhookTransportTests {
             const string sharedPartitionKey = "shared-batch-aggregate-1";
             WebhookDeliveryJob[] sequentialJobs = Enumerable.Range(1, 10).Select(seq =>
                 WebhookTestFactory.CreateJob(
-                    WebhookJobId.NewJobId(),
+                    WebhookJobId.New(),
                     WebhookTestFactory.CreateEndpointId("customer-1"),
                     new WebhookPartitionKey(sharedPartitionKey),
                     $"order.seq.{seq}",
@@ -329,7 +329,7 @@ public sealed class ShardedWebhookTransportTests {
 
             const string partitionKey = "delayed-retry-partition-key";
             WebhookDeliveryJob job = WebhookTestFactory.CreateJob(
-                WebhookJobId.NewJobId(),
+                WebhookJobId.New(),
                 WebhookTestFactory.CreateEndpointId(),
                 new WebhookPartitionKey(partitionKey),
                 "retry.event",
@@ -375,7 +375,7 @@ public sealed class ShardedWebhookTransportTests {
                     for(int sequenceId = 0; sequenceId < eventsPerPartition; sequenceId++) {
                         OrderCreatedWebhookEvent payload = WebhookTestFactory.CreateEvent();
                         WebhookDeliveryJob job = WebhookTestFactory.CreateJob(
-                            WebhookJobId.NewJobId(),
+                            WebhookJobId.New(),
                             WebhookTestFactory.CreateEndpointId($"ep-{partitionIndex}"),
                             new WebhookPartitionKey(partitionKey),
                             $"event.seq.{sequenceId}",

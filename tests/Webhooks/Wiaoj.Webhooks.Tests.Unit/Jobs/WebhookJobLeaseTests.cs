@@ -73,7 +73,7 @@ public sealed class WebhookJobLeaseTests {
     private static async Task<(InMemoryWebhookStore Store, FakeTimeProvider Time, WebhookDeliveryJob Job)> SeedAsync() {
         FakeTimeProvider time = new(new DateTimeOffset(2026, 9, 1, 12, 0, 0, TimeSpan.Zero));
         InMemoryWebhookStore store = new(time);
-        WebhookJobId jobId = WebhookJobId.NewJobId();
+        WebhookJobId jobId = WebhookJobId.New();
         await store.SaveAsync(new WebhookJobRecord(jobId, EndpointId, "order.created", "{}", time.GetUtcNow()), Ct);
         return (store, time, WebhookTestFactory.CreateJob(jobId, EndpointId));
     }
@@ -200,7 +200,7 @@ public sealed class WebhookJobLeaseTests {
         GatedDeliverer deliverer = new(WebhookTestFactory.CreateSuccessResult());
 
         WebhookDeliveryAttempt attempt = await CreateHandler(new InMemoryWebhookStore(time), deliverer, time)
-            .HandleAsync(WebhookTestFactory.CreateJob(WebhookJobId.NewJobId(), EndpointId), Ct);
+            .HandleAsync(WebhookTestFactory.CreateJob(WebhookJobId.New(), EndpointId), Ct);
 
         Assert.True(attempt.IsSuccess);
         Assert.Equal(1, deliverer.Calls);
@@ -231,7 +231,7 @@ public sealed class WebhookJobLeaseTests {
         await using ServiceProvider provider = services.BuildServiceProvider();
 
         IWebhookStore store = provider.GetRequiredService<IWebhookStore>();
-        WebhookJobId jobId = WebhookJobId.NewJobId();
+        WebhookJobId jobId = WebhookJobId.New();
         await store.SaveAsync(new WebhookJobRecord(jobId, EndpointId, "order.created", "{}", DateTimeOffset.UtcNow), Ct);
         WebhookDeliveryJob job = WebhookTestFactory.CreateJob(jobId, EndpointId);
 
@@ -252,7 +252,7 @@ public sealed class WebhookJobLeaseTests {
     [Fact]
     public async Task Guard_StopsWaiting_WhenCancelled() {
         WebhookJobExecutionGuard guard = new();
-        WebhookJobId jobId = WebhookJobId.NewJobId();
+        WebhookJobId jobId = WebhookJobId.New();
         using WebhookJobExecutionGuard.Releaser held = await guard.EnterAsync(jobId, Ct);
         using CancellationTokenSource cts = new(TimeSpan.FromMilliseconds(50));
 
@@ -262,8 +262,8 @@ public sealed class WebhookJobLeaseTests {
     [Fact]
     public async Task Guard_LetsDifferentJobsRunConcurrently() {
         WebhookJobExecutionGuard guard = new();
-        using WebhookJobExecutionGuard.Releaser first = await guard.EnterAsync(WebhookJobId.NewJobId(), Ct);
+        using WebhookJobExecutionGuard.Releaser first = await guard.EnterAsync(WebhookJobId.New(), Ct);
 
-        using WebhookJobExecutionGuard.Releaser second = await guard.EnterAsync(WebhookJobId.NewJobId(), Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(5), Ct);
+        using WebhookJobExecutionGuard.Releaser second = await guard.EnterAsync(WebhookJobId.New(), Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(5), Ct);
     }
 }

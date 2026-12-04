@@ -110,7 +110,7 @@ public sealed class WebhookJobHandlerTests {
         WebhookDeliveryResult successResult = WebhookTestFactory.CreateSuccessResult(200);
         FakeWebhookDeliverer deliverer = new(successResult);
 
-        WebhookJobId jobId = WebhookJobId.NewJobId();
+        WebhookJobId jobId = WebhookJobId.New();
         WebhookEndpointId endpointId = WebhookTestFactory.CreateEndpointId();
         WebhookJobRecord record = new(jobId, endpointId, "order.created", "{}", DateTimeOffset.UtcNow);
         await store.SaveAsync(record);
@@ -136,7 +136,7 @@ public sealed class WebhookJobHandlerTests {
         WebhookDeliveryResult failureResult = WebhookTestFactory.CreateTransientFailureResult("503", 503);
         FakeWebhookDeliverer deliverer = new(failureResult);
 
-        WebhookJobId jobId = WebhookJobId.NewJobId();
+        WebhookJobId jobId = WebhookJobId.New();
         WebhookEndpointId endpointId = WebhookTestFactory.CreateEndpointId();
         WebhookJobRecord record = new(jobId, endpointId, "order.created", "{}", DateTimeOffset.UtcNow);
         await store.SaveAsync(record);
@@ -161,7 +161,7 @@ public sealed class WebhookJobHandlerTests {
         WebhookDeliveryResult permanentFailure = WebhookTestFactory.CreatePermanentFailureResult("404 Not Found", 404);
         FakeWebhookDeliverer deliverer = new(permanentFailure);
 
-        WebhookJobId jobId = WebhookJobId.NewJobId();
+        WebhookJobId jobId = WebhookJobId.New();
         WebhookEndpointId endpointId = WebhookTestFactory.CreateEndpointId();
         WebhookJobRecord record = new(jobId, endpointId, "order.created", "{}", DateTimeOffset.UtcNow);
         await store.SaveAsync(record);

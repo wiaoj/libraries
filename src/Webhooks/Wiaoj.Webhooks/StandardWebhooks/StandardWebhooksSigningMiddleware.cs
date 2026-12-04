@@ -29,7 +29,7 @@ public sealed class StandardWebhooksSigningMiddleware : IWebhookMiddleware {
         Preca.ThrowIfNull(context);
         Preca.ThrowIfNull(next);
 
-        string id = context.JobId.Value;
+        string id = context.JobId.ToString();
         long timestamp = this._timeProvider.GetUtcNow().ToUnixTimeSeconds();
         byte[] body = context.SerializedPayload.ToUtf8Bytes();
 

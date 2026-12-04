@@ -29,7 +29,7 @@ public sealed class FakeWebhookPublisher : IWebhookPublisher {
 
         Preca.ThrowIfNull(payload);
 
-        WebhookJobId jobId = WebhookJobId.NewJobId();
+        WebhookJobId jobId = WebhookJobId.New();
         PublishedCall call = new(@namespace, payload, partitionKey, typeof(TEvent));
 
         lock(this._gate) {

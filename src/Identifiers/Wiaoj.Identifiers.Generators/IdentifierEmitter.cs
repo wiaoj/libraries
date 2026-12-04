@@ -14,6 +14,11 @@ internal static class IdentifierEmitter {
         bool isStrict = target.Kind == IdentifierValueKind.GuidV7;
         string valueType = isStrict ? guidV7 : isGuid ? guid : snowflake;
         string interfaceName = isGuid ? "IGuidIdentifier" : "ISnowflakeIdentifier";
+        bool usePlain = target.Codec == IdentifierCodecKind.Plain;
+        string codecExpression = usePlain
+            ? "global::Wiaoj.Identifiers.PlainIdCodec.Instance"
+            : "global::Wiaoj.Identifiers.IdCodec.Current";
+        string codecDoc = usePlain ? "global::Wiaoj.Identifiers.PlainIdCodec" : "global::Wiaoj.Identifiers.IdCodec.Current";
         string codecSuffix = isGuid ? "Guid" : "";
         string codecValue = isStrict ? "this.Value.ToGuid()" : "this.Value";
         string comparisonValue = isGuid ? "Value" : "Value.Value";
@@ -84,17 +89,17 @@ internal static class IdentifierEmitter {
     /// <summary>Creates an identifier from its underlying {{description}} value.</summary>
     public static {{name}} From({{valueType}} value) => new(value);
 
-    /// <summary>Returns the identifier as text, written by <see cref="global::Wiaoj.Identifiers.IdCodec.Current"/>.</summary>
-    public override string ToString() => global::Wiaoj.Identifiers.IdCodec.Current.Encode{{codecSuffix}}(Prefix, {{codecValue}});
+    /// <summary>Returns the identifier as text, written by <see cref="{{codecDoc}}"/>.</summary>
+    public override string ToString() => {{codecExpression}}.Encode{{codecSuffix}}(Prefix, {{codecValue}});
 
     /// <inheritdoc cref="ToString()"/>
     public string ToString(string? format, global::System.IFormatProvider? formatProvider) => this.ToString();
 
     public bool TryFormat(global::System.Span<char> destination, out int charsWritten, global::System.ReadOnlySpan<char> format, global::System.IFormatProvider? provider) =>
-        global::Wiaoj.Identifiers.IdCodec.Current.TryEncode{{codecSuffix}}(Prefix, {{codecValue}}, destination, out charsWritten);
+        {{codecExpression}}.TryEncode{{codecSuffix}}(Prefix, {{codecValue}}, destination, out charsWritten);
 
     public bool TryFormat(global::System.Span<byte> utf8Destination, out int bytesWritten, global::System.ReadOnlySpan<char> format, global::System.IFormatProvider? provider) {
-        global::Wiaoj.Identifiers.IdCodec codec = global::Wiaoj.Identifiers.IdCodec.Current;
+        global::Wiaoj.Identifiers.IdCodec codec = {{codecExpression}};
         global::System.Span<char> chars = stackalloc char[codec.GetMaxEncoded{{codecSuffix}}Length(Prefix)];
 
         // Identifiers are ASCII, so each character is one UTF-8 byte.
@@ -111,7 +116,7 @@ internal static class IdentifierEmitter {
         return true;
     }
 
-    /// <summary>Reads an identifier written by <see cref="global::Wiaoj.Identifiers.IdCodec.Current"/>.</summary>
+    /// <summary>Reads an identifier written by <see cref="{{codecDoc}}"/>.</summary>
     /// <exception cref="global::System.FormatException">The text is not a valid <see cref="{{name}}"/>.</exception>
     public static {{name}} Parse(string s) {
         global::System.ArgumentNullException.ThrowIfNull(s);
@@ -126,7 +131,7 @@ internal static class IdentifierEmitter {
     public static {{name}} Parse(global::System.ReadOnlySpan<byte> utf8Text) =>
         TryParse(utf8Text, out {{name}} result) ? result : throw new global::System.FormatException("The text is not a valid {{name}}.");
 
-    /// <summary>Reads an identifier written by <see cref="global::Wiaoj.Identifiers.IdCodec.Current"/>, without throwing.</summary>
+    /// <summary>Reads an identifier written by <see cref="{{codecDoc}}"/>, without throwing.</summary>
     public static bool TryParse([global::System.Diagnostics.CodeAnalysis.NotNullWhen(true)] string? s, out {{name}} result) {
         if(s is null) {
             result = default;
@@ -138,14 +143,14 @@ internal static class IdentifierEmitter {
 
     /// <inheritdoc cref="TryParse(string, out {{name}})"/>
     public static bool TryParse(global::System.ReadOnlySpan<char> s, out {{name}} result) {
-        bool parsed = global::Wiaoj.Identifiers.IdCodec.Current.TryDecode{{codecSuffix}}(Prefix, s, out {{parsedType}} value){{validateParsed}};
+        bool parsed = {{codecExpression}}.TryDecode{{codecSuffix}}(Prefix, s, out {{parsedType}} value){{validateParsed}};
         result = parsed ? new({{parsedValue}}) : default;
         return parsed;
     }
 
     /// <inheritdoc cref="TryParse(string, out {{name}})"/>
     public static bool TryParse(global::System.ReadOnlySpan<byte> utf8Text, out {{name}} result) {
-        bool parsed = global::Wiaoj.Identifiers.IdCodec.Current.TryDecode{{codecSuffix}}(Prefix, utf8Text, out {{parsedType}} value){{validateParsed}};
+        bool parsed = {{codecExpression}}.TryDecode{{codecSuffix}}(Prefix, utf8Text, out {{parsedType}} value){{validateParsed}};
         result = parsed ? new({{parsedValue}}) : default;
         return parsed;
     }

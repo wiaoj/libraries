@@ -15,6 +15,9 @@
 	</ItemGroup>
 
 	<ItemGroup>
+    <ProjectReference Include="..\..\Identifiers\Wiaoj.Identifiers.Abstractions\Wiaoj.Identifiers.Abstractions.csproj" />
+    <ProjectReference Include="..\..\Identifiers\Wiaoj.Identifiers.Generators\Wiaoj.Identifiers.Generators.csproj"
+                      ReferenceOutputAssembly="false" OutputItemType="Analyzer" PrivateAssets="all" />
     <ProjectReference Include="..\..\Idempotency\Wiaoj.Idempotency.Abstractions\Wiaoj.Idempotency.Abstractions.csproj" />
     <ProjectReference Include="..\..\Extensions\Abstractions\Wiaoj.Abstractions\Wiaoj.Abstractions.csproj" />
     <ProjectReference Include="..\..\Extensions\Primitives\Wiaoj.Primitives\Wiaoj.Primitives.csproj" />

@@ -10,7 +10,7 @@ public sealed class WebhookJobRecordCopyTests {
     [Fact]
     public void CopyFrom_SynchronizesMutableExecutionStateAndAttempts() {
         // Arrange
-        WebhookJobId jobId = WebhookJobId.NewJobId();
+        WebhookJobId jobId = WebhookJobId.New();
         WebhookEndpointId endpointId = WebhookTestFactory.CreateEndpointId();
         DateTimeOffset now = DateTimeOffset.UtcNow;
 
@@ -41,8 +41,8 @@ public sealed class WebhookJobRecordCopyTests {
     [Fact]
     public void CopyFrom_ThrowsInvalidOperationException_WhenJobIdsDoNotMatch() {
         // Arrange
-        WebhookJobRecord target = new(WebhookJobId.NewJobId(), WebhookTestFactory.CreateEndpointId(), "order.created", "{}", DateTimeOffset.UtcNow);
-        WebhookJobRecord source = new(WebhookJobId.NewJobId(), WebhookTestFactory.CreateEndpointId(), "order.created", "{}", DateTimeOffset.UtcNow);
+        WebhookJobRecord target = new(WebhookJobId.New(), WebhookTestFactory.CreateEndpointId(), "order.created", "{}", DateTimeOffset.UtcNow);
+        WebhookJobRecord source = new(WebhookJobId.New(), WebhookTestFactory.CreateEndpointId(), "order.created", "{}", DateTimeOffset.UtcNow);
 
         // Act & Assert
         Assert.Throws<InvalidOperationException>(() => target.CopyFrom(source));

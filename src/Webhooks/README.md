@@ -90,7 +90,7 @@ flowchart TD
 
 ## Key Capabilities & Design Highlights
 
-- **Span-Based Value Objects:** Core identifiers (`WebhookPartitionKey`, `WebhookEndpointId`, `WebhookJobId`, `IdempotencyKey`, `WebhookSignature`) implement `ISpanParsable<T>`, `IUtf8SpanParsable<T>`, `ISpanFormattable`, and `IAlternateEqualityComparer<ReadOnlySpan<char>, T>` for efficient dictionary lookups.
+- **Span-Based Value Objects:** Core identifiers support span parsing and formatting. Generated outbound GUID v7 identifiers use typed value equality.
 - **Inbound Multi-Event Ingress Hub:** Map single-URL ingress routes (`app.MapWebhook("/path")`) supporting `.On<T>()`, `.MapHandler<T>()`, `.OnPing()`, `.WithPayloadPath("data.object")`, and `.IgnoreUnhandledEvents()`.
 - **Endpoint Circuit Breaking:** Integrates state-machine circuit breakers (`Closed`, `Open`, `HalfOpen`) via `Wiaoj.Resilience` to fast-fail calls to failing targets, avoiding wasted socket connections and thread pool starvation.
 - **Atomic Bulk Dispatching:** `dispatcher.DispatchBatchAsync(...)` records and enqueues bulk domain events in a single database batch and transport operation.
@@ -337,3 +337,13 @@ Behind a proxy, the destination address is only seen by the proxy. For that reas
 ## 📄 License
 
 This project is licensed under the [MIT License](./LICENSE).
+## Webhook identifiers
+
+Outbound `WebhookJobId`, `WebhookBatchId` and `WebhookSubscriptionId` use the Identifier generator.
+They generate UUIDv7 via `New()` and use a fixed `job_`, `batch_` or `sub_` prefix followed by
+32 lowercase hex digits. Persisted columns, queue identifiers and outbound headers retain that text
+shape. To rehydrate a transmitted ID, use `Parse` or `TryParse`; `Value` is now the typed UUIDv7
+value, not the external string. Format with `ToString()` when a string is needed.
+Plain output is an identifier format, not an authentication mechanism. The host's Identifier codec
+does not affect these IDs or webhook signing. Inbound sender IDs and application-supplied
+`WebhookEndpointId` values are not subject to UUIDv7 validation.

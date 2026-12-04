@@ -13,7 +13,7 @@ public abstract class WebhookStoreContractTests : StoreTestBase {
 
     protected WebhookJobRecord NewJob(string endpoint = "ep-1", TimeSpan? age = null, string? batchId = null) {
         return new WebhookJobRecord(
-            WebhookJobId.NewJobId(),
+            WebhookJobId.New(),
             new WebhookEndpointId(endpoint),
             $"{endpoint}-partition",
             "order.created",
@@ -60,7 +60,7 @@ public abstract class WebhookStoreContractTests : StoreTestBase {
 
     [Fact]
     public async Task GetJobAsync_UnknownJob_ReturnsNull() {
-        Assert.Null(await this.JobStore.GetJobAsync(WebhookJobId.NewJobId(), TestContext.Current.CancellationToken));
+        Assert.Null(await this.JobStore.GetJobAsync(WebhookJobId.New(), TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -121,7 +121,7 @@ public abstract class WebhookStoreContractTests : StoreTestBase {
 
     [Fact]
     public async Task RecordAttemptAsync_UnknownJob_IsIgnored() {
-        WebhookJobId unknown = WebhookJobId.NewJobId();
+        WebhookJobId unknown = WebhookJobId.New();
 
         await this.JobStore.RecordAttemptAsync(
             unknown,
@@ -135,7 +135,7 @@ public abstract class WebhookStoreContractTests : StoreTestBase {
 
     [Fact]
     public async Task TryClaimLeaseAsync_UnknownJob_ReturnsFalse() {
-        Assert.False(await this.JobStore.TryClaimLeaseAsync(WebhookJobId.NewJobId(), "worker-a", LeaseDuration, TestContext.Current.CancellationToken));
+        Assert.False(await this.JobStore.TryClaimLeaseAsync(WebhookJobId.New(), "worker-a", LeaseDuration, TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -293,7 +293,7 @@ public abstract class WebhookStoreContractTests : StoreTestBase {
 
     [Fact]
     public async Task UpdateStatusAsync_UnknownJob_IsIgnored() {
-        WebhookJobId unknown = WebhookJobId.NewJobId();
+        WebhookJobId unknown = WebhookJobId.New();
 
         await this.JobStore.UpdateStatusAsync(unknown, WebhookJobStatus.Delivered, TestContext.Current.CancellationToken);
 
@@ -544,7 +544,7 @@ internal static class EfCoreAttempts {
     public static async Task AssertNoneRemainAsync(IServiceProvider services, WebhookJobId jobId) {
         await using AsyncServiceScope scope = services.CreateAsyncScope();
         TestWebhookDbContext context = scope.ServiceProvider.GetRequiredService<TestWebhookDbContext>();
-        string id = jobId.Value;
+        string id = jobId.ToString();
         Assert.False(await context.Set<WebhookDeliveryAttemptEntity>().AnyAsync(a => a.JobId == id, TestContext.Current.CancellationToken));
     }
 }

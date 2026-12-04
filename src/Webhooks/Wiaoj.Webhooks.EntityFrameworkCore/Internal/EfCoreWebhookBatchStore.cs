@@ -34,7 +34,7 @@ internal sealed class EfCoreWebhookBatchStore<TDbContext> : IWebhookBatchStore w
         await using WebhookDbContextLease<TDbContext> lease = Open();
         DbSet<WebhookPublishBatchEntity> set = lease.Context.Set<WebhookPublishBatchEntity>();
 
-        string id = batch.Id.Value;
+        string id = batch.Id.ToString();
         WebhookPublishBatchEntity? existing = await set
             .FirstOrDefaultAsync(b => b.Id == id, cancellationToken)
             .ConfigureAwait(false);
@@ -53,7 +53,7 @@ internal sealed class EfCoreWebhookBatchStore<TDbContext> : IWebhookBatchStore w
     public async ValueTask<WebhookPublishBatchRecord?> GetBatchAsync(WebhookBatchId batchId, CancellationToken cancellationToken = default) {
         await using WebhookDbContextLease<TDbContext> lease = Open();
 
-        string id = batchId.Value;
+        string id = batchId.ToString();
         WebhookPublishBatchEntity? entity = await lease.Context.Set<WebhookPublishBatchEntity>()
             .AsNoTracking()
             .FirstOrDefaultAsync(b => b.Id == id, cancellationToken)
@@ -66,7 +66,7 @@ internal sealed class EfCoreWebhookBatchStore<TDbContext> : IWebhookBatchStore w
     public async ValueTask UpdateBatchProgressAsync(WebhookBatchId batchId, int dispatchedCount, WebhookBatchStatus status, CancellationToken cancellationToken = default) {
         await using WebhookDbContextLease<TDbContext> lease = Open();
 
-        string id = batchId.Value;
+        string id = batchId.ToString();
         long now = WebhookEntityMapper.ToTicks(this._timeProvider.GetUtcNow());
 
         await lease.Context.Set<WebhookPublishBatchEntity>()
@@ -85,7 +85,7 @@ internal sealed class EfCoreWebhookBatchStore<TDbContext> : IWebhookBatchStore w
 
         await using WebhookDbContextLease<TDbContext> lease = Open();
 
-        string id = batchId.Value;
+        string id = batchId.ToString();
         long now = WebhookEntityMapper.ToTicks(this._timeProvider.GetUtcNow());
         long expiresAt = now + duration.Ticks;
 

@@ -85,7 +85,7 @@ public sealed record WebhookDeliveryJob {
     public static WebhookDeliveryJob CreateDefault(WebhookEndpointId endpointId,
                                                    string eventType,
                                                    IWebhookEvent payload) {
-        return new(WebhookJobId.NewJobId(), endpointId, WebhookPartitionKey.From(endpointId), eventType, payload);
+        return new(WebhookJobId.New(), endpointId, WebhookPartitionKey.From(endpointId), eventType, payload);
     }
 
     /// <summary>

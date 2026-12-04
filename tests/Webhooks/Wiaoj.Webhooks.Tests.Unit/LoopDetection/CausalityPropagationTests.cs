@@ -286,7 +286,7 @@ public sealed class CausalityPropagationTests {
         public void HopCount_WhenNegative_Throws() {
             Assert.ThrowsAny<ArgumentOutOfRangeException>(() => WebhookTestFactory.CreateJob() with { HopCount = -1 });
             Assert.ThrowsAny<ArgumentOutOfRangeException>(() => new WebhookJobRecord(
-                WebhookJobId.NewJobId(),
+                WebhookJobId.New(),
                 WebhookTestFactory.CreateEndpointId(),
                 "order.created",
                 "{}",
@@ -303,7 +303,7 @@ public sealed class CausalityPropagationTests {
             FakeWebhookTransport transport = new();
 
             WebhookJobRecord stale = new(
-                WebhookJobId.NewJobId(),
+                WebhookJobId.New(),
                 WebhookTestFactory.CreateEndpointId(),
                 "order.created",
                 "{\"OrderId\":\"ORD-1\",\"Amount\":42.50}",

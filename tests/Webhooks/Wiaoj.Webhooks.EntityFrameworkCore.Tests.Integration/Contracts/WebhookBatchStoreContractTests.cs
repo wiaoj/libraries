@@ -15,7 +15,7 @@ public abstract class WebhookBatchStoreContractTests : StoreTestBase {
 
     private async Task<WebhookPublishBatchRecord> SavedBatchAsync(params string[] targets) {
         WebhookPublishBatchRecord batch = new(
-            WebhookBatchId.NewId(),
+            WebhookBatchId.New(),
             new WebhookNamespace("tenant-a"),
             "order.created",
             """{"orderId":7}""",
@@ -52,7 +52,7 @@ public abstract class WebhookBatchStoreContractTests : StoreTestBase {
 
     [Fact]
     public async Task GetBatchAsync_Unknown_ReturnsNull() {
-        Assert.Null(await this.BatchStore.GetBatchAsync(WebhookBatchId.NewId(), TestContext.Current.CancellationToken));
+        Assert.Null(await this.BatchStore.GetBatchAsync(WebhookBatchId.New(), TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -69,7 +69,7 @@ public abstract class WebhookBatchStoreContractTests : StoreTestBase {
 
     [Fact]
     public async Task TryClaimBatchLeaseAsync_UnknownBatch_ReturnsFalse() {
-        Assert.False(await this.BatchStore.TryClaimBatchLeaseAsync(WebhookBatchId.NewId(), "worker-a", LeaseDuration, TestContext.Current.CancellationToken));
+        Assert.False(await this.BatchStore.TryClaimBatchLeaseAsync(WebhookBatchId.New(), "worker-a", LeaseDuration, TestContext.Current.CancellationToken));
     }
 
     [Fact]

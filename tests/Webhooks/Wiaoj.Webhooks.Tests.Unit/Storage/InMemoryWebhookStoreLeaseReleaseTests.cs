@@ -14,7 +14,7 @@ public sealed class InMemoryWebhookStoreLeaseReleaseTests {
 
     private static async Task<(InMemoryWebhookStore Store, WebhookJobId JobId)> SeedLeasedAsync() {
         InMemoryWebhookStore store = new(new FakeTimeProvider(new DateTimeOffset(2026, 9, 1, 12, 0, 0, TimeSpan.Zero)));
-        WebhookJobId jobId = WebhookJobId.NewJobId();
+        WebhookJobId jobId = WebhookJobId.New();
         await store.SaveAsync(new WebhookJobRecord(jobId, WebhookTestFactory.CreateEndpointId(), "order.paid", "{}", DateTimeOffset.UtcNow), Ct);
         Assert.True(await store.TryClaimLeaseAsync(jobId, "pod-1", TimeSpan.FromMinutes(10), Ct));
         return (store, jobId);
