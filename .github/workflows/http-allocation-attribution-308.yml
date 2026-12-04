@@ -1,0 +1,80 @@
+name: HTTP allocation attribution diagnostic
+
+on:
+  push:
+    branches: [cloud/trace-http-allocation-308]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-standalone:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          dotnet-version: 10.0.100
+          global-json-file: global.json
+      - run: dotnet --info
+      - name: Compare shipped-path console and BCL-only reduction
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          function Invoke-Dotnet {
+            & dotnet @args
+            if ($LASTEXITCODE -ne 0) { throw "dotnet failed: $LASTEXITCODE" }
+          }
+          $folder = ".github/diagnostics/http-allocation-308"
+          Invoke-Dotnet build "$folder/Actual/Actual.csproj" -c Release -p:GeneratePackageOnBuild=false
+          Invoke-Dotnet build "$folder/Minimal/Minimal.csproj" -c Release
+          $actual = "$folder/Actual/bin/Release/net11.0/Actual.dll"
+          $minimal = "$folder/Minimal/bin/Release/net10.0/Minimal.dll"
+          Get-FileHash $minimal -Algorithm SHA256
+          $cases = @(
+            @{ Name = 'actual-scan-11'; Path = $actual; Runtime = '11.0.0'; Label = '.NET 11.0.0'; Case = 'scan' },
+            @{ Name = 'actual-limit-11'; Path = $actual; Runtime = '11.0.0'; Label = '.NET 11.0.0'; Case = 'limit' },
+            @{ Name = 'minimal-10'; Path = $minimal; Runtime = '10.0.0'; Label = '.NET 10.0.0'; Case = 'minimal' },
+            @{ Name = 'minimal-11'; Path = $minimal; Runtime = '11.0.0'; Label = '.NET 11.0.0'; Case = 'minimal' }
+          )
+          foreach ($test in $cases) {
+            $samples = for ($i = 0; $i -lt 32; $i++) {
+              $line = Invoke-Dotnet exec --fx-version $test.Runtime $test.Path $test.Case
+              $parts = "$line" -split '\|'
+              if ($parts.Count -ne 3 -or $parts[0] -ne $test.Case -or $parts[1] -ne $test.Label -or $parts[2] -notmatch '^\d+$') {
+                throw "Unexpected payload from $($test.Name): $line"
+              }
+              [long]$parts[2]
+            }
+            $histogram = ($samples | Group-Object | Sort-Object Count -Descending | ForEach-Object { "$($_.Name)B×$($_.Count)" }) -join ', '
+            Write-Host "RESULT $($test.Name): $histogram (32 fresh processes)"
+          }
+  windows-unchanged-tests:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          global-json-file: global.json
+      - name: Keep the original tests and settings unchanged
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          dotnet build .github/test-filters/http-pagination.slnf -c Release -p:GeneratePackageOnBuild=false
+          if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+          $PSNativeCommandUseErrorActionPreference = $false
+          $failed = 0
+          for ($i = 1; $i -le 12; $i++) {
+            Write-Host "UNCHANGED CASE $i of 12"
+            dotnet tests/Http/Wiaoj.Http.Tests.Unit/bin/Release/net11.0/Wiaoj.Http.Tests.Unit.dll --minimum-expected-tests 1
+            if ($LASTEXITCODE -ne 0) { $failed++ }
+          }
+          Write-Host "UNCHANGED SUMMARY $failed failing processes out of 12"
+          if ($failed -ne 0) { exit 1 }
