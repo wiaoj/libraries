@@ -304,3 +304,20 @@ expresses genuinely missing HTTP metadata.
 For uncertain encoded query input, use HttpQuery.ReadEncoded. Match its C# 15 union as HttpQuery,
 InvalidQueryEncoding, or QueryLimitExceeded. ParseEncoded remains the throwing convenience for known
 valid input.
+## Retry-After
+
+Use `RetryAfter.GetDelay(response.Headers, clock)` to interpret the typed HTTP
+header. Delta-seconds of zero is a real hint; missing, malformed, out-of-range
+headers and HTTP dates at or before now have no usable hint. An HTTP-date is
+interpreted against the supplied provider's UTC clock.
+
+If you must account for time spent processing the response before consuming
+the hint, use `RetryAfter.Capture(response.Headers, clock)` and then
+`countdown.GetRemainingDelay()`. The countdown uses the same provider's
+monotonic timestamp and won't grow or expire early when UTC jumps. It is
+process-local; don't store it in a job, database or message.
+
+The helper doesn't sleep, choose eligible responses, add jitter, cap a
+consumer's wait budget or schedule a retry. For writing a relative field,
+`RetryAfter.ToDeltaSeconds(delay)` rounds up to whole seconds and caps the
+result to the platform typed header's nonnegative 32-bit range.

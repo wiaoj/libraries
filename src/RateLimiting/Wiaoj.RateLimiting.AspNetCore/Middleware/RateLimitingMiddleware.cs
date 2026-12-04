@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using System.Globalization;
 using System.Text.Json;
+using Wiaoj.Http;
 using Wiaoj.Preconditions;
 
 namespace Wiaoj.RateLimiting.AspNetCore.Middleware;
@@ -85,8 +86,7 @@ internal sealed class RateLimitingMiddleware {
 
         int? retryAfterSeconds = null;
         if(decision.RetryAfter is { } retryAfter) {
-            retryAfterSeconds = (int)Math.Ceiling(retryAfter.TotalSeconds);
-            if(retryAfterSeconds < 0) retryAfterSeconds = 0;
+            retryAfterSeconds = RetryAfter.ToDeltaSeconds(retryAfter);
 
             string secStr = retryAfterSeconds.Value.ToString(CultureInfo.InvariantCulture);
             context.Response.Headers[RateLimitConstants.Headers.RetryAfter] = secStr;

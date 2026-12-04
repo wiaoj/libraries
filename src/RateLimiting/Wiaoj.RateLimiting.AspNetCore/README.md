@@ -25,7 +25,7 @@ dotnet add package Wiaoj.RateLimiting.AspNetCore
   - `.WithRateLimitCost(Func<HttpContext, int>)`: Dynamically computes quota cost at runtime (e.g. from batch payload counts or query parameters).
 - **RFC and Standards Compliance:**
   - RFC 6585: Emits HTTP `429 Too Many Requests`.
-  - RFC 9110: Emits integer delta-seconds `Retry-After` header.
+  - RFC 9110: Uses `Wiaoj.Http` to round `Retry-After` up to integer delta-seconds, bounded to the typed header range.
   - RFC 7807 / RFC 9457: Serializes `application/problem+json` `ProblemDetails` responses.
   - IETF Draft Headers: Writes `RateLimit-Remaining` and `RateLimit-Reset` headers.
 
