@@ -2,11 +2,11 @@
 
 Adapters for ASP.NET Core 11. Use [Wiaoj.Http](https://github.com/wiaoj/libraries/blob/main/src/Http/Wiaoj.Http/README.md) for protocol semantics and this package for `HttpContext`, header and query integration. It references `Microsoft.AspNetCore.App` and adds no serialization, resilience, database, or result-model dependency.
 
-## Using this source revision
+## Package and framework
 
-This project targets `net11.0` only and is not currently published as a package from this repository.
-Use a project reference during the [packaging transition](../NET11-TRANSITION.md). No ASP.NET Core
-service registration is needed.
+This package targets `net11.0` and is included in the libraries release train. It requires ASP.NET Core
+and depends on the Wiaoj.Http core package. Pagination.AspNetCore uses its `ReadQuery()` adapter so that
+paging links preserve decoded repeated query values before re-encoding the URL.
 
 ## Choose an entry point
 

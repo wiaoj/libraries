@@ -1,6 +1,5 @@
-using Wiaoj.Pagination.AspNetCore.Compatibility;
+using Wiaoj.Http;
 using Wiaoj.Preconditions;
-using Wiaoj.Preconditions.Exceptions;
 
 namespace Wiaoj.Pagination.AspNetCore.Linking;
 
@@ -9,16 +8,16 @@ namespace Wiaoj.Pagination.AspNetCore.Linking;
 /// </summary>
 public static class Rfc8288Relations {
     /// <summary>Refers to the first page in a pagination sequence.</summary>
-    public const string First = "first";
+    public const string First = LinkHeader.RelFirst;
 
     /// <summary>Refers to the immediately preceding page in a pagination sequence.</summary>
-    public const string Prev = "prev";
+    public const string Prev = LinkHeader.RelPrev;
 
     /// <summary>Refers to the immediately succeeding page in a pagination sequence.</summary>
-    public const string Next = "next";
+    public const string Next = LinkHeader.RelNext;
 
     /// <summary>Refers to the final page in a pagination sequence.</summary>
-    public const string Last = "last";
+    public const string Last = LinkHeader.RelLast;
 }
 
 /// <summary>
@@ -31,7 +30,7 @@ public static class Rfc8288Relations {
 /// </para>
 /// </remarks>
 public static class Rfc8288LinkHeaderBuilder {
-    /// <summary>Selects offset-page relations and delegates their wire formatting to the internal paging formatter.</summary>
+    /// <summary>Selects offset-page relations and delegates their wire formatting to Wiaoj.Http.</summary>
     public static string Build(PageMetadata metadata, Func<long, string> pageUriFactory) {
         Preca.ThrowIfNull(pageUriFactory);
         if(metadata.IsEmpty || metadata.TotalCount == 0) return string.Empty;
@@ -39,14 +38,14 @@ public static class Rfc8288LinkHeaderBuilder {
         string? previous = metadata.HasPrevious ? pageUriFactory(metadata.Page - 1) : null;
         string? next = metadata.HasNext ? pageUriFactory(metadata.Page + 1) : null;
         string? last = metadata.TotalPages > 1 ? pageUriFactory(metadata.TotalPages) : null;
-        return PagingLinkHeader.BuildPaging(first, previous, next, last) ?? string.Empty;
+        return LinkHeader.BuildPaging(first, previous, next, last) ?? string.Empty;
     }
-    /// <summary>Selects available cursor directions and delegates their wire formatting to the internal paging formatter.</summary>
+    /// <summary>Selects available cursor directions and delegates their wire formatting to Wiaoj.Http.</summary>
     public static string Build(CursorMetadata metadata, Func<CursorToken, CursorDirection, string> cursorUriFactory) {
         Preca.ThrowIfNull(cursorUriFactory);
         if(metadata.IsEmpty) return string.Empty;
         string? previous = metadata.HasPrevious && !metadata.StartCursor.IsEmpty ? cursorUriFactory(metadata.StartCursor, CursorDirection.Backward) : null;
         string? next = metadata.HasNext && !metadata.EndCursor.IsEmpty ? cursorUriFactory(metadata.EndCursor, CursorDirection.Forward) : null;
-        return PagingLinkHeader.BuildPaging(null, previous, next, null) ?? string.Empty;
+        return LinkHeader.BuildPaging(null, previous, next, null) ?? string.Empty;
     }
 }

@@ -34,6 +34,8 @@ jobs:
           for project in \
             src/Preconditions/Wiaoj.Preconditions/Wiaoj.Preconditions.csproj \
             src/Extensions/Primitives/Wiaoj.Primitives/Wiaoj.Primitives.csproj \
+            src/Http/Wiaoj.Http/Wiaoj.Http.csproj \
+            src/Http/Wiaoj.Http.AspNetCore/Wiaoj.Http.AspNetCore.csproj \
             src/Pagination/Wiaoj.Pagination/Wiaoj.Pagination.csproj \
             src/Pagination/Wiaoj.Pagination.AspNetCore/Wiaoj.Pagination.AspNetCore.csproj; do
             dotnet pack "$project" -c Release -o "$feed" -p:GeneratePackageOnBuild=false -p:EnablePackageValidation=false
@@ -43,6 +45,8 @@ jobs:
         if: ${{ !cancelled() }}
         run: dotnet pack src/Pagination/Wiaoj.Pagination/Wiaoj.Pagination.csproj -c Release -o TestResults/packages
       - run: dotnet pack src/Pagination/Wiaoj.Pagination.AspNetCore/Wiaoj.Pagination.AspNetCore.csproj -c Release -o TestResults/packages
+      - run: dotnet pack src/Http/Wiaoj.Http/Wiaoj.Http.csproj -c Release -o TestResults/packages
+      - run: dotnet pack src/Http/Wiaoj.Http.AspNetCore/Wiaoj.Http.AspNetCore.csproj -c Release -o TestResults/packages
       - run: dotnet pack src/Pagination/Wiaoj.Pagination.EntityFrameworkCore/Wiaoj.Pagination.EntityFrameworkCore.csproj -c Release -o TestResults/packages
       - run: dotnet pack src/Preconditions/Wiaoj.Preconditions/Wiaoj.Preconditions.csproj -c Release -p:GeneratePackageOnBuild=false -o TestResults/packages
       - run: dotnet pack src/Extensions/Primitives/Wiaoj.Primitives/Wiaoj.Primitives.csproj -c Release -p:GeneratePackageOnBuild=false -o TestResults/packages

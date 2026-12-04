@@ -44,6 +44,8 @@
       "src\\Identifiers\\Wiaoj.Identifiers.Security\\Wiaoj.Identifiers.Security.csproj",
       "src\\Identifiers\\Wiaoj.Identifiers.EntityFrameworkCore\\Wiaoj.Identifiers.EntityFrameworkCore.csproj",
       "src\\Net\\Wiaoj.Net\\Wiaoj.Net.csproj",
+      "src\\Http\\Wiaoj.Http\\Wiaoj.Http.csproj",
+      "src\\Http\\Wiaoj.Http.AspNetCore\\Wiaoj.Http.AspNetCore.csproj",
       "src\\Pagination\\Wiaoj.Pagination\\Wiaoj.Pagination.csproj",
       "src\\Pagination\\Wiaoj.Pagination.Client\\Wiaoj.Pagination.Client.csproj",
       "src\\Pagination\\Wiaoj.Pagination.AspNetCore\\Wiaoj.Pagination.AspNetCore.csproj",

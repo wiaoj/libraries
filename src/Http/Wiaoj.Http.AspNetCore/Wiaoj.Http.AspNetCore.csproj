@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <PackageId>Wiaoj.Http.AspNetCore</PackageId>
-    <IsPackable>false</IsPackable>
+    <EnablePackageValidation>true</EnablePackageValidation>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <Description>ASP.NET Core adapters for Wiaoj.Http: conditional GET, Vary header merging and query canonicalization.</Description>
   </PropertyGroup>

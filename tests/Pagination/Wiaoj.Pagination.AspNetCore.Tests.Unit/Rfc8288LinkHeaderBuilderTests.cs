@@ -33,11 +33,11 @@ public sealed class Rfc8288LinkHeaderBuilderTests {
             // Act
             string linkHeader = Rfc8288LinkHeaderBuilder.Build(metadata, PageUriFactory);
 
-            // Assert
-            Assert.Contains("<https://api.example.com/items?page=1&size=10>; rel=\"first\"", linkHeader);
-            Assert.Contains("<https://api.example.com/items?page=2&size=10>; rel=\"prev\"", linkHeader);
-            Assert.Contains("<https://api.example.com/items?page=4&size=10>; rel=\"next\"", linkHeader);
-            Assert.Contains("<https://api.example.com/items?page=5&size=10>; rel=\"last\"", linkHeader);
+            Assert.Equal(
+                """
+                <https://api.example.com/items?page=1&size=10>; rel="first", <https://api.example.com/items?page=2&size=10>; rel="prev", <https://api.example.com/items?page=4&size=10>; rel="next", <https://api.example.com/items?page=5&size=10>; rel="last"
+                """,
+                linkHeader);
         }
 
         [Fact]
@@ -75,6 +75,26 @@ public sealed class Rfc8288LinkHeaderBuilderTests {
 
             // Assert
             Assert.Equal(string.Empty, linkHeader);
+        }
+
+        [Fact]
+        public void Should_Preserve_Long_Percent_Encoded_Targets_And_Their_Order() {
+            PageMetadata metadata = new(totalCount: 3, page: 2, size: 1);
+            string filter = new string('x', 400) + "%2B%26%25";
+            string PageUriFactory(long page) => $"/items?tag={filter}&page={page}";
+
+            Assert.Equal(
+                $"""
+                </items?tag={filter}&page=1>; rel="first", </items?tag={filter}&page=1>; rel="prev", </items?tag={filter}&page=3>; rel="next", </items?tag={filter}&page=3>; rel="last"
+                """,
+                Rfc8288LinkHeaderBuilder.Build(metadata, PageUriFactory));
+        }
+
+        [Fact]
+        public void Should_Reject_A_Target_With_Raw_Whitespace() {
+            PageMetadata metadata = new(totalCount: 1, page: 1, size: 1);
+
+            Assert.Throws<ArgumentException>(() => Rfc8288LinkHeaderBuilder.Build(metadata, _ => "/items?q=a b"));
         }
 
         [Fact]
@@ -120,9 +140,11 @@ public sealed class Rfc8288LinkHeaderBuilderTests {
             // Act
             string linkHeader = Rfc8288LinkHeaderBuilder.Build(metadata, CursorUriFactory);
 
-            // Assert
-            Assert.Contains($"<https://api.example.com/items?cursor={startCursor.Value}&direction=Backward>; rel=\"prev\"", linkHeader);
-            Assert.Contains($"<https://api.example.com/items?cursor={endCursor.Value}&direction=Forward>; rel=\"next\"", linkHeader);
+            Assert.Equal(
+                $"""
+                <https://api.example.com/items?cursor={startCursor.Value}&direction=Backward>; rel="prev", <https://api.example.com/items?cursor={endCursor.Value}&direction=Forward>; rel="next"
+                """,
+                linkHeader);
         }
 
         [Fact]

@@ -7,7 +7,9 @@ using System.Xml.Linq;
 const string entryPackage = "Wiaoj.Pagination.AspNetCore";
 const string currentFramework = "net11.0";
 const string previousFramework = "net10.0";
-string[] candidatePackages = ["Wiaoj.Preconditions", "Wiaoj.Primitives", "Wiaoj.Pagination", entryPackage];
+string[] candidatePackages = [
+    "Wiaoj.Preconditions", "Wiaoj.Primitives", "Wiaoj.Http", "Wiaoj.Http.AspNetCore", "Wiaoj.Pagination", entryPackage
+];
 
 if (args.Length != 1)
 {
@@ -28,14 +30,16 @@ if (args[0] == "--self-test")
         ExpectFailure(() => ReadCandidateVersion(root, "Wiaoj.Pagination"), "exactly one");
         ExpectFailure(() => ReadCandidateVersion(root, "Wiaoj.Primitives"), "exactly one");
         WriteFixturePackage(root, "Wiaoj.Http.AspNetCore", "1.2.3");
-        ExpectFailure(() => ValidateFeed(root), "Unpublished HTTP package");
+        ExpectFailure(() => ReadCandidateVersion(root, "Wiaoj.Http"), "exactly one");
+        WriteFixturePackage(root, "Wiaoj.Http", "1.2.3");
+        if (ReadCandidateVersion(root, "Wiaoj.Http") != "1.2.3")
+            throw new InvalidOperationException("HTTP core and its adapter must resolve as distinct package IDs.");
     }, "wiaoj-smoke-self-test-");
     Console.WriteLine("Package smoke driver self-test passed (no restore or network).");
     return 0;
 }
 
 var feed = Path.GetFullPath(args[0]);
-ValidateFeed(feed);
 var versions = candidatePackages.ToDictionary(id => id, id => ReadCandidateVersion(feed, id), StringComparer.Ordinal);
 var source = Path.GetDirectoryName(SourcePath())!;
 var sdkConfiguration = Path.GetFullPath(Path.Combine(source, "..", "..", "..", "global.json"));
@@ -76,15 +80,6 @@ InTemporaryDirectory(root =>
 return 0;
 
 static string SourcePath([CallerFilePath] string path = "") => path;
-
-static void ValidateFeed(string feed)
-{
-    foreach (var path in Directory.EnumerateFiles(feed, "*.nupkg"))
-    {
-        if (Path.GetFileName(path).StartsWith("Wiaoj.Http.", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException($"Unpublished HTTP package in candidate feed: {Path.GetFileName(path)}");
-    }
-}
 
 static string ReadCandidateVersion(string feed, string package)
 {
@@ -127,13 +122,6 @@ static void VerifyAssets(string assetsPath, string framework, Dictionary<string,
 {
     using var assets = JsonDocument.Parse(File.ReadAllBytes(assetsPath));
     var target = assets.RootElement.GetProperty("targets").GetProperty(framework);
-    foreach (var library in target.EnumerateObject())
-    {
-        var id = library.Name.Split('/')[0];
-        if (id.Equals("Wiaoj.Http", StringComparison.OrdinalIgnoreCase) ||
-            id.Equals("Wiaoj.Http.AspNetCore", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException($"{framework} restored an unpublished HTTP dependency.");
-    }
     foreach (var (id, version) in versions)
     {
         if (!target.TryGetProperty($"{id}/{version}", out var item) ||

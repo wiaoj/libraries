@@ -130,8 +130,8 @@ The BCL may normalize whitespace when its typed header properties parse a value.
 ## Readers and URI references
 
 The canonical package source and HTTP tests now live in wiaoj/libraries under src/Http and tests/Http.
-Both HTTP projects target net11.0 and are temporarily excluded from NuGet publishing. They follow the libraries
-release train. The established minimum Primitives/Preconditions dependency remains 0.4.0-alpha.3.
+Both HTTP projects target net11.0 and are included in the libraries release train. The established minimum Primitives/Preconditions dependency
+remains 0.4.0-alpha.3.
 
 For repeated URI generation, FormatWithQueryParameters writes query replacements directly into the
 final URI string; TryFormatWithQueryParameters writes into caller storage. These preserve Set ordering,
