@@ -247,15 +247,21 @@ public sealed class HappyEyeballsTests {
             async ValueTask<Socket> ConnectAsync(IPEndPoint endpoint, CancellationToken cancellationToken) {
                 if(endpoint.Address.Equals(blackholed)) {
                     // A path that silently drops packets: the attempt only ends when it is given up.
-                    await using CancellationTokenRegistration registration = cancellationToken.Register(() => blackholeCancelled.TrySetResult());
-                    await Task.Delay(Timeout.Infinite, cancellationToken);
+                    try {
+                        await Task.Delay(Timeout.Infinite, cancellationToken);
+                    } catch(OperationCanceledException exception) when(exception.CancellationToken == cancellationToken) {
+                        // Observe the losing attempt itself. A separate token callback
+                        // can be unregistered as the canceled delay resumes.
+                        blackholeCancelled.TrySetResult();
+                        throw;
+                    }
                 }
 
                 return await HappyEyeballsConnector.ConnectSocketAsync(endpoint, cancellationToken);
             }
 
             TimeSpan connectTimeout = TimeSpan.FromSeconds(5);
-            SocketsHttpHandler handler = new SocketsHttpHandler { ConnectTimeout = connectTimeout }
+            SocketsHttpHandler handler = new SocketsHttpHandler { ConnectTimeout = connectTimeout, UseProxy = false }
                 .UseOutboundNetworkPolicy(LoopbackAllowed, resolver, new HappyEyeballsConnector(HappyEyeballsConnector.DefaultAttemptDelay, TimeProvider.System, ConnectAsync));
             using HttpClient client = new(handler);
 
