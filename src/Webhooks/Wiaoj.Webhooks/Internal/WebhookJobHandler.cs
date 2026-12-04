@@ -139,11 +139,18 @@ internal sealed class WebhookJobHandler : IWebhookJobHandler {
 
         context.SetCausality(new WebhookCausality(job.HopCount, job.CausalChain));
 
-        bool suspended = this._health is not null && await this._health.IsSuspendedAsync(endpoint, cancellationToken).ConfigureAwait(false);
-        WebhookDeliveryAttempt attempt = suspended
-            ? WebhookDeliveryAttempt.Create(job.EndpointId, priorAttempts.Count + 1, UnixTimestamp.From(this._timeProvider),
-                TimeSpan.Zero, WebhookDeliveryResult.Permanent("Webhook endpoint is suspended.", PermanentFailureReason.EndpointDisabled))
-            : await this._pipelineRunner.RunAsync(context, cancellationToken);
+        WebhookEndpointHealthMonitor.HealthAdmission admission = this._health is null
+            ? WebhookEndpointHealthMonitor.HealthAdmission.Allowed
+            : await this._health.ReadDeliveryAdmissionAsync(endpoint, cancellationToken).ConfigureAwait(false);
+        WebhookDeliveryAttempt attempt = admission switch {
+            WebhookEndpointHealthMonitor.HealthAdmission.Suspended => Refused("Webhook endpoint is suspended.", PermanentFailureReason.EndpointDisabled),
+            WebhookEndpointHealthMonitor.HealthAdmission.Unavailable => Refused("Webhook endpoint health could not be verified.", PermanentFailureReason.EndpointHealthUnavailable),
+            _ => await this._pipelineRunner.RunAsync(context, cancellationToken)
+        };
+
+        WebhookDeliveryAttempt Refused(string message, PermanentFailureReason reason) =>
+            WebhookDeliveryAttempt.Create(job.EndpointId, priorAttempts.Count + 1, UnixTimestamp.From(this._timeProvider),
+                TimeSpan.Zero, WebhookDeliveryResult.Permanent(message, reason));
 
         await this._store.RecordAttemptAsync(job.Id, attempt, cancellationToken);
         this._logger.LogStoreAttemptRecorded(job.Id, attempt.AttemptNumber, attempt.IsSuccess, attempt.Duration.TotalMilliseconds);
@@ -169,7 +176,7 @@ internal sealed class WebhookJobHandler : IWebhookJobHandler {
         }
 
         this._logger.LogStoreStatusUpdated(job.Id, newStatus);
-        if(this._health is not null && !suspended) {
+        if(this._health is not null && admission == WebhookEndpointHealthMonitor.HealthAdmission.Allowed) {
             await this._health.ObserveAsync(endpoint, attempt.Result, cancellationToken).ConfigureAwait(false);
         }
 

@@ -64,8 +64,109 @@ public sealed class EndpointHealthTests {
         Assert.Equal(WebhookJobStatus.Delivered, (await store.GetJobAsync(first.JobId, ct))?.Status);
     }
 
+    [Theory]
+    [InlineData(429)]
+    [InlineData(408)]
+    public async Task ATransientDestinationOutcomeBreaksAConsecutivePermanentStreak(int statusCode) {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        await using SqliteConnection connection = new("Data Source=:memory:");
+        await connection.OpenAsync(ct);
+        FixtureTransport transport = new();
+        FixtureDeliverer deliverer = new();
+        WebhookEndpoint endpoint = MakeEndpoint();
+        await using ServiceProvider provider = BuildProvider(connection, [endpoint], transport, deliverer);
+        await InitializeAsync(provider, ct);
+        IWebhookDispatcher dispatcher = provider.GetRequiredService<IWebhookDispatcher>();
+        IWebhookJobHandler worker = provider.GetRequiredService<IWebhookJobHandler>();
+
+        async Task DispatchAndHandleAsync(WebhookDeliveryResult? result) {
+            deliverer.NextResult = result;
+            await dispatcher.DispatchAsync(endpoint.Id, new HealthTestEvent(1), WebhookPartitionKey.From(endpoint.Id), ct);
+            await worker.HandleAsync(transport.Jobs.Dequeue(), ct);
+        }
+
+        await DispatchAndHandleAsync(null);
+        await DispatchAndHandleAsync(new WebhookDeliveryResult.TransientFailure("Transient destination response", statusCode));
+        await DispatchAndHandleAsync(null);
+        await DispatchAndHandleAsync(null);
+        Assert.Equal(4, deliverer.SendCount);
+        await Assert.ThrowsAsync<WebhookEndpointSuspendedException>(() =>
+            dispatcher.DispatchAsync(endpoint.Id, new HealthTestEvent(1), WebhookPartitionKey.From(endpoint.Id), ct));
+    }
+
+    [Fact]
+    public async Task FailedHealthReadsAreBoundedAndDoNotSendOrSilentlyDropDelivery() {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        await using SqliteConnection connection = new("Data Source=:memory:");
+        await connection.OpenAsync(ct);
+        FixtureTransport transport = new();
+        FixtureDeliverer deliverer = new() { Success = true };
+        ControlledHealthStore health = new();
+        WebhookEndpoint endpoint = MakeEndpoint();
+        await using ServiceProvider provider = BuildProvider(connection, [endpoint], transport, deliverer, health);
+        await InitializeAsync(provider, ct);
+        IWebhookDispatcher dispatcher = provider.GetRequiredService<IWebhookDispatcher>();
+        IWebhookJobHandler worker = provider.GetRequiredService<IWebhookJobHandler>();
+
+        WebhookDeliveryHandle tracked = await dispatcher.DispatchAsync(endpoint.Id, new HealthTestEvent(1), WebhookPartitionKey.From(endpoint.Id), ct);
+        health.FailuresRemaining = 1;
+        Assert.True((await worker.HandleAsync(transport.Jobs.Dequeue(), ct)).IsSuccess);
+
+        WebhookDeliveryJob untracked = new(WebhookJobId.New(), endpoint.Id, WebhookPartitionKey.From(endpoint.Id),
+            "health-test", new HealthTestEvent(2));
+        health.FailuresRemaining = 2;
+        Assert.True((await worker.HandleAsync(untracked, ct)).IsSuccess);
+        Assert.Equal(2, deliverer.SendCount);
+
+        WebhookDeliveryHandle unavailable = await dispatcher.DispatchAsync(endpoint.Id, new HealthTestEvent(3), WebhookPartitionKey.From(endpoint.Id), ct);
+        health.FailuresRemaining = 10;
+        int before = health.ReadCount;
+        WebhookDeliveryAttempt refused = await worker.HandleAsync(transport.Jobs.Dequeue(), ct);
+        Assert.Equal(3, health.ReadCount - before);
+        Assert.Equal(2, deliverer.SendCount);
+        Assert.Equal(PermanentFailureReason.EndpointHealthUnavailable,
+            Assert.IsType<WebhookDeliveryResult.PermanentFailure>(refused.Result).Reason);
+
+        IWebhookStore store = provider.GetRequiredService<IWebhookStore>();
+        Assert.Equal(WebhookJobStatus.Delivered, (await store.GetJobAsync(tracked.JobId, ct))?.Status);
+        Assert.Equal(WebhookJobStatus.DeadLettered, (await store.GetJobAsync(unavailable.JobId, ct))?.Status);
+        refused = await worker.HandleAsync(untracked, ct);
+        Assert.Equal(PermanentFailureReason.EndpointHealthUnavailable,
+            Assert.IsType<WebhookDeliveryResult.PermanentFailure>(refused.Result).Reason);
+        Assert.Equal(2, deliverer.SendCount);
+        Assert.Null(await store.GetJobAsync(untracked.Id, ct));
+    }
+
+    private static async Task InitializeAsync(ServiceProvider provider, CancellationToken cancellationToken) {
+        await using AsyncServiceScope scope = provider.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<HealthDbContext>().Database.EnsureCreatedAsync(cancellationToken);
+    }
+
+    private static WebhookEndpoint MakeEndpoint() =>
+        new(new WebhookEndpointId("destination"), new Uri("https://fixture.example.test/events"),
+            new FakeSecretProtector<WebhookSigningContext>().Protect("health-fixture-secret"));
+
+    private sealed class ControlledHealthStore : IWebhookEndpointHealthStore {
+        public int FailuresRemaining { get; set; }
+        public int ReadCount { get; private set; }
+
+        public ValueTask<WebhookEndpointHealth?> GetAsync(string destinationKey, CancellationToken cancellationToken) {
+            cancellationToken.ThrowIfCancellationRequested();
+            this.ReadCount++;
+            if(this.FailuresRemaining > 0) {
+                this.FailuresRemaining--;
+                throw new IOException("Controlled health store outage.");
+            }
+            return ValueTask.FromResult<WebhookEndpointHealth?>(null);
+        }
+
+        public ValueTask<WebhookEndpointHealthUpdate> UpdateAsync(string destinationKey,
+            Func<WebhookEndpointHealth?, WebhookEndpointHealth?> update, CancellationToken cancellationToken) =>
+            ValueTask.FromResult(new WebhookEndpointHealthUpdate(null, update(null)));
+    }
+
     private static ServiceProvider BuildProvider(SqliteConnection connection, WebhookEndpoint[] endpoints,
-        FixtureTransport transport, FixtureDeliverer deliverer) {
+        FixtureTransport transport, FixtureDeliverer deliverer, IWebhookEndpointHealthStore? healthStore = null) {
         ServiceCollection services = new();
         services.AddLogging();
         services.AddDbContext<HealthDbContext>(options => options.UseSqlite(connection));
@@ -76,6 +177,9 @@ public sealed class EndpointHealthTests {
             .UseInMemoryEndpoints(endpoints)
             .UseDeliverer(deliverer)
             .RegisterEvent<HealthTestEvent>("health-test");
+        if(healthStore is not null) {
+            services.AddSingleton(healthStore);
+        }
         return services.BuildServiceProvider();
     }
 
@@ -89,11 +193,12 @@ public sealed class EndpointHealthTests {
     private sealed class FixtureDeliverer : IWebhookDeliverer {
         public int SendCount { get; private set; }
         public bool Success { get; set; }
+        public WebhookDeliveryResult? NextResult { get; set; }
 
         public Task<WebhookDeliveryResult> DeliverAsync(WebhookDeliveryContext context, CancellationToken cancellationToken) {
             this.SendCount++;
-            return Task.FromResult(this.Success ? new WebhookDeliveryResult.Delivered(204)
-                : WebhookDeliveryResult.Permanent("Gone", 410, PermanentFailureReason.DestinationRejected));
+            return Task.FromResult(this.NextResult ?? (this.Success ? new WebhookDeliveryResult.Delivered(204)
+                : WebhookDeliveryResult.Permanent("Gone", 410, PermanentFailureReason.DestinationRejected)));
         }
     }
 

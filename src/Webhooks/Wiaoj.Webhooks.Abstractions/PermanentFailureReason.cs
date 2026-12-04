@@ -43,5 +43,8 @@ public enum PermanentFailureReason {
     /// <summary>
     /// An execution cycle, infinite loopback, or maximum hop limit threshold was detected.
     /// </summary>
-    LoopDetected = 7
+    LoopDetected = 7,
+
+    /// <summary>Delivery was not attempted because the optional endpoint-health store could not be checked.</summary>
+    EndpointHealthUnavailable = 8
 }

@@ -12,6 +12,27 @@ internal sealed partial class WebhookEndpointHealthMonitor(IWebhookEndpointHealt
     internal async ValueTask<bool> IsSuspendedAsync(WebhookEndpoint endpoint, CancellationToken cancellationToken) =>
         (await this.GetAsync(endpoint, cancellationToken).ConfigureAwait(false))?.Status == WebhookEndpointStatus.Suspended;
 
+    private const int MaxHealthReadAttempts = 3;
+    private static readonly TimeSpan HealthReadRetryDelay = TimeSpan.FromMilliseconds(100);
+
+    internal async ValueTask<HealthAdmission> ReadDeliveryAdmissionAsync(WebhookEndpoint endpoint, CancellationToken cancellationToken) {
+        for(int attempt = 1; ; attempt++) {
+            try {
+                return await this.IsSuspendedAsync(endpoint, cancellationToken).ConfigureAwait(false)
+                    ? HealthAdmission.Suspended : HealthAdmission.Allowed;
+            }
+            catch(Exception exception) when(!cancellationToken.IsCancellationRequested) {
+                if(attempt == MaxHealthReadAttempts) {
+                    LogHealthReadFailed(logger, exception, endpoint.Id);
+                    return HealthAdmission.Unavailable;
+                }
+                await Task.Delay(HealthReadRetryDelay, time, cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
+
+    internal enum HealthAdmission { Allowed, Suspended, Unavailable }
+
     internal ValueTask<WebhookEndpointHealth?> GetAsync(WebhookEndpoint endpoint, CancellationToken cancellationToken) =>
         store.GetAsync(DestinationKey(endpoint), cancellationToken);
 
@@ -33,7 +54,9 @@ internal sealed partial class WebhookEndpointHealthMonitor(IWebhookEndpointHealt
             } or HttpRequestException {
                 InnerException: SocketException { SocketErrorCode: SocketError.HostNotFound or SocketError.NoData }
             } };
-        bool transient = result is WebhookDeliveryResult.TransientFailure { StatusCode: >= 500 and < 600 };
+        bool transient = result is WebhookDeliveryResult.TransientFailure {
+            Reason: not (TransientFailureReason.RateLimitThrottled or TransientFailureReason.CircuitBreakerOpen)
+        };
         if(!succeeded && !permanent && !transient) {
             return;
         }
@@ -77,4 +100,7 @@ internal sealed partial class WebhookEndpointHealthMonitor(IWebhookEndpointHealt
 
     [LoggerMessage(1052, LogLevel.Error, "Could not persist delivery health for webhook endpoint {EndpointId}.")]
     private static partial void LogHealthWriteFailed(ILogger logger, Exception exception, WebhookEndpointId endpointId);
+
+    [LoggerMessage(1053, LogLevel.Error, "Could not read webhook endpoint health for {EndpointId}; delivery was not sent.")]
+    private static partial void LogHealthReadFailed(ILogger logger, Exception exception, WebhookEndpointId endpointId);
 }
