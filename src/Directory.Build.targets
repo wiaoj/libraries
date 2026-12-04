@@ -1,29 +1,68 @@
 <Project>
-  <!-- The next release intentionally no longer supplies net10.0 assets.
-       Limit the SDK baseline exception to libraries independently compared against
-       both their published baseline and the pre-migration source. Keep package
-       validation enabled for every other target and check. -->
-  <ItemGroup Condition="('$(TargetFramework)' == 'net11.0' or
-                         ('$(TargetFramework)' == '' and '$(TargetFrameworks)' == 'net11.0')) and
-                         ('$(MSBuildProjectName)' == 'Wiaoj.Ddd' or
+  <!-- The source and published API checks independently verified this exact set of
+       0.3.0-alpha.1 packages. Retire only their net10.0 baseline asset; continue
+       validating all package checks and all other supported assets. A newer
+       baseline version or a new package does not inherit this exception. -->
+  <ItemGroup Condition="'$(PackageValidationBaselineVersion)' == '0.3.0-alpha.1' and
+                         ('$(TargetFramework)' == 'net11.0' or
+                          ('$(TargetFramework)' == '' and '$(TargetFrameworks)' == 'net11.0')) and
+                         ('$(MSBuildProjectName)' == 'Wiaoj.Abstractions' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.BloomFilter' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.BloomFilter.Abstractions' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Concurrency' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Ddd' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Ddd.Abstractions' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Ddd.EntityFrameworkCore' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Ddd.Tyto' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.DistributedCounter' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.DistributedCounter.Abstractions' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.DistributedCounter.Redis' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Extensions' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Extensions.DependencyInjection' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Idempotency' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Idempotency.Abstractions' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Idempotency.Redis' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Identifiers' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Identifiers.Abstractions' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Identifiers.EntityFrameworkCore' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Identifiers.Security' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Net' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Pagination' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Pagination.AspNetCore' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Pagination.EntityFrameworkCore' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Pagination.OpenApi' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Preconditions' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Primitives' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Querying' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Querying.Abstractions' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Querying.AspNetCore' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Querying.OpenApi' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Querying.Pagination.EntityFrameworkCore' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.RateLimiting' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.RateLimiting.Abstractions' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.RateLimiting.AspNetCore' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Resilience' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Results' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Results.AspNetCore' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Security' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Security.Abstractions' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Security.DependencyInjection' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Security.EntityFrameworkCore' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Security.Rotation' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Security.Testing' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Serialization.Abstractions' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Serialization.Bson' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Serialization.Compression' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Serialization.DependencyInjection' or
                           '$(MSBuildProjectName)' == 'Wiaoj.Serialization.MemoryPack' or
                           '$(MSBuildProjectName)' == 'Wiaoj.Serialization.MessagePack' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.Serialization.Security' or
                           '$(MSBuildProjectName)' == 'Wiaoj.Serialization.SystemTextJson' or
                           '$(MSBuildProjectName)' == 'Wiaoj.Serialization.Transcoding' or
                           '$(MSBuildProjectName)' == 'Wiaoj.Serialization.YamlDotNet' or
-                          '$(MSBuildProjectName)' == 'Wiaoj.Results.AspNetCore' or
-                          '$(MSBuildProjectName)' == 'Wiaoj.Security.Abstractions' or
-                          '$(MSBuildProjectName)' == 'Wiaoj.Pagination.AspNetCore' or
-                          '$(MSBuildProjectName)' == 'Wiaoj.Pagination.EntityFrameworkCore' or
-                          '$(MSBuildProjectName)' == 'Wiaoj.Abstractions' or
-                          '$(MSBuildProjectName)' == 'Wiaoj.Ddd.Abstractions' or
-                          '$(MSBuildProjectName)' == 'Wiaoj.Extensions' or
-                          '$(MSBuildProjectName)' == 'Wiaoj.Extensions.DependencyInjection' or
-                          '$(MSBuildProjectName)' == 'Wiaoj.Pagination' or
-                          '$(MSBuildProjectName)' == 'Wiaoj.Preconditions' or
-                          '$(MSBuildProjectName)' == 'Wiaoj.Primitives' or
-                          '$(MSBuildProjectName)' == 'Wiaoj.Results' or
-                          '$(MSBuildProjectName)' == 'Wiaoj.Serialization.Abstractions')">
+                          '$(MSBuildProjectName)' == 'Wiaoj.WellKnown' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.WellKnown.Discovery' or
+                          '$(MSBuildProjectName)' == 'Wiaoj.WellKnown.JwtBearer')">
     <PackageValidationBaselineFrameworkToIgnore Include="net10.0" />
   </ItemGroup>
 </Project>
