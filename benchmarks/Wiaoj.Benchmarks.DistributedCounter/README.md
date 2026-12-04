@@ -40,3 +40,50 @@ This is not Redis/network performance, a multi-host sustained throughput
 measurement, or a hard 100,000-operations/second target. The separate real
 Redis fault suite verifies cross-process correctness, not an SLA. CounterKey
 formatting itself is not measured by the lookup benchmark.
+
+## Sustained acknowledged work over loopback Redis
+
+Use a **disposable standalone Redis you own**. Never pass a shared, production,
+replicated or remote endpoint. The runner accepts only literal loopback
+addresses. It resets and deletes a randomly named key for each scenario.
+
+```shell
+# Example with Docker; use the published loopback port from docker port.
+docker run --rm -d --name wiaoj-counter-bench -p 127.0.0.1::6379 redis:7.4.2-alpine
+port=$(docker port wiaoj-counter-bench 6379/tcp | sed -n 's/^127\.0\.0\.1://p')
+dotnet run --project benchmarks/Wiaoj.Benchmarks.DistributedCounter -c Release -- \
+  --redis-workload "127.0.0.1:$port" 5 1,4,8 16,64
+docker stop wiaoj-counter-bench
+```
+
+Arguments are the loopback endpoint, the timed window per strategy, a
+comma-separated worker count, and a comma-separated number of increments
+per worker batch. Each matrix cell measures Immediate and Buffered against the
+same one-hot-key workload, logical batch size and worker count. Each Buffered
+batch awaits a flush, and a final drain is included in elapsed time before any
+result is printed. An independent backing-store read must match the exact
+acknowledged increments, or the run fails. The final counter read and deletion
+are outside the timed window. Startup, per-scenario warm-up, histogram allocation
+and reset are also outside measurement. Some already-started batches will extend
+past the launch cutoff; their full completion time and work are counted.
+
+The output includes runtime/OS/architecture/CPU count, server GC mode, and Redis
+version, then one JSON result per strategy and matrix cell:
+
+- **Throughput:** acknowledged increments divided by observed seconds, including
+  the final drain. Pending/unacknowledged work is not a throughput result.
+- **Latency:** worker-batch acknowledgement time from first increment to final
+  Redis acknowledgement or buffered flush. This is not single-increment p99.
+  Percentiles are 0.1 ms bucket upper bounds; a percentile in the overflow
+  bucket is reported as null, with overflow count and exact max.
+- **Allocation:** process-wide managed bytes during the timed interval, including
+  the Redis client, scheduled workers and instrumentation. This is distinct
+  from BenchmarkDotNet's method-level MemoryDiagnoser results.
+
+The targeted Ubuntu benchmark-smoke workflow runs native BenchmarkDotNet
+`Dry` and a two-second Redis matrix. A `Dry` job checks that the methods run;
+its timing/allocations are not representative. The short hosted Redis matrix
+is reproducible correctness and environment-specific measurement evidence,
+not a deployment SLA. For comparative experiments, extend each window, repeat,
+and keep runner shape and Redis setup constant. Fault injection, failover and
+multi-host behavior are deliberately outside this workload.
