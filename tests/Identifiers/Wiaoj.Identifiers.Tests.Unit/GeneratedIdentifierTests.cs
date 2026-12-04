@@ -24,7 +24,7 @@ public sealed class GeneratedIdentifierTests {
             Assert.Equal("org", PrefixOf<OrgId>());
         }
 
-        private static string PrefixOf<TId>() where TId : struct, IIdentifier<TId> => TId.Prefix;
+        private static string PrefixOf<TId>() where TId : struct, ISnowflakeIdentifier<TId> => TId.Prefix;
 
         [Fact]
         public void Should_Create_From_A_Value_And_New_Snowflakes() {
@@ -35,7 +35,7 @@ public sealed class GeneratedIdentifierTests {
             Assert.NotEqual(UserId.New(), UserId.New());
         }
 
-        private static TId Create<TId>(SnowflakeId value) where TId : struct, IIdentifier<TId> => TId.From(value);
+        private static TId Create<TId>(SnowflakeId value) where TId : struct, ISnowflakeIdentifier<TId> => TId.From(value);
 
         [Fact]
         public void Should_Treat_The_Zero_Value_As_Empty() {

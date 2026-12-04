@@ -7,7 +7,7 @@ namespace Wiaoj.Identifiers;
 /// structs marked with <see cref="IdentifierAttribute"/>.
 /// </summary>
 /// <typeparam name="TSelf">The identifier type.</typeparam>
-public interface IIdentifier<TSelf> where TSelf : struct, IIdentifier<TSelf> {
+public interface ISnowflakeIdentifier<TSelf> where TSelf : struct, ISnowflakeIdentifier<TSelf> {
     /// <summary>Gets the prefix written before every identifier of this type.</summary>
     static abstract string Prefix { get; }
 

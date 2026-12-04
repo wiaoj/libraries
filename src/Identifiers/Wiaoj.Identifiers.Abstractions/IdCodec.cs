@@ -237,14 +237,14 @@ public abstract class IdCodec {
     /// <typeparam name="TId">The identifier type.</typeparam>
     /// <param name="id">The identifier.</param>
     /// <returns>The text.</returns>
-    public string Encode<TId>(TId id) where TId : struct, IIdentifier<TId> => this.Encode(TId.Prefix, id.Value);
+    public string Encode<TId>(TId id) where TId : struct, ISnowflakeIdentifier<TId> => this.Encode(TId.Prefix, id.Value);
 
     /// <summary>Reads an identifier of type <typeparamref name="TId"/> from <paramref name="text"/>.</summary>
     /// <typeparam name="TId">The identifier type.</typeparam>
     /// <param name="text">The text.</param>
     /// <param name="id">The identifier when the text is valid.</param>
     /// <returns><see langword="true"/> when the text is valid.</returns>
-    public bool TryDecode<TId>(ReadOnlySpan<char> text, out TId id) where TId : struct, IIdentifier<TId> {
+    public bool TryDecode<TId>(ReadOnlySpan<char> text, out TId id) where TId : struct, ISnowflakeIdentifier<TId> {
         if(this.TryDecode(TId.Prefix, text, out SnowflakeId value)) {
             id = TId.From(value);
             return true;

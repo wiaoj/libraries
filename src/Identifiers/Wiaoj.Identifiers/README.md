@@ -1,6 +1,6 @@
 # Wiaoj.Identifiers
 
-Strongly typed, prefixed identifiers over `SnowflakeId`, written publicly as `usr_…`, either **plain** or **AES-encrypted**.
+Strongly typed, prefixed identifiers. Snowflake identifiers support **plain** and **AES-encrypted** text; GUID and GUID v7 support **plain** text.
 
 ```csharp
 [Identifier("usr")]
@@ -19,7 +19,7 @@ The family is split so a domain layer doesn't take on hosting dependencies:
 
 | Package | Contains | Reference it from |
 | --- | --- | --- |
-| [`Wiaoj.Identifiers.Abstractions`](../Wiaoj.Identifiers.Abstractions/README.md) | `[Identifier]`, `IIdentifier<T>`, `IdCodec`, `PlainIdCodec`, `AesIdCodec`, and the source generator. Depends only on `Wiaoj.Primitives`. | The domain project that declares identifiers |
+| [`Wiaoj.Identifiers.Abstractions`](../Wiaoj.Identifiers.Abstractions/README.md) | `[Identifier]`, `ISnowflakeIdentifier<T>`, `IGuidIdentifier<T>`, `IdCodec`, `PlainIdCodec`, `AesIdCodec`, and the source generator. Depends only on `Wiaoj.Primitives`. | The domain project that declares identifiers |
 | `Wiaoj.Identifiers` (this package) | `AddIdentifiers()`, `IdentifiersOptions`, and the startup codec installer. Adds `Microsoft.Extensions.DependencyInjection`, `Hosting` and `Options`. | The host / composition root |
 
 ```bash
@@ -99,6 +99,13 @@ Generated identifiers use `IdCodec.Current`, so these all work without injection
 
 - **Explicit use:** a codec can also be used directly, for tools that handle several keys: `codec.Encode(id)`, `codec.TryDecode<UserId>(text, out UserId id)`.
 
+## Upgrading generic Snowflake code
+
+Replace `IIdentifier<TSelf>` with `ISnowflakeIdentifier<TSelf>` in generic constraints
+and hand-written implementations. This is a breaking API rename, not a change to
+`[Identifier]`, the default Snowflake kind, existing serialized text, or stored values.
+There is no common base interface; the two contracts expose different underlying values.
+
 ## Declaring identifiers
 
 ```csharp
@@ -114,8 +121,9 @@ The generator reports these as compile errors:
 | Declared as `readonly partial record struct` with no parameter list | `WIAOJID002` |
 | Each prefix used by only one identifier | `WIAOJID003` |
 | Not nested, not generic | `WIAOJID004` |
+| Supported identifier kind | `WIAOJID005` |
 
-The database stores `Value`, the `SnowflakeId`, never the codec text. For Entity Framework Core, [Wiaoj.Identifiers.EntityFrameworkCore](../Wiaoj.Identifiers.EntityFrameworkCore/README.md) maps identifiers to `bigint` columns and generates keys.
+For Snowflake identifiers the database stores the underlying numeric value, never the codec text. For Entity Framework Core, [Wiaoj.Identifiers.EntityFrameworkCore](../Wiaoj.Identifiers.EntityFrameworkCore/README.md) maps identifiers to `bigint` columns and generates keys.
 
 ## Replacing `OpaqueId`
 

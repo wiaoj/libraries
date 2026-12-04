@@ -38,7 +38,7 @@ public static class IdentifierModelConfigurationExtensions {
     /// </code>
     /// </example>
     public static ModelConfigurationBuilder AddIdentifier<TId>(this ModelConfigurationBuilder configurationBuilder)
-        where TId : struct, IIdentifier<TId> {
+        where TId : struct, ISnowflakeIdentifier<TId> {
         Preca.ThrowIfNull(configurationBuilder);
 
         configurationBuilder.Properties<TId>().HaveConversion<IdentifierValueConverter<TId>>();
@@ -77,7 +77,7 @@ public static class IdentifierModelConfigurationExtensions {
                 continue;
             }
 
-            if(ImplementsIdentifier(type, typeof(IIdentifier<>))) {
+            if(ImplementsIdentifier(type, typeof(ISnowflakeIdentifier<>))) {
                 AddIdentifierMethod.MakeGenericMethod(type).Invoke(null, [configurationBuilder]);
             }
 
