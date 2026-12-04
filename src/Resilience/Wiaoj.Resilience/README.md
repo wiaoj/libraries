@@ -172,6 +172,26 @@ builder.Services.AddOpenTelemetry()
 
 ---
 
+### Retry budgets
+
+A budget limits **extra attempts**, not requests. Share one budget per known dependency or traffic class; unrelated call keys passed to `ExecuteAsync` do not create new scopes.
+
+~~~csharp
+IRetryBudget catalogBudget = RetryBudget.Local(
+    capacity: 40, window: TimeSpan.FromSeconds(30), timeProvider: TimeProvider.System);
+
+IRetryStrategy retry = RetryPolicy.Create(options => {
+    options.MaxRetryAttempts = 2;
+    options.UseRetryBudget(catalogBudget);
+});
+~~~
+
+When layered options are merged, omitting both calls inherits the earlier setting. Call `UseRetryBudget(budget)` to replace it or `DisableRetryBudget()` to explicitly turn off the inherited budget.
+
+For a budget shared by replicas, pass your host's Redis-backed DistributedCounter `ICounterStorage` to `RetryBudget.Distributed(storage, new CounterKey("retry:catalog:v1"), 40, TimeSpan.FromSeconds(30))`. Give every replica the same dedicated key, capacity, and window. Use a bounded set of stable, app-owned scope keys, not untrusted request values; this is not a tenant identity policy. It calls atomic storage directly, never a buffered increment. An uncertain or failed admission denies only the extra attempt; it does not block the initial request or switch to a local budget.
+
+The fixed window starts when the first retry is admitted. After backoff and cancellation checks, admission spends one allowance immediately before the retry strategy invokes its supplied operation. A retry cancelled during backoff consumes nothing. The `OnRetry` hook describes a scheduled candidate before the wait and may still be called for a later denial. Denial returns or rethrows the outcome that triggered the candidate. There are no refunds for races after admission or for downstream gates hidden inside the operation. Budget configuration does not make a side-effecting operation safe to retry.
+
 ### Fallback and cancellation
 
 Retry, timeout, circuit breaker, and composite pipeline all support a static
@@ -405,6 +425,39 @@ public sealed class ReportService(ITimeoutStrategy<ReportPolicy> timeout) {
 ```
 
 Named strategies are resolved through `ITimeoutStrategyFactory`, and `ExecuteWithFallbackAsync` overloads mirror the circuit breaker ones.
+
+### End-to-end deadline and explicit fallback
+
+The existing timeout strategy requests cooperative cancellation for a single stage. To bound the caller's wait around the entire pipeline, use `ExecuteWithinAsync`. A read fallback is opt-in and outside all retry/circuit stages:
+
+~~~csharp
+var fallback = ResilienceFallback<Catalog>.WhenException(
+    error => error is TimeoutException,
+    (_, ct) => catalogCache.ReadAsync(ct));
+
+Catalog data = await pipeline.ExecuteWithinAsync(
+    "catalog", ct => source.LoadAsync(ct), totalTimeout: TimeSpan.FromSeconds(5),
+    fallbackReserve: TimeSpan.FromSeconds(1), fallback, TimeProvider.System, requestAborted);
+~~~
+
+Here the primary pipeline, including backoff and retries, has at most four seconds. An eligible fallback uses the time still left under the original five-second deadline. Without the optional fallback overload the primary can use the entire budget. `WhenResult` can instead select eligible terminal return values. The typed `ExecuteWithFallbackAsync` overload uses the same explicit policy without adding a timer. No fallback runs after caller cancellation, no fallback outcome re-enters the pipeline, and an unselected failure remains observable.
+
+The deadline signals cancellation and stops awaiting incomplete asynchronous work. It cannot abort synchronous work or a dependency that ignores cancellation. Only configure timeout fallback for operations where a possibly still-running primary is safe; cancellation or a lost response does not prove a write had no effect.
+
+The caller may stop waiting before a result exists. The deadline helper does not own late results and does not dispose them. Keep disposable resources inside the producer when using a deadline, and return a detached value instead. Checking cancellation just before returning a resource is not sufficient because the deadline can win between that check and delivery.
+
+~~~csharp
+byte[] contents = await pipeline.ExecuteWithinAsync("catalog-export", async ct => {
+    await using Stream stream = await exports.OpenReadAsync(ct);
+    using var buffer = new MemoryStream();
+    await stream.CopyToAsync(buffer, ct);
+    return buffer.ToArray();
+}, TimeSpan.FromSeconds(5), TimeProvider.System, requestAborted);
+~~~
+
+Here both streams are disposed by their producer even if the caller stopped waiting and the source ignored cancellation. Do not return an owned stream, response, or context from a producer that can be detached unless its lifetime is managed independently of the return value.
+
+
 
 ---
 

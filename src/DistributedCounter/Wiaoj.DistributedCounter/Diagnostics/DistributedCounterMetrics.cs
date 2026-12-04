@@ -14,6 +14,10 @@ internal static class DistributedCounterMetrics {
         "distributed_counter.flushes",
         description: "Total number of buffer flush operations triggered.");
 
+    private static readonly Counter<long> UnknownFlushUpdates = Meter.CreateCounter<long>(
+        "distributed_counter.flush_unknown_updates",
+        description: "Buffered flush updates with no confirmed storage outcome; these are not replayed automatically.");
+
     // Histogram (Süre ölçümü için)
     private static readonly Histogram<double> FlushDurationHistogram = Meter.CreateHistogram<double>(
         "distributed_counter.flush_duration",
@@ -29,6 +33,8 @@ internal static class DistributedCounterMetrics {
     }
 
     public static void RecordFlush() => FlushesCounter.Add(1);
+
+    public static void RecordUnknownFlushUpdates(long count) => UnknownFlushUpdates.Add(count);
 
     public static void RecordFlushDuration(double ms) => FlushDurationHistogram.Record(ms);
 }

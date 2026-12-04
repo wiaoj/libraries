@@ -18,8 +18,8 @@ namespace Wiaoj.Idempotency.Redis;
 /// the caller, not waited on.
 /// </para>
 /// </remarks>
-public sealed class RedisIdempotencyStore : IIdempotencyStore {
-    // Claims are pure membership: the value is never read, so it stays one byte.
+public sealed class RedisIdempotencyStore : IOwnedIdempotencyStore {
+    // Retain the legacy processed marker; pending reservations use an opaque owner token.
     private static readonly RedisValue ClaimMarker = "1";
 
     private readonly IConnectionMultiplexer _redis;
@@ -72,6 +72,53 @@ public sealed class RedisIdempotencyStore : IIdempotencyStore {
         cancellationToken.ThrowIfCancellationRequested();
 
         await Database.KeyDeleteAsync(RedisKeyFor(key)).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    public async ValueTask<IdempotencyReservationStatus> TryReserveAsync(IdempotencyKey key, Guid owner, TimeSpan window, CancellationToken cancellationToken) {
+        cancellationToken.ThrowIfCancellationRequested();
+        Preca.ThrowIfNegativeOrZero(window);
+        RedisResult result = await Database.ScriptEvaluateAsync(
+            """
+            local current = redis.call('GET', KEYS[1])
+            if current then
+                if current == ARGV[3] then return 2 end
+                return 1
+            end
+            redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2])
+            return 0
+            """, [RedisKeyFor(key)], [OwnerValue(owner), (long)Math.Ceiling(window.TotalMilliseconds), ClaimMarker]).ConfigureAwait(false);
+        return (IdempotencyReservationStatus)(long)result;
+    }
+
+    /// <inheritdoc/>
+    public async ValueTask<bool> TryReleaseAsync(IdempotencyKey key, Guid owner, CancellationToken cancellationToken) {
+        cancellationToken.ThrowIfCancellationRequested();
+        RedisResult result = await Database.ScriptEvaluateAsync(
+            """
+            if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+            return redis.call('DEL', KEYS[1])
+            """, [RedisKeyFor(key)], [OwnerValue(owner)]).ConfigureAwait(false);
+        return (long)result == 1;
+    }
+
+    /// <inheritdoc/>
+    public async ValueTask<bool> TryCompleteAsync(IdempotencyKey key, Guid owner, CancellationToken cancellationToken) {
+        cancellationToken.ThrowIfCancellationRequested();
+        RedisResult result = await Database.ScriptEvaluateAsync(
+            """
+            if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+            redis.call('SET', KEYS[1], ARGV[2], 'KEEPTTL')
+            return 1
+            """, [RedisKeyFor(key)], [OwnerValue(owner), ClaimMarker]).ConfigureAwait(false);
+        return (long)result == 1;
+    }
+
+    private static RedisValue OwnerValue(Guid owner) {
+        if(owner == Guid.Empty) {
+            throw new ArgumentException("A reservation owner cannot be empty.", nameof(owner));
+        }
+        return ":" + owner.ToString("N");
     }
 
     /// <summary>The database to send a command to — or, while disconnected, a connection exception at once.</summary>

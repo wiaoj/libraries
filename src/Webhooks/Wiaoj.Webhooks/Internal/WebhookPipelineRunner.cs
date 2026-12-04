@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using System.Diagnostics;
 using Wiaoj.Webhooks.Diagnostics;
+using Wiaoj.Webhooks.Idempotency;
 
 namespace Wiaoj.Webhooks.Internal;
 
@@ -18,6 +19,7 @@ namespace Wiaoj.Webhooks.Internal;
 /// </remarks>
 internal sealed class WebhookPipelineRunner : IWebhookDeliveryPipeline {
     private readonly WebhookDelegate _pipeline;
+    private readonly bool _tracksIdempotency;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<WebhookPipelineRunner> _logger;
 
@@ -38,6 +40,7 @@ internal sealed class WebhookPipelineRunner : IWebhookDeliveryPipeline {
         Preca.ThrowIfNull(timeProvider);
         Preca.ThrowIfNull(logger);
 
+        this._tracksIdempotency = middleware.Any(static item => item is IdempotencyMiddleware);
         this._timeProvider = timeProvider;
         this._logger = logger;
         this._pipeline = BuildPipeline(middleware, deliverer);
@@ -61,7 +64,18 @@ internal sealed class WebhookPipelineRunner : IWebhookDeliveryPipeline {
         using Activity? activity = WebhookActivitySource.StartDeliveryActivity(context, attemptNumber);
 
         long startTimestamp = Stopwatch.GetTimestamp();
-        await this._pipeline(context, cancellationToken);
+        if(this._tracksIdempotency) {
+            IdempotencyDeliveryBoundary.StartPipeline(context);
+        }
+        try {
+            await this._pipeline(context, cancellationToken);
+        }
+        catch(Exception error) when(IdempotencyDeliveryBoundary.CanHaveDispatched(context)
+            && IsNonFatalDispatchFailure(error, cancellationToken)) {
+            if(!context.HasSuccessResult()) {
+                context.SetResult(IdempotencyDeliveryBoundary.Unknown());
+            }
+        }
         TimeSpan duration = Stopwatch.GetElapsedTime(startTimestamp);
         double durationMs = duration.TotalMilliseconds;
 
@@ -122,10 +136,30 @@ internal sealed class WebhookPipelineRunner : IWebhookDeliveryPipeline {
                                           context.IsReplay());
     }
 
+    private static bool IsNonFatalDispatchFailure(Exception error, CancellationToken token) =>
+        error is not (OutOfMemoryException or AccessViolationException)
+        && !(error is OperationCanceledException && token.IsCancellationRequested);
+
     private static WebhookDelegate BuildPipeline(IReadOnlyList<IWebhookMiddleware> middleware, IWebhookDeliverer deliverer) {
         WebhookDelegate terminal = async (ctx, ct) => {
-            WebhookDeliveryResult result = await deliverer.DeliverAsync(ctx, ct);
-            ctx.Items[WebhookDeliveryContextItemKeys.Result] = result;
+            IdempotencyDeliveryBoundary? boundary = IdempotencyDeliveryBoundary.Get(ctx);
+            if(boundary is not null) {
+                ct.ThrowIfCancellationRequested();
+                boundary.Started = true;
+            }
+
+            WebhookDeliveryResult result;
+            try {
+                result = await deliverer.DeliverAsync(ctx, ct);
+            }
+            catch(Exception error) when(boundary?.Protected == true && IsNonFatalDispatchFailure(error, ct)) {
+                result = IdempotencyDeliveryBoundary.Unknown();
+            }
+            if(boundary?.Protected == true && result is WebhookDeliveryResult.TransientFailure
+                && !IdempotencyDeliveryBoundary.IsExplicitRejection(result)) {
+                result = IdempotencyDeliveryBoundary.Unknown();
+            }
+            ctx.SetResult(result);
         };
 
         WebhookDelegate pipeline = terminal;
