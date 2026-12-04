@@ -193,6 +193,9 @@
   <Folder Name="/tests/Endpoints/">
     <Project Path="tests/Endpoints/Wiaoj.Endpoints.Tests.Unit/Wiaoj.Endpoints.Tests.Unit.csproj" Id="bd191de3-32fc-470d-be1c-b855f0730c68" />
   </Folder>
+  <Folder Name="/tests/Extensions/">
+    <Project Path="tests/Extensions/Wiaoj.Extensions.Tests.Unit/Wiaoj.Extensions.Tests.Unit.csproj" />
+  </Folder>
   <Folder Name="/tests/Http/">
     <Project Path="tests/Http/Wiaoj.Http.Tests.Unit/Wiaoj.Http.Tests.Unit.csproj" />
     <Project Path="tests/Http/Wiaoj.Http.AspNetCore.Tests.Unit/Wiaoj.Http.AspNetCore.Tests.Unit.csproj" />

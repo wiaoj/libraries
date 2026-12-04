@@ -11,6 +11,7 @@
       "tests/DistributedCounter/Wiaoj.DistributedCounter.Redis.Tests.Integration/Wiaoj.DistributedCounter.Redis.Tests.Integration.csproj",
       "tests/DistributedCounter/Wiaoj.DistributedCounter.Tests.Unit/Wiaoj.DistributedCounter.Tests.Unit.csproj",
       "tests/Endpoints/Wiaoj.Endpoints.Tests.Unit/Wiaoj.Endpoints.Tests.Unit.csproj",
+      "tests/Extensions/Wiaoj.Extensions.Tests.Unit/Wiaoj.Extensions.Tests.Unit.csproj",
       "tests/Http/Wiaoj.Http.AspNetCore.Tests.Integration/Wiaoj.Http.AspNetCore.Tests.Integration.csproj",
       "tests/Http/Wiaoj.Http.AspNetCore.Tests.Unit/Wiaoj.Http.AspNetCore.Tests.Unit.csproj",
       "tests/Http/Wiaoj.Http.Tests.Unit/Wiaoj.Http.Tests.Unit.csproj",
