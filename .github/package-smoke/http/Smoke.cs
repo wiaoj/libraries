@@ -11,13 +11,13 @@ string[] candidatePackages = [
     "Wiaoj.Preconditions", "Wiaoj.Primitives", "Wiaoj.Http", "Wiaoj.Http.AspNetCore", "Wiaoj.Pagination", entryPackage
 ];
 
-if (args.Length != 1)
+if (args.Length < 1 || args.Length > 2 || (args.Length == 2 && args[1] != "--client"))
 {
-    Console.Error.WriteLine("Usage: dotnet run --file .github/package-smoke/http/Smoke.cs -- <package-directory|--self-test>");
+    Console.Error.WriteLine("Usage: dotnet run --file .github/package-smoke/http/Smoke.cs -- <package-directory [--client]|--self-test>");
     return 2;
 }
 
-if (args[0] == "--self-test")
+if (args.Length == 1 && args[0] == "--self-test")
 {
     InTemporaryDirectory(root =>
     {
@@ -40,9 +40,43 @@ if (args[0] == "--self-test")
 }
 
 var feed = Path.GetFullPath(args[0]);
-var versions = candidatePackages.ToDictionary(id => id, id => ReadCandidateVersion(feed, id), StringComparer.Ordinal);
 var source = Path.GetDirectoryName(SourcePath())!;
 var sdkConfiguration = Path.GetFullPath(Path.Combine(source, "..", "..", "..", "global.json"));
+if (args.Length == 2)
+{
+    string[] clientPackages = ["Wiaoj.Preconditions", "Wiaoj.Primitives", "Wiaoj.Http",
+        "Wiaoj.Querying.Abstractions", "Wiaoj.Querying", "Wiaoj.Pagination.Client"];
+    var clientVersions = clientPackages.ToDictionary(id => id, id => ReadCandidateVersion(feed, id), StringComparer.Ordinal);
+    InTemporaryDirectory(root =>
+    {
+        const string project = "ClientPackageSmoke.csproj";
+        File.Copy(Path.Combine(source, project + ".in"), Path.Combine(root, project));
+        File.Copy(Path.Combine(source, "ClientConsumer.cs"), Path.Combine(root, "Program.cs"));
+        File.Copy(sdkConfiguration, Path.Combine(root, "global.json"));
+        string configPath = Path.Combine(root, "NuGet.Config");
+        WriteNuGetConfig(configPath, feed, clientPackages);
+
+        var environment = new Dictionary<string, string>
+        {
+            ["SmokeQueryingVersion"] = clientVersions["Wiaoj.Querying"],
+            ["SmokeClientVersion"] = clientVersions["Wiaoj.Pagination.Client"],
+            ["NUGET_HTTP_CACHE_PATH"] = Path.Combine(root, "http-cache"),
+        };
+        RequireSuccess(root, environment, ["restore", project, "--configfile", configPath,
+            "--packages", Path.Combine(root, "packages"), "--disable-build-servers", "-m:1"]);
+        string assetsPath = Path.Combine(root, "obj", "project.assets.json");
+        VerifyAssets(assetsPath, currentFramework, clientVersions);
+        VerifyClientGraph(assetsPath, currentFramework);
+
+        RequireSuccess(root, environment,
+            ["build", project, "--no-restore", "-c", "Release", "--disable-build-servers", "-m:1"]);
+        RequireSuccess(root, environment, [Path.Combine(root, "bin", "Release", currentFramework, "ClientPackageSmoke.dll")]);
+    }, "wiaoj-client-smoke-");
+
+    return 0;
+}
+
+var versions = candidatePackages.ToDictionary(id => id, id => ReadCandidateVersion(feed, id), StringComparer.Ordinal);
 
 InTemporaryDirectory(root =>
 {
@@ -128,6 +162,26 @@ static void VerifyAssets(string assetsPath, string framework, Dictionary<string,
             item.GetProperty("type").GetString() != "package")
             throw new InvalidOperationException($"{framework} did not restore {id}/{version} as a package.");
     }
+}
+
+static void VerifyClientGraph(string assetsPath, string framework)
+{
+    using var assets = JsonDocument.Parse(File.ReadAllBytes(assetsPath));
+    var target = assets.RootElement.GetProperty("targets").GetProperty(framework);
+    foreach (var entry in target.EnumerateObject())
+    {
+        var name = entry.Name.Split('/')[0];
+        if (entry.Value.GetProperty("type").GetString() != "package" ||
+            name.StartsWith("Wiaoj.DistributedCounter", StringComparison.OrdinalIgnoreCase) ||
+            name.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.OrdinalIgnoreCase) ||
+            name.EndsWith(".AspNetCore", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException($"Unexpected dependency in standalone client graph: {entry.Name}.");
+    }
+
+    var frameworks = assets.RootElement.GetProperty("project").GetProperty("frameworks");
+    if (frameworks.GetProperty(framework).TryGetProperty("frameworkReferences", out var references) &&
+        references.TryGetProperty("Microsoft.AspNetCore.App", out _))
+        throw new InvalidOperationException("The standalone client graph pulled in the ASP.NET Core shared framework.");
 }
 
 static void RequireSuccess(string directory, Dictionary<string, string> environment, string[] arguments)
