@@ -54,6 +54,49 @@ public sealed class AsyncLazyTests {
         Assert.True(lazy.IsValueCreated);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GetValueAsync_RestoresFactoryBeforeNotifyingFailedWaiters(bool cancel) {
+        using var factoryCancellation = new CancellationTokenSource();
+        var releaseFailure = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int calls = 0;
+        var lazy = new AsyncLazy<int>(async _ => {
+            if(Interlocked.Increment(ref calls) == 1) {
+                await releaseFailure.Task;
+                if(cancel) {
+                    factoryCancellation.Cancel();
+                    factoryCancellation.Token.ThrowIfCancellationRequested();
+                }
+                throw new InvalidOperationException("First initialization failed.");
+            }
+
+            return 42;
+        });
+
+        var waiters = new Task<int>[16];
+        for(int i = 0; i < waiters.Length; i++) {
+            waiters[i] = ObserveFailureAndRetryAsync(lazy.GetValueAsync().AsTask());
+        }
+        releaseFailure.SetResult();
+
+        Assert.All(await Task.WhenAll(waiters).WaitAsync(TimeSpan.FromSeconds(5)), value => Assert.Equal(42, value));
+        Assert.Equal(2, calls);
+
+        async Task<int> ObserveFailureAndRetryAsync(Task<int> first) {
+            if(cancel) {
+                var exception = await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await first);
+                Assert.Equal(factoryCancellation.Token, exception.CancellationToken);
+            }
+            else {
+                var exception = await Assert.ThrowsAsync<InvalidOperationException>(async () => await first);
+                Assert.Equal("First initialization failed.", exception.Message);
+            }
+
+            return await lazy.GetValueAsync();
+        }
+    }
+
     [Fact(DisplayName = "3. İptal Durumu: Başlatma işlemi iptal edilirse, Task iptal edilir ve state sıfırlanır.")]
     public async Task GetValueAsync_WhenCanceled_ThrowsAndResetsState() {
         int executionCount = 0;
