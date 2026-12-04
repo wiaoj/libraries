@@ -14,7 +14,7 @@ public static partial class Preca {
     /// <exception cref="PrecaArgumentOutOfRangeException">Thrown when <paramref name="argument"/> is outside the specified range. Inherits from <see cref="ArgumentOutOfRangeException"/>.</exception>
     /// <remarks>
     /// Use this method to ensure numeric values fall within specified inclusive bounds.
-    /// Supports all comparable types including integers, floating-point, and custom comparable types.
+    /// Values must compare within both bounds. Unordered values or bounds (such as NaN) and inverted bounds are rejected.
     /// </remarks>
     [DebuggerStepThrough, StackTraceHidden]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -25,7 +25,7 @@ public static partial class Preca {
         Preca.ThrowIfNull(minimum, nameof(minimum));
         Preca.ThrowIfNull(maximum, nameof(maximum));
 
-        if(argument < minimum || argument > maximum) {
+        if(!(argument >= minimum && argument <= maximum)) {
             Thrower.ThrowPrecaArgumentOutOfRangeException(paramName, argument, PrecaMessages.Numeric.GetRangeMessage(minimum, maximum));
         }
     }
@@ -55,7 +55,7 @@ public static partial class Preca {
         Preca.ThrowIfNull(maximum, nameof(maximum));
         Preca.ThrowIfNull(exceptionFactory, nameof(exceptionFactory));
 
-        if(argument < minimum || argument > maximum) {
+        if(!(argument >= minimum && argument <= maximum)) {
             Thrower.ThrowFromFactory(exceptionFactory);
         }
     }
@@ -92,7 +92,7 @@ public static partial class Preca {
         Preca.ThrowIfNull(state, nameof(state));
         Preca.ThrowIfNull(exceptionFactory, nameof(exceptionFactory));
 
-        if(argument < minimum || argument > maximum) {
+        if(!(argument >= minimum && argument <= maximum)) {
             Thrower.ThrowFromFactory(state, exceptionFactory);
         }
     }
@@ -120,7 +120,7 @@ public static partial class Preca {
         Preca.ThrowIfNull(minimum, nameof(minimum));
         Preca.ThrowIfNull(maximum, nameof(maximum));
 
-        if(argument < minimum || argument > maximum) {
+        if(!(argument >= minimum && argument <= maximum)) {
             Thrower.ThrowException<TException>();
         }
     }

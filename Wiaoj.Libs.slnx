@@ -221,6 +221,9 @@
     <Project Path="tests/Pagination/Wiaoj.Pagination.OpenApi.Tests.Unit/Wiaoj.Pagination.OpenApi.Tests.Unit.csproj" />
     <Project Path="tests/Pagination/Wiaoj.Pagination.Tests.Unit/Wiaoj.Pagination.Tests.Unit.csproj" Id="63446244-a358-4a02-9cf8-e8d3dc69150d" />
   </Folder>
+  <Folder Name="/tests/Preconditions/">
+    <Project Path="tests/Preconditions/Wiaoj.Preconditions.Tests.Unit/Wiaoj.Preconditions.Tests.Unit.csproj" />
+  </Folder>
   <Folder Name="/tests/Primitives/">
     <Project Path="tests/Primitives/Wiaoj.Primitives.Tests.Unit/Wiaoj.Primitives.Tests.Unit.csproj" Id="cef5fdb1-e581-46b4-964c-d5f75f7db1ff" />
   </Folder>
