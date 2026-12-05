@@ -1,0 +1,172 @@
+name: Results migration validation 477
+
+on:
+  push:
+    branches:
+      - 'cloud/result-union-validation-477-463a4d5'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+      DOTNET_TieredCompilation: '0'
+    steps:
+      - name: Check out exact candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 463a4d5c499f39dea6a0333393271a4ce8245c8c
+          path: candidate
+          persist-credentials: false
+      - name: Check out exact main baseline
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 1731da570095378e20cb457ba6f0386e2b0e10b3
+          path: baseline
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          global-json-file: candidate/global.json
+      - name: Print and verify exact input revisions
+        shell: bash
+        run: |
+          test "$(git -C candidate rev-parse HEAD)" = '463a4d5c499f39dea6a0333393271a4ce8245c8c'
+          test "$(git -C baseline rev-parse HEAD)" = '1731da570095378e20cb457ba6f0386e2b0e10b3'
+          ( cd candidate && dotnet --version )
+          ( cd baseline && dotnet --version )
+          uname -srm
+      - name: Prove incomplete union switches and raw Error are rejected
+        shell: bash
+        working-directory: candidate
+        run: |
+          log="$RUNNER_TEMP/negative-result-compilation.log"
+          build_exit=0
+          dotnet build tests/Results/Wiaoj.Results.Tests.Unit/Wiaoj.Results.Tests.Unit.csproj \
+            --nologo --tl:off -c Release -p:GeneratePackageOnBuild=false \
+            -p:IncludeResultUnionNegativeCases=true -warnaserror:CS8509 2>&1 | tee "$log" || build_exit=$?
+          test "$build_exit" -ne 0
+          grep -E '(^|[[:space:]])error [A-Z]+[0-9]+:' "$log" \
+            | sed -E 's#^.*[/\\]([^/\\]+\.cs)\(([0-9]+),[0-9]+\): error ([A-Z]+[0-9]+):.*$#\1:\2:\3#; t; s#^.*error ([A-Z]+[0-9]+):.*$#unexpected:\1#' \
+            | sort -u > "$RUNNER_TEMP/actual-result-compiler-diagnostics"
+          printf '%s\n' \
+            'IncompleteResultSwitch.cs:5:CS8509' \
+            'IncompleteResultSwitch.cs:10:CS8509' \
+            'IncompleteResultSwitch.cs:15:CS0029' | sort -u > "$RUNNER_TEMP/expected-result-compiler-diagnostics"
+          diff -u "$RUNNER_TEMP/expected-result-compiler-diagnostics" "$RUNNER_TEMP/actual-result-compiler-diagnostics"
+          cat "$RUNNER_TEMP/actual-result-compiler-diagnostics"
+      - name: Measure construction and observation allocations on both revisions
+        shell: bash
+        run: |
+          root="$RUNNER_TEMP/result-allocation"
+          mkdir -p "$root/harness"
+          cat > "$root/harness/Probe.csproj" <<'EOF'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net11.0</TargetFramework>
+              <ImplicitUsings>enable</ImplicitUsings>
+              <Nullable>enable</Nullable>
+              <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+            </PropertyGroup>
+            <ItemGroup>
+              <Reference Include="Wiaoj.Results">
+                <HintPath>../lib/Wiaoj.Results.dll</HintPath>
+              </Reference>
+            </ItemGroup>
+          </Project>
+          EOF
+          cat > "$root/harness/NuGet.Config" <<'EOF'
+          <configuration><packageSources><clear /></packageSources></configuration>
+          EOF
+          cat > "$root/harness/Program.cs" <<'EOF'
+          using System.Runtime.CompilerServices;
+          using Wiaoj.Results;
+
+          static class Probe {
+            private const int Iterations = 1_000_000;
+            private const int Trials = 5;
+            private static readonly Payload CachedPayload = new(17);
+            private static readonly Error CachedError = Error.Validation("Input.Invalid", "Invalid input.");
+            private static int _sink;
+
+            static void Main(string[] args) {
+              bool candidate = args[0] == "candidate";
+              if(ValueSuccess().Value != 42 || !ReferenceEquals(ReferenceSuccess().Value, CachedPayload) ||
+                 CachedFailure().FirstError != CachedError || NewFailure().FirstError.Code != CachedError.Code ||
+                 NullReference().IsSuccess != candidate ||
+                 (candidate && NullReference().Value is not null)) {
+                throw new InvalidOperationException("Result semantics do not match the workload.");
+              }
+
+              Console.WriteLine("release,workload,trial,allocated_bytes,operations,bytes_per_operation");
+              Run<int>(args[0], "value-success", ValueSuccess, static r => r.Value);
+              Run<Payload>(args[0], "existing-reference-success", ReferenceSuccess, static r => r.Value.Id);
+              Run<int>(args[0], "cached-failure", CachedFailure, static r => r.FirstError.Code.Length);
+              Run<int>(args[0], "new-failure", NewFailure, static r => r.FirstError.Code.Length);
+              Run<Payload?>(args[0], candidate ? "null-success-non-equivalent" : "null-failure-non-equivalent",
+                  NullReference, static r => r.IsSuccess ? r.Value?.Id ?? 0 : r.FirstError.Code.Length);
+              Run<Payload>(args[0], "allocation-positive-control", AllocationControl, static r => r.Value.Id,
+                  expectAllocation: true);
+              Console.WriteLine($"consumed-checksum:{Volatile.Read(ref _sink)}");
+            }
+
+            private static void Run<T>(string version, string workload, Func<Result<T>> make,
+                Func<Result<T>, int> observe, bool expectAllocation = false) {
+              int checksum = 0;
+              for(int i = 0; i < 50_000; i++)
+                checksum = unchecked(checksum * 31 + observe(make()));
+              for(int trial = 1; trial <= Trials; trial++) {
+                long start = GC.GetAllocatedBytesForCurrentThread();
+                for(int i = 0; i < Iterations; i++)
+                  checksum = unchecked(checksum * 31 + observe(make()));
+                long allocated = GC.GetAllocatedBytesForCurrentThread() - start;
+                Volatile.Write(ref _sink, checksum);
+                if(expectAllocation && allocated == 0)
+                  throw new InvalidOperationException("The allocation positive control did not allocate.");
+                Console.WriteLine(FormattableString.Invariant(
+                    $"{version},{workload},{trial},{allocated},{Iterations},{(double)allocated / Iterations:F6}"));
+              }
+            }
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            private static Result<int> ValueSuccess() => Result.Success(42);
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            private static Result<Payload> ReferenceSuccess() => Result.Success(CachedPayload);
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            private static Result<int> CachedFailure() => Result.Failure<int>(CachedError);
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            private static Result<int> NewFailure() =>
+                Result.Failure<int>(Error.Validation("Input.Invalid", "Invalid input."));
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            private static Result<Payload?> NullReference() => Result.Success<Payload?>(null);
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            private static Result<Payload> AllocationControl() => Result.Success(new Payload(42));
+
+            private sealed record Payload(int Id);
+          }
+          EOF
+          for build in baseline candidate; do
+            mkdir -p "$root/$build"
+            cp -R "$root/harness" "$root/$build/probe"
+            cp "$build/global.json" "$root/$build/probe/"
+            (
+              cd "$build"
+              dotnet build src/Extensions/Results/Wiaoj.Results/Wiaoj.Results.csproj \
+                --nologo --tl:off -c Release -p:GeneratePackageOnBuild=false -o "$root/$build/lib"
+            )
+            (
+              cd "$root/$build/probe"
+              dotnet restore --configfile NuGet.Config --nologo
+              dotnet run --no-restore -c Release -- "$build"
+            )
+          done
