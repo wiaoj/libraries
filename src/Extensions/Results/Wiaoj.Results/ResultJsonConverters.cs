@@ -130,7 +130,11 @@ public sealed class ResultJsonConverter<TValue> : JsonConverter<Result<TValue>> 
             if(!valueFound)
                 throw new JsonException($"JSON payload declares isSuccess=true for Result<{typeof(TValue).Name}> but is missing the required 'value' property.");
 
-            return Result.Success(value!);
+            // Runtime reference types don't preserve the caller's nullable annotation. A present
+            // JSON null is a payload; a missing member remains invalid. Use Result<T?> at such boundaries.
+            return value is null
+                ? Result<TValue>.FromSuccessCase(default)
+                : Result.Success<TValue>(value);
         }
 
         if(errors is null || errors.Count == 0)

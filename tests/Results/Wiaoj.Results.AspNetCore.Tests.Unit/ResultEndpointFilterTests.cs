@@ -27,14 +27,21 @@ public sealed class ResultEndpointFilterTests {
         }
 
         [Fact]
-        public async Task InvokeAsync_WhenSuccessFactoryReceivesNull_PreservesNullValueFailure() {
+        public async Task InvokeAsync_WhenSuccessFactoryReceivesNull_WritesJsonNullWith200() {
             ResultEndpointFilter filter = new();
-            EndpointFilterInvocationContext context = new DefaultEndpointFilterInvocationContext(new DefaultHttpContext());
+            DefaultHttpContext http = new();
+            using MemoryStream body = new();
+            http.Response.Body = body;
+            EndpointFilterInvocationContext context = new DefaultEndpointFilterInvocationContext(http);
             EndpointFilterDelegate next = _ => ValueTask.FromResult<object?>(Result.Success<string?>(null));
 
-            ProblemHttpResult result = Assert.IsType<ProblemHttpResult>(await filter.InvokeAsync(context, next));
-            Assert.Equal("Result.NullValue",
-                result.ProblemDetails.Extensions[ResultProblemDetailsExtensions.CodeExtensionKey]);
+            Microsoft.AspNetCore.Http.IResult result = Assert.IsAssignableFrom<Microsoft.AspNetCore.Http.IResult>(
+                await filter.InvokeAsync(context, next));
+            await result.ExecuteAsync(http);
+
+            Assert.Equal(StatusCodes.Status200OK, http.Response.StatusCode);
+            Assert.Equal("application/json; charset=utf-8", http.Response.ContentType);
+            Assert.Equal("null"u8.ToArray(), body.ToArray());
         }
 
         [Theory]

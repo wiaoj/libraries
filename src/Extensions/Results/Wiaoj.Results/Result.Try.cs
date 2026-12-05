@@ -22,7 +22,7 @@ public delegate bool TryFunc<TIn, TOut>(TIn input, [MaybeNullWhen(false)] out TO
 /// <returns><see langword="true"/> if the operation succeeded; otherwise, <see langword="false"/>.</returns>
 public delegate bool TryFunc<TOut>([MaybeNullWhen(false)] out TOut result);
 
-public static partial class Result {
+public readonly partial struct Result {
 
     // ── Parse (IParsable<T>) ──────────────────────────────────────────────────
 

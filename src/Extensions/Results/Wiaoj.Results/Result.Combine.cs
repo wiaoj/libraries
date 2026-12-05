@@ -3,7 +3,7 @@ using System.Runtime.CompilerServices;
 
 namespace Wiaoj.Results;
 
-public static partial class Result {
+public readonly partial struct Result {
 
     // ── All ───────────────────────────────────────────────────────────────────
 

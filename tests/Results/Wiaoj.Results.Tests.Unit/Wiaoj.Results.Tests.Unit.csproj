@@ -9,4 +9,8 @@
 		<ProjectReference Include="..\..\..\src\Extensions\Results\Wiaoj.Results\Wiaoj.Results.csproj" />
 	</ItemGroup>
 
+	<ItemGroup Condition="'$(IncludeResultUnionNegativeCases)' != 'true'">
+		<Compile Remove="CompilerCases/IncompleteResultSwitch.cs" />
+	</ItemGroup>
+
 </Project>
