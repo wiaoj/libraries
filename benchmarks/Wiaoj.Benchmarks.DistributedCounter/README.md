@@ -132,10 +132,8 @@ existing saturated mode remains the comparison for maximum completed work;
 the paced experiment instead holds the offered arrival sequence fixed.
 
 ```shell
-dotnet run --project benchmarks/Wiaoj.Benchmarks.DistributedCounter -c Release -- \\
-  --verify-redis-paced-accounting
-dotnet run --project benchmarks/Wiaoj.Benchmarks.DistributedCounter -c Release -- \\
-  --redis-paced "127.0.0.1:$port"
+dotnet run --project benchmarks/Wiaoj.Benchmarks.DistributedCounter -c Release -- --verify-redis-paced-accounting
+dotnet run --project benchmarks/Wiaoj.Benchmarks.DistributedCounter -c Release -- --redis-paced "127.0.0.1:$port"
 ```
 
 The two-second profiles schedule 20 and 600 batches/sec (1,280 and 38,400 logical
