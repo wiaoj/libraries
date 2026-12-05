@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <PackageReference Include="Testcontainers" />
+    <PackageReference Include="xunit.v3" />
+    <ProjectReference Include="../../../src/LoadBalancing/Wiaoj.LoadBalancing/Wiaoj.LoadBalancing.csproj" />
+    <ProjectReference Include="../../../src/LoadBalancing/Wiaoj.LoadBalancing.Http/Wiaoj.LoadBalancing.Http.csproj" />
+    <ProjectReference Include="../../../src/LoadBalancing/Wiaoj.LoadBalancing.HealthChecks/Wiaoj.LoadBalancing.HealthChecks.csproj" />
+    <ProjectReference Include="../Wiaoj.LoadBalancing.ContainerBackend/Wiaoj.LoadBalancing.ContainerBackend.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+  <Target Name="CopyContainerBackend" AfterTargets="Build">
+    <PropertyGroup>
+      <BackendName>Wiaoj.LoadBalancing.ContainerBackend</BackendName>
+      <BackendOutput>../$(BackendName)/bin/$(Configuration)/$(TargetFramework)</BackendOutput>
+    </PropertyGroup>
+    <ItemGroup>
+      <BackendFiles Include="$(BackendOutput)/$(BackendName).dll;$(BackendOutput)/$(BackendName).deps.json;$(BackendOutput)/$(BackendName).runtimeconfig.json" />
+    </ItemGroup>
+    <Copy SourceFiles="@(BackendFiles)" DestinationFolder="$(OutDir)container-backend" />
+  </Target>
+</Project>
