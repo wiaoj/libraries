@@ -248,6 +248,55 @@ public sealed class ActiveReadinessTests {
         Assert.Empty(log.Messages);
     }
 
+    [Fact]
+    public async Task ThrowingLoggerDoesNotPreventHealthySiblingFromBeingProbed() {
+        var clock = new ManualClock();
+        var healthy = EndpointId.From("healthy");
+        var pool = new EndpointPool<string>([new(Backend, "bad"), new(healthy, "healthy")],
+            new EndpointPoolOptions { RequireActiveReadiness = true, TimeProvider = clock });
+        var selector = new LoadBalancer<string>(pool, new RoundRobinPolicy<string>());
+        var logger = new ThrowingLogger(new InvalidOperationException("Logging provider failed."));
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestCancellation);
+        var monitor = new EndpointReadinessMonitor<string>(pool, (endpoint, _) => endpoint == "bad"
+            ? ValueTask.FromException<bool>(new IOException("Probe failed."))
+            : ValueTask.FromResult(true), Interval, Timeout, logger);
+
+        Task run = monitor.RunAsync(stop.Token);
+        try {
+            Task endOfRound = clock.ScheduledAsync(Interval);
+            Assert.Same(endOfRound, await Task.WhenAny(endOfRound, run).WaitAsync(TestCancellation));
+            await endOfRound;
+            using var lease = Acquire(selector);
+            Assert.Equal(healthy, lease.EndpointId);
+            Assert.Equal(1, logger.Attempts);
+        } finally {
+            await StopAsync(stop, run);
+        }
+    }
+
+    [Fact]
+    public async Task FatalLoggingExceptionStillEscapesMonitor() {
+        var fatal = new OutOfMemoryException("Synthetic fatal diagnostic failure.");
+        var pool = NewPool(new ManualClock());
+        var logger = new ThrowingLogger(fatal);
+        var monitor = new EndpointReadinessMonitor<string>(pool,
+            (_, _) => ValueTask.FromException<bool>(new IOException("Probe failed.")), Interval, Timeout, logger);
+
+        Assert.Same(fatal, await Assert.ThrowsAsync<OutOfMemoryException>(() => monitor.RunAsync(TestCancellation)));
+        Assert.Equal(1, logger.Attempts);
+    }
+
+    private sealed class ThrowingLogger(Exception failure) : ILogger {
+        public int Attempts { get; private set; }
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) {
+            Attempts++;
+            throw failure;
+        }
+    }
+
     private sealed class ProbeLogger : ILogger {
         public List<string> Messages { get; } = [];
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;

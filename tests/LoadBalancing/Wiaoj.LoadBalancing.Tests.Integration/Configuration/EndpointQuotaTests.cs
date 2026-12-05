@@ -179,6 +179,59 @@ public sealed class EndpointQuotaTests {
         });
     }
 
+    [Fact]
+    public async Task IndependentImplementationCanReturnEveryValidOutcome() {
+        var pool = new EndpointPool<string>([new(A, "worker")]);
+        var loadBalancer = new LoadBalancer<string>(pool, new RoundRobinPolicy<string>());
+
+        Assert.True(loadBalancer.TryAcquire(default, out var reserved));
+        using(reserved) {
+            IEndpointRateLimitedLoadBalancer<string> adapter = new ExternalQuota(EndpointQuotaResult<string>.Acquired(reserved));
+            var acquired = await adapter.AcquireAsync(default, Cancellation);
+            Assert.Equal(EndpointQuotaOutcome.Acquired, acquired.Outcome);
+            Assert.Same(reserved, acquired.Lease);
+            Assert.Null(acquired.RetryAfter);
+        }
+        Assert.Equal(0, Assert.Single(pool.Endpoints).InFlight);
+
+        IEndpointRateLimitedLoadBalancer<string> options = new ExternalQuota(EndpointQuotaResult<string>.QuotaDenied(Window));
+        var delayed = await options.AcquireAsync(default, Cancellation);
+        Assert.Equal(EndpointQuotaOutcome.QuotaDenied, delayed.Outcome);
+        Assert.Null(delayed.Lease);
+        Assert.Equal(Window, delayed.RetryAfter);
+
+        options = new ExternalQuota(EndpointQuotaResult<string>.QuotaDenied());
+        var denied = await options.AcquireAsync(default, Cancellation);
+        Assert.Equal(EndpointQuotaOutcome.QuotaDenied, denied.Outcome);
+        Assert.Null(denied.Lease);
+        Assert.Null(denied.RetryAfter);
+
+        options = new ExternalQuota(EndpointQuotaResult<string>.NoEligibleEndpoint());
+        var unavailable = await options.AcquireAsync(default, Cancellation);
+        Assert.Equal(EndpointQuotaOutcome.NoEligibleEndpoint, unavailable.Outcome);
+        Assert.Null(unavailable.Lease);
+        Assert.Null(unavailable.RetryAfter);
+        Assert.Equal(default(EndpointQuotaResult<string>), unavailable);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void ExternalImplementationCannotOfferNonpositiveRetryAdvice(int seconds) {
+        var error = Assert.Throws<ArgumentOutOfRangeException>(() =>
+            EndpointQuotaResult<string>.QuotaDenied(TimeSpan.FromSeconds(seconds)));
+        Assert.Equal("retryAfter", error.ParamName);
+    }
+
+    // This test assembly is outside the adapter; it only uses its public API.
+    private sealed class ExternalQuota(EndpointQuotaResult<string> result) : IEndpointRateLimitedLoadBalancer<string> {
+        public ValueTask<EndpointQuotaResult<string>> AcquireAsync(LoadBalancingContext context,
+            CancellationToken cancellationToken) {
+            cancellationToken.ThrowIfCancellationRequested();
+            return ValueTask.FromResult(result);
+        }
+    }
+
     private sealed class FirstPolicy : ILoadBalancingPolicy<string> {
         private readonly ConcurrentQueue<EndpointId> _picks = new();
         public EndpointId[] Picks => _picks.ToArray();

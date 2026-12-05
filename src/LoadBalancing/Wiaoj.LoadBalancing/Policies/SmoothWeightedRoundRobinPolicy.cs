@@ -68,7 +68,9 @@ public sealed class SmoothWeightedRoundRobinPolicy<T> : ILoadBalancingPolicy<T> 
             foreach(var candidate in eligibleCandidates) {
                 var entry = (EndpointRuntime<T>)candidate;
                 EndpointAccounting accounting = entry.Accounting;
-                double fraction = accounting.Signals!.GetSlowStartFraction(now, out long phase);
+                EndpointSignals signals = accounting.Signals ??
+                    throw new InvalidOperationException("A slow-start candidate must track endpoint signals.");
+                double fraction = signals.GetSlowStartFraction(now, out long phase);
                 long weight = Math.Max(1, (long)Math.Round((long)entry.Weight * WeightScale * fraction));
                 totalWeight += weight;
                 WarmSlot slot = _warmSlots.GetOrCreateValue(accounting);

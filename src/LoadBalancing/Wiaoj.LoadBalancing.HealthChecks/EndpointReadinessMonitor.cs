@@ -83,7 +83,11 @@ public sealed class EndpointReadinessMonitor<T> {
 
     // Probe exceptions may have endpoint addresses, credentials or user-provided payloads.
     private bool Failed(string reason) {
-        LogProbeFailure(_logger, reason, null);
+        try {
+            LogProbeFailure(_logger, reason, null);
+        } catch(Exception error) when(error is not (OutOfMemoryException or StackOverflowException or AccessViolationException)) {
+            // An optional diagnostic sink must not stop probing healthy siblings.
+        }
         return false;
     }
 }

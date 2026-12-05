@@ -83,8 +83,9 @@ public sealed class SyntheticBackendHandler : HttpMessageHandler {
         Task? pending = null;
         lock (_sync) {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            if (!_byHost.TryGetValue(host, out backend!))
+            if (!_byHost.TryGetValue(host, out var selected))
                 throw new InvalidOperationException("The request was not routed to a configured synthetic backend.");
+            backend = selected;
             status = backend.Status;
             if (backend.Hold is { } hold) {
                 pending = hold.Released.Task.WaitAsync(hold.Timeout, _timeProvider, cancellationToken);

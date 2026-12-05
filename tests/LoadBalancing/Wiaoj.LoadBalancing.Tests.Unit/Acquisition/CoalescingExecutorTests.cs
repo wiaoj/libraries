@@ -11,6 +11,24 @@ public sealed class CoalescingExecutorTests {
     private static readonly TimeSpan LongTimeout = TimeSpan.FromMinutes(1);
 
     [Fact]
+    public async Task SuccessfulDefaultValueAndNullDoNotBecomeMissingResults() {
+        var load = new CountingBalancer();
+        await using var numbers = new CoalescingExecutor<string, string, int>(load,
+            (_, _, _) => ValueTask.FromResult(0), 1, LongTimeout);
+        await using var nullable = new CoalescingExecutor<string, string, string?>(load,
+            (_, _, _) => ValueTask.FromResult<string?>(null), 1, LongTimeout);
+
+        var zero = await numbers.ExecuteAsync("value", Cancellation);
+        var empty = await nullable.ExecuteAsync("value", Cancellation);
+
+        Assert.Equal(CoalescingStatus.Succeeded, zero.Status);
+        Assert.Equal(0, zero.Value);
+        Assert.Equal(CoalescingStatus.Succeeded, empty.Status);
+        Assert.Null(empty.Value);
+        Assert.Throws<InvalidOperationException>(() => default(CoalescingResult<string?>).Value);
+    }
+
+    [Fact]
     public async Task ConcurrentHundredSameAndOneDistinctKeyUseExactlyTwoLeases() {
         var load = new CountingBalancer();
         TaskCompletionSource release = NewSignal();

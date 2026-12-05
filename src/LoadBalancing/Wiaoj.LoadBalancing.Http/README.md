@@ -16,3 +16,48 @@ or TLS policy, and underlying redirects can change routing. It does not add
 retries or quotas. See the [family HTTP recipe](../README.md#use-the-http-adapter)
 and [local two-backend example](../README.md#two-owned-backends-opt-in-integration-recipe).
 This project is outside the release train.
+
+## Named `HttpClient` with a keyed backend pool
+
+The host can compose the adapter with `IHttpClientFactory`; a second client
+package is not needed. Use a host with `AddHttpClient` available, reference
+`Wiaoj.LoadBalancing` as well as this adapter, and supply two absolute,
+operator-configured backend URIs as `firstAddress` and `secondAddress`.
+The factory creates a fresh delegating handler for each handler pipeline;
+the keyed selector and its accounting are shared within the service provider.
+
+```csharp
+using Microsoft.Extensions.DependencyInjection;
+using Wiaoj.LoadBalancing;
+using Wiaoj.LoadBalancing.Http;
+using Wiaoj.LoadBalancing.Policies;
+
+const string clientName = "catalog";
+const string poolKey = "catalog-backends";
+
+services.AddLoadBalancing(lb =>
+    lb.AddKeyedPool<Uri>(
+        poolKey,
+        [new(EndpointId.From("catalog-a"), firstAddress), new(EndpointId.From("catalog-b"), secondAddress)],
+        _ => new RoundRobinPolicy<Uri>()));
+
+services.AddHttpClient(clientName, client => client.BaseAddress = new Uri("http://catalog.invalid/"))
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler {
+        AllowAutoRedirect = false,
+        UseCookies = false,
+        UseProxy = false
+    })
+    .AddHttpMessageHandler(provider =>
+        new LoadBalancedHttpMessageHandler(provider.GetRequiredKeyedService<ILoadBalancer<Uri>>(poolKey)));
+
+// In a consumer with an injected IHttpClientFactory:
+using var client = httpClientFactory.CreateClient(clientName);
+string items = await client.GetStringAsync("items", cancellationToken);
+```
+
+The logical base address lets `HttpClient` resolve relative paths before the
+adapter replaces the destination. It is not a fallback backend. Configure
+redirects, credentials, cookies, proxies and deadlines at the host; do not
+treat the DI key as a security or network policy. The
+[named-client integration test](../../../tests/LoadBalancing/Wiaoj.LoadBalancing.Tests.Integration/Configuration/NamedHttpClientTests.cs)
+runs the same registration against two loopback backends.

@@ -42,7 +42,7 @@ internal sealed class EndpointRateLimitedLoadBalancer<T> : IEndpointRateLimitedL
             cancellationToken.ThrowIfCancellationRequested();
             if(!_selector.TryAcquireExcluding(in context, snapshot, denied, out var lease, out var decision)) {
                 if(decision.Reason is not LoadBalancingDecisionReason.NoEligibleBackends)
-                    return new(EndpointQuotaOutcome.NoEligibleEndpoint);
+                    return EndpointQuotaResult<T>.NoEligibleEndpoint();
                 break;
             }
 
@@ -54,7 +54,7 @@ internal sealed class EndpointRateLimitedLoadBalancer<T> : IEndpointRateLimitedL
                 cancellationToken.ThrowIfCancellationRequested();
                 if(quota.IsAllowed) {
                     transferred = true;
-                    return new(EndpointQuotaOutcome.Acquired, lease);
+                    return EndpointQuotaResult<T>.Acquired(lease);
                 }
 
                 (denied ??= []).Add(lease.EndpointId);
@@ -70,9 +70,12 @@ internal sealed class EndpointRateLimitedLoadBalancer<T> : IEndpointRateLimitedL
             }
         }
 
-        return denied is null
-            ? new(EndpointQuotaOutcome.NoEligibleEndpoint)
-            : new(EndpointQuotaOutcome.QuotaDenied, retryAfter: allDenialsOfferAdvice ? earliestRetry : null);
+        if(denied is null)
+            return EndpointQuotaResult<T>.NoEligibleEndpoint();
+
+        return allDenialsOfferAdvice && earliestRetry is { } retryAfter
+            ? EndpointQuotaResult<T>.QuotaDenied(retryAfter)
+            : EndpointQuotaResult<T>.QuotaDenied();
     }
 
     private sealed class Bucket(TokenBucketRateLimiter limiter) {

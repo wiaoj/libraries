@@ -88,7 +88,7 @@ public sealed class CoalescingExecutor<TKey, TEndpoint, TResult> : ICoalescingEx
 
         if(completion is null) {
             LoadBalancingInstrumentation.CoalescingEvent(_logger, CoalescingTelemetryEvent.CapacityReached);
-            return Task.FromResult(new CoalescingResult<TResult>(CoalescingStatus.CapacityReached));
+            return Task.FromResult(CoalescingResult<TResult>.CapacityReached);
         }
 
         Task<CoalescingResult<TResult>> waiting = completion.Task.WaitAsync(cancellationToken);
@@ -173,7 +173,7 @@ public sealed class CoalescingExecutor<TKey, TEndpoint, TResult> : ICoalescingEx
 
         if(!_loadBalancer.TryAcquire(in context, out ILoadBalancerLease<TEndpoint>? lease)) {
             ownerToken.ThrowIfCancellationRequested();
-            return new(CoalescingStatus.NoEligibleEndpoint);
+            return CoalescingResult<TResult>.NoEligibleEndpoint;
         }
 
         TResult value;
@@ -182,7 +182,7 @@ public sealed class CoalescingExecutor<TKey, TEndpoint, TResult> : ICoalescingEx
             value = await _operation(lease.Endpoint, key, ownerToken).ConfigureAwait(false);
         }
         ownerToken.ThrowIfCancellationRequested();
-        return new(CoalescingStatus.Succeeded, value);
+        return CoalescingResult<TResult>.Succeeded(value);
     }
 
     /// <summary>Stops admission, cancels owned operations, and waits for all leases to be released.</summary>

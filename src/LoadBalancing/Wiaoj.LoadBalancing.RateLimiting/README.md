@@ -38,3 +38,20 @@ The [real two-backend pilot](../README.md#two-owned-backends-opt-in-integration-
 
 This development adapter is outside the release train. The repository's local
 package smoke checks consumption without publishing.
+
+## Implementing a custom quota selector
+
+Applications can substitute their own `IEndpointRateLimitedLoadBalancer<T>`.
+Use the result factories rather than constructing an outcome and lease
+independently:
+
+- `EndpointQuotaResult<T>.Acquired(lease)` requires a non-null lease, with
+  ownership transferred to the caller.
+- `EndpointQuotaResult<T>.QuotaDenied()` reports quota rejection without
+  advice; `QuotaDenied(retryAfter)` requires a positive advisory delay.
+- `EndpointQuotaResult<T>.NoEligibleEndpoint()` reports no usable candidate.
+  This is also the outcome of `default(EndpointQuotaResult<T>)`.
+
+Register your implementation instead of the built-in quota adapter for the
+same DI key. It should preserve the distinction between admission, quota
+rejection, and missing routes and release any lease it does not transfer.
