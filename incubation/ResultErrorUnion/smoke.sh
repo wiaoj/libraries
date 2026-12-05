@@ -3,15 +3,21 @@ set -euo pipefail
 cd -- "$(dirname -- "$0")"
 
 # Ordinary .NET 11 JIT ProjectReference smoke: do not fetch the package validation
-# baseline or linker tools, or produce packages. This proves neither packaging nor AOT.
+# baseline or linker tools, or produce packages. Both Results projects normally enable
+# the single-file analyzer, which also requests the linker pack. This is not an AOT or pack test.
 props=(-p:GeneratePackageOnBuild=false -p:EnablePackageValidation=false
        -p:IsAotCompatible=false -p:IsTrimmable=false -p:EnableTrimAnalyzer=false
-       -p:EnableAotAnalyzer=false)
-dotnet restore ResultErrorUnion.csproj --configfile NuGet.Config --disable-build-servers "${props[@]}"
-dotnet run --project ResultErrorUnion.csproj -c Release --no-restore --disable-build-servers "${props[@]}"
+       -p:EnableAotAnalyzer=false -p:EnableSingleFileAnalyzer=false)
+# Avoid MSBuild worker and Roslyn compiler-server IPC on restricted hosts.
+serial=(-m:1 -nr:false -p:UseSharedCompilation=false)
+dotnet restore ResultErrorUnion.csproj --configfile NuGet.Config --disable-build-servers \
+    "${serial[@]}" "${props[@]}"
+dotnet build ResultErrorUnion.csproj -c Release --no-restore --disable-build-servers \
+    "${serial[@]}" "${props[@]}"
+dotnet ./bin/Release/net11.0/ResultErrorUnion.dll
 
 if output=$(dotnet build ResultErrorUnion.csproj -c Release --no-restore --disable-build-servers \
-    "${props[@]}" -p:IncludeNegativeCases=true 2>&1); then
+    "${serial[@]}" "${props[@]}" -p:IncludeNegativeCases=true 2>&1); then
     echo 'The incomplete switch and implicit legacy conversion unexpectedly compiled.' >&2
     exit 1
 fi
