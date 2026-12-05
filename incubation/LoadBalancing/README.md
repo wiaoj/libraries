@@ -140,7 +140,7 @@ flowchart TD
     F --> G
 ```
 
-`Preview` on the concrete selector is read-only. Weighted least in-flight and Peak EWMA support it. Rendezvous policies support keyed preview and may delegate keyless preview to a capable fallback. Round robin, smooth weighted round robin, least in-flight, and power of two choices do not support it. A selector with a custom filter returns `PreviewUnsupported` without calling the filter.
+`Preview` on the concrete selector or `ILoadBalancerDiagnostics<T>` is read-only. Weighted least in-flight and Peak EWMA support it. Rendezvous policies support keyed preview and may delegate keyless preview to a capable fallback. Round robin, smooth weighted round robin, least in-flight, and power of two choices do not support it. A selector with a custom filter returns `PreviewUnsupported` without calling the filter.
 
 ## Use the HTTP adapter
 
@@ -236,6 +236,30 @@ flowchart LR
 ```
 
 Inject `IEndpointPool<T>` for management and `ILoadBalancer<T>` for selection. The concrete pool is also available for explicit composition. Repeating a complete package registration is a no-op: the first configuration, operation, and singleton lifetimes win. Partial or competing unkeyed closed registrations throw before any descriptors are added. Keyed services and open-generic fallbacks can coexist; the package guarantees its single unkeyed closed resolution, not the contents of service enumerations. Do not append competing registrations afterwards. No registration starts readiness or adds an HTTP handler. For an executor, explicitly use `AddCoalescingExecutor` and inject `ICoalescingExecutor<TKey, TResult>`. Dispose the provider asynchronously when it owns an executor.
+
+When a caller needs the reason from the **same acquisition attempt**, inject the
+optional `ILoadBalancerDiagnostics<T>` interface. Both DI contracts resolve the
+same selector and use the same pool, including for keyed registrations. Existing
+implementations can continue implementing only `ILoadBalancer<T>`.
+
+```csharp
+var diagnostics = provider.GetRequiredService<ILoadBalancerDiagnostics<Uri>>();
+// Keyed alternative: provider.GetRequiredKeyedService<ILoadBalancerDiagnostics<Uri>>("orders")
+if (!diagnostics.TryAcquire(default, out var lease, out var decision))
+{
+    Console.WriteLine(decision.Reason);
+    return;
+}
+
+using (lease)
+{
+    // Only this successful attempt owns a backend lease.
+    Console.WriteLine(lease.EndpointId);
+}
+```
+
+`diagnostics.Preview(default)` is a separate observation without a reservation.
+It is not a way to recover the reason from an earlier attempt.
 
 ### Separate pools with keyed DI
 

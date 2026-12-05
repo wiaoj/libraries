@@ -10,6 +10,7 @@ public static partial class LoadBalancingBuilderExtensions {
     /// <summary>
     /// Registers one unkeyed pool and selector per endpoint type as singletons in this provider.
     /// Consumers use IEndpointPool to manage the same registrations that ILoadBalancer selects from.
+    /// ILoadBalancerDiagnostics resolves the same selector when detailed decisions are needed.
     /// </summary>
     /// <remarks>
     /// Repeating a complete registration is a no-op; the first configuration wins.
@@ -89,12 +90,15 @@ public static partial class LoadBalancingBuilderExtensions {
             Singleton<EndpointPool<TEndpoint>>(serviceKey, provider => new(snapshot, poolOptions,
                 LoadBalancingInstrumentation.Logger(provider.GetService<ILoggerFactory>()))),
             Singleton<IEndpointPool<TEndpoint>>(serviceKey, provider => GetRequired<EndpointPool<TEndpoint>>(provider, serviceKey)),
-            Singleton<ILoadBalancer<TEndpoint>>(serviceKey, provider => new LoadBalancer<TEndpoint>(
+            Singleton<ILoadBalancerDiagnostics<TEndpoint>>(serviceKey, provider => new LoadBalancer<TEndpoint>(
                 GetRequired<EndpointPool<TEndpoint>>(provider, serviceKey), createPolicy(provider),
-                selectorOptions)));
+                selectorOptions)),
+            Singleton<ILoadBalancer<TEndpoint>>(serviceKey,
+                provider => GetRequired<ILoadBalancerDiagnostics<TEndpoint>>(provider, serviceKey)));
         return builder;
 
         bool IsAlreadyRegistered() => HasCompleteRegistration<IEndpointPool<TEndpoint>>(services, serviceKey,
-            typeof(TEndpoint), typeof(EndpointPool<TEndpoint>), typeof(ILoadBalancer<TEndpoint>));
+            typeof(TEndpoint), typeof(EndpointPool<TEndpoint>), typeof(ILoadBalancer<TEndpoint>),
+            typeof(ILoadBalancerDiagnostics<TEndpoint>));
     }
 }

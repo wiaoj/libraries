@@ -64,6 +64,7 @@ public sealed class KeyedDependencyInjectionTests {
 
     [Theory]
     [InlineData("missing-alias")]
+    [InlineData("missing-diagnostics")]
     [InlineData("missing-marker")]
     [InlineData("duplicates")]
     [InlineData("external")]
@@ -86,13 +87,13 @@ public sealed class KeyedDependencyInjectionTests {
             });
             var owned = services.Where(descriptor => descriptor.IsKeyedService && Equals(descriptor.ServiceKey, orders)).ToArray();
             var management = Assert.Single(owned, descriptor => descriptor.ServiceType == typeof(IEndpointPool<string>));
-            var marker = Assert.Single(owned, descriptor =>
-                descriptor.ServiceType != typeof(IEndpointPool<string>) &&
-                descriptor.ServiceType != typeof(ILoadBalancer<string>) &&
-                descriptor.ServiceType != typeof(EndpointPool<string>));
+            var diagnostics = Assert.Single(owned, descriptor => descriptor.ServiceType == typeof(ILoadBalancerDiagnostics<string>));
+            var marker = Assert.Single(owned, static descriptor => descriptor.KeyedImplementationInstance is not null);
 
             if(corruption == "missing-alias")
                 Assert.True(services.Remove(management));
+            else if(corruption == "missing-diagnostics")
+                Assert.True(services.Remove(diagnostics));
             else if(corruption == "missing-marker")
                 Assert.True(services.Remove(marker));
             else

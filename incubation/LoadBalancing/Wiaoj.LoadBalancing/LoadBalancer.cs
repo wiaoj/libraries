@@ -3,7 +3,7 @@ using Wiaoj.Preconditions;
 
 namespace Wiaoj.LoadBalancing;
 
-public sealed class LoadBalancer<T> : ILoadBalancer<T> {
+public sealed class LoadBalancer<T> : ILoadBalancerDiagnostics<T> {
     private readonly EndpointPool<T> _pool;
     private readonly ILoadBalancingPolicy<T> _policy;
     private readonly LoadBalancerOptions<T> _options;
