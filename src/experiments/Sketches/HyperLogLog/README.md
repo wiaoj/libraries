@@ -1,20 +1,20 @@
 # HyperLogLog experiment
 
-Issue [#29](https://github.com/wiaoj/libraries/issues/29) asks for approximate distinct counting. This isolated experiment answers whether a dense, mergeable sketch is a useful starting point. It is not in a solution, release filter or package and has no persistence contract. The verification script copies the project template into a temporary directory, uses the repository's SDK and centrally pinned `System.IO.Hashing`, then builds and runs the checks locally.
+Issue [#29](https://github.com/wiaoj/libraries/issues/29) asks for approximate
+distinct counting. The dense, mergeable algorithm is a public type in the
+[source-only Sketches project](../README.md); it has no persistence contract.
+Run its verifier from the repository root:
 
 ```sh
-bash src/experiments/Sketches/HyperLogLog/verify.sh
-# Or supply an explicit absolute NuGet configuration for an offline package feed:
-bash src/experiments/Sketches/HyperLogLog/verify.sh /path/to/offline/NuGet.Config
+dotnet run --project src/experiments/Sketches/HyperLogLog -c Release
 ```
 
 ## Example
 
-The prototype types are internal; run or modify this example inside the verifier,
-not from a NuGet consumer.
+Reference [the project](../README.md#use-from-another-project) to run this code:
 
 ```csharp
-using Wiaoj.Experiments.Cardinality;
+using Wiaoj.Sketches;
 
 var east = new HyperLogLog(precision: 12, seed: 42);
 var west = new HyperLogLog(precision: 12, seed: 42);

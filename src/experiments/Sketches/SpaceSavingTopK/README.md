@@ -22,7 +22,7 @@ frequency dictionary is retained (the verification's exact oracle is separate).
   If multiple candidates share the minimum, the ordinally largest key is
   evicted. This tie rule specifies a deterministic victim, not an exact or
   order-independent top K. A zero-weight update is a no-op after key validation.
-- Each snapshot candidate reports `LowerBound = Estimate - Error`. Under the
+- Each `SpaceSavingTopK.Candidate` in the snapshot reports `LowerBound = Estimate - Error`. Under the
   accepted insertion-only stream, `LowerBound ≤ exact frequency ≤ Estimate`.
   In a full tracker, an untracked key's true count is at most the current
   minimum estimate. Before the tracker fills, untracked frequency is zero.
@@ -42,10 +42,10 @@ frequency dictionary is retained (the verification's exact oracle is separate).
 
 ## Example
 
-The prototype types are internal. This example can run in the shared verifier:
+Illustrative usage after [adding a project reference](../README.md#use-from-another-project):
 
 ```csharp
-using Wiaoj.Experiments.CountMinSketch;
+using Wiaoj.Sketches;
 
 var tracker = new SpaceSavingTopK(capacity: 2);
 tracker.Add("catalog:shoe", weight: 10);

@@ -2,7 +2,7 @@ using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
-namespace Wiaoj.Experiments.CountMinSketch;
+namespace Wiaoj.Sketches.Verification;
 
 internal static class Program {
     private const int KeyCount = 1_024;

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="HyperLogLog/HyperLogLog.cs" />
+    <Compile Include="CountMinSketch/CountMinSketch.cs" />
+    <Compile Include="SpaceSavingTopK/SpaceSavingTopK.cs" />
+    <InternalsVisibleTo Include="Wiaoj.Sketches.HyperLogLog.Verifier" />
+    <PackageReference Include="System.IO.Hashing" />
+  </ItemGroup>
+</Project>

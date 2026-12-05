@@ -29,3 +29,5 @@ src/Webhooks/Wiaoj.Webhooks/Wiaoj.Webhooks.csproj
 
 # Standalone sketch verifier: not a shipping package.
 src/experiments/Sketches/CountMinSketch/Wiaoj.Experiments.CountMinSketch.csproj
+src/experiments/Sketches/HyperLogLog/Wiaoj.Sketches.HyperLogLog.Verifier.csproj
+src/experiments/Sketches/Wiaoj.Sketches.csproj

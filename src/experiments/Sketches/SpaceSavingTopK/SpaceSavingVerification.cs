@@ -1,4 +1,6 @@
-namespace Wiaoj.Experiments.CountMinSketch;
+using Candidate = Wiaoj.Sketches.SpaceSavingTopK.Candidate;
+
+namespace Wiaoj.Sketches.Verification;
 
 internal static class SpaceSavingVerification {
     private static int _checks;
