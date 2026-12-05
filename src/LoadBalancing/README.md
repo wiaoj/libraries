@@ -188,7 +188,7 @@ The HTTP adapter records statuses below 500 as a response, including **429**. It
 
 ## Warm up a backend with slow start
 
-Slow start is off by default. Set `EndpointPoolOptions.SlowStart` on a pool used by `SmoothWeightedRoundRobinPolicy<T>`. Its duration must be positive and no longer than one day; its initial `Wiaoj.Primitives.Percentage` must be greater than 0% and at most 100%. `Percentage.FromInt(25)` starts a backend at one quarter of its configured weight, not at 25% of all requests. The pool clock advances the effective weight linearly to its configured value. Internal fractional weights let a configured weight of one also warm up; public `Weight` still reports the configured value.
+Slow start is off by default. Set `EndpointPoolOptions.SlowStart` on a pool used by `SmoothWeightedRoundRobinPolicy<T>` or `WeightedLeastInFlightPolicy<T>`. Its duration must be positive and no longer than one day; its initial `Wiaoj.Primitives.Percentage` must be greater than 0% and at most 100%. `Percentage.FromInt(25)` starts a backend at one quarter of its configured weight, not at 25% of all requests. The pool clock advances the effective weight linearly to its configured value. Internal fractional weights let a configured weight of one also warm up; public `Weight` still reports the configured value.
 
 ```csharp
 using Wiaoj.Primitives;
@@ -199,7 +199,7 @@ services.AddLoadBalancing(builder => {
 });
 ```
 
-The same options work with an unkeyed `AddPool` or a manually constructed `EndpointPool<T>`. Other policies ignore slow start; Smooth Weighted Round Robin still does not support preview. Slow start neither opens eligibility nor limits absolute load, so one eligible backend can still receive all requests. Use `MaxInFlight` for a separate concurrency cap. The library adds no warm-up timer, probes or retries.
+The same options work with an unkeyed `AddPool` or a manually constructed `EndpointPool<T>`. Weighted Least In Flight uses the same effective weight for selection and side-effect-free preview. Smooth Weighted Round Robin still does not support preview. Other policies, including weighted rendezvous, continue to use their ordinary behavior; a shared pool can have both supporting and non-supporting selectors. A generic policy wrapper cannot make a policy use weights, and substituting candidate objects would break the pool’s identity/ownership checks. The pool supplies effective weights only to policies designed for them. Slow start neither opens eligibility nor limits absolute load, so one eligible backend can still receive all requests. Use `MaxInFlight` for a separate concurrency cap. The library adds no warm-up timer, probes or retries.
 
 ```mermaid
 flowchart LR

@@ -3,7 +3,7 @@ using Wiaoj.LoadBalancing.Internal;
 
 namespace Wiaoj.LoadBalancing.Policies;
 
-public sealed class SmoothWeightedRoundRobinPolicy<T> : ILoadBalancingPolicy<T> {
+public sealed class SmoothWeightedRoundRobinPolicy<T> : ILoadBalancingPolicy<T>, ISlowStartAwarePolicy<T> {
     // Leave room to add or subtract the total weight of any span of positive int weights.
     private const long WeightLimit = long.MaxValue / 2;
 
@@ -11,8 +11,6 @@ public sealed class SmoothWeightedRoundRobinPolicy<T> : ILoadBalancingPolicy<T> 
         public long CurrentWeight;
     }
 
-    // Fixed-point resolution preserves fractional influence even for a configured weight of one.
-    private const int WeightScale = 1024;
     private static readonly Int128 WarmWeightLimit = Int128.MaxValue / 2;
 
     private sealed class WarmSlot {
@@ -60,7 +58,9 @@ public sealed class SmoothWeightedRoundRobinPolicy<T> : ILoadBalancingPolicy<T> 
         }
     }
 
-    internal IEndpointState<T>? SelectWarming(ReadOnlySpan<IEndpointState<T>> eligibleCandidates, long now) {
+    IEndpointState<T>? ISlowStartAwarePolicy<T>.SelectWithEffectiveWeights(
+        ReadOnlySpan<IEndpointState<T>> eligibleCandidates,
+        in LoadBalancingContext context, EffectiveEndpointWeights<T> weights) {
         using(_lock.EnterScope()) {
             Int128 totalWeight = 0;
             EndpointRuntime<T>? best = null;
@@ -68,10 +68,7 @@ public sealed class SmoothWeightedRoundRobinPolicy<T> : ILoadBalancingPolicy<T> 
             foreach(var candidate in eligibleCandidates) {
                 var entry = (EndpointRuntime<T>)candidate;
                 EndpointAccounting accounting = entry.Accounting;
-                EndpointSignals signals = accounting.Signals ??
-                    throw new InvalidOperationException("A slow-start candidate must track endpoint signals.");
-                double fraction = signals.GetSlowStartFraction(now, out long phase);
-                long weight = Math.Max(1, (long)Math.Round((long)entry.Weight * WeightScale * fraction));
+                long weight = weights.Get(entry, out long phase);
                 totalWeight += weight;
                 WarmSlot slot = _warmSlots.GetOrCreateValue(accounting);
                 if(slot.Phase != phase) {

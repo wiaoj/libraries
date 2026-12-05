@@ -213,6 +213,139 @@ public sealed class SlowStartTests {
         Assert.Equal("replacement", next.Endpoint);
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(int.MaxValue / 4)]
+    public void WeightedLeastInFlightUsesTheRampForPreviewAndReservation(int stableWeight) {
+        var clock = new ManualTime();
+        EndpointDefinition<string> stable = new(Stable, "stable", stableWeight);
+        EndpointDefinition<string> warming = new(Warming, "warm", stableWeight * 4);
+        var pool = new EndpointPool<string>([stable], Options(clock));
+        var balancer = new LoadBalancer<string>(pool, new WeightedLeastInFlightPolicy<string>());
+        var warmingOnly = SelectWarmingOnly(pool);
+        clock.Advance(Window);
+        pool.UpdateEndpoints([stable, warming]);
+        IEndpointState<string> warmingState = pool.Endpoints[1];
+
+        AssertPreviewAndSelect(balancer, Stable); // 1 vs 4 × .25: equal relative load, ordinal tie.
+        clock.Advance(Window / 2);
+        AssertPreviewAndSelect(balancer, Warming); // 4 × .625 exceeds 1 with neither held.
+        using var first = Acquire(warmingOnly);
+        using var second = Acquire(warmingOnly);
+        AssertPreviewAndSelect(balancer, Stable); // A projected load of 3 is too high at 2.5 effective weight.
+        clock.Advance(Window / 2);
+        AssertPreviewAndSelect(balancer, Warming); // With full weight 4, the same projected load wins.
+        Assert.Same(warmingState, pool.Endpoints[1]);
+        Assert.Equal(stableWeight * 4, warmingState.Weight);
+        Assert.Equal(2, warmingState.InFlight);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(int.MaxValue)]
+    public void WeightedLeastInFlightRetainsFractionalInfluenceWhenConfiguredWeightsAreEqual(int weight) {
+        var clock = new ManualTime();
+        EndpointDefinition<string> stable = new(Stable, "stable", weight);
+        EndpointDefinition<string> warming = new(Warming, "warm", weight);
+        var pool = new EndpointPool<string>([stable], Options(clock));
+        var balancer = new LoadBalancer<string>(pool, new WeightedLeastInFlightPolicy<string>());
+        clock.Advance(Window);
+        using var busy = Acquire(balancer);
+        pool.UpdateEndpoints([stable, warming]);
+
+        AssertPreviewAndSelect(balancer, Stable); // 2 / stable weight beats 1 / (.25 × warm weight).
+        clock.Advance(Window / 2);
+        AssertPreviewAndSelect(balancer, Warming); // A fractional .625 still beats projected load 2.
+        Assert.Equal(weight, pool.Endpoints[1].Weight);
+    }
+
+    [Fact]
+    public void WeightedLeastInFlightRestartsTheRampAfterReadyAndPassiveRecovery() {
+        var clock = new ManualTime();
+        TimeSpan cooldown = TimeSpan.FromSeconds(3);
+        var pool = new EndpointPool<string>([new(Stable, "stable"), new(Warming, "warm", 4)],
+            new EndpointPoolOptions {
+                TimeProvider = clock,
+                SlowStart = new(Window, Percentage.FromInt(25)),
+                RequireActiveReadiness = true,
+                PassiveHealth = new() { FailureThreshold = 1, Cooldown = cooldown }
+            });
+        var weighted = new LoadBalancer<string>(pool, new WeightedLeastInFlightPolicy<string>());
+        var warmingOnly = SelectWarmingOnly(pool);
+        using var readiness = pool.StartReadinessMonitor();
+        Assert.Equal(2, weighted.Preview(default).Unready);
+        Probe(warm: false);
+        clock.Advance(Window);
+        Probe(warm: true);
+        AssertPreviewAndSelect(weighted, Stable);
+        clock.Advance(Window);
+        AssertPreviewAndSelect(weighted, Warming);
+        using(var failed = Acquire(warmingOnly)) {
+            Assert.True(Observe(failed, EndpointObservation.BackendFailure));
+        }
+        Assert.Equal(1, weighted.Preview(default).Cooling);
+        clock.Advance(cooldown);
+        Assert.Equal(1, weighted.Preview(default).Unready);
+        Probe(warm: true);
+        clock.Advance(Window); // Readiness/cooldown alone do not start the passive recovery ramp.
+        AssertPreviewAndSelect(weighted, Stable);
+        using(var recovery = Acquire(warmingOnly)) {
+            Assert.True(Observe(recovery, EndpointObservation.Responded));
+        }
+        AssertPreviewAndSelect(weighted, Stable);
+        clock.Advance(Window / 2);
+        AssertPreviewAndSelect(weighted, Warming);
+
+        void Probe(bool warm) {
+            readiness.BeginRound();
+            while(readiness.TryBeginProbe(out var ticket))
+                Assert.True(readiness.CompleteProbe(ticket, ticket.Endpoint == "stable" || warm));
+        }
+    }
+
+    [Fact]
+    public void WeightedLeastInFlightWithoutSlowStartUsesConfiguredWeightImmediately() {
+        var pool = new EndpointPool<string>([new(Stable, "stable", 1), new(Warming, "warm", 4)]);
+        AssertPreviewAndSelect(new(pool, new WeightedLeastInFlightPolicy<string>()), Warming);
+    }
+
+    [Fact]
+    public void WeightedRendezvousKeepsConfiguredAffinityWithSlowStartEnabled() {
+        var clock = new ManualTime();
+        EndpointDefinition<string> stable = new(Stable, "stable", 1);
+        EndpointDefinition<string> warming = new(Warming, "warm", 4);
+        var rampPool = new EndpointPool<string>([stable], Options(clock));
+        clock.Advance(Window);
+        rampPool.UpdateEndpoints([stable, warming]);
+        var configured = new LoadBalancer<string>(new EndpointPool<string>([stable, warming]),
+            new WeightedRendezvousHashPolicy<string>());
+        var ramp = new LoadBalancer<string>(rampPool, new WeightedRendezvousHashPolicy<string>());
+        for(int i = 0; i < 32; i++) {
+            var key = new LoadBalancingContext { SessionKey = $"session-{i}" };
+            EndpointId expected = configured.Preview(key).SelectedEndpointId;
+            Assert.Equal(expected, ramp.Preview(key).SelectedEndpointId);
+            Assert.True(ramp.TryAcquire(key, out var lease));
+            using(lease) {
+                Assert.Equal(expected, lease.EndpointId);
+            }
+        }
+    }
+
+    private static void AssertPreviewAndSelect(LoadBalancer<string> selector, EndpointId expected) {
+        int[] before = selector.Endpoints.Select(static candidate => candidate.InFlight).ToArray();
+        for(int i = 0; i < 2; i++) {
+            var preview = selector.Preview(default);
+            Assert.Equal(LoadBalancingDecisionReason.Selected, preview.Reason);
+            Assert.Equal(expected, preview.SelectedEndpointId);
+            Assert.Equal(before, selector.Endpoints.Select(static candidate => candidate.InFlight).ToArray());
+        }
+        using(var lease = Acquire(selector)) {
+            Assert.Equal(expected, lease.EndpointId);
+            Assert.Equal(before.Sum() + 1, selector.Endpoints.Sum(static candidate => candidate.InFlight));
+        }
+        Assert.Equal(before, selector.Endpoints.Select(static candidate => candidate.InFlight).ToArray());
+    }
+
     private static ILoadBalancerLease<string> Acquire(LoadBalancer<string> balancer) {
         Assert.True(balancer.TryAcquire(default, out var lease));
         return lease;

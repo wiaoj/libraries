@@ -11,7 +11,7 @@ public sealed class EndpointPoolOptions {
     /// <summary>Requires a successful active readiness check before admitting a backend.</summary>
     public bool RequireActiveReadiness { get; init; }
 
-    /// <summary>Enables relative weight warm-up for Smooth Weighted Round Robin; disabled when absent.</summary>
+    /// <summary>Enables relative weight warm-up for Smooth Weighted Round Robin and Weighted Least In Flight; disabled when absent.</summary>
     public SlowStartOptions? SlowStart { get; init; }
 
     /// <summary>Records successful response-header latency for latency-aware policies.</summary>

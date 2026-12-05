@@ -255,14 +255,17 @@ public sealed partial class EndpointPool<T> : IEndpointPool<T> {
                 } else {
                     IEndpointState<T>? selection;
                     if(preview) {
-                        var previewable = (IPreviewableLoadBalancingPolicy<T>)policy;
-                        if(!previewable.TryPreview(eligible, in context, out selection)) {
+                        bool supported = _options.SlowStart is not null && policy is ISlowStartAwarePreviewPolicy<T> weightedPreview
+                            ? weightedPreview.TryPreviewWithEffectiveWeights(eligible, in context,
+                                new(_options.TimeProvider.GetTimestamp()), out selection)
+                            : ((IPreviewableLoadBalancingPolicy<T>)policy).TryPreview(eligible, in context, out selection);
+                        if(!supported) {
                             decision = decision with { Reason = LoadBalancingDecisionReason.PreviewUnsupported };
                             return false;
                         }
                     } else {
-                        selection = _options.SlowStart is not null && policy is SmoothWeightedRoundRobinPolicy<T> weighted
-                            ? weighted.SelectWarming(eligible, _options.TimeProvider.GetTimestamp())
+                        selection = _options.SlowStart is not null && policy is ISlowStartAwarePolicy<T> weighted
+                            ? weighted.SelectWithEffectiveWeights(eligible, in context, new(_options.TimeProvider.GetTimestamp()))
                             : policy.Select(eligible, in context);
                     }
 
