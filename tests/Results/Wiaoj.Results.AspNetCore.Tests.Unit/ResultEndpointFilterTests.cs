@@ -27,6 +27,29 @@ public sealed class ResultEndpointFilterTests {
         }
 
         [Fact]
+        public async Task InvokeAsync_WhenSuccessFactoryReceivesNull_PreservesNullValueFailure() {
+            ResultEndpointFilter filter = new();
+            EndpointFilterInvocationContext context = new DefaultEndpointFilterInvocationContext(new DefaultHttpContext());
+            EndpointFilterDelegate next = _ => ValueTask.FromResult<object?>(Result.Success<string?>(null));
+
+            ProblemHttpResult result = Assert.IsType<ProblemHttpResult>(await filter.InvokeAsync(context, next));
+            Assert.Equal("Result.NullValue",
+                result.ProblemDetails.Extensions[ResultProblemDetailsExtensions.CodeExtensionKey]);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task InvokeAsync_WhenSuccessfulResultHasNoPayload_ConvertsToNoContentResult(bool externalResult) {
+            ResultEndpointFilter filter = new();
+            EndpointFilterInvocationContext context = new DefaultEndpointFilterInvocationContext(new DefaultHttpContext());
+            EndpointFilterDelegate next = _ => ValueTask.FromResult<object?>(
+                externalResult ? new ExternalSuccessResult() : Result.Success());
+
+            Assert.IsType<NoContent>(await filter.InvokeAsync(context, next));
+        }
+
+        [Fact]
         public async Task InvokeAsync_WhenEndpointReturnsFailedResult_ConvertsToProblemResult() {
             // Arrange
             ResultEndpointFilter filter = new();
@@ -57,6 +80,13 @@ public sealed class ResultEndpointFilterTests {
 
             // Assert
             Assert.Equal("plain-string-response", result);
+        }
+
+        private sealed class ExternalSuccessResult : Wiaoj.Results.IResult {
+            public bool IsFailure => false;
+            public bool IsSuccess => true;
+            public Error FirstError => throw new InvalidOperationException("A successful result has no errors.");
+            public IReadOnlyList<Error> Errors => [];
         }
     }
 }

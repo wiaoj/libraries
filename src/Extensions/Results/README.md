@@ -354,13 +354,12 @@ transport error can still interrupt delivery. Typed success uses the usual
 streaming JSON writer. JSON property naming follows the supplied context;
 JSON member order is not a wire guarantee.
 
-The original `ToHttpResult`, task helpers, Created/Accepted helpers and
-`WithResultFilter` remain unchanged for JIT hosts. The latter discovers a
-success value through reflection; the convenience mappers also rely on the
-default ASP.NET Core JSON path. Do not use them as the supported Native AOT
-route. The typed writer does not invoke the JIT problem-response service;
-use the existing shared `ProblemDetailsProjection` for projection settings
-and your supplied metadata to control JSON serialization.
+The `ToHttpResult`, task, Created/Accepted, and `WithResultFilter` helpers
+remain available for JIT hosts. They rely on ASP.NET Core's default JSON path.
+Use `ToJsonHttpResult` with explicit metadata when targeting trimming or Native
+AOT. The typed writer does not invoke the JIT problem-response service; use the
+shared `ProblemDetailsProjection` for projection settings and your supplied
+metadata to control JSON serialization.
 
 ## Contributing
 

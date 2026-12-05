@@ -22,14 +22,7 @@ internal sealed class ResultEndpointFilter : IEndpointFilter {
                 return TypedResults.Problem(problem);
             }
 
-            Type resultType = result.GetType();
-            if(resultType.IsGenericType && resultType.GetGenericTypeDefinition() == typeof(Result<>)) {
-                Type valueType = resultType.GetGenericArguments()[0];
-                if(valueType == typeof(Success)) {
-                    return TypedResults.NoContent();
-                }
-
-                object? value = resultType.GetProperty(nameof(Result<>.Value))?.GetValue(result);
+            if(wiaojResult is IResultPayload payload && payload.TryGetUntypedPayload(out object? value)) {
                 return TypedResults.Ok(value);
             }
 

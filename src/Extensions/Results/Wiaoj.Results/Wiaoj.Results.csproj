@@ -46,6 +46,10 @@
 	</PropertyGroup>
 
 	<ItemGroup>
+		<InternalsVisibleTo Include="Wiaoj.Results.AspNetCore" />
+	</ItemGroup>
+
+	<ItemGroup>
 		<None Include="..\README.md" Pack="true" PackagePath="\" Condition="Exists('..\README.md')" />
 		<None Include="..\CHANGELOG.md" Pack="true" PackagePath="\" Condition="Exists('..\CHANGELOG.md')" />
 		<None Include="icon.png" Pack="true" PackagePath="\" Condition="Exists('icon.png')" />

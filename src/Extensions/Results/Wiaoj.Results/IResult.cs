@@ -32,3 +32,8 @@ public interface IResult {
     /// </summary>
     IReadOnlyList<Error> Errors { get; }
 }
+
+internal interface IResultPayload {
+    // True indicates that a non-null payload is available.
+    bool TryGetUntypedPayload([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out object? value);
+}

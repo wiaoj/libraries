@@ -13,7 +13,7 @@ namespace Wiaoj.Results;
 /// </summary>
 /// <typeparam name="TValue">The type of the underlying success value.</typeparam>
 [JsonConverter(typeof(ResultJsonConverterFactory))]
-public readonly record struct Result<TValue> : IResult {
+public readonly record struct Result<TValue> : IResult, IResultPayload {
     private readonly TValue? _value;
     private readonly Error _singleError;
     private readonly ReadOnlyCollection<Error>? _multipleErrors;
@@ -52,6 +52,16 @@ public readonly record struct Result<TValue> : IResult {
 
             return this._value!;
         }
+    }
+
+    bool IResultPayload.TryGetUntypedPayload([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out object? value) {
+        if(this._isSuccess && typeof(TValue) != typeof(Success) && this._value is { } payload) {
+            value = payload;
+            return true;
+        }
+
+        value = null;
+        return false;
     }
 
     /// <summary>

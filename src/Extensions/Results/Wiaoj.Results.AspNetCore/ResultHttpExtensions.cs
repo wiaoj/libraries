@@ -1,5 +1,6 @@
 ﻿using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using System.Diagnostics.CodeAnalysis;
 using System.Diagnostics.Contracts;
 using System.Runtime.CompilerServices;
 
@@ -12,8 +13,14 @@ namespace Wiaoj.Results.AspNetCore;
 /// These convenience overloads use the ASP.NET Core JSON options and do not require explicit metadata.
 /// They are intended for JIT hosts; for a trim-safe JSON response with host-supplied metadata,
 /// use <see cref="ResultJsonHttpExtensions"/> instead.
+/// The overloads accepting an arbitrary success status code carry trim and AOT
+/// warnings because their custom JSON writer uses the host's serializer.
 /// </remarks>
 public static class ResultHttpExtensions {
+    private const string CustomStatusTrimmingMessage =
+        "Custom-status JSON serialization can require runtime metadata. Use ToJsonHttpResult with explicit JsonTypeInfo in trimmed applications.";
+    private const string CustomStatusAotMessage =
+        "Custom-status JSON serialization can require runtime code generation. Use ToJsonHttpResult with explicit JsonTypeInfo in Native AOT applications.";
 
     // ── ToHttpResult (Base Overloads) ─────────────────────────────────────────
 
@@ -24,7 +31,7 @@ public static class ResultHttpExtensions {
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Microsoft.AspNetCore.Http.IResult ToHttpResult<TValue>(
         this Result<TValue> result) {
-        return ToHttpResultCore(result, null, null);
+        return ToHttpResultCore(result, null);
     }
 
     /// <summary>
@@ -32,6 +39,8 @@ public static class ResultHttpExtensions {
     /// </summary>
     [Pure]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    [RequiresUnreferencedCode(CustomStatusTrimmingMessage)]
+    [RequiresDynamicCode(CustomStatusAotMessage)]
     public static Microsoft.AspNetCore.Http.IResult ToHttpResult<TValue>(
         this Result<TValue> result,
         int onSuccessStatusCode) {
@@ -46,7 +55,7 @@ public static class ResultHttpExtensions {
     public static Microsoft.AspNetCore.Http.IResult ToHttpResult<TValue>(
         this Result<TValue> result,
         string instance) {
-        return ToHttpResultCore(result, null, instance);
+        return ToHttpResultCore(result, instance);
     }
 
     /// <summary>
@@ -54,6 +63,8 @@ public static class ResultHttpExtensions {
     /// </summary>
     [Pure]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    [RequiresUnreferencedCode(CustomStatusTrimmingMessage)]
+    [RequiresDynamicCode(CustomStatusAotMessage)]
     public static Microsoft.AspNetCore.Http.IResult ToHttpResult<TValue>(
         this Result<TValue> result,
         int onSuccessStatusCode,
@@ -83,6 +94,8 @@ public static class ResultHttpExtensions {
     /// Maps the underlying value using <paramref name="mapper"/> when successful, returning an HTTP response with a custom status code.
     /// </summary>
     [Pure]
+    [RequiresUnreferencedCode(CustomStatusTrimmingMessage)]
+    [RequiresDynamicCode(CustomStatusAotMessage)]
     public static Microsoft.AspNetCore.Http.IResult ToHttpResult<TValue, TResponse>(
         this Result<TValue> result,
         Func<TValue, TResponse> mapper,
@@ -90,7 +103,7 @@ public static class ResultHttpExtensions {
         ArgumentNullException.ThrowIfNull(mapper);
 
         if(result.IsSuccess)
-            return new CustomStatusCodeHttpResult<TResponse>(mapper(result.Value), onSuccessStatusCode);
+            return CreateCustomStatusCodeResult(mapper(result.Value), onSuccessStatusCode);
 
         ProblemDetails problem = result.ToProblemDetails();
         return TypedResults.Problem(problem);
@@ -191,6 +204,8 @@ public static class ResultHttpExtensions {
 
     /// <summary>Awaits <paramref name="task"/> and converts it to an HTTP response with a custom status code.</summary>
     [Pure]
+    [RequiresUnreferencedCode(CustomStatusTrimmingMessage)]
+    [RequiresDynamicCode(CustomStatusAotMessage)]
     public static async Task<Microsoft.AspNetCore.Http.IResult> ToHttpResultAsync<TValue>(
         this Task<Result<TValue>> task,
         int onSuccessStatusCode) {
@@ -231,6 +246,8 @@ public static class ResultHttpExtensions {
 
     /// <summary>Awaits <paramref name="valueTask"/> and converts it to an HTTP response with a custom status code.</summary>
     [Pure]
+    [RequiresUnreferencedCode(CustomStatusTrimmingMessage)]
+    [RequiresDynamicCode(CustomStatusAotMessage)]
     public static async ValueTask<Microsoft.AspNetCore.Http.IResult> ToHttpResultAsync<TValue>(
         this ValueTask<Result<TValue>> valueTask,
         int onSuccessStatusCode) {
@@ -251,38 +268,58 @@ public static class ResultHttpExtensions {
 
     private static Microsoft.AspNetCore.Http.IResult ToHttpResultCore<TValue>(
         Result<TValue> result,
-        int? onSuccessStatusCode,
         string? instance) {
         if(result.IsSuccess) {
-            if(typeof(TValue) == typeof(Success)) {
-                return onSuccessStatusCode.HasValue
-                    ? TypedResults.StatusCode(onSuccessStatusCode.Value)
-                    : TypedResults.NoContent();
-            }
-
-            if(onSuccessStatusCode.HasValue) {
-                return onSuccessStatusCode.Value switch {
-                    StatusCodes.Status200OK => TypedResults.Ok(result.Value),
-                    StatusCodes.Status201Created => TypedResults.Created(string.Empty, result.Value),
-                    StatusCodes.Status202Accepted => TypedResults.Accepted(string.Empty, result.Value),
-                    StatusCodes.Status204NoContent => TypedResults.NoContent(),
-                    _ => new CustomStatusCodeHttpResult<TValue>(result.Value, onSuccessStatusCode.Value)
-                };
-            }
-
-            return TypedResults.Ok(result.Value);
+            return typeof(TValue) == typeof(Success)
+                ? TypedResults.NoContent()
+                : TypedResults.Ok(result.Value);
         }
 
-        ProblemDetails problem = result.ToProblemDetails(instance);
-        return TypedResults.Problem(problem);
+        return TypedResults.Problem(result.ToProblemDetails(instance));
+    }
+
+    [RequiresUnreferencedCode(CustomStatusTrimmingMessage)]
+    [RequiresDynamicCode(CustomStatusAotMessage)]
+    private static Microsoft.AspNetCore.Http.IResult ToHttpResultCore<TValue>(
+        Result<TValue> result,
+        int onSuccessStatusCode,
+        string? instance) {
+        if(result.IsFailure) {
+            return TypedResults.Problem(result.ToProblemDetails(instance));
+        }
+
+        if(typeof(TValue) == typeof(Success)) {
+            return TypedResults.StatusCode(onSuccessStatusCode);
+        }
+
+        return onSuccessStatusCode switch {
+            StatusCodes.Status200OK => TypedResults.Ok(result.Value),
+            StatusCodes.Status201Created => TypedResults.Created(string.Empty, result.Value),
+            StatusCodes.Status202Accepted => TypedResults.Accepted(string.Empty, result.Value),
+            StatusCodes.Status204NoContent => TypedResults.NoContent(),
+            _ => CreateCustomStatusCodeResult(result.Value, onSuccessStatusCode)
+        };
     }
 
     // ── Internal Custom Status Code Result (JIT convenience path) ──────────────
 
-    private sealed class CustomStatusCodeHttpResult<T>(T? value, int statusCode) : Microsoft.AspNetCore.Http.IResult {
+    [RequiresUnreferencedCode(CustomStatusTrimmingMessage)]
+    [RequiresDynamicCode(CustomStatusAotMessage)]
+    private static Microsoft.AspNetCore.Http.IResult CreateCustomStatusCodeResult<T>(T? value, int statusCode) =>
+        new CustomStatusCodeHttpResult<T>(value, statusCode, WriteJitJsonAsync<T>);
+
+    [RequiresUnreferencedCode(CustomStatusTrimmingMessage)]
+    [RequiresDynamicCode(CustomStatusAotMessage)]
+    private static Task WriteJitJsonAsync<T>(HttpResponse response, T? value) =>
+        response.WriteAsJsonAsync(value);
+
+    private sealed class CustomStatusCodeHttpResult<T>(
+        T? value,
+        int statusCode,
+        Func<HttpResponse, T?, Task> writeJsonAsync) : Microsoft.AspNetCore.Http.IResult {
         public Task ExecuteAsync(HttpContext httpContext) {
             httpContext.Response.StatusCode = statusCode;
-            return httpContext.Response.WriteAsJsonAsync(value);
+            return writeJsonAsync(httpContext.Response, value);
         }
     }
 }
