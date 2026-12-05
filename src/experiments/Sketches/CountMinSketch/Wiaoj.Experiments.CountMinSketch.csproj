@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="System.IO.Hashing" />
+    <Compile Include="../SpaceSavingTopK/SpaceSavingTopK.cs" Link="TopK/SpaceSavingTopK.cs" />
+    <Compile Include="../SpaceSavingTopK/SpaceSavingVerification.cs" Link="TopK/SpaceSavingVerification.cs" />
+  </ItemGroup>
+</Project>
