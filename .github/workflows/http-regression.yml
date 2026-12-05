@@ -1,7 +1,41 @@
 name: HTTP and pagination regression
 on:
-  push:
   pull_request:
+    # Source projects, isolated package graph and unique package checks. Library regression runs the test suites.
+    paths: &http_package_inputs
+      - 'src/Http/**'
+      - 'src/Pagination/**'
+      - 'src/Querying/**'
+      - 'src/WellKnown/**'
+      - 'src/Preconditions/**'
+      - 'src/Extensions/Primitives/**'
+      - 'src/Extensions/Concurrency/Wiaoj.Concurrency/Atomic.cs'
+      - 'src/Extensions/Security/**'
+      - 'samples/Wiaoj.Samples.Http.AspNetCore/**'
+      - 'benchmarks/Wiaoj.Benchmarks.Http/**'
+      - '.github/package-smoke/http/**'
+      - '.github/workflows/http-regression.yml'
+      - '**.[Pp][Rr][Oo][Pp][Ss]'
+      - '**.[Tt][Aa][Rr][Gg][Ee][Tt][Ss]'
+      - '**.[Cc][Ss][Pp][Rr][Oo][Jj]'
+      - '**.[Nn][Uu][Ss][Pp][Ee][Cc]'
+      - '**.[Ss][Ll][Nn][Ff]'
+      - '**.[Ss][Ll][Nn][Xx]'
+      - '**[Nn][Uu][Gg][Ee][Tt].[Cc][Oo][Nn][Ff][Ii][Gg]'
+      - '**[Pp][Aa][Cc][Kk][Aa][Gg][Ee][Ss].[Ll][Oo][Cc][Kk].[Jj][Ss][Oo][Nn]'
+      - '**.[Pp][Rr][Oo][Jj]'
+      - '**.[Rr][Ss][Pp]'
+      - '[Gg][Ll][Oo][Bb][Aa][Ll].[Jj][Ss][Oo][Nn]'
+      - 'LICENSE'
+      - 'src/LICENSE'
+      - '**.[Ss][Ll][Nn]'
+      - '**.[Ff][Ss][Pp][Rr][Oo][Jj]'
+      - '**.[Vv][Bb][Pp][Rr][Oo][Jj]'
+      - '**[Dd][Ii][Rr][Ee][Cc][Tt][Oo][Rr][Yy].[Bb][Uu][Ii][Ll][Dd].*'
+      - '!**/[Rr][Ee][Aa][Dd][Mm][Ee].[Mm][Dd]'
+  push:
+    branches: [main]
+    paths: *http_package_inputs
 permissions:
   contents: read
 jobs:
@@ -19,7 +53,6 @@ jobs:
           global-json-file: global.json
       - name: Verify the C# package smoke driver offline
         run: dotnet run --file .github/package-smoke/http/Smoke.cs -- --self-test
-      - run: dotnet test --solution .github/test-filters/http-pagination.slnf -c Release -p:GeneratePackageOnBuild=false
       - run: dotnet build samples/Wiaoj.Samples.Http.AspNetCore/Wiaoj.Samples.Http.AspNetCore.csproj -c Release
       - run: dotnet build benchmarks/Wiaoj.Benchmarks.Http -c Release -p:GeneratePackageOnBuild=false
       - run: dotnet run --project benchmarks/Wiaoj.Benchmarks.Http -c Release --no-build -- --verify-only

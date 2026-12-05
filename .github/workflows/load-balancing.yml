@@ -8,19 +8,33 @@ on:
       - 'src/Extensions/**'
       - 'src/DistributedCounter/**'
       - 'src/RateLimiting/**'
-      - 'src/Directory.Build.*'
-      - 'tests/Directory.Build.*'
-      - 'samples/Directory.Build.*'
-      - 'benchmarks/Directory.Build.*'
+      - 'src/Net/**'
+      - 'src/Http/**'
       - 'tests/LoadBalancing/**'
       - 'samples/Wiaoj.Samples.LoadBalancing/**'
       - 'benchmarks/Wiaoj.Benchmarks.LoadBalancing/**'
       - '.github/package-smoke/load-balancing/**'
-      - '.github/test-filters/load-balancing.slnf'
       - '.github/workflows/load-balancing.yml'
-      - 'Wiaoj.Libs.slnx'
-      - 'Directory.*.props'
-      - 'global.json'
+      # Project references and imported build/package settings may be outside a family folder.
+      # Match mixed-case extensions and NuGet/MSBuild filenames on every runner.
+      - '**.[Pp][Rr][Oo][Pp][Ss]'
+      - '**.[Tt][Aa][Rr][Gg][Ee][Tt][Ss]'
+      - '**.[Cc][Ss][Pp][Rr][Oo][Jj]'
+      - '**.[Nn][Uu][Ss][Pp][Ee][Cc]'
+      - '**.[Ss][Ll][Nn][Ff]'
+      - '**.[Ss][Ll][Nn][Xx]'
+      - '**[Nn][Uu][Gg][Ee][Tt].[Cc][Oo][Nn][Ff][Ii][Gg]'
+      - '**[Pp][Aa][Cc][Kk][Aa][Gg][Ee][Ss].[Ll][Oo][Cc][Kk].[Jj][Ss][Oo][Nn]'
+      - '**.[Pp][Rr][Oo][Jj]'
+      - '**.[Rr][Ss][Pp]'
+      - 'src/Directory.Build.*'
+      - 'tests/Directory.Build.*'
+      - 'samples/Directory.Build.*'
+      - 'benchmarks/Directory.Build.*'
+      - '[Gg][Ll][Oo][Bb][Aa][Ll].[Jj][Ss][Oo][Nn]'
+      - 'LICENSE'
+      - 'src/LICENSE'
+      - '!**/[Rr][Ee][Aa][Dd][Mm][Ee].[Mm][Dd]'
 permissions:
   contents: read
 jobs:
@@ -38,9 +52,7 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
           global-json-file: global.json
-      - run: dotnet restore .github/test-filters/load-balancing.slnf
-      - run: dotnet build .github/test-filters/load-balancing.slnf -c Release --no-restore -p:GeneratePackageOnBuild=false
-      - run: dotnet test --solution .github/test-filters/load-balancing.slnf -c Release --no-build --no-restore
+      # The Library regression workflow owns unit and integration tests.
       - name: Compile console sample
         run: dotnet build samples/Wiaoj.Samples.LoadBalancing/Wiaoj.Samples.LoadBalancing.csproj -c Release -p:GeneratePackageOnBuild=false
       - name: Compile benchmark project (no benchmark run)
