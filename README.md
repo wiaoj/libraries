@@ -20,6 +20,12 @@ Package READMEs describe setup, examples, and integration boundaries. The defaul
 in **this source revision** is `net11.0`; an older NuGet release may target a different
 framework. Check the version you actually consume.
 
+## Experiments
+
+[Sketches](src/experiments/Sketches/README.md) explores approximate distinct counts,
+frequency estimates, and heavy-hitter candidates. These are runnable prototypes,
+not NuGet packages or dependencies of the published libraries.
+
 ## Build and test
 
 Install the SDK selected by [global.json](global.json). From the repository root:

@@ -26,3 +26,6 @@ src/Webhooks/Wiaoj.Webhooks.Signing.Asymmetric/Wiaoj.Webhooks.Signing.Asymmetric
 src/Webhooks/Wiaoj.Webhooks.Testing/Wiaoj.Webhooks.Testing.csproj
 src/Webhooks/Wiaoj.Webhooks.Transports.InMemory/Wiaoj.Webhooks.Transports.InMemory.csproj
 src/Webhooks/Wiaoj.Webhooks/Wiaoj.Webhooks.csproj
+
+# Standalone sketch verifier: not a shipping package.
+src/experiments/Sketches/CountMinSketch/Wiaoj.Experiments.CountMinSketch.csproj
