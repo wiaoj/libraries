@@ -8,7 +8,7 @@ public interface ISerializationBuilder {
     /// </summary>
     /// <typeparam name="TKey">The serializer key type. Must implement <see cref="ISerializerKey"/>.</typeparam>
     /// <param name="factory">Factory function to create the serializer instance.</param>
-    /// <returns>The updated <see cref="SerializationBuilder"/> for chaining.</returns>
+    /// <returns>A configurator for the registered serializer.</returns>
     /// <exception cref="InvalidOperationException">
     /// Thrown if a serializer with the same key type has already been registered.
     /// </exception>
@@ -18,7 +18,7 @@ public interface ISerializationBuilder {
     /// Registers a default (keyless) serializer.
     /// </summary>
     /// <param name="factory">Factory function to create the serializer instance.</param>
-    /// <returns>The updated <see cref="ISerializationBuilder"/> for chaining.</returns>
+    /// <returns>A configurator for the registered keyless serializer.</returns>
     ISerializerConfigurator<KeylessRegistration> AddSerializer(Func<IServiceProvider, ISerializer<KeylessRegistration>> factory);
 
     /// <summary>

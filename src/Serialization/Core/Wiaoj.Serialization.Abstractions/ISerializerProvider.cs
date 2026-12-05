@@ -31,11 +31,12 @@ public interface ISerializerProvider {
     /// The type used as a serializer key. Must implement <see cref="ISerializerKey"/>.
     /// </param>
     /// <returns>
-    /// The serializer instance if found; otherwise, <see langword="null"/>.
+    /// The serializer instance if found; an implementation may return <see langword="null"/> if none is registered.
     /// </returns>
-    /// <exception cref="PrecaArgumentException">
+    /// <exception cref="ArgumentException">
     /// Thrown when <paramref name="keyType"/> does not implement <see cref="ISerializerKey"/>.
     /// </exception>
+    /// <exception cref="InvalidOperationException">Thrown by the default DI provider when no serializer is registered for the key.</exception>
     ISerializer? GetSerializer([NotNull] Type keyType);
 
     ISerializer GetRequiredSerializer([NotNull] Type keyType);

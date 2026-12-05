@@ -1,10 +1,15 @@
 ﻿namespace Wiaoj.Serialization;
 /// <summary>
 /// Represents errors that occur during Wiaoj serialization or deserialization operations.
-/// This exception wraps the underlying serializer-specific exception.
+/// It can wrap an underlying serializer-specific exception.
 /// </summary>
 public class WiaojSerializationException : Exception {
+    /// <summary>Initializes a serialization exception without an underlying exception.</summary>
+    /// <param name="message">A description of the serialization failure.</param>
     public WiaojSerializationException(string message) : base(message) { }
+    /// <summary>Initializes a serialization exception that wraps the underlying failure.</summary>
+    /// <param name="message">A description of the serialization failure.</param>
+    /// <param name="innerException">The exception that caused the failure.</param>
     public WiaojSerializationException(string message, Exception innerException) : base(message, innerException) { }
 }
 
