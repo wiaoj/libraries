@@ -79,7 +79,9 @@ public sealed class OwnedInboundIdempotencyTests {
             (IdempotencyKey storedKey, Guid newer) = await store.ReserveForFixtureAsync(key, token);
             store.Replacement = (storedKey, newer);
         };
-        await using WebApplication app = await StartAsync(hub, store, handler, ct, request.Token);
+        // Expiring the old lease must not also advance the receiver's cleanup budget.
+        await using WebApplication app = await StartAsync(hub, store, handler, ct, request.Token,
+            requestClock: new FakeTimeProvider());
         using HttpClient client = app.GetTestClient();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => SendAsync(client, ct));
         // TestServer can observe the request cancellation before server-side cleanup completes.
