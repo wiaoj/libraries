@@ -71,6 +71,7 @@ flowchart TD
 | **Retry and retry budget** | Runs eligible extra attempts subject to policy and the configured local or distributed budget. |
 | **Timeout** | Requests cancellation when the configured deadline expires. It cannot stop a delegate that ignores cancellation. |
 | **Fallback** | Executes a caller-supplied alternative when its configured condition applies. |
+| **[Opt-in hedging](Wiaoj.Resilience/README.md#opt-in-hedging-trial)** | `Hedging.Start` can run a primary and at most one delayed secondary for a replay-safe operation. A shared extra-attempt budget and total deadline bound admission. Off by default; it does not adapt the delay, choose endpoints, or automatically join the retry pipeline. |
 
 See the [core package guide](Wiaoj.Resilience/README.md) for pipeline setup, timeout scopes, and failure behavior.
 
