@@ -1,0 +1,38 @@
+name: DI registration Native AOT smoke
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/di-registration-native-aot.yml'
+      - '.github/package-smoke/di-registration/**'
+      - 'src/Extensions/DependencyInjection/**'
+      - 'src/Preconditions/**'
+      - 'src/Directory.Build.*'
+      - 'Directory.*.props'
+      - 'global.json'
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          global-json-file: global.json
+      - name: Verify Linux Native AOT prerequisites
+        shell: bash
+        run: |
+          clang --version
+          test -f /usr/include/zlib.h
+      - name: Verify packaged JIT scanning and explicit Native AOT registration
+        shell: bash
+        run: bash .github/package-smoke/di-registration/run.sh
