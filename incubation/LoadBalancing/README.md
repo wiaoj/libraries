@@ -148,7 +148,7 @@ Configure an absolute HTTP(S) backend base URI without credentials, query, or fr
 
 - `LoadBalancedHttpMessageHandler` uses asynchronous sends only. Synchronous `Send` throws `NotSupportedException` before forwarding. An unsuccessful acquisition throws `HttpRequestException`; invalid backend or relative-origin configuration throws `ArgumentException`.
 - Set `LoadBalancedHttpOptions.ContextFactory` to supply selection context from the original request. `TryGetSelectedEndpointId` reads the latest validated selection on that request. The marker is not sent as an HTTP header and does not prove a response arrived. The handler restores the original URI.
-- The lease normally ends at response headers. Set `HoldLeaseThroughResponseBody` to hold it through buffering, copying, or reading the body to EOF. Disposing the body or response, or a body read/copy failure or cancellation, releases it. HEAD, 204, 205, 304, and known zero-length responses do not transfer accounting to the body. Always dispose unread responses.
+- The lease normally ends at response headers. Set `HoldLeaseThroughResponseBody` to hold it through buffering, copying, or reading the body to EOF. Disposing the body or response prevents further reads and releases the lease after any already-started body operation settles. Disposal does not wait for a pending stream factory: if it delivers after closure, the adapter closes the late stream instead of returning it. Custom stream factories must honor cancellation and eventually settle for deferred cleanup and lease release to finish. A failed or canceled body read/copy does not by itself release the lease: a still-usable stream may be resumed, or the caller must dispose it. HEAD, 204, 205, 304, and known zero-length responses do not transfer accounting to the body. Always dispose unread responses.
 - Configure the underlying transport separately. For example, disable its automatic redirects if requests must remain with the selected backend. The adapter itself does not retry or start checks.
 
 ### Request flow and cancellation
@@ -207,7 +207,7 @@ flowchart LR
     G -- "Admission lost" --> C
 ```
 
-An equal registration refresh, a repeated successful readiness check, and temporary capacity saturation do not reset the ramp. If active readiness is required, a backend starts warming only after it becomes ready. With passive cooldown, the existing single recovery lease uses the initial weight; warm-up starts on its successful response observation rather than when the cooldown clock expires. Disabling, draining, losing readiness, or re-entering cooldown ends that phase. A later eligibility transition starts a new one.
+An equal registration refresh, a repeated successful readiness check, and temporary capacity saturation do not reset the ramp. Endpoint equality defines reuse of the same registration and its readiness evidence; include probe-relevant backend identity in equality if using a custom endpoint type. A genuinely different endpoint or a removed-and-readded registration needs a fresh probe. If active readiness is required, a backend starts warming only after it becomes ready. With passive cooldown, the existing single recovery lease uses the initial weight; warm-up starts on its successful response observation rather than when the cooldown clock expires. Disabling, draining, losing readiness, or re-entering cooldown ends that phase. A later eligibility transition starts a new one.
 
 Run `dotnet run --project LoadBalancing.Console -- slow-start` and step through [SlowStartDemo.cs](LoadBalancing.Console/SlowStartDemo.cs). It uses two keyed pools, local fake endpoint values, and a manual clock without making network requests.
 
@@ -301,7 +301,7 @@ flowchart TD
     F --> B
 ```
 
-**Text equivalent:** Active readiness starts unready. A successful result for the current registration permits ordinary eligibility checks. A false or isolated failing result keeps that backend unready; disable, drain, cooldown, and shutdown invalidate readiness. A new probe cannot revive a previous registration.
+**Text equivalent:** Active readiness starts unready. A successful result for the current registration permits ordinary eligibility checks. A false or isolated failing result keeps that backend unready; disable, drain, cooldown, and shutdown invalidate readiness. A stale probe cannot revive a previous registration. A round visits only the registrations captured at its start; refreshes do not skip unchanged siblings, and newly added or replaced registrations wait for the next round.
 
 `HttpEndpointReadinessProbe` checks one configured origin-root path, such as `/ready`, on each configured HTTP(S) backend. It accepts only 2xx, uses no redirects, proxies, cookies, or request credentials, and is not the HTTP request adapter. Use only operator-configured backends. Disable, drain, and passive cooldown still take priority. After a cooldown, a fresh successful probe is required before a normal request can test passive recovery; a successful probe is not proof that application traffic will succeed, and it does not clear the passive failure streak. Stopping the monitor clears readiness. The console example uses a fake callback, not the HTTP probe.
 

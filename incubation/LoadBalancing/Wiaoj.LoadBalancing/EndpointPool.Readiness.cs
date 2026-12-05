@@ -27,7 +27,7 @@ public sealed partial class EndpointPool<T> {
         private ActiveProbe? _active;
 
         private readonly record struct ActiveProbe(
-            ReadinessProbeTicket Ticket, EndpointRuntime<T> Entry, int Index, long Generation);
+            ReadinessProbeTicket Ticket, EndpointRuntime<T> Entry, long Generation);
 
         internal TimeProvider Clock => owner._options.TimeProvider;
 
@@ -43,19 +43,17 @@ public sealed partial class EndpointPool<T> {
             using(owner._gate.EnterScope()) {
                 ThrowUnlessIdleOwner();
                 ticket = null;
-                if(!ReferenceEquals(_round, owner._entries))
-                    return false;
-
+                // Finish the finite round captured at BeginRound. Publication can remove or replace
+                // an entry, but must not skip unchanged siblings or chase new entries indefinitely.
                 while(_nextIndex < _round.Count) {
-                    int index = _nextIndex++;
-                    EndpointRuntime<T> entry = _round[index];
-                    if(!entry.IsEnabled || entry.Accounting.IsDraining ||
+                    EndpointRuntime<T> scheduled = _round[_nextIndex++];
+                    if(!TryGetCurrent(scheduled, out var entry) ||
                         entry.Accounting.Signals is not { } signals ||
                         !signals.TryReadProbeGeneration(out long generation))
                         continue;
 
                     ticket = new ReadinessProbeTicket(entry.Endpoint);
-                    _active = new ActiveProbe(ticket, entry, index, generation);
+                    _active = new ActiveProbe(ticket, entry, generation);
                     return true;
                 }
                 return false;
@@ -72,16 +70,21 @@ public sealed partial class EndpointPool<T> {
                     return false;
 
                 _active = null;
-                accepted = active.Index < owner._entries.Count &&
-                    ReferenceEquals(owner._entries[active.Index], active.Entry) &&
-                    active.Entry.IsEnabled && !active.Entry.Accounting.IsDraining &&
-                    active.Entry.Accounting.Signals?.TryRecordReadiness(active.Generation, ready, out transition, out startedWarmup) is true;
+                accepted = TryGetCurrent(active.Entry, out var entry) &&
+                    entry.Accounting.Signals?.TryRecordReadiness(active.Generation, ready, out transition, out startedWarmup) is true;
             }
             LoadBalancingInstrumentation.EndpointChanged(owner._logger, transition);
             if(startedWarmup)
                 LoadBalancingInstrumentation.EndpointChanged(owner._logger, EndpointTransition.WarmupStarted);
             return accepted;
         }
+
+        // Same ID and endpoint value retain accounting. A truly replaced or removed-and-readded
+        // registration gets new accounting; administrative changes also fence the probe generation.
+        private bool TryGetCurrent(EndpointRuntime<T> scheduled, [NotNullWhen(true)] out EndpointRuntime<T>? entry) =>
+            owner._entriesById.TryGetValue(scheduled.Id, out entry) &&
+            ReferenceEquals(scheduled.Accounting, entry.Accounting) &&
+            entry.IsEnabled && !entry.Accounting.IsDraining;
 
         public void Dispose() {
             using(owner._gate.EnterScope()) {
