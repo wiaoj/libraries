@@ -85,6 +85,18 @@ jobs:
           }
           $projects = @($projects | Where-Object { $_ -cne $fixture })
           $tracked = @($tracked | Where-Object { $_ -cne $fixture })
+          # These Load Balancing experiments are intentionally run by their explicit entry points.
+          $optIn = @(
+            'tests/LoadBalancing/Wiaoj.LoadBalancing.Tests.Chaos/Wiaoj.LoadBalancing.Tests.Chaos.csproj'
+            'tests/LoadBalancing/Wiaoj.LoadBalancing.Tests.ResiliencePilot/Wiaoj.LoadBalancing.Tests.ResiliencePilot.csproj'
+          )
+          foreach ($project in $optIn) {
+            if (@($tracked | Where-Object { $_ -ceq $project }).Count -ne 1 -or
+                $project -cin $projects -or $project -cin $filter.projects) {
+              throw "Opt-in project must be tracked once and excluded from the normal solution/filter: $project"
+            }
+          }
+          $tracked = @($tracked | Where-Object { $_ -cnotin $optIn })
           if ($projects.Count -eq 0 -or
               (Compare-Object $projects @($filter.projects) -CaseSensitive) -or
               (Compare-Object $projects $tracked -CaseSensitive)) {

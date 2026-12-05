@@ -1,0 +1,10 @@
+{
+  "solution": {
+    "path": "../../Wiaoj.Libs.slnx",
+    "projects": [
+      "tests/LoadBalancing/Wiaoj.LoadBalancing.Testing.Tests.Unit/Wiaoj.LoadBalancing.Testing.Tests.Unit.csproj",
+      "tests/LoadBalancing/Wiaoj.LoadBalancing.Tests.Integration/Wiaoj.LoadBalancing.Tests.Integration.csproj",
+      "tests/LoadBalancing/Wiaoj.LoadBalancing.Tests.Unit/Wiaoj.LoadBalancing.Tests.Unit.csproj"
+    ]
+  }
+}

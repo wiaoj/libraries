@@ -1,0 +1,28 @@
+using System.Net;
+using Wiaoj.LoadBalancing;
+using Wiaoj.LoadBalancing.HealthChecks;
+using Wiaoj.LoadBalancing.Http;
+using Wiaoj.LoadBalancing.Policies;
+using Wiaoj.LoadBalancing.RateLimiting;
+
+EndpointId id = EndpointId.From("package-consumer");
+EndpointPool<Uri> pool = new([new(id, new Uri("http://127.0.0.1/owned/"))]);
+LoadBalancer<Uri> balancer = new(pool, new RoundRobinPolicy<Uri>());
+using var readiness = new HttpEndpointReadinessProbe("/ready");
+using var route = new LoadBalancedHttpMessageHandler(balancer) { InnerHandler = new InProcessTransport() };
+using var client = new HttpMessageInvoker(route);
+using var request = new HttpRequestMessage(HttpMethod.Get, "http://logical.test/sample");
+using var response = await client.SendAsync(request, CancellationToken.None);
+if(response.StatusCode != HttpStatusCode.NoContent || pool.Endpoints.Single().InFlight != 0 ||
+    !typeof(IEndpointRateLimitedLoadBalancer<Uri>).Assembly.GetName().Name!.EndsWith(".RateLimiting", StringComparison.Ordinal))
+    throw new InvalidOperationException("Candidate package consumption failed.");
+
+Console.WriteLine("External package consumer routed the request and released the lease without network traffic.");
+
+sealed class InProcessTransport : HttpMessageHandler {
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) {
+        if(request.RequestUri?.AbsoluteUri != "http://127.0.0.1/owned/sample")
+            throw new InvalidOperationException("Unexpected composed URI.");
+        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NoContent));
+    }
+}

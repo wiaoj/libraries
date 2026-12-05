@@ -1,0 +1,8 @@
+<Project>
+  <Import Project="../../Directory.Packages.props" />
+  <ItemGroup>
+    <PackageVersion Update="Wiaoj.Preconditions" Version="0.4.2-alpha.1" />
+    <PackageVersion Update="Wiaoj.Primitives" Version="0.4.2-alpha.1" />
+    <PackageVersion Include="Wiaoj.RateLimiting" Version="0.4.2-alpha.1" />
+  </ItemGroup>
+</Project>

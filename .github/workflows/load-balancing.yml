@@ -1,0 +1,40 @@
+name: Load Balancing
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'src/LoadBalancing/**'
+      - 'tests/LoadBalancing/**'
+      - 'samples/Wiaoj.Samples.LoadBalancing/**'
+      - 'benchmarks/Wiaoj.Benchmarks.LoadBalancing/**'
+      - '.github/package-smoke/load-balancing/**'
+      - '.github/test-filters/load-balancing.slnf'
+      - '.github/workflows/load-balancing.yml'
+      - 'Wiaoj.Libs.slnx'
+      - 'Directory.*.props'
+      - 'global.json'
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          global-json-file: global.json
+      - run: dotnet restore .github/test-filters/load-balancing.slnf
+      - run: dotnet build .github/test-filters/load-balancing.slnf -c Release --no-restore -p:GeneratePackageOnBuild=false
+      - run: dotnet test --solution .github/test-filters/load-balancing.slnf -c Release --no-build --no-restore
+      - name: Consume isolated local packages outside the repository
+        shell: pwsh
+        env:
+          SMOKE_SCRATCH: ${{ runner.temp }}
+        run: ./.github/package-smoke/load-balancing/Test-Packages.ps1 -ScratchDirectory $env:SMOKE_SCRATCH

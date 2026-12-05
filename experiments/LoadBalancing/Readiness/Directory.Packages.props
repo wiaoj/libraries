@@ -1,0 +1,3 @@
+<Project>
+  <Import Project="../../../src/LoadBalancing/Directory.Packages.props" />
+</Project>
