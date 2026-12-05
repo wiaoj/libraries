@@ -18,14 +18,38 @@ Do not use their approximate output for billing, quota enforcement, security
 decisions, or irreversible actions. None of the prototypes promise a stable
 storage format, thread safety, or interoperability between releases.
 
+## Use from another project
+
+Add a project reference from a .NET 11 non-packable app or experiment. Resolve
+the path relative to the consuming project (the example consumer is one
+directory below the repository root):
+
+```xml
+<PropertyGroup>
+  <IsPackable>false</IsPackable>
+</PropertyGroup>
+<ItemGroup>
+  <ProjectReference Include="../src/experiments/Sketches/Wiaoj.Sketches.csproj" />
+</ItemGroup>
+```
+
+Import `Wiaoj.Sketches` in code. A separate repository needs an accessible
+Libraries checkout, ideally pinned for reproducibility; point its reference at
+that checkout and use the dependency sources needed for its centrally pinned
+`System.IO.Hashing`. Do not add the reference to projects that pack or publish
+NuGet packages: a consumer of such a package could not restore an unpublished
+Sketches dependency. There is no commitment to maintain this experimental API.
+
+## Verify
+
 Run from the repository root with the SDK in [global.json](../../../global.json):
 
 ```sh
-bash src/experiments/Sketches/HyperLogLog/verify.sh
+dotnet run --project src/experiments/Sketches/HyperLogLog -c Release
 dotnet run --project src/experiments/Sketches/CountMinSketch -c Release
 ```
 
-The second executable runs both the Count-Min and Space-Saving verifiers; the
+Both verifier projects reference the library as consumers. The second executable runs both the Count-Min and Space-Saving verifiers; the
 implementations are separate and neither algorithm depends on the other. Their
 READMEs describe the examples, exact assumptions and measured evidence. Both
 verifiers are outside the production solution, standard test filter, and NuGet

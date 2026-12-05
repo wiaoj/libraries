@@ -4,11 +4,12 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="System.IO.Hashing" />
-    <Compile Include="../SpaceSavingTopK/SpaceSavingTopK.cs" Link="TopK/SpaceSavingTopK.cs" />
+    <ProjectReference Include="../Wiaoj.Sketches.csproj" />
+    <Compile Include="Program.cs" />
     <Compile Include="../SpaceSavingTopK/SpaceSavingVerification.cs" Link="TopK/SpaceSavingVerification.cs" />
   </ItemGroup>
 </Project>

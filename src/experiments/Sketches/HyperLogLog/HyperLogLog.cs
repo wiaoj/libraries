@@ -1,10 +1,10 @@
 using System.IO.Hashing;
 using System.Numerics;
 
-namespace Wiaoj.Experiments.Cardinality;
+namespace Wiaoj.Sketches;
 
-// Dense, single-writer prototype; not a package API or storage format.
-internal sealed class HyperLogLog {
+/// <summary>A dense, single-writer sketch that estimates distinct byte keys.</summary>
+public sealed class HyperLogLog {
     internal const int MinimumPrecision = 4;
     internal const int MaximumPrecision = 18;
     internal const int DefaultPrecision = 12;
@@ -12,7 +12,8 @@ internal sealed class HyperLogLog {
     private readonly int _precision;
     private readonly long _seed;
 
-    internal HyperLogLog(int precision, long seed) {
+    /// <summary>Creates a sketch with precision 4 through 18 and an explicit XXH64 seed.</summary>
+    public HyperLogLog(int precision, long seed) {
         ArgumentOutOfRangeException.ThrowIfLessThan(precision, MinimumPrecision);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(precision, MaximumPrecision);
         this._precision = precision;
@@ -20,7 +21,8 @@ internal sealed class HyperLogLog {
         this._registers = new byte[1 << precision];
     }
 
-    internal void Add(ReadOnlySpan<byte> value) {
+    /// <summary>Observes a byte key, including an empty key. Repeating a key leaves the estimate unchanged.</summary>
+    public void Add(ReadOnlySpan<byte> value) {
         ulong hash = XxHash64.HashToUInt64(value, this._seed);
         (int index, byte rank) = LocateRegister(hash, this._precision);
         this._registers[index] = Math.Max(this._registers[index], rank);
@@ -33,7 +35,8 @@ internal sealed class HyperLogLog {
         return (index, (byte)Math.Min(suffixZeros + 1, 65 - precision));
     }
 
-    internal double Estimate() {
+    /// <summary>Estimates distinct keys. Returns zero until an observation is added.</summary>
+    public double Estimate() {
         int registerCount = this._registers.Length;
         int emptyCount = 0;
         double reciprocalSum = 0;
@@ -59,7 +62,8 @@ internal sealed class HyperLogLog {
         return estimate;
     }
 
-    internal void Merge(HyperLogLog other) {
+    /// <summary>Unions observations from a sketch with identical precision and seed without modifying it.</summary>
+    public void Merge(HyperLogLog other) {
         ArgumentNullException.ThrowIfNull(other);
         if(this._precision != other._precision || this._seed != other._seed) {
             throw new ArgumentException("Sketch precision and hash seed must match.", nameof(other));
@@ -70,7 +74,8 @@ internal sealed class HyperLogLog {
         }
     }
 
-    internal void Clear() => Array.Clear(this._registers);
+    /// <summary>Resets the sketch for reuse.</summary>
+    public void Clear() => Array.Clear(this._registers);
 
     // Compare exact state without exposing mutable registers or promising their representation.
     internal bool HasSameRegisters(HyperLogLog other) =>

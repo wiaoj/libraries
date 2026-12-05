@@ -2,18 +2,21 @@ using System.Buffers.Binary;
 using System.IO.Hashing;
 using System.Security.Cryptography;
 
-namespace Wiaoj.Experiments.CountMinSketch;
+namespace Wiaoj.Sketches;
 
 /// <summary>Single-threaded, insertion-only, experimental frequency sketch over raw bytes.</summary>
-internal sealed class CountMinSketch {
+public sealed class CountMinSketch {
     // Bound allocation before creating either backing array: 8 Mi cells == 64 MiB.
     private const int MaximumCells = 8 * 1024 * 1024;
     private const int MaximumDepth = 64;
     private readonly ulong[] _cells;
     private readonly long[] _rowSeeds;
 
+    /// <summary>The number of counters per row.</summary>
     public int Width { get; }
+    /// <summary>The number of rows.</summary>
     public int Depth { get; }
+    /// <summary>The explicit seed from which row seeds are derived.</summary>
     public long Seed { get; }
 
     /// <summary>The saturated total weight accepted by this sketch, not its distinct-key count.</summary>
@@ -22,6 +25,7 @@ internal sealed class CountMinSketch {
     /// <summary>True once the mathematical total exceeds UInt64.MaxValue; sticky across merges.</summary>
     public bool TotalSaturated { get; private set; }
 
+    /// <summary>Creates a sketch with positive dimensions and an explicit seed.</summary>
     public CountMinSketch(int width, int depth, long seed) {
         ArgumentOutOfRangeException.ThrowIfLessThan(width, 1);
         ArgumentOutOfRangeException.ThrowIfLessThan(depth, 1);
@@ -52,6 +56,7 @@ internal sealed class CountMinSketch {
         }
     }
 
+    /// <summary>Records a nonnegative weight for a byte key.</summary>
     public void Add(ReadOnlySpan<byte> key, ulong count) {
         if(count == 0) return;
         for(int row = 0; row < Depth; row++) {

@@ -21,10 +21,10 @@ storage is used.
 
 ## Surface and state
 
-Illustrative usage of the internal prototype (not a package API):
+Illustrative usage after [adding a project reference](../README.md#use-from-another-project):
 
 ```csharp
-using Wiaoj.Experiments.CountMinSketch;
+using Wiaoj.Sketches;
 
 var a = new CountMinSketch(width: 1024, depth: 5, seed: 42);
 var b = new CountMinSketch(width: 1024, depth: 5, seed: 42);

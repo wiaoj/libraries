@@ -1,19 +1,22 @@
-namespace Wiaoj.Experiments.CountMinSketch;
+namespace Wiaoj.Sketches;
 
-/// <summary>A bounded, insertion-only Space-Saving candidate tracker for synthetic ordinal strings.</summary>
-internal sealed class SpaceSavingTopK {
+/// <summary>A bounded, insertion-only Space-Saving candidate tracker for ordinal string keys.</summary>
+public sealed class SpaceSavingTopK {
     private const int MaximumCapacity = 65_536;
     private const int MaximumKeyLength = 256;
     private readonly Candidate[] _heap;
     private readonly Dictionary<string, int> _indices;
     private int _size;
 
+    /// <summary>The maximum number of retained candidates.</summary>
     public int Capacity => _heap.Length;
+    /// <summary>The total accepted weight, excluding rejected updates.</summary>
     public ulong TotalWeight { get; private set; }
 
     /// <summary>A conservative upper bound for any key not in the snapshot.</summary>
     public ulong UntrackedUpperBound => _size < Capacity ? 0 : _heap[0].Estimate;
 
+    /// <summary>Creates a tracker with a capacity of 1 through 65,536 candidates.</summary>
     public SpaceSavingTopK(int capacity) {
         ArgumentOutOfRangeException.ThrowIfLessThan(capacity, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(capacity, MaximumCapacity);
@@ -94,9 +97,10 @@ internal sealed class SpaceSavingTopK {
         _indices[_heap[left].Key] = left;
         _indices[_heap[right].Key] = right;
     }
-}
 
-/// <summary>The represented key, upper estimate and maximum possible over-count.</summary>
-internal readonly record struct Candidate(string Key, ulong Estimate, ulong Error) {
-    public ulong LowerBound => Estimate - Error;
+    /// <summary>The represented key, upper estimate and maximum possible over-count.</summary>
+    public readonly record struct Candidate(string Key, ulong Estimate, ulong Error) {
+        /// <summary>The lowest possible weight for this observed candidate.</summary>
+        public ulong LowerBound => Estimate - Error;
+    }
 }

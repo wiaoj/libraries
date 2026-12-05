@@ -1,5 +1,5 @@
 using System.Buffers.Binary;
-using Wiaoj.Experiments.Cardinality;
+using Wiaoj.Sketches;
 
 int checks = 0;
 // Golden bit layouts, independent of the XXH64 input wrapper. The two high-bit patterns
