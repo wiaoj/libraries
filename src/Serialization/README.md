@@ -210,8 +210,8 @@ BSON needs a representation configured before it can write a `Guid`, and it writ
 `UseMemoryPack<TKey>()` writes a compact binary format with very little work per value, but it only suits data exchanged between .NET applications:
 
 - For custom source-generated models, use `[MemoryPackable]` on a `partial` type. Built-in supported types such as `string` do not need their own generated model.
-- Default models use positional members. The [MemoryPack versioning rules](https://github.com/Cysharp/MemoryPack/blob/1.21.4/README.md#version-tolerant) allow additions for supported object models but not deletion, reordering, or a change of type. If a persisted format needs those schema changes, consider `[MemoryPackable(GenerateType.VersionTolerant)]` with stable `[MemoryPackOrder]` values, or use JSON. Verify old/new reads on the actual model; the shared fixture does not certify schema evolution.
-- There are no readers outside .NET. Use MessagePack when another language reads the data.
+- Under the [MemoryPack versioning rules](https://github.com/Cysharp/MemoryPack/blob/1.21.4/README.md#version-tolerant), appending a member to a supported default object model lets a new reader read old payloads, not the reverse; do not remove, reorder, or change the type of an existing positional member. `[MemoryPackable(GenerateType.VersionTolerant)]` with explicit, stable `[MemoryPackOrder]` values permits adding and removing members. Never reuse a removed order value or change an existing member's order or type in place; introduce a new member or migrate the persisted data. Verify the required old/new directions on the actual model; the shared fixture does not certify schema evolution.
+- Cross-language interoperability is not tested here. Upstream [supports TypeScript code generation](https://github.com/Cysharp/MemoryPack/blob/1.21.4/README.md#typescript-and-aspnet-core-formatter); prefer a format already verified with both clients, such as JSON or MessagePack if your interoperability tests cover it.
 
 ## Tested contracts
 
