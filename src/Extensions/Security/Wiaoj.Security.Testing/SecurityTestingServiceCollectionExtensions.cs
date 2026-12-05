@@ -8,6 +8,9 @@ using Wiaoj.Security.Testing;
 namespace Microsoft.Extensions.DependencyInjection;
 #pragma warning restore IDE0130 // Namespace does not match folder structure
 
+/// <summary>
+/// Replaces Wiaoj security services with test doubles in a test service collection.
+/// </summary>
 public static class SecurityTestingServiceCollectionExtensions {
     
     /// <summary>

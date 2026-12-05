@@ -4,7 +4,7 @@ namespace Wiaoj.Security.DependencyInjection.Internal;
 
 /// <summary>
 /// A builder for configuring the Wiaoj security system.
-/// Returned by <see cref="SecurityServiceExtensions.AddWiaojSecurity"/>.
+/// Returned by <see cref="SecurityServiceExtensions.AddWiaojSecurity(IServiceCollection)"/>.
 /// </summary>
 /// <remarks>
 /// <para>

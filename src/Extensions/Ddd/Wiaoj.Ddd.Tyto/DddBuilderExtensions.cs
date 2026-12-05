@@ -46,10 +46,10 @@ public static class DddBuilderExtensions {
 
     /// <summary>
     /// Scans the assembly containing the specified marker type for <see cref="IIntegrationEventMapper{TDomainEvent, TIntegrationEvent}"/> implementations.
+    /// Registers the discovered mappers with <see cref="ServiceLifetime.Scoped"/> lifetime.
     /// </summary>
     /// <typeparam name="TMarker">A type located in the assembly to scan.</typeparam>
     /// <param name="builder">The DDD builder instance.</param>
-    /// <param name="lifetime">The lifetime of the registered services. Defaults to <see cref="ServiceLifetime.Scoped"/>.</param>
     /// <returns>The builder instance for chaining.</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="builder"/> is null.</exception>
     public static IDddBuilder AddTytoIntegration<TMarker>(this IDddBuilder builder) {

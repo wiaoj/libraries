@@ -4,6 +4,9 @@ namespace Wiaoj.Security;
 /// Configuration for the automatic key rotation system.
 /// </summary>
 public sealed class KeyRotationOptions {
+    /// <summary>
+    /// The default interval after which an active encryption key is eligible for rotation: 90 days.
+    /// </summary>
     public static readonly TimeSpan DefaultRotationInterval = TimeSpan.FromDays(90);
 
     // ── Rotation Timing ───────────────────────────────────────────────────────
@@ -34,6 +37,9 @@ public sealed class KeyRotationOptions {
     /// Default: 256.
     /// </summary>
     public int KeySizeInBits { get; set; } = 256;
+    /// <summary>
+    /// Gets the configured AES key size in bytes: 16, 24, or 32 in a valid configuration.
+    /// </summary>
     public int KeySizeInBytes => KeySizeInBits / 8;
 
     // ── Data Rotation (Re-encryption) ─────────────────────────────────────────
@@ -60,6 +66,10 @@ public sealed class KeyRotationOptions {
 
     // ── Validation ────────────────────────────────────────────────────────────
 
+    /// <summary>
+    /// Checks that the AES key size, rotation intervals, and batch settings are valid.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The key size is unsupported, an interval or batch size is nonpositive, or the batch delay is negative.</exception>
     public void Validate() {
         if(KeySizeInBits is not (128 or 192 or 256))
             throw new InvalidOperationException("KeySizeInBits must be 128, 192, or 256.");

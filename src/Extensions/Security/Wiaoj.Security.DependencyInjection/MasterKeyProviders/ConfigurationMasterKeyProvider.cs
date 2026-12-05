@@ -6,15 +6,25 @@ using Wiaoj.Primitives;
 namespace Wiaoj.Security.MasterKeyProviders;
 #pragma warning restore IDE0130 // Namespace does not match folder structure
 
+/// <summary>
+/// Reads the current master key from a configuration property containing Base64 or Base64Url text.
+/// </summary>
 public sealed class ConfigurationMasterKeyProvider : IMasterKeyProvider {
     private readonly IConfiguration _configuration;
     private readonly string _configKey;
 
+    /// <summary>
+    /// Creates a provider that looks up the key at a configuration path.
+    /// </summary>
+    /// <param name="configuration">The configuration to read.</param>
+    /// <param name="configKey">The configuration path. Defaults to <c>Security:MasterKey</c>.</param>
     public ConfigurationMasterKeyProvider(IConfiguration configuration, string configKey = "Security:MasterKey") {
         this._configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
         this._configKey = configKey;
     }
 
+    /// <inheritdoc/>
+    /// <exception cref="InvalidOperationException">The configured value is missing, has invalid encoding, or is not a valid AES key length.</exception>
     public ValueTask<MasterKey> GetMasterKeyAsync(CancellationToken cancellationToken = default) {
         string? value = this._configuration[this._configKey];
         if(string.IsNullOrWhiteSpace(value))

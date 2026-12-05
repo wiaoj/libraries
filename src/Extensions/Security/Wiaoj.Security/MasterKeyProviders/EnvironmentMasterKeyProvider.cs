@@ -10,6 +10,10 @@ namespace Wiaoj.Security;
 public sealed class EnvironmentMasterKeyProvider : IMasterKeyProvider {
     private readonly string _variableName;
 
+    /// <summary>
+    /// Creates a provider that reads the current master key from an environment variable.
+    /// </summary>
+    /// <param name="variableName">The variable containing the Base64- or Base64Url-encoded key.</param>
     public EnvironmentMasterKeyProvider(string variableName = "APP_MASTER_KEY") {
         ArgumentException.ThrowIfNullOrWhiteSpace(variableName);
         this._variableName = variableName;
