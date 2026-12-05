@@ -58,6 +58,8 @@ jobs:
           }
           Assert-ProjectProperty 'src/Http/Wiaoj.Http/Wiaoj.Http.csproj' 'TargetFramework' 'net11.0'
           Assert-ProjectProperty 'tests/Http/Wiaoj.Http.Tests.Unit/Wiaoj.Http.Tests.Unit.csproj' 'OutputType' 'Exe'
+          Assert-ProjectProperty 'tests/Polling/Wiaoj.Polling.Tyto.Redis.Worker/Wiaoj.Polling.Tyto.Redis.Worker.csproj' 'IsTestProject' 'false'
+          Assert-ProjectProperty 'tests/Polling/Wiaoj.Polling.Tyto.Redis.Worker/Wiaoj.Polling.Tyto.Redis.Worker.csproj' 'IsPackable' 'false'
           Assert-ProjectProperty 'samples/Wiaoj.Samples.Http.AspNetCore/Wiaoj.Samples.Http.AspNetCore.csproj' 'TargetFramework' 'net11.0'
           Assert-ProjectProperty 'samples/Wiaoj.Samples.Http.AspNetCore/Wiaoj.Samples.Http.AspNetCore.csproj' 'TargetFramework' 'net10.0' @('-p:TargetFramework=net10.0')
           Assert-ProjectProperty 'benchmarks/Wiaoj.Benchmarks.Http/Wiaoj.Benchmarks.Http.csproj' 'OutputType' 'Exe'
@@ -76,6 +78,13 @@ jobs:
             Where-Object { $_.StartsWith('tests/', [StringComparison]::Ordinal) })
           $tracked = @(git ls-files -- 'tests/*.csproj')
           if ($LASTEXITCODE -ne 0) { throw 'Could not enumerate test projects.' }
+          # The integration project's ProjectReference builds the executable fixture; it is not a suite.
+          $fixture = 'tests/Polling/Wiaoj.Polling.Tyto.Redis.Worker/Wiaoj.Polling.Tyto.Redis.Worker.csproj'
+          if (@($projects | Where-Object { $_ -ceq $fixture }).Count -ne 1 -or $fixture -cnotin $tracked) {
+            throw 'The Polling worker fixture must be tracked and appear once in Wiaoj.Libs.slnx.'
+          }
+          $projects = @($projects | Where-Object { $_ -cne $fixture })
+          $tracked = @($tracked | Where-Object { $_ -cne $fixture })
           if ($projects.Count -eq 0 -or
               (Compare-Object $projects @($filter.projects) -CaseSensitive) -or
               (Compare-Object $projects $tracked -CaseSensitive)) {
