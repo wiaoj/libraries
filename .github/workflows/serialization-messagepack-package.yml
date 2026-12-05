@@ -1,0 +1,47 @@
+name: Serialization MessagePack package
+on:
+  pull_request:
+    paths:
+      - 'Directory.Packages.props'
+      - 'src/Serialization/Implementations/Wiaoj.Serialization.MessagePack/**'
+      - '.github/workflows/serialization-messagepack-package.yml'
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          global-json-file: global.json
+      - name: Validate the packed MessagePack dependency and public round-trip
+        shell: pwsh
+        run: |
+          $output = [IO.Directory]::CreateTempSubdirectory('wiaoj-messagepack-')
+          try {
+            $project = 'src/Serialization/Implementations/Wiaoj.Serialization.MessagePack/Wiaoj.Serialization.MessagePack.csproj'
+            dotnet pack $project -c Release -o $output.FullName '-p:GeneratePackageOnBuild=false' '-warnAsError:NU1902'
+            if ($LASTEXITCODE -ne 0) { throw 'MessagePack package build or audit failed.' }
+            $candidate = @(Get-ChildItem $output.FullName -Filter 'Wiaoj.Serialization.MessagePack.*.nupkg')
+            if ($candidate.Count -ne 1) { throw 'Expected exactly one MessagePack package.' }
+            [xml]$props = Get-Content Directory.Packages.props -Raw
+            $pin = $props.SelectSingleNode('//PackageVersion[@Include="MessagePack"]').GetAttribute('Version')
+            $archive = [IO.Compression.ZipFile]::OpenRead($candidate[0].FullName)
+            try {
+              $entry = @($archive.Entries | Where-Object { $_.Name -like '*.nuspec' })
+              if ($entry.Count -ne 1) { throw 'Expected one NuGet manifest.' }
+              $reader = [IO.StreamReader]::new($entry[0].Open())
+              try { [xml]$manifest = $reader.ReadToEnd() } finally { $reader.Dispose() }
+              $dependency = @($manifest.SelectNodes('//*[local-name()="dependency" and @id="MessagePack"]'))
+              if ($dependency.Count -ne 1 -or $dependency[0].GetAttribute('version') -ne $pin) {
+                throw 'The emitted MessagePack dependency does not match the central pin.'
+              }
+              Write-Host "Packed MessagePack dependency: $pin"
+            } finally { $archive.Dispose() }
+            dotnet test --project tests/Serialization/Wiaoj.Serialization.Tests.Unit/Wiaoj.Serialization.Tests.Unit.csproj -c Release '-p:GeneratePackageOnBuild=false' --filter-class '*MessagePackContractTests'
+            if ($LASTEXITCODE -ne 0) { throw 'MessagePack contract tests failed.' }
+          } finally { $output.Delete($true) }

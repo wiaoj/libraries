@@ -8,6 +8,10 @@ namespace Wiaoj.Results;
 /// <summary>
 /// Extension methods for registering Result filters on Minimal API endpoints and groups.
 /// </summary>
+/// <remarks>
+/// Automatic value discovery uses reflection and is intended for JIT hosts. For Native AOT,
+/// call <see cref="AspNetCore.ResultJsonHttpExtensions"/> from the endpoint instead of using this filter.
+/// </remarks>
 public static class ResultEndpointFilterExtensions {
 
     /// <summary>

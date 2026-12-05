@@ -16,7 +16,7 @@ namespace Wiaoj.Serialization;
 public static class CompressionSerializerExtensions {
     private static ISerializerConfigurator<TKey> AddCompression<TKey>(
         this ISerializerConfigurator<TKey> configurator,
-        Func<IServiceProvider, ICompressor> compressorFactory) where TKey : ISerializerKey {
+        Func<IServiceProvider, ICompressor> compressorFactory, int? maxDecompressedBytes) where TKey : ISerializerKey {
         Preca.ThrowIfNull(configurator);
 
         configurator.Builder.ConfigureServices(services => {
@@ -25,7 +25,8 @@ public static class CompressionSerializerExtensions {
                 return new CompressionSerializerDecorator<TKey>(
                     innerSerializer: innerSerializer,
                     compressor: compressorFactory(provider),
-                    streamManager: provider.GetRequiredService<RecyclableMemoryStreamManager>()
+                    streamManager: provider.GetRequiredService<RecyclableMemoryStreamManager>(),
+                    maxDecompressedBytes: maxDecompressedBytes
                 );
             });
         });
@@ -39,13 +40,29 @@ public static class CompressionSerializerExtensions {
     public static ISerializerConfigurator<TKey> WithBrotliCompression<TKey>(
        this ISerializerConfigurator<TKey> configurator,
        CompressionLevel compressionLevel = CompressionLevel.Optimal) where TKey : ISerializerKey {
-        Preca.ThrowIfNull(configurator);
+        return AddBrotli(configurator, compressionLevel, maxDecompressedBytes: null);
+    }
 
+    /// <summary>Wraps the serializer with Brotli and an opt-in decompressed-byte ceiling on reads.</summary>
+    /// <param name="configurator">The serializer registration to decorate.</param>
+    /// <param name="compressionLevel">The level used when writing; existing wire format is unchanged.</param>
+    /// <param name="maxDecompressedBytes">Maximum decoded bytes before deserialization (strictly positive).</param>
+    /// <returns>The same configurator.</returns>
+    /// <remarks>Reads validate the whole decoded payload before calling the inner serializer.</remarks>
+    public static ISerializerConfigurator<TKey> WithBrotliCompression<TKey>(
+        this ISerializerConfigurator<TKey> configurator, CompressionLevel compressionLevel,
+        int maxDecompressedBytes) where TKey : ISerializerKey {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxDecompressedBytes);
+        return AddBrotli(configurator, compressionLevel, maxDecompressedBytes);
+    }
+
+    private static ISerializerConfigurator<TKey> AddBrotli<TKey>(ISerializerConfigurator<TKey> configurator,
+        CompressionLevel compressionLevel, int? maxDecompressedBytes) where TKey : ISerializerKey {
         return configurator.AddCompression(provider => {
             return new BrotliCompressor(
                 compressionLevel,
                 streamManager: provider.GetRequiredService<RecyclableMemoryStreamManager>());
-        });
+        }, maxDecompressedBytes);
     }
 
     /// <summary>
@@ -54,12 +71,28 @@ public static class CompressionSerializerExtensions {
     public static ISerializerConfigurator<TKey> WithGzipCompression<TKey>(
        this ISerializerConfigurator<TKey> configurator,
        CompressionLevel compressionLevel = CompressionLevel.Optimal) where TKey : ISerializerKey {
-        Preca.ThrowIfNull(configurator);
+        return AddGzip(configurator, compressionLevel, maxDecompressedBytes: null);
+    }
 
+    /// <summary>Wraps the serializer with Gzip and an opt-in decompressed-byte ceiling on reads.</summary>
+    /// <param name="configurator">The serializer registration to decorate.</param>
+    /// <param name="compressionLevel">The level used when writing; existing wire format is unchanged.</param>
+    /// <param name="maxDecompressedBytes">Maximum decoded bytes before deserialization (strictly positive).</param>
+    /// <returns>The same configurator.</returns>
+    /// <remarks>Reads validate the whole decoded payload before calling the inner serializer.</remarks>
+    public static ISerializerConfigurator<TKey> WithGzipCompression<TKey>(
+        this ISerializerConfigurator<TKey> configurator, CompressionLevel compressionLevel,
+        int maxDecompressedBytes) where TKey : ISerializerKey {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxDecompressedBytes);
+        return AddGzip(configurator, compressionLevel, maxDecompressedBytes);
+    }
+
+    private static ISerializerConfigurator<TKey> AddGzip<TKey>(ISerializerConfigurator<TKey> configurator,
+        CompressionLevel compressionLevel, int? maxDecompressedBytes) where TKey : ISerializerKey {
         return configurator.AddCompression(provider => {
             return new GzipCompressor(
                 compressionLevel,
                 streamManager: provider.GetRequiredService<RecyclableMemoryStreamManager>());
-        });
+        }, maxDecompressedBytes);
     }
 }

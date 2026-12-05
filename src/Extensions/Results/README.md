@@ -296,6 +296,72 @@ The body is RFC 9457-shaped, with the members in the roles the spec gives them:
 that cannot migrate in the same release; the `code` extension is present in that mode too, which is what most
 clients actually needed the old `title` for.
 
+### Native AOT: supply metadata at the endpoint
+
+Use `ToJsonHttpResult` from `Wiaoj.Results.AspNetCore` in a trimmed or Native AOT
+host. Pass the host's source-generated JSON metadata for both the success payload and
+`ProblemDetails`. The API does not add a resolver or fall back to reflection. There
+is no need to change the application's global HTTP JSON options:
+
+```csharp
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Mvc;
+using Wiaoj.Results;
+using Wiaoj.Results.AspNetCore;
+
+app.MapGet("/orders/{id:int}", (int id) => {
+    Result<OrderResponse> result = FindOrder(id); // Your application handler
+    return result.ToJsonHttpResult(
+        OrderJsonContext.Default.OrderResponse,
+        OrderJsonContext.Default.ProblemDetails,
+        onSuccessStatusCode: 200,
+        instance: $"/orders/{id}");
+});
+
+public sealed record OrderResponse(int Id);
+public sealed record InventoryExtension(string Warehouse, int Remaining);
+
+[JsonSourceGenerationOptions(JsonSerializerDefaults.Web, GenerationMode = JsonSourceGenerationMode.Metadata)]
+[JsonSerializable(typeof(OrderResponse))]
+[JsonSerializable(typeof(ProblemDetails))]
+[JsonSerializable(typeof(ResultProblemViolation[]))]
+[JsonSerializable(typeof(InventoryExtension))]
+internal sealed partial class OrderJsonContext : JsonSerializerContext { }
+```
+
+The two-argument overload uses 200 for a value. For `Result<Success>` you can
+pass only the problem metadata; it returns an empty 204 on success. To handle
+asynchronous work, await the handler before converting its result. A success
+status override affects only successes and does not set headers such as
+`Location`. Use endpoint metadata separately if OpenAPI needs explicit response declarations.
+
+Errors retain the existing projection and use `application/problem+json`.
+Register `ResultProblemViolation[]` if the endpoint can return more than one
+error. For custom `Error.WithMetadata` values, register every runtime value
+type the endpoint exposes, including values inside each violation's metadata.
+For example, `WithMetadata("inventory", new InventoryExtension("north", 3))`
+uses the `InventoryExtension` registration above. Do not include secrets or
+standard problem member names in error metadata. If a value's runtime type has
+no metadata, serialization fails before the typed problem writer touches the
+HTTP response; it neither silently drops it nor falls back to reflection.
+
+The typed problem body is serialized to a private buffer first. Its memory
+cost grows with the encoded body, so expose only small, intentional error
+metadata, not arbitrary caller payloads. The writer observes the request
+cancellation token. Once writing to the transport starts, a disconnect or
+transport error can still interrupt delivery. Typed success uses the usual
+streaming JSON writer. JSON property naming follows the supplied context;
+JSON member order is not a wire guarantee.
+
+The original `ToHttpResult`, task helpers, Created/Accepted helpers and
+`WithResultFilter` remain unchanged for JIT hosts. The latter discovers a
+success value through reflection; the convenience mappers also rely on the
+default ASP.NET Core JSON path. Do not use them as the supported Native AOT
+route. The typed writer does not invoke the JIT problem-response service;
+use the existing shared `ProblemDetailsProjection` for projection settings
+and your supplied metadata to control JSON serialization.
+
 ## Contributing
 
 Contributions, bug reports, and feature requests are welcome. Feel free to open an issue or submit a pull request on the GitHub repository.

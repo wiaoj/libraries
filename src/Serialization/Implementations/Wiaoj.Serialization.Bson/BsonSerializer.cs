@@ -169,18 +169,17 @@ public sealed class BsonSerializer<TKey>(
         cancellationToken.ThrowIfCancellationRequested();
         if(value is null) return;
 
+        await using RecyclableMemoryStream tempStream = streamManager.GetStream();
         try {
-            await using RecyclableMemoryStream tempStream = streamManager.GetStream();
-            using(BsonBinaryWriter writer = new(tempStream)) {
-                // CORRECTED: Pass the type and value in the correct order.
-                BsonSerializer.Serialize(writer, typeof(TValue), value, serializationConfigurator, defaultSerializationArgs);
-            }
-            tempStream.Position = 0;
-            await tempStream.CopyToAsync(stream, cancellationToken).ConfigureAwait(false);
+            using BsonBinaryWriter writer = new(tempStream);
+            BsonSerializer.Serialize(writer, typeof(TValue), value, serializationConfigurator, defaultSerializationArgs);
         }
         catch(Exception ex) when(ex is BsonException or InvalidOperationException) {
             throw new UnsupportedTypeException($"The type '{value?.GetType().FullName ?? typeof(TValue).FullName}' could not be serialized to the stream as BSON.", ex);
         }
+
+        tempStream.Position = 0;
+        await tempStream.CopyToAsync(stream, cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -200,11 +199,12 @@ public sealed class BsonSerializer<TKey>(
         Preca.ThrowIfNull(stream);
         cancellationToken.ThrowIfCancellationRequested();
         try {
-            using BsonBinaryReader reader = new(stream);
+            using BsonBinaryReader reader = new(new BsonCallerReadStream(stream));
             TValue? result = BsonSerializer.Deserialize<TValue>(reader, deserializationConfigurator);
             return new ValueTask<TValue?>(result);
         }
-        catch(Exception ex) when(ex is BsonException or FormatException or IOException) {
+        catch(Exception ex) when(ex is BsonException or FormatException or EndOfStreamException or BsonCallerReadStream.SourceFault) {
+            BsonCallerReadStream.RethrowSourceFault(ex);
             throw new DeserializationFormatException($"The input stream does not contain a valid BSON representation for the target type '{typeof(TValue).FullName}'.", ex);
         }
     }
@@ -215,11 +215,12 @@ public sealed class BsonSerializer<TKey>(
         Preca.ThrowIfNull(type);
         cancellationToken.ThrowIfCancellationRequested();
         try {
-            using BsonBinaryReader reader = new(stream);
+            using BsonBinaryReader reader = new(new BsonCallerReadStream(stream));
             object? result = BsonSerializer.Deserialize(reader, type, deserializationConfigurator);
             return new ValueTask<object?>(result);
         }
-        catch(Exception ex) when(ex is BsonException or FormatException or IOException) {
+        catch(Exception ex) when(ex is BsonException or FormatException or EndOfStreamException or BsonCallerReadStream.SourceFault) {
+            BsonCallerReadStream.RethrowSourceFault(ex);
             throw new DeserializationFormatException($"The input stream does not contain a valid BSON representation for the target type '{type.FullName}'.", ex);
         }
     }
@@ -227,7 +228,7 @@ public sealed class BsonSerializer<TKey>(
     /// <inheritdoc />
     public async ValueTask<(bool Success, TValue? Value)> TryDeserializeAsync<TValue>(Stream stream, CancellationToken cancellationToken) {
         try {
-            TValue? result = await DeserializeAsync<TValue>(stream, cancellationToken);
+            TValue? result = await DeserializeAsync<TValue>(stream, cancellationToken).ConfigureAwait(false);
             return (true, result);
         }
         catch(WiaojSerializationException) {

@@ -1,3 +1,7 @@
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
+using System.Threading.Channels;
+using Wiaoj.Webhooks.Transports.InMemory.Internal;
 using Wiaoj.Webhooks.Transports.InMemory;
 using Wiaoj.Webhooks.Tests.Unit.TestData;
 
@@ -55,24 +59,37 @@ public sealed class InMemoryWebhookTransportTests {
     }
 
     [Fact]
-    public async Task EnqueueAsync_DelaysEnqueue_NonBlocking_AndFlushesWhenTimerExpires() {
-        InMemoryWebhookTransport transport = new();
+    public async Task EnqueueAsync_DelayedJob_ReturnsWithoutWaitingAndIsDelivered() {
+        using InMemoryWebhookTransport transport = new();
         WebhookDeliveryJob job = WebhookTestFactory.CreateJob();
 
         Task enqueueTask = transport.EnqueueAsync(job, TimeSpan.FromMilliseconds(50));
 
-        // Returns immediately without blocking the caller (0ms return)
-        Assert.True(enqueueTask.IsCompleted);
+        Assert.True(enqueueTask.IsCompletedSuccessfully);
+        using CancellationTokenSource watchdog = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        watchdog.CancelAfter(TimeSpan.FromSeconds(10));
+        Assert.Same(job, await transport.Reader.ReadAsync(watchdog.Token));
+    }
 
-        // Immediately after calling, job should NOT be in the channel yet
-        Assert.False(transport.Reader.TryRead(out _));
+    [Fact]
+    public async Task DelayedScheduler_DoesNotDeliverBeforeTheRegisteredTimerExpires() {
+        Channel<WebhookDeliveryJob> channel = Channel.CreateUnbounded<WebhookDeliveryJob>();
+        RegistrationTrackingTimeProvider timeProvider = new();
+        await using InMemoryDelayedScheduler scheduler = new(channel.Writer, timeProvider, NullLogger<InMemoryDelayedScheduler>.Instance);
+        WebhookDeliveryJob job = WebhookTestFactory.CreateJob();
+        using CancellationTokenSource watchdog = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        watchdog.CancelAfter(TimeSpan.FromSeconds(10));
 
-        // Wait for timer to fire
-        await Task.Delay(100);
+        TimeSpan delay = TimeSpan.FromMilliseconds(50);
+        Assert.True(scheduler.Schedule(job, delay, watchdog.Token));
+        Assert.Equal(delay, await timeProvider.FirstTimerRegistration.Task.WaitAsync(watchdog.Token));
 
-        bool read = transport.Reader.TryRead(out WebhookDeliveryJob? dequeued);
-        Assert.True(read);
-        Assert.Same(job, dequeued);
+        TimeSpan finalStep = TimeSpan.FromMilliseconds(1);
+        timeProvider.Advance(delay - finalStep);
+        Assert.False(channel.Reader.TryRead(out _));
+
+        timeProvider.Advance(finalStep);
+        Assert.Same(job, await channel.Reader.ReadAsync(watchdog.Token));
     }
 
     [Fact]
@@ -101,5 +118,16 @@ public sealed class InMemoryWebhookTransportTests {
         bool read = concrete.Reader.TryRead(out WebhookDeliveryJob? dequeued);
         Assert.True(read);
         Assert.Same(job, dequeued);
+    }
+
+    private sealed class RegistrationTrackingTimeProvider : FakeTimeProvider {
+        public TaskCompletionSource<TimeSpan> FirstTimerRegistration { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) {
+            ITimer timer = base.CreateTimer(callback, state, dueTime, period);
+            this.FirstTimerRegistration.TrySetResult(dueTime);
+            return timer;
+        }
     }
 }

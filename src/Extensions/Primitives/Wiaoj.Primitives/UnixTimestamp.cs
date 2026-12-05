@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Buffers.Text;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
@@ -87,6 +88,14 @@ public readonly record struct UnixTimestamp :
     /// </summary>
     /// <value>The milliseconds as a <see cref="long"/>.</value>
     public long TotalMilliseconds => this._milliseconds;
+
+    /// <summary>
+    /// Writes the signed count of Unix milliseconds as eight big-endian bytes.
+    /// </summary>
+    /// <param name="destination">The destination span. Only its first eight bytes are written.</param>
+    /// <returns><see langword="true"/> if written; otherwise <see langword="false"/> and the span is unchanged.</returns>
+    public bool TryWriteBytes(Span<byte> destination) =>
+        BinaryPrimitives.TryWriteInt64BigEndian(destination, this._milliseconds);
 
     /// <summary>
     /// Gets the absolute number of ticks that represent the date and time of this instance 
