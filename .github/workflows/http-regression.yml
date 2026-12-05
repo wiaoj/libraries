@@ -1,6 +1,8 @@
 name: HTTP and pagination regression
 on:
   push:
+    branches: [main]
+  # PR updates are covered here; do not also run once for the feature-branch push.
   pull_request:
 permissions:
   contents: read
