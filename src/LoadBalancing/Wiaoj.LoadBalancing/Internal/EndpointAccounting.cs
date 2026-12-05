@@ -1,0 +1,30 @@
+namespace Wiaoj.LoadBalancing.Internal;
+
+internal sealed class EndpointAccounting(EndpointPoolOptions options, bool isEnabled) {
+    private readonly Lock _gate = new();
+    private int _inFlight;
+    private TaskCompletionSource? _drained;
+    public EndpointSignals? Signals { get; } =
+        options.PassiveHealth is not null || options.TrackLatency || options.RequireActiveReadiness || options.SlowStart is not null ? new(options, isEnabled) : null;
+
+    public int InFlight => Volatile.Read(ref _inFlight);
+    public bool IsDraining { get; set; }
+
+    public void Increment() => Interlocked.Increment(ref _inFlight);
+
+    public void Decrement() {
+        using(_gate.EnterScope()) {
+            if(Interlocked.Decrement(ref _inFlight) == 0) {
+                _drained?.TrySetResult();
+                _drained = null;
+            }
+        }
+    }
+
+    public Task WaitUntilIdle() {
+        using(_gate.EnterScope()) {
+            return InFlight == 0 ? Task.CompletedTask :
+                (_drained ??= new(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
+        }
+    }
+}

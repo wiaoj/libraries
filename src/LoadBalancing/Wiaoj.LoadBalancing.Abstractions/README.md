@@ -1,0 +1,18 @@
+# Wiaoj.LoadBalancing.Abstractions
+
+The shared .NET 11 contracts for an in-process Load Balancing selector. Use
+this project when an application surface or adapter should accept endpoints,
+policies, selectors, or leases without choosing a concrete pool.
+
+- Define one `EndpointDefinition<T>` per configured backend, with a stable
+  `EndpointId`, a positive weight, and an optional in-flight limit.
+- Acquire work through `ILoadBalancer<T>.TryAcquire`. A successful call
+  returns a lease; its owner releases it after the physical work settles.
+- Use `ILoadBalancerDiagnostics<T>` when the selector offers same-attempt
+  decision details and optional read-only preview. An ordinary custom
+  `ILoadBalancer<T>` need not implement diagnostics.
+- A policy ranks eligible candidates; eligibility, admission, and transport
+  remain separate concerns. Use the Core project for the built-in pool.
+
+This is a development project reference or a local package-smoke candidate,
+not a released package. See the [family guide](../README.md).
