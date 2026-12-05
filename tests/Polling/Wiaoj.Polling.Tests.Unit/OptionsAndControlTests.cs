@@ -8,7 +8,7 @@ public sealed class OptionsAndControlTests {
     public void AddPoller_DuplicateName_Throws() {
         ServiceCollection services = new();
         Assert.Throws<InvalidOperationException>(() =>
-            services.AddWiaojPolling(p => {
+            services.AddPolling(p => {
                 p.AddPoller("dup", _ => ValueTask.FromResult(PollResult.Idle));
                 p.AddPoller("dup", _ => ValueTask.FromResult(PollResult.Idle));
             }));
@@ -20,7 +20,7 @@ public sealed class OptionsAndControlTests {
     public void AddPoller_BlankName_Throws(string name) {
         ServiceCollection services = new();
         Assert.Throws<ArgumentException>(() =>
-            services.AddWiaojPolling(p =>
+            services.AddPolling(p =>
                 p.AddPoller(name, _ => ValueTask.FromResult(PollResult.Idle))));
     }
 
@@ -49,7 +49,7 @@ public sealed class OptionsAndControlTests {
         static void AssertValidationThrows(Action<PollOptions> mutate) {
             ServiceCollection services = new();
             Assert.ThrowsAny<Exception>(() =>
-                services.AddWiaojPolling(p =>
+                services.AddPolling(p =>
                     p.AddPoller("test", _ => ValueTask.FromResult(PollResult.Idle), mutate)));
         }
     }
@@ -72,7 +72,7 @@ public sealed class OptionsAndControlTests {
         static void AssertItemValidationThrows(Action<ItemPollOptions<DummyItem>> mutate) {
             ServiceCollection services = new();
             Assert.Throws<InvalidOperationException>(() =>
-                services.AddWiaojPolling(p =>
+                services.AddPolling(p =>
                     p.AddItemPoller<DummyItem>("items", o => {
                         o.Fetch = (_, _, _, _) => Task.FromResult<List<DummyItem>>([]);
                         o.DueAt = x => x.Due;

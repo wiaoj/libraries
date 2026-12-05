@@ -12,7 +12,7 @@ public static class PollingServiceCollectionExtensions {
     /// <summary>
     /// Registers the polling infrastructure. All pollers run under a single hosted service.
     /// </summary>
-    public static IServiceCollection AddWiaojPolling(this IServiceCollection services, Action<IPollingBuilder> configure) {
+    public static IServiceCollection AddPolling(this IServiceCollection services, Action<IPollingBuilder> configure) {
         Preca.ThrowIfNull(services);
         Preca.ThrowIfNull(configure);
 
