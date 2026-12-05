@@ -51,7 +51,7 @@ dotnet nuget add source "$upstream" --name upstream --configfile "$work/pack/NuG
     done
 )
 
-for mode in Jit Aot; do
+for mode in Jit Aot TrimUnsafeScan; do
     app="$work/$mode"
     mkdir "$app"
     cp "$fixture/Consumer.csproj.in" "$app/Consumer.csproj"
@@ -64,11 +64,28 @@ for mode in Jit Aot; do
         if [[ "$mode" == Jit ]]; then
             dotnet restore Consumer.csproj --configfile NuGet.Config -p:SmokeVersion="$version"
             dotnet build Consumer.csproj --no-restore -c Release -o "$app/out" -p:SmokeVersion="$version"
-        else
+        elif [[ "$mode" == Aot ]]; then
             dotnet restore Consumer.csproj --configfile NuGet.Config -r "$rid" -p:SmokeVersion="$version" -p:PublishAot=true
             dotnet publish Consumer.csproj --no-restore -c Release -r "$rid" -o "$app/out" \
                 -p:SmokeVersion="$version" -p:PublishAot=true \
                 -p:ILLinkTreatWarningsAsErrors=true -p:TrimmerSingleWarn=false
+        else
+            dotnet restore Consumer.csproj --configfile NuGet.Config \
+                -p:SmokeVersion="$version" -p:EnableTrimAnalyzer=true
+            log="$app/build.log"
+            if dotnet build Consumer.csproj --no-restore -c Release \
+                -p:SmokeVersion="$version" -p:EnableTrimAnalyzer=true -p:WarningsAsErrors=IL2026 >"$log" 2>&1; then
+                cat "$log" >&2
+                echo "Expected the trim analyzer to reject Scan on the candidate package." >&2
+                exit 1
+            fi
+            expected='Program\.cs\([0-9]+,[0-9]+\): error IL2026: .*AssemblyScanningExtensions\.Scan\('
+            if ! grep -Eq "$expected" "$log" ||
+                grep -E ': error ' "$log" | grep -Ev "$expected" >/dev/null; then
+                cat "$log" >&2
+                echo "Expected only the Scan IL2026 error at the consumer call site." >&2
+                exit 1
+            fi
         fi
         for id in Wiaoj.Extensions.DependencyInjection Wiaoj.Preconditions; do
             lower="${id,,}"
@@ -76,8 +93,10 @@ for mode in Jit Aot; do
         done
         if [[ "$mode" == Jit ]]; then
             dotnet "$app/out/Consumer.dll"
-        else
+        elif [[ "$mode" == Aot ]]; then
             "$app/out/Consumer"
+        else
+            echo "Trim analyzer reports IL2026 at the packaged Scan call site."
         fi
     )
 done
