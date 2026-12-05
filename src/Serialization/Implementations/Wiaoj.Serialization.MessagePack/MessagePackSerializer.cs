@@ -3,6 +3,7 @@ using System.Buffers;
 
 namespace Wiaoj.Serialization.MessagePack;
 
+/// <summary>Serializes MessagePack binary data. The string APIs encode the resulting bytes as Base64.</summary>
 public sealed class MessagePackSerializer<TKey>(MessagePackSerializerOptions options) : ISerializer<TKey> where TKey : ISerializerKey {
     // --- Serialization Methods ---
 

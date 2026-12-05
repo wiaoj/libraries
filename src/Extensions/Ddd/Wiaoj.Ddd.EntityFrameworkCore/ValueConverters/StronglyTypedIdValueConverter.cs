@@ -9,8 +9,10 @@ public sealed class StronglyTypedIdValueConverter<TId, TValue> : ValueConverter<
     where TId : IId<TId, TValue>
     where TValue : notnull {
 
+    /// <summary>Creates a converter using the provider's default mapping hints.</summary>
     public StronglyTypedIdValueConverter() : this(null) { }
 
+    /// <summary>Creates a converter with optional provider mapping hints for the underlying database value.</summary>
     public StronglyTypedIdValueConverter(ConverterMappingHints? mappingHints)
         : base(
             id => id.Value,

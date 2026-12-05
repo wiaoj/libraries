@@ -146,6 +146,7 @@ public static class MessagePackSerializerExtensions {
         return builder.TryAddSerializer(sp => new MessagePackSerializer<TKey>(options));
     }
 
+    /// <summary>Replaces the selected registration with a MessagePack serializer.</summary>
     public static ISerializerConfigurator<TKey> UseMessagePack<TKey>(
     this ISerializerConfigurator<TKey> configurator,
     Action<MessagePackSerializerOptions>? configure = null) where TKey : ISerializerKey {

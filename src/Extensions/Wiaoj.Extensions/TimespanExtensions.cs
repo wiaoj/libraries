@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 
 namespace Wiaoj.Extensions;
 
+/// <summary>Provides construction, comparison, and scheduling helpers for time spans.</summary>
 public static partial class TimeSpanExtensions {
     extension(TimeSpan) {
         /// <summary>

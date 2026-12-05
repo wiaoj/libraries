@@ -2,8 +2,10 @@
 
 namespace Wiaoj.Serialization;
 
+/// <summary>Async sequence serialization for a keyed serializer registration.</summary>
 [Experimental("WS0001", UrlFormat = "This interface is experimental and may change in future versions.")]
 public interface IAsyncEnumerableSerializer<TKey> : IAsyncEnumerableSerializer where TKey : notnull, ISerializerKey;
+/// <summary>Writes and reads JSON arrays as asynchronous sequences of items.</summary>
 [Experimental("WS0001", UrlFormat = "This interface is experimental and may change in future versions.")]
 public interface IAsyncEnumerableSerializer {
     /// <summary>

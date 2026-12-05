@@ -2,6 +2,7 @@ using System.Text;
 using Wiaoj.Primitives;
 
 namespace Wiaoj.Extensions;
+/// <summary>Converts strings and byte spans to the library's encoded values or secret buffers.</summary>
 public static class EncodingExtensions {
     extension(string text) {
         /// <summary>

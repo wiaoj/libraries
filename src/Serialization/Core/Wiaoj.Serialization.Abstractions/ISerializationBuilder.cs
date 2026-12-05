@@ -42,5 +42,6 @@ public interface ISerializationBuilder {
     /// </summary>
     ISerializerConfigurator<TKey> ReplaceSerializer<TKey>(Func<IServiceProvider, ISerializer<TKey>> factory) where TKey : ISerializerKey;
 
+    /// <summary>Replaces the default serializer, or adds it if no default has been registered.</summary>
     ISerializerConfigurator<KeylessRegistration> ReplaceSerializer(Func<IServiceProvider, ISerializer<KeylessRegistration>> factory);
 }

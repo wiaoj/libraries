@@ -238,6 +238,7 @@ public static class SystemTextJsonSerializerExtensions {
         return builder.TryAddSerializer(sp => new SystemTextJsonSerializer<TKey>(options));
     }
 
+    /// <summary>Replaces the selected registration with a serializer using newly configured JSON options.</summary>
     public static ISerializerConfigurator<TKey> UseSystemTextJson<TKey>(this ISerializerConfigurator<TKey> configurator,
                                                                         Action<JsonSerializerOptions> configure)
         where TKey : ISerializerKey {

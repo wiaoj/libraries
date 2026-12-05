@@ -4,6 +4,7 @@ using Wiaoj.Primitives;
 
 namespace Wiaoj.Extensions;
 
+/// <summary>Provides generic numeric helpers for types that implement the .NET generic math interfaces.</summary>
 public static class NumericExtensions {
     /// <summary>
     /// Provides an extension for numeric types to check if the value is zero.

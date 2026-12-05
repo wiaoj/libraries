@@ -6,6 +6,7 @@ using Wiaoj.Ddd.DomainEvents;
 using Wiaoj.Preconditions;
 
 namespace Wiaoj.Ddd.Extensions;
+/// <summary>Dispatches an event using its runtime type, with cached delegates for pre- and post-commit phases.</summary>
 public static class DomainEventDispatcherExtensions {
     // Delegate Tanımı: Dispatcher, Event ve Token alır -> ValueTask döner
     private delegate ValueTask DispatchDelegate(

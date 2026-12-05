@@ -84,6 +84,7 @@ public static class YamlDotNetSerializerExtensions {
         return builder.TryUseYamlDotNet<KeylessRegistration>(configureSerializer, configureDeserializer);
     }
 
+    /// <summary>Replaces the selected registration with YAML serialization using camel-case naming defaults.</summary>
     public static ISerializerConfigurator<TKey> UseYamlDotNet<TKey>(
     this ISerializerConfigurator<TKey> configurator,
     Action<SerializerBuilder>? configureSerializer = null,

@@ -2,6 +2,7 @@
 
 namespace Wiaoj.Extensions;
 
+/// <summary>Provides time and delay helpers that use the supplied clock.</summary>
 public static class TimeProviderExtensions {
     extension(TimeProvider timeProvider) {
         /// <summary>

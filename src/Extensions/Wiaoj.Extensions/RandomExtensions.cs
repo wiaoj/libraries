@@ -48,11 +48,13 @@ public static class RandomExtensions {
             return random.NextDouble() * (maxValue - minValue) + minValue;
         }
 
+        /// <summary>Returns a random integer from the range, including both endpoints.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public int Next(Range<int> range) {
             return random.Next(range.Min, range.Max + 1);
         }
 
+        /// <summary>Returns a random double between the range bounds, including the lower bound but not the upper bound.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public double Next(Range<double> range) {
             return random.NextDouble(range.Min, range.Max);

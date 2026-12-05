@@ -1,5 +1,6 @@
 ﻿namespace Wiaoj.Serialization;
 
+/// <summary>Provides synchronous and asynchronous serialization without exposing a registration key.</summary>
 public interface ISerializer : IAsyncSerializer, ISyncSerializer;
 
 /// <summary>
