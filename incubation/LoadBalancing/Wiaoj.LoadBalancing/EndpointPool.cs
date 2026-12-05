@@ -68,7 +68,7 @@ public sealed partial class EndpointPool<T> : IEndpointPool<T> {
                 EndpointDefinition<T> definition = validated[i];
                 bool isNew = !byId.TryGetValue(definition.Id, out var previous) ||
                     !ReferenceEquals(previous.Accounting, entry.Accounting);
-                if(_options.RequireActiveReadiness && !isNew && previous!.IsEnabled != definition.IsEnabled)
+                if(_options.RequireActiveReadiness && !isNew && previous is { } retained && retained.IsEnabled != definition.IsEnabled)
                     entry.Accounting.Signals?.ResetReadiness();
 
                 if((entry.Accounting.Signals?.SetAdministrativeEligibility(definition.IsEnabled && !entry.Accounting.IsDraining) is true) ||

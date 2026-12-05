@@ -35,14 +35,18 @@ public sealed class ReadinessRefreshTests {
         Assert.True(session.CompleteProbe(probe, true));
         clock.Now = TimeSpan.FromSeconds(5).Ticks;
         var before = (EndpointRuntime<T>)Assert.Single(pool.Endpoints);
-        Assert.Equal(0.625, before.Accounting.Signals!.GetSlowStartFraction(clock.Now, out long phase));
+        var beforeSignals = before.Accounting.Signals;
+        Assert.NotNull(beforeSignals);
+        Assert.Equal(0.625, beforeSignals.GetSlowStartFraction(clock.Now, out long phase));
 
         pool.UpdateEndpoints([new(First, equivalent)]);
         Assert.True(selector.TryAcquire(default, out var fresh));
         using(fresh)
             Assert.Equal(equivalent, fresh.Endpoint);
         var after = (EndpointRuntime<T>)Assert.Single(pool.Endpoints);
-        Assert.Equal(0.625, after.Accounting.Signals!.GetSlowStartFraction(clock.Now, out long currentPhase));
+        var afterSignals = after.Accounting.Signals;
+        Assert.NotNull(afterSignals);
+        Assert.Equal(0.625, afterSignals.GetSlowStartFraction(clock.Now, out long currentPhase));
         Assert.Equal(phase, currentPhase);
     }
 
