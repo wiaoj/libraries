@@ -38,6 +38,14 @@ flowchart LR
 This family is under development and explicitly excluded from the repository release filter. From this working tree use project references or the local candidate-package smoke below; the standard repository layout does not imply a NuGet release. Selectors and pool state are local to a process. Do not use this package as a load balancer for public inbound requests, a service registry, a global fair scheduler, or a network isolation boundary.
 
 
+### API and package boundaries
+
+Start with the pool for membership and capacity, a selector for decisions and leases, and an optional adapter for transport or readiness. Custom policies see read-only candidates and cannot bypass the pool's final eligibility check. Preview is supported only by policies that can rank without consuming a cursor or random draw. Keep publication, epochs, accounting, signal machinery and probe tickets internal; they are not application extension points.
+
+Package projects use the current repository's first-party source projects; they do not compile against older published Wiaoj copies. HTTP stays dependent on the Load Balancing abstractions rather than Core. HealthChecks and RateLimiting are opt-in and do not become dependencies of the core selector. Keep existing consumer contracts and ownership unchanged when cleaning up project layout; a public API removal needs its own compatibility review.
+
+See the [concurrency invariants and historical measurements](synchronization.md) and the [evidence-gated roadmap](ROADMAP.md). [#423](https://github.com/wiaoj/libraries/issues/423) tracks the incubation and readiness work.
+
 ## Run and debug the examples
 
 From the repository root, with the SDK pinned by `global.json`:
@@ -400,7 +408,7 @@ Unit tests cover selection, ownership, and configuration. Integration tests cove
 | Readiness timing | [Serial readiness experiment](../../experiments/LoadBalancing/Readiness/README.md): synthetic probes, virtual and wall-clock observations, no CI performance threshold. |
 | Performance | Standalone synthetic BDN workloads above; not functional test thresholds or an end-to-end latency/load certification. |
 
-The [Ubuntu](https://github.com/wiaoj/libraries/actions/runs/47431282809/job/145384923930) and [Windows](https://github.com/wiaoj/libraries/actions/runs/47431282809/job/145384924270) standalone jobs at commit `2a16cb28a0583a0f986f46f64bc84ed2e3eadbf5` each passed **177 tests, zero failures or skips**, and packed and consumed five local candidates with SDK 11.0.100 in the former incubation layout, outside the repo with a fresh NuGet cache. This evidence belongs to Load Balancing, not the broader repository regression or unrelated package tests. To reproduce packaging after the Release build, run the [package smoke script](../../.github/package-smoke/load-balancing/Test-Packages.ps1) with an explicitly chosen scratch directory outside the repository. It needs the restored public dependencies and does not publish anything.
+The [Ubuntu](https://github.com/wiaoj/libraries/actions/runs/47431282809/job/145384923930) and [Windows](https://github.com/wiaoj/libraries/actions/runs/47431282809/job/145384924270) standalone jobs at commit `2a16cb28a0583a0f986f46f64bc84ed2e3eadbf5` each passed **177 tests, zero failures or skips**, and packed and consumed five local candidates with SDK 11.0.100 in the former incubation layout, outside the repo with a fresh NuGet cache. This evidence belongs to Load Balancing, not the broader repository regression or unrelated package tests. To reproduce packaging after the Release build, run the [package smoke script](../../.github/package-smoke/load-balancing/Test-Packages.ps1) with an explicitly chosen scratch directory outside the repository. The script packs the five Load Balancing candidates and their complete first-party source package graph at one scratch version. It validates their package identities, dependency versions and the Load Balancing READMEs/binaries before restoring and running a consumer outside the repository. A published Wiaoj package cannot replace a local candidate. It does not publish anything. Dedicated CI compiles the sample and benchmark projects, but does not run throughput benchmarks.
 
 The three regular suites (unit, integration, fixture unit) are in both the [main test filter](../../.github/test-filters/all-tests.slnf) and the [focused filter](../../.github/test-filters/load-balancing.slnf). Use the focused filter for this family without running unrelated suites.
 

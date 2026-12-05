@@ -4,6 +4,14 @@ on:
     branches: [main]
     paths:
       - 'src/LoadBalancing/**'
+      - 'src/Preconditions/**'
+      - 'src/Extensions/**'
+      - 'src/DistributedCounter/**'
+      - 'src/RateLimiting/**'
+      - 'src/Directory.Build.*'
+      - 'tests/Directory.Build.*'
+      - 'samples/Directory.Build.*'
+      - 'benchmarks/Directory.Build.*'
       - 'tests/LoadBalancing/**'
       - 'samples/Wiaoj.Samples.LoadBalancing/**'
       - 'benchmarks/Wiaoj.Benchmarks.LoadBalancing/**'
@@ -33,6 +41,10 @@ jobs:
       - run: dotnet restore .github/test-filters/load-balancing.slnf
       - run: dotnet build .github/test-filters/load-balancing.slnf -c Release --no-restore -p:GeneratePackageOnBuild=false
       - run: dotnet test --solution .github/test-filters/load-balancing.slnf -c Release --no-build --no-restore
+      - name: Compile console sample
+        run: dotnet build samples/Wiaoj.Samples.LoadBalancing/Wiaoj.Samples.LoadBalancing.csproj -c Release -p:GeneratePackageOnBuild=false
+      - name: Compile benchmark project (no benchmark run)
+        run: dotnet build benchmarks/Wiaoj.Benchmarks.LoadBalancing/Wiaoj.Benchmarks.LoadBalancing.csproj -c Release -p:GeneratePackageOnBuild=false
       - name: Consume isolated local packages outside the repository
         shell: pwsh
         env:

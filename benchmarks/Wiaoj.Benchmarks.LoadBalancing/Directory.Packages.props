@@ -1,5 +1,5 @@
 <Project>
-  <Import Project="../../src/LoadBalancing/Directory.Packages.props" />
+  <Import Project="../../Directory.Packages.props" />
   <ItemGroup>
     <PackageVersion Update="BenchmarkDotNet" Version="0.15.8" />
   </ItemGroup>

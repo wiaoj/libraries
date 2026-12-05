@@ -1,17 +1,15 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net11.0</TargetFramework>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>enable</Nullable>
+
 	  <RootNamespace>Wiaoj.LoadBalancing</RootNamespace>
 	  <AssemblyName>Wiaoj.LoadBalancing</AssemblyName>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="../Wiaoj.LoadBalancing.Abstractions/Wiaoj.LoadBalancing.Abstractions.csproj" />
-    <PackageReference Include="Wiaoj.Primitives" />
+    <ProjectReference Include="../../Extensions/Primitives/Wiaoj.Primitives/Wiaoj.Primitives.csproj" />
     <InternalsVisibleTo Include="Wiaoj.LoadBalancing.HealthChecks" />
     <InternalsVisibleTo Include="Wiaoj.LoadBalancing.RateLimiting" />
     <InternalsVisibleTo Include="Wiaoj.LoadBalancing.Tests.Unit" />

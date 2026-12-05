@@ -1,5 +1,7 @@
 # Synchronization design
 
+The benchmark tables below describe the stated historical runs, not measurements of the repository relocation or a regular CI performance gate.
+
 ## Active implementation: measured locked baseline
 
 The current source uses the bugfixed, lock-based pool. One short pool gate orders configuration and admission: candidate filtering, policy ranking, reservation, replacement, capacity changes and the start of a drain. Policy callbacks run inside that gate and must be quick, nonblocking and nonreentrant. A same-ID, equal-value refresh reuses its registration accounting. A different backend gets an independent counter and does not inherit old leases or drain waiters.

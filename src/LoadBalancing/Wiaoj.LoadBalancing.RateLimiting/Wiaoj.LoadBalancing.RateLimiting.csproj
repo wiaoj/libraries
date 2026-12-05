@@ -1,14 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net11.0</TargetFramework>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>enable</Nullable>
+
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="../Wiaoj.LoadBalancing/Wiaoj.LoadBalancing.csproj" />
-    <PackageReference Include="Wiaoj.RateLimiting" />
+    <ProjectReference Include="../../RateLimiting/Wiaoj.RateLimiting/Wiaoj.RateLimiting.csproj" />
   </ItemGroup>
   <ItemGroup>
     <None Update="README.md" Pack="true" PackagePath="/" />
