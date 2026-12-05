@@ -38,7 +38,6 @@ internal sealed class DomainEventDispatcherInterceptor<TContext>(
     IServiceProvider rootServiceProvider,
     ISerializer<DddEfCoreOutboxSerializerKey> serializer,
     IOptions<OutboxOptions> options,
-    TimeProvider timeProvider,
     IOutboxAliasRegistry aliases,
     OutboxHandlerCatalog handlerCatalog,
     OutboxSignal<TContext> signal,

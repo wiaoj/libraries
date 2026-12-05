@@ -217,5 +217,26 @@ public sealed class PooledBitArrayTests {
             Assert.Throws<ObjectDisposedException>(() => bitArray.GetPopCount());
             Assert.Throws<ObjectDisposedException>(() => bitArray.CalculateChecksum());
         }
+
+        [Fact]
+        public async Task Should_RejectStreamOperations_AfterRepeatedDisposal() {
+            using PooledBitArray bitArray = new(1024);
+            using MemoryStream stream = new();
+            CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+            stream.WriteByte(0x5a);
+            stream.Position = 0;
+
+            bitArray.Dispose();
+            bitArray.Dispose();
+
+            Assert.Throws<ObjectDisposedException>(() => bitArray.WriteToStream(stream));
+            await Assert.ThrowsAsync<ObjectDisposedException>(async () =>
+                await bitArray.WriteToStreamAsync(stream, cancellationToken));
+            await Assert.ThrowsAsync<ObjectDisposedException>(async () => {
+                _ = await bitArray.LoadFromStreamAsync(stream, cancellationToken);
+            });
+            Assert.Equal(0L, stream.Position);
+            Assert.Equal(new byte[] { 0x5a }, stream.ToArray());
+        }
     }
 }
