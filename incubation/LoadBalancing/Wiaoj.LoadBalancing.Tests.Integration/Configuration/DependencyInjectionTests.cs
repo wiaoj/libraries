@@ -115,6 +115,7 @@ public sealed class DependencyInjectionTests {
 
     [Theory]
     [InlineData("missing-alias")]
+    [InlineData("missing-diagnostics")]
     [InlineData("missing-marker")]
     [InlineData("marker-only")]
     [InlineData("duplicated-marker")]
@@ -128,14 +129,17 @@ public sealed class DependencyInjectionTests {
             factoryCalls++;
             return new RoundRobinPolicy<string>();
         });
-        var concrete = Assert.Single(services, descriptor => descriptor.ServiceType == typeof(EndpointPool<string>));
         var management = Assert.Single(services, descriptor => descriptor.ServiceType == typeof(IEndpointPool<string>));
         var selection = Assert.Single(services, descriptor => descriptor.ServiceType == typeof(ILoadBalancer<string>));
-        var marker = Assert.Single(services, descriptor => descriptor != concrete && descriptor != management && descriptor != selection);
+        var diagnostics = Assert.Single(services, descriptor => descriptor.ServiceType == typeof(ILoadBalancerDiagnostics<string>));
+        var marker = Assert.Single(services, static descriptor => descriptor.ImplementationInstance is not null);
 
         switch(alteration) {
             case "missing-alias":
                 Assert.True(services.Remove(management));
+                break;
+            case "missing-diagnostics":
+                Assert.True(services.Remove(diagnostics));
                 break;
             case "missing-marker":
                 Assert.True(services.Remove(marker));
