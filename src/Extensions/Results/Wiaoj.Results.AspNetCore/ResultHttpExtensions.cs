@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using System.Diagnostics.CodeAnalysis;
 using System.Diagnostics.Contracts;
 using System.Runtime.CompilerServices;
+using Wiaoj.Results.AspNetCore.Internal;
 
 namespace Wiaoj.Results.AspNetCore;
 
@@ -21,6 +22,10 @@ public static class ResultHttpExtensions {
         "Custom-status JSON serialization can require runtime metadata. Use ToJsonHttpResult with explicit JsonTypeInfo in trimmed applications.";
     private const string CustomStatusAotMessage =
         "Custom-status JSON serialization can require runtime code generation. Use ToJsonHttpResult with explicit JsonTypeInfo in Native AOT applications.";
+
+    /// <summary>Maps a completed non-generic result to 204, or writes its problem details.</summary>
+    public static Microsoft.AspNetCore.Http.IResult ToHttpResult(this Result result) =>
+        result.IsSuccess ? TypedResults.NoContent() : TypedResults.Problem(result.ToProblemDetails());
 
     // ── ToHttpResult (Base Overloads) ─────────────────────────────────────────
 
@@ -84,7 +89,7 @@ public static class ResultHttpExtensions {
         ArgumentNullException.ThrowIfNull(mapper);
 
         if(result.IsSuccess)
-            return TypedResults.Ok(mapper(result.Value));
+            return NullPayloadHttpResult.OkWithPayload(mapper(result.Value));
 
         ProblemDetails problem = result.ToProblemDetails();
         return TypedResults.Problem(problem);
@@ -272,7 +277,7 @@ public static class ResultHttpExtensions {
         if(result.IsSuccess) {
             return typeof(TValue) == typeof(Success)
                 ? TypedResults.NoContent()
-                : TypedResults.Ok(result.Value);
+                : NullPayloadHttpResult.OkWithPayload(result.Value);
         }
 
         return TypedResults.Problem(result.ToProblemDetails(instance));
@@ -293,7 +298,7 @@ public static class ResultHttpExtensions {
         }
 
         return onSuccessStatusCode switch {
-            StatusCodes.Status200OK => TypedResults.Ok(result.Value),
+            StatusCodes.Status200OK => NullPayloadHttpResult.OkWithPayload(result.Value),
             StatusCodes.Status201Created => TypedResults.Created(string.Empty, result.Value),
             StatusCodes.Status202Accepted => TypedResults.Accepted(string.Empty, result.Value),
             StatusCodes.Status204NoContent => TypedResults.NoContent(),
