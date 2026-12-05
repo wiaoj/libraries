@@ -17,5 +17,5 @@ policy; supply your own probe if request and readiness traffic need common
 transport restrictions.
 
 See [readiness and passive health](../README.md#require-active-readiness-when-needed)
-and the [synthetic readiness measurement](../../../experiments/LoadBalancing/Readiness/README.md).
+and the [synthetic readiness measurement](../../../benchmarks/Wiaoj.Benchmarks.LoadBalancing.Readiness/README.md).
 This development adapter is outside the release train.
