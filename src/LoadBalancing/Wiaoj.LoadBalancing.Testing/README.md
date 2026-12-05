@@ -27,10 +27,10 @@ cooldowns and timeouts without sleeping; the fixture itself has no clock
 package dependency. Do not use this handler to validate sockets, HTTP
 framing, or real connection behavior.
 
-Run the focused suite from the solution directory:
+Run the focused suite from the repository root:
 
 ```powershell
-dotnet test --project Wiaoj.LoadBalancing.Testing.Tests.Unit/Wiaoj.LoadBalancing.Testing.Tests.Unit.csproj -c Release
+dotnet test --project tests/LoadBalancing/Wiaoj.LoadBalancing.Testing.Tests.Unit/Wiaoj.LoadBalancing.Testing.Tests.Unit.csproj -c Release
 ```
 
 ## Pick the right layer
@@ -43,8 +43,8 @@ The [two-backend pilot](../README.md#two-owned-backends-opt-in-integration-recip
 verifies routing and quota/no-route semantics using owned services; it does
 not benchmark throughput or certify cross-process failover.
 
-A dedicated chaos suite is **planned**, not part of this test helper or the
-current CI matrix. Keep an opt-in two-backend lifecycle scenario seeded and
-replayable, with recorded events around failure, drain, replacement and
-recovery. Keep CPU throughput and allocation measurement in the separate
+The opt-in [loopback chaos suite](../../../tests/LoadBalancing/Wiaoj.LoadBalancing.Tests.Chaos/README.md)
+covers drain, replacement, and recovery in a controlled lifecycle schedule. The separate
+[Linux container suite](../../../tests/LoadBalancing/Wiaoj.LoadBalancing.Tests.ContainerChaos/README.md)
+exercises real owned backends through container restart. Neither is a synthetic fixture test. Keep CPU throughput and allocation measurement in the separate
 benchmarks. See the [primary test matrix](../README.md#run-focused-tests).

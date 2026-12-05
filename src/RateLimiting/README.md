@@ -8,19 +8,19 @@ A modular, policy-driven, and RFC-compliant rate limiting library for .NET appli
 
 ## Table of Contents
 
-- [Key Highlights](#-key-highlights)
-- [Architecture & Design Philosophy](#-architecture--design-philosophy)
-- [Package Ecosystem](#-package-ecosystem)
-- [Algorithm Matrix](#-algorithm-matrix)
-- [Quick Start](#-quick-start)
+- [Key Highlights](#key-highlights)
+- [Architecture & Design Philosophy](#architecture--design-philosophy)
+- [Package Ecosystem](#package-ecosystem)
+- [Algorithm Matrix](#algorithm-matrix)
+- [Quick Start](#quick-start)
   - [1. Core DI & Policy Setup](#1-core-di--policy-setup)
   - [2. ASP.NET Core Middleware](#2-aspnet-core-middleware)
-- [Resilience & L1 Negative Caching](#-resilience--l1-negative-caching)
-- [Dynamic Cost & Route Conventions](#-dynamic-cost--route-conventions)
-- [Observability (OpenTelemetry & Logging)](#-observability-opentelemetry--logging)
-- [Standards & RFC Compliance](#-standards--rfc-compliance)
-- [Allocation Efficiency](#-allocation-efficiency)
-- [License](#-license)
+- [Resilience & L1 Negative Caching](#resilience--l1-negative-caching)
+- [Dynamic Cost & Route Conventions](#dynamic-cost--route-conventions)
+- [Observability (OpenTelemetry & Logging)](#observability-opentelemetry--logging)
+- [Standards & RFC Compliance](#standards--rfc-compliance)
+- [Allocation Efficiency](#allocation-efficiency)
+- [License](#license)
 
 ---
 
@@ -29,7 +29,7 @@ A modular, policy-driven, and RFC-compliant rate limiting library for .NET appli
 - **Policy-Driven Architecture:** Supports named policies (`IRateLimiter`) and strongly-typed marker tags (`IRateLimiter<TPolicy>`).
 - **Distributed Engine Integration:** Seamlessly coordinates across cluster nodes via `Wiaoj.DistributedCounter` using single-roundtrip Redis Lua scripts and atomic CAS loops.
 - **7 Built-in Algorithms:** Fixed window, sliding weighted window, GCRA, token bucket, sliding window log, leaky bucket queue (traffic shaping), and multi-tier composite limiter.
-- **Built-in Resilience:** Optional `WithFailOpen()` (prevents API outages during storage failure) and `WithNegativeCaching()` (L1 RAM ban cache deflecting DDoS/spam).
+- **Built-in Resilience:** Optional `WithFailOpen()` (allows traffic on non-cancellation errors from the wrapped algorithm) and `WithNegativeCaching()` (L1 RAM ban cache deflecting DDoS/spam).
 - **RFC Compliance:**
   - **RFC 6585:** `429 Too Many Requests` status code.
   - **RFC 9110 (RFC 7231):** Integer delta-seconds `Retry-After` header.

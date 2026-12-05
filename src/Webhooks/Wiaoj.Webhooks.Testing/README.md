@@ -12,16 +12,14 @@ Designed to test application business logic, background workers, and ASP.NET Cor
 ## 📑 Table of Contents
 
 - [Overview](#-overview)
-- [Available Test Doubles](#-available-test-doubles)
-- [Usage Scenarios](#-usage-scenarios)
+- [Available Test Doubles](#available-test-doubles)
+- [Usage Scenarios](#usage-scenarios)
   - [1. Unit Testing Application Services](#1-unit-testing-application-services)
   - [2. Using the Pre-Wired WebhookTestContext](#2-using-the-pre-wired-webhooktestcontext)
   - [3. Integration Testing with WebApplicationFactory](#3-integration-testing-with-webapplicationfactory)
   - [4. Testing 1-to-N Publishing Fan-Out](#4-testing-1-to-n-publishing-fan-out)
   - [5. Simulating Failures with FakeWebhookDeliverer](#5-simulating-failures-with-fakewebhookdeliverer)
-- [Fluent Assertion API](#-fluent-assertion-api)
-- [Ecosystem Packages](#-ecosystem-packages)
-- [License](#-license)
+- [Fluent Assertion API](#fluent-assertion-api)
 
 ---
 

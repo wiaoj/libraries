@@ -177,6 +177,8 @@ Redis stores strings up to **512 MB** ($2^{32}-1$ bits = 4,294,967,295 bits = 53
 
 ## 📦 Installation
 
+The command below applies only if your configured package feed already contains a compatible version. This project is not in the [current release filter](../../../Wiaoj.Publish.slnf); a repository release does not automatically publish it. From this checkout you can use a project reference instead.
+
 ```bash
 dotnet add package Wiaoj.BloomFilter.Redis
 ```
