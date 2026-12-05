@@ -10,7 +10,7 @@ internal sealed class RedisTestRelay : IAsyncDisposable {
     private readonly object _gate = new();
     private readonly HashSet<TcpClient> _clients = [];
     private readonly List<Task> _bridges = [];
-    private readonly IPEndPoint _upstream;
+    private IPEndPoint _upstream;
     private readonly Task _accept;
     private volatile bool _suppressReplies;
     private bool _partitioned;
@@ -34,7 +34,16 @@ internal sealed class RedisTestRelay : IAsyncDisposable {
     }
 
     public void Restore() {
+        lock(this._gate) Restore(this._upstream);
+    }
+
+    public void Restore(IPEndPoint upstream) {
+        if(!IPAddress.IsLoopback(upstream.Address)) throw new ArgumentException("A loopback Redis endpoint is required.", nameof(upstream));
         lock(this._gate) {
+            if(!this._partitioned && !this._upstream.Equals(upstream)) {
+                throw new InvalidOperationException("Partition the relay before switching Redis endpoints.");
+            }
+            this._upstream = upstream;
             this._suppressReplies = false;
             this._partitioned = false;
         }
@@ -50,19 +59,19 @@ internal sealed class RedisTestRelay : IAsyncDisposable {
                         continue;
                     }
                     this._clients.Add(client);
-                    this._bridges.Add(this.BridgeAsync(client));
+                    this._bridges.Add(this.BridgeAsync(client, this._upstream));
                 }
             }
         }
         catch(OperationCanceledException) when(this._stop.IsCancellationRequested) { }
     }
 
-    private async Task BridgeAsync(TcpClient client) {
+    private async Task BridgeAsync(TcpClient client, IPEndPoint endpoint) {
         using(client)
-        using(TcpClient upstream = new(this._upstream.AddressFamily))
+        using(TcpClient upstream = new(endpoint.AddressFamily))
         using(CancellationTokenSource bridge = CancellationTokenSource.CreateLinkedTokenSource(this._stop.Token)) {
             try {
-                await upstream.ConnectAsync(this._upstream, bridge.Token);
+                await upstream.ConnectAsync(endpoint, bridge.Token);
                 NetworkStream localStream = client.GetStream();
                 NetworkStream remoteStream = upstream.GetStream();
                 Task outgoing = localStream.CopyToAsync(remoteStream, bridge.Token);
