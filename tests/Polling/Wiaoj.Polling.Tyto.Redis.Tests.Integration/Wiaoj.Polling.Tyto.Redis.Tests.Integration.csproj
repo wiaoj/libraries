@@ -1,10 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
-    <Compile Remove="LeaseWorker.cs" />
     <PackageReference Include="Testcontainers.Redis" />
     <PackageReference Include="xunit.v3" />
     <None Update="orchestrate.py" CopyToOutputDirectory="PreserveNewest" />
-    <ProjectReference Include="../../../experiments/PollingTytoLease/Wiaoj.Polling.Tyto.Redis.Worker.csproj"
+    <ProjectReference Include="../Wiaoj.Polling.Tyto.Redis.Worker/Wiaoj.Polling.Tyto.Redis.Worker.csproj"
                       ReferenceOutputAssembly="false" OutputItemType="PollingWorkerOutput" />
   </ItemGroup>
   <Target Name="CopyPollingLeaseWorker" AfterTargets="Build">

@@ -249,6 +249,7 @@
   <Folder Name="/tests/Polling/">
     <Project Path="tests/Polling/Wiaoj.Polling.Tests.Unit/Wiaoj.Polling.Tests.Unit.csproj" />
     <Project Path="tests/Polling/Wiaoj.Polling.Tyto.Redis.Tests.Integration/Wiaoj.Polling.Tyto.Redis.Tests.Integration.csproj" />
+    <Project Path="tests/Polling/Wiaoj.Polling.Tyto.Redis.Worker/Wiaoj.Polling.Tyto.Redis.Worker.csproj" />
   </Folder>
   <Folder Name="/tests/RateLimiting/">
     <Project Path="tests/RateLimiting/Wiaoj.RateLimiting.Tests.Unit/Wiaoj.RateLimiting.Tests.Unit.csproj" Id="a0e5a3bd-5e5a-4a9d-91bb-313fbd1af895" />
@@ -277,8 +278,5 @@
   <Folder Name="/tests/WellKnown/">
     <Project Path="tests/WellKnown/Wiaoj.WellKnown.Discovery.Tests.Unit/Wiaoj.WellKnown.Discovery.Tests.Unit.csproj" />
     <Project Path="tests/WellKnown/Wiaoj.WellKnown.Tests.Integration/Wiaoj.WellKnown.Tests.Integration.csproj" />
-  </Folder>
-  <Folder Name="/experiments/PollingTytoLease/">
-    <Project Path="experiments/PollingTytoLease/Wiaoj.Polling.Tyto.Redis.Worker.csproj" />
   </Folder>
 </Solution>
