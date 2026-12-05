@@ -1,0 +1,41 @@
+version: 2
+updates:
+  - package-ecosystem: "nuget"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Europe/Istanbul"
+    open-pull-requests-limit: 4
+    # SemVer filters apply only to routine version updates, not security updates.
+    allow:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-patch"]
+    # Keep prerelease ecosystem upgrades coordinated manually. Do not ignore
+    # concrete versions or version ranges that may contain a security fix.
+    ignore:
+      - dependency-name: "Tyto.*"
+        update-types:
+          - "version-update:semver-patch"
+          - "version-update:semver-minor"
+          - "version-update:semver-major"
+      - dependency-name: "Wiaoj.*"
+        update-types:
+          - "version-update:semver-patch"
+          - "version-update:semver-minor"
+          - "version-update:semver-major"
+    groups:
+      ef-core-patches:
+        applies-to: "version-updates"
+        patterns:
+          - "Microsoft.EntityFrameworkCore"
+          - "Microsoft.EntityFrameworkCore.*"
+          - "Npgsql.EntityFrameworkCore.PostgreSQL"
+        update-types: ["patch"]
+      dotnet-platform-patches:
+        applies-to: "version-updates"
+        patterns:
+          - "Microsoft.AspNetCore.*"
+          - "Microsoft.Extensions.*"
+        update-types: ["patch"]
