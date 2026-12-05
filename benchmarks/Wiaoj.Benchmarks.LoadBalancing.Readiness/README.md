@@ -3,12 +3,13 @@
 This opt-in executable runs the existing `EndpointReadinessMonitor<T>` with
 synthetic integer endpoints. It opens no sockets, does not exercise HTTP or
 DNS, and adds no dependency, package, product change, or CI performance gate.
+It is separate from the adjacent throughput benchmark and is not run by the regular test suite.
 Run from the repository root with the repository's pinned .NET SDK:
 
 ```sh
-dotnet run --project experiments/LoadBalancing/Readiness -c Release
-dotnet run --project experiments/LoadBalancing/Readiness -c Release -- --wall
-dotnet run --project experiments/LoadBalancing/Readiness -c Release -- --details
+dotnet run --project benchmarks/Wiaoj.Benchmarks.LoadBalancing.Readiness -c Release
+dotnet run --project benchmarks/Wiaoj.Benchmarks.LoadBalancing.Readiness -c Release -- --wall
+dotnet run --project benchmarks/Wiaoj.Benchmarks.LoadBalancing.Readiness -c Release -- --details
 ```
 
 The default mode advances a controlled monotonic clock at explicit probe
