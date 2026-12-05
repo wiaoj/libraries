@@ -15,7 +15,7 @@ internal static class ReadinessMeasurements {
 
     public static async Task<int> RunAsync(string[] args) {
         if(args.Any(arg => arg is not ("--wall" or "--details")) || args.Distinct().Count() != args.Length) {
-            Console.Error.WriteLine("Usage: dotnet run --project experiments/LoadBalancing/Readiness -c Release -- [--wall] [--details]");
+            Console.Error.WriteLine("Usage: dotnet run --project benchmarks/Wiaoj.Benchmarks.LoadBalancing.Readiness -c Release -- [--wall] [--details]");
             return 2;
         }
 

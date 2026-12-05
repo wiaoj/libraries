@@ -11,16 +11,16 @@ Designed for high-throughput enterprise systems requiring strict partition FIFO 
 
 ## Table of Contents
 
-- [Architectural Overview](#-architectural-overview)
-- [Ecosystem Packages](#-ecosystem-packages)
-- [Key Capabilities & Design Highlights](#-key-capabilities--design-highlights)
-- [Quick Start](#-quick-start)
+- [Architectural Overview](#architectural-overview)
+- [Ecosystem Packages](#ecosystem-packages)
+- [Key Capabilities & Design Highlights](#key-capabilities--design-highlights)
+- [Quick Start](#quick-start)
   - [1. Register Core Engine & Policies](#1-register-core-engine--policies)
   - [2. Outbound Dispatching (Single & Batch)](#2-outbound-dispatching-single--batch)
   - [3. Inbound Ingress Hub (Routing & Subtree Unwrapping)](#3-inbound-ingress-hub-routing--subtree-unwrapping)
   - [4. 1-to-N Publishing & Content-Based Filtering](#4-1-to-n-publishing--content-based-filtering)
   - [5. Testing Application Services](#5-testing-application-services)
-- [Core Modules Breakdown](#-core-modules-breakdown)
+- [Core Modules Breakdown](#core-modules-breakdown)
   - [1. Inbound JSON Envelope Unwrapping (PayloadPath)](#1-inbound-json-envelope-unwrapping-payloadpath)
   - [2. Outbound Endpoint Circuit Breakers](#2-outbound-endpoint-circuit-breakers)
   - [3. Atomic Batch Dispatching](#3-atomic-batch-dispatching)
@@ -29,7 +29,7 @@ Designed for high-throughput enterprise systems requiring strict partition FIFO 
   - [6. Self-Healing Stale Job Recovery](#6-self-healing-stale-job-recovery)
   - [7. Outbound SSRF Hardening & Egress Proxy](#7-outbound-ssrf-hardening--egress-proxy)
   - [8. Ordered Outbound Rate Limits](#8-ordered-outbound-rate-limits)
-- [Observability & OpenTelemetry](#-observability--opentelemetry)
+- [Observability & OpenTelemetry](#observability--opentelemetry)
 - [License](#-license)
 
 ---

@@ -67,8 +67,8 @@ public sealed class ResilientRateLimiterTests {
         }
 
         [Fact]
-        public async Task WhenCallerCancels_NeverSwallowsCancellationException() {
-            // Arrange: Simulate caller-side cancellation
+        public async Task WhenInnerThrowsCancellation_NeverConvertsItToAllowed() {
+            // Arrange: Inner cancellation without caller cancellation
             FailingAlgorithm cancelling = new(new OperationCanceledException());
             ResilientRateLimiter resilient = new(cancelling);
 
@@ -76,6 +76,53 @@ public sealed class ResilientRateLimiterTests {
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
                 resilient.TryAcquireAsync("cancel_key", cost: 1, CancellationToken.None).AsTask());
         }
+    }
+
+    public sealed class TheCallerCancellationBehavior {
+
+        [Fact]
+        public async Task PreCanceledCallerNeverInvokesInner() {
+            using CancellationTokenSource caller = new();
+            caller.Cancel();
+            MockAlgorithm inner = new(RateLimitDecision.Allowed());
+            ResilientRateLimiter resilient = new(inner);
+
+            OperationCanceledException error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                resilient.TryAcquireAsync("client", cost: 1, caller.Token).AsTask());
+
+            Assert.Equal(caller.Token, error.CancellationToken);
+            Assert.Equal(0, inner.CallCount);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task CallerCancellationWinsOverALateDecisionOrBackendFault(bool backendFaults) {
+            using CancellationTokenSource caller = new();
+            PendingAlgorithm inner = new();
+            ResilientRateLimiter resilient = new(inner);
+            Task<RateLimitDecision> pending = resilient.TryAcquireAsync("client", cost: 1, caller.Token).AsTask();
+
+            Assert.False(pending.IsCompleted);
+            caller.Cancel();
+            if(backendFaults) {
+                inner.Completion.SetException(new TimeoutException("Backend timed out after cancellation."));
+            }
+            else {
+                inner.Completion.SetResult(RateLimitDecision.Allowed());
+            }
+
+            OperationCanceledException error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+
+            Assert.Equal(caller.Token, error.CancellationToken);
+        }
+    }
+
+    private sealed class PendingAlgorithm : IRateLimitAlgorithm {
+        public TaskCompletionSource<RateLimitDecision> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public ValueTask<RateLimitDecision> TryAcquireAsync(string key, int cost, CancellationToken cancellationToken = default) =>
+            new(this.Completion.Task);
     }
 
     private sealed class MockAlgorithm(RateLimitDecision outcome) : IRateLimitAlgorithm {

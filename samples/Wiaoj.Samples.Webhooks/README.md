@@ -1,6 +1,8 @@
 # Wiaoj Webhooks Engine — Sample & Testing Guide
 
-Once the application is running (`dotnet run`), you can test all the capabilities of the engine (**Store-First Persistence**, **BloomFilter Deduplication**, **Distributed Rate Limiting**, **HMAC-SHA256 Signing**, **Exponential Backoff**, **SSRF Defense**, and **Dead-Lettering with Manual Replay**) directly from your terminal using the scenarios below.
+The active entry point is [Program_ALL.cs](Program_ALL.cs), not the order scenario. It contains GitHub routes and local simulation endpoints on port 5000 alongside preconfigured outbound destinations. Review and replace destinations with owned fixtures before running or triggering the sample; this is not an offline or self-contained demo.
+
+**Historical order scenarios.** The examples below document the commented [Program_Order.cs](Program_Order.cs) scenario. Plain `dotnet run` does not expose these checkout, receiver, or replay routes on port 5210. To reproduce equivalent behavior without contacting third parties, start with the [Webhooks test projects](../../tests/Webhooks) and [test doubles](../../src/Webhooks/Wiaoj.Webhooks.Testing/README.md), or configure your own loopback receivers.
 
 ---
 
