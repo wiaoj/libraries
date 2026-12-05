@@ -396,14 +396,14 @@ public sealed class ResultHttpMappingTests {
         [InlineData(0)]
         [InlineData(1)]
         [InlineData(2)]
-        public async Task ToHttpResult_WithCustomStatus_PreservesNullJsonBody(int route) {
+        public async Task ToHttpResult_WithCustomStatus_PreservesJsonBody(int route) {
             using ServiceProvider services = new ServiceCollection().BuildServiceProvider();
             DefaultHttpContext context = new() { RequestServices = services };
             using MemoryStream body = new();
             context.Response.Body = body;
 
             const int statusCode = StatusCodes.Status207MultiStatus;
-            Result<string?> success = Result.Success<string?>(null);
+            Result<string> success = Result.Success("value");
             Microsoft.AspNetCore.Http.IResult result = route switch {
                 0 => success.ToHttpResult(statusCode),
                 1 => await Task.FromResult(success).ToHttpResultAsync(statusCode),
@@ -414,7 +414,7 @@ public sealed class ResultHttpMappingTests {
 
             Assert.Equal(statusCode, context.Response.StatusCode);
             Assert.Equal("application/json; charset=utf-8", context.Response.ContentType);
-            Assert.Equal("null", Encoding.UTF8.GetString(body.ToArray()));
+            Assert.Equal("\"value\"", Encoding.UTF8.GetString(body.ToArray()));
         }
 
         [Fact]
@@ -437,6 +437,24 @@ public sealed class ResultHttpMappingTests {
             Assert.Equal(statusCode, context.Response.StatusCode);
             Assert.Equal("application/json; charset=utf-8", context.Response.ContentType);
             Assert.Equal("{\"display_name\":\"value\"}", Encoding.UTF8.GetString(body.ToArray()));
+        }
+
+        [Fact]
+        public async Task ToHttpResult_WithCustomStatusAndNullableMapper_PreservesNullJsonBody() {
+            using ServiceProvider services = new ServiceCollection().BuildServiceProvider();
+            DefaultHttpContext context = new() { RequestServices = services };
+            using MemoryStream body = new();
+            context.Response.Body = body;
+
+            const int statusCode = StatusCodes.Status207MultiStatus;
+            Microsoft.AspNetCore.Http.IResult result = Result.Success("value")
+                .ToHttpResult(static _ => (string?)null, statusCode);
+
+            await result.ExecuteAsync(context);
+
+            Assert.Equal(statusCode, context.Response.StatusCode);
+            Assert.Equal("application/json; charset=utf-8", context.Response.ContentType);
+            Assert.Equal("null", Encoding.UTF8.GetString(body.ToArray()));
         }
 
         private sealed record TotalDto(int Total);

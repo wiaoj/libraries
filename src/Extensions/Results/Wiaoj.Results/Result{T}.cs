@@ -54,9 +54,9 @@ public readonly record struct Result<TValue> : IResult, IResultPayload {
         }
     }
 
-    bool IResultPayload.TryGetUntypedPayload(out object? value) {
-        if(this._isSuccess && typeof(TValue) != typeof(Success)) {
-            value = this._value;
+    bool IResultPayload.TryGetUntypedPayload([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out object? value) {
+        if(this._isSuccess && typeof(TValue) != typeof(Success) && this._value is { } payload) {
+            value = payload;
             return true;
         }
 

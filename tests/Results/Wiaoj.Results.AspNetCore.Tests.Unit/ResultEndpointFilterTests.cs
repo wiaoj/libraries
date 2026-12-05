@@ -27,14 +27,14 @@ public sealed class ResultEndpointFilterTests {
         }
 
         [Fact]
-        public async Task InvokeAsync_WhenSuccessfulPayloadIsNull_StillConvertsToOkResult() {
+        public async Task InvokeAsync_WhenSuccessFactoryReceivesNull_PreservesNullValueFailure() {
             ResultEndpointFilter filter = new();
             EndpointFilterInvocationContext context = new DefaultEndpointFilterInvocationContext(new DefaultHttpContext());
             EndpointFilterDelegate next = _ => ValueTask.FromResult<object?>(Result.Success<string?>(null));
 
-            Ok<object> result = Assert.IsType<Ok<object>>(await filter.InvokeAsync(context, next));
-            Assert.Equal(StatusCodes.Status200OK, result.StatusCode);
-            Assert.Null(result.Value);
+            ProblemHttpResult result = Assert.IsType<ProblemHttpResult>(await filter.InvokeAsync(context, next));
+            Assert.Equal("Result.NullValue",
+                result.ProblemDetails.Extensions[ResultProblemDetailsExtensions.CodeExtensionKey]);
         }
 
         [Theory]
