@@ -1,5 +1,5 @@
 using System.Net;
-using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -69,7 +69,9 @@ public sealed class OwnedInboundIdempotencyTests {
     [InlineData(false)]
     [InlineData(true)]
     public async Task Cancellation_after_admission_does_not_release_newer_claim(bool hub) {
-        CancellationToken ct = TestContext.Current.CancellationToken;
+        using CancellationTokenSource watchdog = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        watchdog.CancelAfter(TimeSpan.FromSeconds(15));
+        CancellationToken ct = watchdog.Token;
         using CancellationTokenSource request = new();
         ProbeStore store = new() { AfterAcquired = request.Cancel };
         Handler handler = new();
@@ -80,6 +82,8 @@ public sealed class OwnedInboundIdempotencyTests {
         await using WebApplication app = await StartAsync(hub, store, handler, ct, request.Token);
         using HttpClient client = app.GetTestClient();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => SendAsync(client, ct));
+        // TestServer can observe the request cancellation before server-side cleanup completes.
+        await store.ReleaseFinished.Task.WaitAsync(ct);
         Assert.Equal(0, handler.Calls);
         var first = Assert.IsType<(IdempotencyKey Key, Guid Owner)>(store.Released);
         var successor = Assert.IsType<(IdempotencyKey Key, Guid Owner)>(store.Replacement);
@@ -256,7 +260,8 @@ public sealed class OwnedInboundIdempotencyTests {
 
     private static async Task<HttpResponseMessage> SendAsync(HttpClient client, CancellationToken ct) {
         using var request = new HttpRequestMessage(HttpMethod.Post, "/receiver") {
-            Content = JsonContent.Create(new FixtureEvent("verified"))
+            // Match the case-sensitive default serializer registered by this fixture.
+            Content = new StringContent("""{"Name":"verified"}""", Encoding.UTF8, "application/json")
         };
         request.Headers.Add("X-Fixture-Event", "fixture.event");
         request.Headers.Add("Webhook-Id", "fixture-1");
@@ -308,6 +313,7 @@ public sealed class OwnedInboundIdempotencyTests {
         public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Canceled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Proceed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource ReleaseFinished { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public RequestLifetime? RequestScope { get; set; }
         public IdempotencyKey LastKey { get; private set; }
         public InMemoryIdempotencyStore Inner { get; }
@@ -354,10 +360,15 @@ public sealed class OwnedInboundIdempotencyTests {
         }
 
         public async ValueTask<bool> TryReleaseAsync(IdempotencyKey key, Guid owner, CancellationToken cancellationToken) {
-            this.Released = (key, owner);
-            if(this.BeforeRelease is not null) await this.BeforeRelease(key, cancellationToken);
-            this.ReleaseSucceeded = await this.Inner.TryReleaseAsync(key, owner, cancellationToken);
-            return this.ReleaseSucceeded;
+            try {
+                this.Released = (key, owner);
+                if(this.BeforeRelease is not null) await this.BeforeRelease(key, cancellationToken);
+                this.ReleaseSucceeded = await this.Inner.TryReleaseAsync(key, owner, cancellationToken);
+                return this.ReleaseSucceeded;
+            }
+            finally {
+                this.ReleaseFinished.TrySetResult();
+            }
         }
 
         public ValueTask<bool> ContainsAsync(IdempotencyKey key, CancellationToken cancellationToken = default) => throw new InvalidOperationException();
