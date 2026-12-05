@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <Compile Remove="LeaseWorker.cs" />
+    <PackageReference Include="Testcontainers.Redis" />
+    <PackageReference Include="xunit.v3" />
+    <None Update="orchestrate.py" CopyToOutputDirectory="PreserveNewest" />
+    <ProjectReference Include="../../../experiments/PollingTytoLease/Wiaoj.Polling.Tyto.Redis.Worker.csproj"
+                      ReferenceOutputAssembly="false" OutputItemType="PollingWorkerOutput" />
+  </ItemGroup>
+  <Target Name="CopyPollingLeaseWorker" AfterTargets="Build">
+    <PropertyGroup>
+      <_PollingWorkerDirectory>@(PollingWorkerOutput->'%(RootDir)%(Directory)')</_PollingWorkerDirectory>
+    </PropertyGroup>
+    <Error Condition="'$(_PollingWorkerDirectory)' == ''" Text="The separate Tyto lease worker was not built." />
+    <ItemGroup>
+      <_PollingWorkerFiles Include="$(_PollingWorkerDirectory)*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_PollingWorkerFiles)" DestinationFolder="$(TargetDir)polling-worker" SkipUnchangedFiles="true" />
+  </Target>
+</Project>
