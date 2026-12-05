@@ -4,7 +4,7 @@
 
 An ultra-high-throughput, distributed resilience and fault-tolerance engine built for modern **.NET 11** cloud architectures.
 
-Engineered with state-machine-backed circuit breakers, concurrency bulkheads, speculative hedging, timeout cancellation, and adaptive traffic shaping powered by `Wiaoj.DistributedCounter` for transparent in-memory and Redis cluster synchronization.
+Use circuit breakers with local or Redis-backed state, and compose retry, retry budgets, cooperative timeouts, and application-defined fallback. The [HTTP adapter](Wiaoj.Resilience.Http/README.md) applies HTTP-specific outcome classification.
 
 ---
 
@@ -14,11 +14,6 @@ Engineered with state-machine-backed circuit breakers, concurrency bulkheads, sp
 - [Key Features & Guarantees](#-key-features--guarantees)
 - [Core Resilience Strategies](#-core-resilience-strategies)
   - [1. Circuit Breaker (Consecutive Failures & Sampling Window)](#1-circuit-breaker)
-  - [2. Bulkhead (Concurrency Limiter & Resource Isolation)](#2-bulkhead-concurrency-limiter)
-  - [3. Timeout & Cancellation Deadlines](#3-timeout--cancellation-deadlines)
-  - [4. Hedging (Speculative Parallel Execution)](#4-hedging-speculative-parallel-execution)
-  - [5. Fallback & Graceful Degradation](#5-fallback--graceful-degradation)
-  - [6. Adaptive Concurrency (Latency-Driven Shaping)](#6-adaptive-concurrency)
 - [Dual Invocation Models](#-dual-invocation-models)
   - [1. Zero-Allocation Result Pattern (`TryAcquireAsync`)](#1-zero-allocation-result-pattern)
   - [2. Idiomatic Delegate Wrapper (`ExecuteAsync`)](#2-idiomatic-delegate-wrapper)
@@ -63,21 +58,21 @@ flowchart TD
 - **Single Engine, Dual Storage:** Built on top of `IDistributedCounterFactory`, running with zero dependencies in-memory (`InMemoryCounterStorage`) or seamlessly synchronized across Kubernetes pods via Redis (`RedisCounterStorage`).
 - **Zero-Allocation Result Pattern:** `TryAcquireAsync` returns immutable `CircuitExecutionDecision` structs, eliminating expensive exception stack traces on hot execution paths and high-throughput pipelines.
 - **Thundering Herd Protection:** Strict concurrency gating in `Half-Open` state permits exactly **one** trial probe request through to recovering targets while fast-failing concurrent traffic.
-- **Error Classification Awareness:** Ignores permanent client errors (`4xx Bad Request`, `404 Not Found`), tripping only on true transient failures (`5xx Server Error`, socket drops, timeouts).
+- **Error Classification:** Core strategies operate on reported outcomes and application predicates; they do not classify HTTP status codes. The [HTTP adapter](Wiaoj.Resilience.Http/README.md) documents its own retry and circuit rules.
 - **Comprehensive OpenTelemetry Instrumentation:** Out-of-the-box activity tracing, metrics counters, and duration histograms for Prometheus and Grafana.
 
 ---
 
 ## 🛡️ Core Resilience Strategies
 
-| Strategy | Primary Purpose | Best For | Status |
-|---|---|---|---|
-| **`Circuit Breaker`** | Shields failing targets from cascading failure loops by fast-failing traffic. | Webhooks, downstream REST APIs, remote microservices. | Production |
-| **`Bulkhead`** | Limits maximum concurrent in-flight executions per resource to prevent thread starvation. | Multi-tenant worker pools, shared connection pools. | Planned |
-| **`Timeout`** | Enforces maximum allowable execution deadlines via `CancellationToken`. | Long-hanging socket calls, slow database queries. | Planned |
-| **`Hedging`** | Dispatches speculative parallel backup requests when latency exceeds p95 thresholds. | Read-only idempotent replica queries. | Planned |
-| **`Fallback`** | Provides graceful degradation by returning defaults or secondary action paths. | Cached responses, dead-letter recording. | Planned |
-| **`Adaptive Concurrency`** | Dynamically throttles concurrency limits based on observed p99 round-trip latency. | Congestion-sensitive downstream servers. | Planned |
+| Strategy | What it does |
+|---|---|
+| **Circuit breaker** | Denies calls while a target is considered unhealthy and gates the recovery trial. |
+| **Retry and retry budget** | Runs eligible extra attempts subject to policy and the configured local or distributed budget. |
+| **Timeout** | Requests cancellation when the configured deadline expires. It cannot stop a delegate that ignores cancellation. |
+| **Fallback** | Executes a caller-supplied alternative when its configured condition applies. |
+
+See the [core package guide](Wiaoj.Resilience/README.md) for pipeline setup, timeout scopes, and failure behavior.
 
 ---
 

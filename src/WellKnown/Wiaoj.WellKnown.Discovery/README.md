@@ -44,6 +44,8 @@ public sealed class PrismClient(OAuthDiscoveryClient discovery) {
 
 ### From a 401 (a client that doesn't know the API)
 
+For URLs received from users, configure and enforce an outbound policy on the HTTP client that obtains the 401. The separate discovery client's settings do not protect this initial resource request.
+
 ```csharp
 using HttpResponseMessage response = await http.GetAsync(userSuppliedUrl, ct);
 
@@ -66,7 +68,7 @@ Each failure throws `OAuthDiscoveryException`, and its `Failure` says why.
 | `issuer` is identical to the issuer looked up | `IdentifierMismatch` | RFC 8414 §3.3, §6.2 |
 | From a 401, `resource` is identical to the challenged URL (see below) | `IdentifierMismatch` | RFC 9728 §3.3 |
 | Documents are fetched over `https` (`http` only on loopback, for development) | `InsecureTransport` | RFC 9728 §7.1, RFC 8414 §3 |
-| A redirect to another origin is never followed, including one a custom handler followed itself | `CrossOriginRedirect` | |
+| The client refuses a cross-origin redirect and rejects a response returned from another origin by a custom handler | `CrossOriginRedirect` | |
 | At most `MaxRedirects` same-origin redirects | `TooManyRedirects` | |
 | `200`, `application/json`, a JSON object, known parameters of the right type, at most `MaxDocumentBytes` | `HttpError`, `InvalidDocument`, `DocumentTooLarge` | RFC 9728 §3.2, RFC 8414 §3.2 |
 | The resource lists an authorization server, and a trusted one when `TrustedAuthorizationServers` is set | `NoAuthorizationServer`, `UntrustedAuthorizationServer` | RFC 9728 §7.6, §7.7 |
@@ -148,7 +150,7 @@ Documents are cached by URL and document type, according to their response. Open
 
 ## Handlers
 
-The registered primary handler has `AllowAutoRedirect = false`, so a cross-origin redirect is refused before it is followed. If you replace the primary handler with `ConfigurePrimaryHttpMessageHandler`, the client still refuses a response the handler reached through another origin.
+The registered primary handler has `AllowAutoRedirect = false`, so a cross-origin redirect is refused before it is followed. If you replace the primary handler with `ConfigurePrimaryHttpMessageHandler`, the client can reject a response from another origin, but it cannot prevent or undo a request already made by that handler. Keep automatic redirects disabled.
 
 ## Not supported
 

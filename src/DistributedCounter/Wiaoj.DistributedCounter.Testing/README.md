@@ -8,6 +8,8 @@ This package allows developers to write fast, isolated unit and integration test
 
 ## Installation
 
+The command below applies only if your configured package feed already contains a compatible version. This project is not in the [current release filter](../../../Wiaoj.Publish.slnf); a repository release does not automatically publish it. From this checkout you can use a project reference instead.
+
 ```bash
 dotnet add package Wiaoj.DistributedCounter.Testing
 ```
