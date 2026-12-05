@@ -106,14 +106,12 @@ public sealed class ResultStateAndInvariantTests {
         }
 
         [Fact]
-        public void Success_WhenNullableTypeValueIsNull_IsAFailureAndValueAccessThrows() {
-            // Arrange - a null value is no longer a success; it is a broken promise (Result.NullValue).
+        public void Success_WhenNullableTypeValueIsNull_AllowsValueAccess() {
             Result<string?> result = Result.Success<string?>(null);
 
-            // Act & Assert
-            Assert.False(result.IsSuccess);
-            Assert.True(result.IsFailure);
-            Assert.Throws<InvalidOperationException>(() => _ = result.Value);
+            Assert.True(result.IsSuccess);
+            Assert.False(result.IsFailure);
+            Assert.Null(result.Value);
         }
     }
 

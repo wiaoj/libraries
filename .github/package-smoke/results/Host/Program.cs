@@ -2,6 +2,7 @@ using System.Net;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Mvc;
@@ -24,7 +25,15 @@ app.MapGet("/orders", static HttpResult () =>
 app.MapGet("/orders/17", static HttpResult () => InvalidOrder().ToJsonHttpResult(
     SmokeJsonContext.Default.Receipt, SmokeJsonContext.Default.ProblemDetails, 201, "/orders/17"));
 
-app.MapGet("/empty", static HttpResult () => Result.Success().ToJsonHttpResult(
+app.MapGet("/null", static HttpResult () => {
+    // A generated reference type's metadata is the same at runtime for its nullable annotation.
+    if(SmokeJsonContext.Default.GetTypeInfo(typeof(Receipt)) is not JsonTypeInfo<Receipt?> nullableReceipt) {
+        throw new InvalidOperationException("Receipt metadata was not generated.");
+    }
+    return Result.Success<Receipt?>(null).ToJsonHttpResult(nullableReceipt, SmokeJsonContext.Default.ProblemDetails);
+});
+
+app.MapGet("/empty", static HttpResult () => Result.Completed().ToJsonHttpResult(
     SmokeJsonContext.Default.ProblemDetails));
 
 using CancellationTokenSource deadline = new(TimeSpan.FromSeconds(30));
@@ -60,6 +69,11 @@ Check(violations.GetArrayLength() == 2 &&
       violations[1].GetProperty("code").GetString() == "Order.Stock",
     "Generated metadata did not write the ordered violations and nested typed payload.");
 
+using HttpResponseMessage explicitNull = await client.GetAsync("/null", ct);
+Check(explicitNull.StatusCode == HttpStatusCode.OK &&
+    explicitNull.Content.Headers.ContentType?.MediaType == "application/json" &&
+    await explicitNull.Content.ReadAsStringAsync(ct) == "null", "A null payload must be a literal JSON null with 200.");
+
 using HttpResponseMessage empty = await client.GetAsync("/empty", ct);
 Check(empty.StatusCode == HttpStatusCode.NoContent && empty.Content.Headers.ContentType is null &&
     (await empty.Content.ReadAsByteArrayAsync(ct)).Length == 0, "Marker success must be empty.");
@@ -74,7 +88,7 @@ Result<Receipt> lateFailure = new List<Error> {
 await CheckMissingMetadataAsync(lateFailure, app.Services);
 
 await app.StopAsync(ct);
-Console.WriteLine("Results Native AOT smoke passed: package-only typed success, multi-error problem and typed extension, 204, missing metadata.");
+Console.WriteLine("Results Native AOT smoke passed: package-only typed success, multi-error problem and typed extension, 200 null, 204, missing metadata.");
 
 static async Task CheckMissingMetadataAsync(Result<Receipt> failure, IServiceProvider services) {
     DefaultHttpContext context = new() { RequestServices = services };
