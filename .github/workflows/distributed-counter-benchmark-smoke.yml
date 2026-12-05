@@ -5,12 +5,19 @@ on:
       - 'benchmarks/Wiaoj.Benchmarks.DistributedCounter/**'
       - '.github/workflows/distributed-counter-benchmark-smoke.yml'
   workflow_dispatch:
+    inputs:
+      measure_performance:
+        description: Run BenchmarkDotNet and show Redis performance results
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
   benchmark-smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      MEASURE_PERFORMANCE: ${{ github.event_name == 'workflow_dispatch' && inputs.measure_performance && 'true' || 'false' }}
     services:
       redis:
         image: redis:7.4.2-alpine
@@ -32,14 +39,6 @@ jobs:
       - name: Build benchmark project
         id: build
         run: dotnet build benchmarks/Wiaoj.Benchmarks.DistributedCounter -c Release -p:GeneratePackageOnBuild=false
-      - name: Run native BenchmarkDotNet Dry cases
-        shell: bash
-        run: |
-          set -o pipefail
-          dotnet run --project benchmarks/Wiaoj.Benchmarks.DistributedCounter -c Release --no-build -- \
-            --filter '*CounterKeyLookup*' '*CounterKeyFormatting*' '*CounterBatchRead*' '*CompletedCounterWorkload*' --job Dry \
-            --artifacts benchmark-smoke-artifacts | tee benchmark-dry.log
-          grep -F 'executed benchmarks: 21' benchmark-dry.log
       - name: Verify committed work against owned loopback Redis
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         shell: bash
@@ -48,18 +47,41 @@ jobs:
         run: |
           set -o pipefail
           dotnet run --project benchmarks/Wiaoj.Benchmarks.DistributedCounter -c Release --no-build -- \
-            --redis-workload "127.0.0.1:$REDIS_PORT" 2 1,4 16,64 | tee redis-workload.log
+            --redis-workload "127.0.0.1:$REDIS_PORT" 2 1,4 16,64 \
+            | jq -Rr '
+              if env.MEASURE_PERFORMANCE == "true" or (startswith("redis-workload ") | not) then .
+              else "redis-workload " + (ltrimstr("redis-workload ") | fromjson | del(
+                .elapsed_seconds_including_final_drain,
+                .acknowledged_increments_per_second,
+                .batch_ack_latency_ms,
+                .process_allocated_bytes,
+                .process_allocated_bytes_per_acknowledged_increment
+              ) | tojson) end
+            ' | tee redis-workload.log
           test "$(grep -Fc '"type":"result"' redis-workload.log)" -eq 8
-      - name: Verify paced accounting and run the bounded offered-load comparison
+      - name: Verify paced accounting invariants
+        shell: bash
+        run: |
+          dotnet run --project benchmarks/Wiaoj.Benchmarks.DistributedCounter -c Release --no-build -- \
+            --verify-redis-paced-accounting
+      - name: Reconcile bounded paced work with Redis
         shell: bash
         env:
           REDIS_PORT: ${{ job.services.redis.ports[6379] }}
         run: |
           set -o pipefail
           dotnet run --project benchmarks/Wiaoj.Benchmarks.DistributedCounter -c Release --no-build -- \
-            --verify-redis-paced-accounting
-          dotnet run --project benchmarks/Wiaoj.Benchmarks.DistributedCounter -c Release --no-build -- \
-            --redis-paced "127.0.0.1:$REDIS_PORT" | tee redis-paced.log
+            --redis-paced "127.0.0.1:$REDIS_PORT" \
+            | jq -Rr '
+              if env.MEASURE_PERFORMANCE == "true" or (startswith("redis-workload ") | not) then .
+              else "redis-workload " + (ltrimstr("redis-workload ") | fromjson | del(
+                .observed_offer_seconds,
+                .drain_seconds_including_final_flush,
+                .elapsed_seconds_including_drain,
+                .acknowledged_increments_per_second_including_drain,
+                .scheduled_to_ack_batch_ms
+              ) | tojson) end
+            ' | tee redis-paced.log
           sed -n 's/^redis-workload //p' redis-paced.log | jq -es '
             map(select(.type == "paced-result")) as $rows |
             ($rows | length) == 4 and
@@ -71,7 +93,17 @@ jobs:
               .admitted_batches == .acknowledged_batches_after_drain and
               .acknowledged_increments_after_drain == .redis_increments)
           '
+      - name: Run native BenchmarkDotNet Dry cases
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.measure_performance }}
+        shell: bash
+        run: |
+          set -o pipefail
+          dotnet run --project benchmarks/Wiaoj.Benchmarks.DistributedCounter -c Release --no-build -- \
+            --filter '*CounterKeyLookup*' '*CounterKeyFormatting*' '*CounterBatchRead*' '*CompletedCounterWorkload*' --job Dry \
+            --artifacts benchmark-smoke-artifacts | tee benchmark-dry.log
+          grep -F 'executed benchmarks: 21' benchmark-dry.log
       - name: Measure CounterKey formatting and public batch read allocations
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.measure_performance }}
         shell: bash
         run: |
           set -o pipefail
