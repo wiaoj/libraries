@@ -1,7 +1,10 @@
 ﻿using System.Reflection;
+using System.Text;
+using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Wiaoj.Results.AspNetCore.Tests;
@@ -389,6 +392,55 @@ public sealed class ResultHttpMappingTests {
             Assert.Equal(StatusCodes.Status200OK, okResult.StatusCode);
         }
 
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(2)]
+        public async Task ToHttpResult_WithCustomStatus_PreservesNullJsonBody(int route) {
+            using ServiceProvider services = new ServiceCollection().BuildServiceProvider();
+            DefaultHttpContext context = new() { RequestServices = services };
+            using MemoryStream body = new();
+            context.Response.Body = body;
+
+            const int statusCode = StatusCodes.Status207MultiStatus;
+            Result<string?> success = Result.Success<string?>(null);
+            Microsoft.AspNetCore.Http.IResult result = route switch {
+                0 => success.ToHttpResult(statusCode),
+                1 => await Task.FromResult(success).ToHttpResultAsync(statusCode),
+                _ => await ValueTask.FromResult(success).ToHttpResultAsync(statusCode)
+            };
+
+            await result.ExecuteAsync(context);
+
+            Assert.Equal(statusCode, context.Response.StatusCode);
+            Assert.Equal("application/json; charset=utf-8", context.Response.ContentType);
+            Assert.Equal("null", Encoding.UTF8.GetString(body.ToArray()));
+        }
+
+        [Fact]
+        public async Task ToHttpResult_WithCustomStatusAndMapper_UsesHostJsonOptions() {
+            ServiceCollection registrations = new();
+            registrations.ConfigureHttpJsonOptions(options => {
+                options.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower;
+            });
+            using ServiceProvider services = registrations.BuildServiceProvider();
+            DefaultHttpContext context = new() { RequestServices = services };
+            using MemoryStream body = new();
+            context.Response.Body = body;
+
+            const int statusCode = StatusCodes.Status207MultiStatus;
+            Microsoft.AspNetCore.Http.IResult result = Result.Success("value")
+                .ToHttpResult(value => new NamedDto(value), statusCode);
+
+            await result.ExecuteAsync(context);
+
+            Assert.Equal(statusCode, context.Response.StatusCode);
+            Assert.Equal("application/json; charset=utf-8", context.Response.ContentType);
+            Assert.Equal("{\"display_name\":\"value\"}", Encoding.UTF8.GetString(body.ToArray()));
+        }
+
         private sealed record TotalDto(int Total);
+
+        private sealed record NamedDto(string DisplayName);
     }
 }
