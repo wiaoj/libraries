@@ -5,6 +5,14 @@ src/Polling/Wiaoj.Polling.Abstractions/Wiaoj.Polling.Abstractions.csproj
 src/Polling/Wiaoj.Polling.Tyto.Locking/Wiaoj.Polling.Tyto.Locking.csproj
 src/Polling/Wiaoj.Polling/Wiaoj.Polling.csproj
 
+# Load Balancing development and test-support packages; not in the release filter.
+src/LoadBalancing/Wiaoj.LoadBalancing/Wiaoj.LoadBalancing.csproj
+src/LoadBalancing/Wiaoj.LoadBalancing.Abstractions/Wiaoj.LoadBalancing.Abstractions.csproj
+src/LoadBalancing/Wiaoj.LoadBalancing.HealthChecks/Wiaoj.LoadBalancing.HealthChecks.csproj
+src/LoadBalancing/Wiaoj.LoadBalancing.Http/Wiaoj.LoadBalancing.Http.csproj
+src/LoadBalancing/Wiaoj.LoadBalancing.RateLimiting/Wiaoj.LoadBalancing.RateLimiting.csproj
+src/LoadBalancing/Wiaoj.LoadBalancing.Testing/Wiaoj.LoadBalancing.Testing.csproj
+
 # Dedicated test-support packages not in this release train.
 src/BloomFilter/Wiaoj.BloomFilter.Testing/Wiaoj.BloomFilter.Testing.csproj
 src/DistributedCounter/Wiaoj.DistributedCounter.Testing/Wiaoj.DistributedCounter.Testing.csproj
@@ -26,3 +34,8 @@ src/Webhooks/Wiaoj.Webhooks.Signing.Asymmetric/Wiaoj.Webhooks.Signing.Asymmetric
 src/Webhooks/Wiaoj.Webhooks.Testing/Wiaoj.Webhooks.Testing.csproj
 src/Webhooks/Wiaoj.Webhooks.Transports.InMemory/Wiaoj.Webhooks.Transports.InMemory.csproj
 src/Webhooks/Wiaoj.Webhooks/Wiaoj.Webhooks.csproj
+
+# Standalone sketch verifier: not a shipping package.
+src/experiments/Sketches/CountMinSketch/Wiaoj.Experiments.CountMinSketch.csproj
+src/experiments/Sketches/HyperLogLog/Wiaoj.Sketches.HyperLogLog.Verifier.csproj
+src/experiments/Sketches/Wiaoj.Sketches.csproj

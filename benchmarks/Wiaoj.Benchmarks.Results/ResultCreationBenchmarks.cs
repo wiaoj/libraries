@@ -12,14 +12,6 @@ public class ResultCreationBenchmarks {
 
     private static readonly Error CachedError = Error.Validation("User.Invalid", "Invalid user data.");
 
-    private static readonly string CachedPayload = "a preexisting payload";
-
-    [Benchmark]
-    public Result<string> Create_SuccessReference() => Result.Success(CachedPayload);
-
-    [Benchmark]
-    public Result<string?> Create_NullReference() => Result.Success<string?>(null);
-
     [Benchmark(Baseline = true)]
     public Result<int> Create_SuccessResult() {
         return Result.Success(42);

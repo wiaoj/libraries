@@ -3,6 +3,7 @@
     <Project Path="benchmarks/Wiaoj.Benchmarks.BloomFilter/Wiaoj.Benchmarks.BloomFilter.csproj" Id="f3eb7b68-751e-4bdc-acd4-b42d968726d6" />
     <Project Path="benchmarks/Wiaoj.Benchmarks.DistributedCounter/Wiaoj.Benchmarks.DistributedCounter.csproj" />
     <Project Path="benchmarks/Wiaoj.Benchmarks.Http/Wiaoj.Benchmarks.Http.csproj" />
+    <Project Path="benchmarks/Wiaoj.Benchmarks.LoadBalancing/Wiaoj.Benchmarks.LoadBalancing.csproj" />
     <Project Path="benchmarks/Wiaoj.Benchmarks.Mediator/Wiaoj.Benchmarks.Mediator.csproj" />
     <Project Path="benchmarks/Wiaoj.Benchmarks.Primitives/Wiaoj.Benchmarks.Primitives.csproj" Id="47a9018c-29c4-4747-8ef4-ffc2eacdaca2" />
     <Project Path="benchmarks/Wiaoj.Benchmarks.Results/Wiaoj.Benchmarks.Results.csproj" Id="a5cbb59e-b752-4de1-b3b7-77c70d4d6c57" />
@@ -13,6 +14,7 @@
     <Project Path="samples/Wiaoj.Samples.Concurrency/Wiaoj.Samples.Concurrency.csproj" Id="7fb1def3-743f-4948-b778-2738f26254d1" />
     <Project Path="samples/Wiaoj.Samples.DistributedCounter/Wiaoj.Samples.DistributedCounter.csproj" />
     <Project Path="samples/Wiaoj.Samples.Http/Wiaoj.Samples.Http.csproj" />
+    <Project Path="samples/Wiaoj.Samples.LoadBalancing/Wiaoj.Samples.LoadBalancing.csproj" />
     <Project Path="samples/Wiaoj.Samples.Primitives/Wiaoj.Samples.Primitives.csproj" Id="7f7ef88f-3ab9-4333-a7cf-f493f9c04b58" />
     <Project Path="samples/Wiaoj.Samples.RateLimiting/Wiaoj.Samples.RateLimiting.csproj" Id="b8535f61-de6a-4e8a-9c3b-4b9919e7e942" />
     <Project Path="samples/Wiaoj.Samples.Security/Wiaoj.Samples.Security.csproj" Id="3bcb4b2d-e896-4f05-866e-bf1f4fc7f505" />
@@ -89,6 +91,15 @@
     <Project Path="src/Identifiers/Wiaoj.Identifiers.Generators/Wiaoj.Identifiers.Generators.csproj" />
     <Project Path="src/Identifiers/Wiaoj.Identifiers.Security/Wiaoj.Identifiers.Security.csproj" />
     <Project Path="src/Identifiers/Wiaoj.Identifiers/Wiaoj.Identifiers.csproj" />
+  </Folder>
+  <Folder Name="/src/LoadBalancing/">
+    <File Path="src/LoadBalancing/README.md" />
+    <Project Path="src/LoadBalancing/Wiaoj.LoadBalancing/Wiaoj.LoadBalancing.csproj" />
+    <Project Path="src/LoadBalancing/Wiaoj.LoadBalancing.Abstractions/Wiaoj.LoadBalancing.Abstractions.csproj" />
+    <Project Path="src/LoadBalancing/Wiaoj.LoadBalancing.HealthChecks/Wiaoj.LoadBalancing.HealthChecks.csproj" />
+    <Project Path="src/LoadBalancing/Wiaoj.LoadBalancing.Http/Wiaoj.LoadBalancing.Http.csproj" />
+    <Project Path="src/LoadBalancing/Wiaoj.LoadBalancing.RateLimiting/Wiaoj.LoadBalancing.RateLimiting.csproj" />
+    <Project Path="src/LoadBalancing/Wiaoj.LoadBalancing.Testing/Wiaoj.LoadBalancing.Testing.csproj" />
   </Folder>
   <Folder Name="/src/Mediator/">
     <Project Path="src/Mediator/Wiaoj.Mediator/Wiaoj.Mediator.csproj" />
@@ -218,6 +229,11 @@
     <Project Path="tests/Identifiers/Wiaoj.Identifiers.EntityFrameworkCore.Tests.Integration/Wiaoj.Identifiers.EntityFrameworkCore.Tests.Integration.csproj" />
     <Project Path="tests/Identifiers/Wiaoj.Identifiers.Tests.Unit/Wiaoj.Identifiers.Tests.Unit.csproj" />
   </Folder>
+  <Folder Name="/tests/LoadBalancing/">
+    <Project Path="tests/LoadBalancing/Wiaoj.LoadBalancing.Testing.Tests.Unit/Wiaoj.LoadBalancing.Testing.Tests.Unit.csproj" />
+    <Project Path="tests/LoadBalancing/Wiaoj.LoadBalancing.Tests.Integration/Wiaoj.LoadBalancing.Tests.Integration.csproj" />
+    <Project Path="tests/LoadBalancing/Wiaoj.LoadBalancing.Tests.Unit/Wiaoj.LoadBalancing.Tests.Unit.csproj" />
+  </Folder>
   <Folder Name="/tests/Modulith/">
     <Project Path="tests/Modulith/Wiaoj.Modulith.Tests.Unit/Wiaoj.Modulith.Tests.Unit.csproj" Id="9f4c2996-1708-4765-950a-b19ff6a0f078" />
   </Folder>
@@ -249,6 +265,7 @@
   <Folder Name="/tests/Polling/">
     <Project Path="tests/Polling/Wiaoj.Polling.Tests.Unit/Wiaoj.Polling.Tests.Unit.csproj" />
     <Project Path="tests/Polling/Wiaoj.Polling.Tyto.Redis.Tests.Integration/Wiaoj.Polling.Tyto.Redis.Tests.Integration.csproj" />
+    <Project Path="tests/Polling/Wiaoj.Polling.Tyto.Redis.Worker/Wiaoj.Polling.Tyto.Redis.Worker.csproj" />
   </Folder>
   <Folder Name="/tests/RateLimiting/">
     <Project Path="tests/RateLimiting/Wiaoj.RateLimiting.Tests.Unit/Wiaoj.RateLimiting.Tests.Unit.csproj" Id="a0e5a3bd-5e5a-4a9d-91bb-313fbd1af895" />
@@ -277,8 +294,5 @@
   <Folder Name="/tests/WellKnown/">
     <Project Path="tests/WellKnown/Wiaoj.WellKnown.Discovery.Tests.Unit/Wiaoj.WellKnown.Discovery.Tests.Unit.csproj" />
     <Project Path="tests/WellKnown/Wiaoj.WellKnown.Tests.Integration/Wiaoj.WellKnown.Tests.Integration.csproj" />
-  </Folder>
-  <Folder Name="/experiments/PollingTytoLease/">
-    <Project Path="experiments/PollingTytoLease/Wiaoj.Polling.Tyto.Redis.Worker.csproj" />
   </Folder>
 </Solution>

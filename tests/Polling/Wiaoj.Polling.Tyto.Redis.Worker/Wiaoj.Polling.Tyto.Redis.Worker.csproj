@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>false</IsTestProject>
+    <UseMicrosoftTestingPlatformRunner>false</UseMicrosoftTestingPlatformRunner>
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../../../src/Polling/Wiaoj.Polling/Wiaoj.Polling.csproj" />
+    <ProjectReference Include="../../../src/Polling/Wiaoj.Polling.Tyto.Locking/Wiaoj.Polling.Tyto.Locking.csproj" />
+    <PackageReference Include="Tyto.Locking.Redis" Version="[0.1.0-alpha.16]" />
+    <PackageReference Include="Tyto.Locking" Version="[0.1.0-alpha.16]" />
+    <PackageReference Include="Tyto.Locking.Abstractions" Version="[0.1.0-alpha.16]" />
+    <PackageReference Include="StackExchange.Redis" Version="[2.12.14]" />
+  </ItemGroup>
+</Project>

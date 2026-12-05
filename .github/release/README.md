@@ -4,7 +4,9 @@
 [exclusion inventory](exclusions.txt) records which tracked source projects it
 does not include. It does not amend that filter or grant publication. In
 particular, the Polling pilot remains outside the filter; its optional Tyto
-adapter is not published by adding it to the build solution. The two listed
+adapter is not published by adding it to the build solution. Load Balancing is
+also outside the release filter. Its dedicated smoke job packs local
+candidates for isolated consumption; it does not upload them. The two listed
 test utility packages are outside the release filter; this is not a blanket
 rule against publishing test utilities. The remaining gaps are recorded without
 assuming why they were excluded or whether they should be released later.

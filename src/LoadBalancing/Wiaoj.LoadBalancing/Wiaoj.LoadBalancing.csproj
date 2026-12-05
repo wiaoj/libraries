@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+
+	  <RootNamespace>Wiaoj.LoadBalancing</RootNamespace>
+	  <AssemblyName>Wiaoj.LoadBalancing</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Wiaoj.LoadBalancing.Abstractions/Wiaoj.LoadBalancing.Abstractions.csproj" />
+    <ProjectReference Include="../../Extensions/Primitives/Wiaoj.Primitives/Wiaoj.Primitives.csproj" />
+    <InternalsVisibleTo Include="Wiaoj.LoadBalancing.HealthChecks" />
+    <InternalsVisibleTo Include="Wiaoj.LoadBalancing.RateLimiting" />
+    <InternalsVisibleTo Include="Wiaoj.LoadBalancing.Tests.Unit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="README.md" Pack="true" PackagePath="/" />
+  </ItemGroup>
+</Project>

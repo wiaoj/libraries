@@ -1,0 +1,36 @@
+name: Load Balancing Container Chaos
+on:
+  pull_request:
+    branches: [main, cloud/load-balancing-repository-layout]
+    paths:
+      - 'src/LoadBalancing/**'
+      - 'tests/LoadBalancing/Wiaoj.LoadBalancing.Tests.ContainerChaos/**'
+      - 'tests/LoadBalancing/Wiaoj.LoadBalancing.ContainerBackend/**'
+      - '.github/workflows/load-balancing-container-chaos.yml'
+      - 'Directory.*.props'
+      - 'global.json'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      DOTNET_NOLOGO: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          global-json-file: global.json
+      - name: Compile scoped test and backend
+        run: >-
+          dotnet build tests/LoadBalancing/Wiaoj.LoadBalancing.Tests.ContainerChaos/Wiaoj.LoadBalancing.Tests.ContainerChaos.csproj
+          -c Release -p:GeneratePackageOnBuild=false
+      - name: Run container-backed correctness scenario
+        run: >-
+          dotnet test
+          --project tests/LoadBalancing/Wiaoj.LoadBalancing.Tests.ContainerChaos/Wiaoj.LoadBalancing.Tests.ContainerChaos.csproj
+          -c Release --no-build --no-restore --minimum-expected-tests 1
+          --output Detailed

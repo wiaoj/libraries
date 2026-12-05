@@ -413,7 +413,34 @@ The non-generic Result type-kind change and null behavior are intentional migrat
 differences. They are not a drop-in binary compatibility claim. Keep package validation
 enabled and review affected consumers before selecting release/version policy.
 
-### Verification and allocation comparison
+### Migrate callers that treated null as failure
+
+Earlier code could rely on `Result.Success<T?>(null)` (or an implicit conversion
+from a nullable value) to produce `Result.NullValue`. It now takes the **success**
+path, including in `Map`, `Then`, `Match`, and HTTP mapping. This is intentional
+and breaking. Keep endpoints that mean “not found” or “invalid input” on an
+explicit failure path:
+
+```csharp
+User? user = await repository.FindAsync(id);
+Result<User> result = user.ToResult(Error.NotFoundById("User", id));
+```
+
+If clients depend on the old machine code, supply it explicitly instead:
+
+```csharp
+Result<User> result = user.ToResult(Error.Unexpected(
+    "Result.NullValue", "A success value was promised, but the provided value is null."));
+```
+
+The `ToResult(error)` helper also works for nullable value types. Use
+`Result.Success<T?>(null)` only when JSON `null` or a successful absent value is
+intentional. Use `Result.Completed()` for a successful command with no payload.
+Audit stored JSON and API consumers that rejected or retried the old failure.
+This rollout also changes non-generic `Result` from a static factory type to a
+value type: rebuild consumers and review package compatibility before shipping.
+
+### Verification
 
 Run the Results and ASP.NET Results test projects with the pinned SDK in Release. For a
 compiler rejection control, build the Results unit project with
@@ -421,15 +448,3 @@ compiler rejection control, build the Results unit project with
 must report CS8509 for both omitted Failure arms and CS0029 for the non-generic raw Error
 assignment. This control is excluded from normal test builds. Run the packaged Native AOT
 Results HTTP smoke to validate 200 JSON null, empty 204, and existing ProblemDetails.
-
-For allocation evidence, run the identical `ResultCreationBenchmarks` harness on the
-candidate and on exact baseline `1731da570095378e20cb457ba6f0386e2b0e10b3` (the observed
-main when this draft was authored). Copy the candidate's benchmark program and
-`ResultCreationBenchmarks.cs` to an isolated baseline worktree without changing baseline
-product source. In both worktrees, on the same machine/SDK:
-```sh
-dotnet run --project benchmarks/Wiaoj.Benchmarks.Results -c Release -- --filter '*ResultCreationBenchmarks*'
-```
-Report allocation and timings for value success, existing reference success, and null
-reference construction. The baseline null path constructs a failure, so label that
-semantic difference. The source layout does not establish a measured allocation result.

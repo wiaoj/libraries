@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="Testcontainers.Redis" />
+    <ProjectReference Include="../../../src/RateLimiting/Wiaoj.RateLimiting/Wiaoj.RateLimiting.csproj" />
+    <ProjectReference Include="../../../src/DistributedCounter/Wiaoj.DistributedCounter.Redis/Wiaoj.DistributedCounter.Redis.csproj" />
+  </ItemGroup>
+</Project>

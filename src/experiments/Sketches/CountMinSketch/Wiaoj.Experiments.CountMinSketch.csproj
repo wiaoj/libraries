@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Wiaoj.Sketches.csproj" />
+    <Compile Include="Program.cs" />
+    <Compile Include="../SpaceSavingTopK/SpaceSavingVerification.cs" Link="TopK/SpaceSavingVerification.cs" />
+  </ItemGroup>
+</Project>
