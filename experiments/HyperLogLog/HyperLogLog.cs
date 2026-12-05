@@ -22,10 +22,15 @@ internal sealed class HyperLogLog {
 
     internal void Add(ReadOnlySpan<byte> value) {
         ulong hash = XxHash64.HashToUInt64(value, this._seed);
-        int index = (int)(hash >> (64 - this._precision));
-        int suffixZeros = BitOperations.LeadingZeroCount(hash << this._precision);
-        int rank = Math.Min(suffixZeros + 1, 65 - this._precision);
-        this._registers[index] = Math.Max(this._registers[index], (byte)rank);
+        (int index, byte rank) = LocateRegister(hash, this._precision);
+        this._registers[index] = Math.Max(this._registers[index], rank);
+    }
+
+    // The prefix selects the register; only the remaining bits determine the rank.
+    internal static (int Index, byte Rank) LocateRegister(ulong hash, int precision) {
+        int index = (int)(hash >> (64 - precision));
+        int suffixZeros = BitOperations.LeadingZeroCount(hash << precision);
+        return (index, (byte)Math.Min(suffixZeros + 1, 65 - precision));
     }
 
     internal double Estimate() {

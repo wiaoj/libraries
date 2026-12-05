@@ -2,6 +2,17 @@ using System.Buffers.Binary;
 using Wiaoj.Experiments.Cardinality;
 
 int checks = 0;
+// Golden bit layouts, independent of the XXH64 input wrapper. The two high-bit patterns
+// with suffix 1 deliberately select different registers but must give the same rank.
+Check(HyperLogLog.LocateRegister(0x0000_0000_0000_0000UL, 4) == (0, 61), "zero hash: bounded maximum rank");
+Check(HyperLogLog.LocateRegister(0xF000_0000_0000_0000UL, 4) == (15, 61), "maximum index: zero suffix");
+Check(HyperLogLog.LocateRegister(0x0000_0000_0000_0001UL, 4) == (0, 60), "last suffix bit is one");
+Check(HyperLogLog.LocateRegister(0xF000_0000_0000_0001UL, 4) == (15, 60), "index bits do not affect rank");
+Check(HyperLogLog.LocateRegister(0x0800_0000_0000_0000UL, 4) == (0, 1), "first suffix bit is one");
+Check(HyperLogLog.LocateRegister(0x0400_0000_0000_0000UL, 4) == (0, 2), "second suffix bit is one");
+Check(HyperLogLog.LocateRegister(0xFFFF_C000_0000_0000UL, 18) == (262_143, 47), "maximum precision and index");
+Check(HyperLogLog.LocateRegister(0xFFFF_E000_0000_0000UL, 18) == (262_143, 1), "max precision: first suffix bit is one");
+
 foreach(int precision in new[] { HyperLogLog.MinimumPrecision, HyperLogLog.DefaultPrecision, HyperLogLog.MaximumPrecision }) {
     HyperLogLog empty = new(precision, 0);
     Check(empty.Estimate() == 0, $"empty p={precision}");
