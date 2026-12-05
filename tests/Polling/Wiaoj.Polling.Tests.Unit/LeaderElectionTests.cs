@@ -208,6 +208,7 @@ public sealed class LeaderElectionTests {
 
     [Fact]
     public async Task OnBecameLeaderFailure_DoesNotResetConsecutiveErrors() {
+        TimeSpan errorBackoff = TimeSpan.FromSeconds(2);
         FakeLeaderElector elector = new();
         int attempts = 0;
         TaskCompletionSource fail2 = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -217,7 +218,7 @@ public sealed class LeaderElectionTests {
             p.AddPoller<FailingInitPoller>("init-fail", o => {
                 o.Jitter = 0;
                 o.Leader("lock:init", TimeSpan.FromSeconds(15));
-                o.ErrorBackoff = TimeSpan.FromSeconds(2);
+                o.ErrorBackoff = errorBackoff;
                 o.MaxErrorBackoff = TimeSpan.FromSeconds(10);
             });
         }, s => {
@@ -227,10 +228,13 @@ public sealed class LeaderElectionTests {
             }));
         });
 
+        long firstRetryTimerCount = harness.Clock.TimerCount(errorBackoff);
         await harness.StartAsync(TestContext.Current.CancellationToken);
         await PollingTestHarness.WaitUntilAsync(() => harness.Control.GetStatus("init-fail").ConsecutiveErrors == 1);
 
-        harness.Clock.Advance(TimeSpan.FromSeconds(2));
+        // The observable error count precedes lease cleanup and timer registration.
+        await harness.Clock.WaitForNewTimerAsync(errorBackoff, firstRetryTimerCount, TestContext.Current.CancellationToken);
+        harness.Clock.Advance(errorBackoff);
         await fail2.Task.WaitAsync(TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken);
         await PollingTestHarness.WaitUntilAsync(() => harness.Control.GetStatus("init-fail").ConsecutiveErrors == 2);
     }
