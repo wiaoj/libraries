@@ -1,0 +1,33 @@
+name: Rate Limiting Redis Composition
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'src/RateLimiting/**'
+      - 'src/DistributedCounter/**'
+      - 'tests/RateLimiting/Wiaoj.RateLimiting.Tests.RedisComposition/**'
+      - '.github/workflows/rate-limiting-redis-composition.yml'
+      - 'Directory.*.props'
+      - 'global.json'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          global-json-file: global.json
+      - name: Build the Redis composition fixture
+        run: >-
+          dotnet build tests/RateLimiting/Wiaoj.RateLimiting.Tests.RedisComposition/Wiaoj.RateLimiting.Tests.RedisComposition.csproj
+          -c Release -p:GeneratePackageOnBuild=false
+      - name: Test two independent hosts using one Redis container
+        run: >-
+          dotnet test --project tests/RateLimiting/Wiaoj.RateLimiting.Tests.RedisComposition/Wiaoj.RateLimiting.Tests.RedisComposition.csproj
+          -c Release --no-build --no-restore --filter-class Wiaoj.RateLimiting.Tests.RedisComposition.QuotaCompositionTests
+          --minimum-expected-tests 1 --output Detailed

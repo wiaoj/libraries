@@ -208,8 +208,8 @@ HedgeOptions options = new(TimeSpan.FromMilliseconds(75), TimeSpan.FromSeconds(1
 
 HedgeExecution<ReadReply> execution = Hedging.Start<ReadReply>(
     HedgeReplaySafety.ReplaySafe,
-    new("catalog-primary", ct => ReadOnceAsync(primaryOrigin, ct)),
-    new("catalog-replica", ct => ReadOnceAsync(replicaOrigin, ct)),
+    new("catalog-primary", ct => ReadOnceAsync(client, primaryOrigin, ct)),
+    new("catalog-replica", ct => ReadOnceAsync(client, replicaOrigin, ct)),
     options,
     static reply => reply.StatusCode switch {
         429 => HedgeOutcome.QuotaRejected,
@@ -245,11 +245,34 @@ ReadReply selected = await execution.Result;
   alive across both attempts; `Result` completion alone isn't a disposal boundary.
 - The endpoint keys are compared ordinally; the caller must ensure they identify different
   actual destinations. Don't compose an automatic retry or redirect policy inside these
-  callbacks. For example, `ReadOnceAsync` can create its own GET/response, read the body,
-  dispose both, and return a `ReadReply` containing only the status and materialized body.
+  callbacks.
 
-The core helper has no dependency on HTTP or load balancing. The loopback test calls two
-owned HTTP origins through the same callbacks shown above. This is a bounded experiment,
+For HTTP, `ResponseHeadersRead` exposes a confirmed `429` before the response body.
+Return it with `Retry-After` immediately, without reading or draining the body in your
+callback. The core classifier can't see HTTP headers until your callback returns. A slow
+or unbounded quota body must not delay that return. Disposing the response is still required:
+
+```csharp
+static async ValueTask<ReadReply> ReadOnceAsync(HttpClient client, Uri origin, CancellationToken ct) {
+    using HttpRequestMessage request = new(HttpMethod.Get, origin);
+    using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+    int status = (int)response.StatusCode;
+    var retryAfter = response.Headers.RetryAfter;
+    if (status == 429)
+        return new(status, null, retryAfter);
+
+    return new(status, await response.Content.ReadAsStringAsync(ct), retryAfter);
+}
+
+sealed record ReadReply(int StatusCode, string? Body, System.Net.Http.Headers.RetryConditionHeaderValue? RetryAfter);
+```
+
+Pass the same long-lived client to both callbacks and keep it alive until draining.
+Disposing a response doesn't guarantee that an upstream server has stopped work.
+
+The core helper has no dependency on HTTP or load balancing. The loopback tests call two
+owned HTTP origins through these callbacks, including one test that holds a 429 body
+while confirming no budget spend or secondary dispatch. This is a bounded experiment,
 not a recommendation to hedge arbitrary traffic or a throughput/latency claim.
 
 ### Fallback and cancellation

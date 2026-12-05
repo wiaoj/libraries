@@ -1,0 +1,211 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.IO.Pipes;
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Testcontainers.Redis;
+using Xunit;
+
+namespace Wiaoj.RateLimiting.Tests.RedisComposition;
+
+public sealed class QuotaCompositionTests(ITestOutputHelper output) {
+    [Fact]
+    public async Task IndependentHostsShareTenantQuotaWithoutRetryOrRefund() {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromMinutes(2));
+        CancellationToken ct = deadline.Token;
+        string[] sessions = [NewFixtureKey(), NewFixtureKey(), NewFixtureKey()];
+        string control = NewFixtureKey();
+
+        var redis = new RedisBuilder("redis:7.4-alpine")
+            .WithDockerEndpoint(new Uri("unix:///var/run/docker.sock"))
+            .WithCreateParameterModifier(settings => {
+                var binding = settings.HostConfig?.PortBindings?.Values.Single().Single() ??
+                    throw new InvalidOperationException("Expected a single disposable Redis port.");
+                binding.HostIP = IPAddress.Loopback.ToString();
+            })
+            .WithCleanUp(true)
+            .Build();
+        try {
+            await redis.StartAsync(ct);
+            int port = redis.GetMappedPublicPort(6379);
+            await using Child a = Child.Start(output);
+            await using Child b = Child.Start(output);
+            using HttpClient left = await a.ConnectAsync(port, control, sessions, ct);
+            using HttpClient right = await b.ConnectAsync(port, control, sessions, ct);
+            Assert.NotEqual(a.ProcessId, b.ProcessId);
+            Assert.NotEqual(Environment.ProcessId, a.ProcessId);
+            Assert.NotEqual(Environment.ProcessId, b.ProcessId);
+            output.WriteLine($"Independent .NET hosts {a.ProcessId} and {b.ProcessId}; one disposable Redis.");
+
+            await ExpectWorkAsync(left, "unknown-session", HttpStatusCode.Unauthorized, null, ct);
+            Assert.Equal(0, await AttemptsAsync(left, control, ct));
+
+            await ExpectWorkAsync(left, sessions[0], HttpStatusCode.OK, null, ct);
+            await ExpectWorkAsync(right, sessions[0], HttpStatusCode.OK, null, ct);
+            Assert.Equal(2, await CountAsync(right, sessions[0], control, ct));
+            Assert.Equal(0, await CountAsync(right, sessions[1], control, ct));
+            await ExpectWorkAsync(left, sessions[0], HttpStatusCode.TooManyRequests, QuotaHost.SharedDenial, ct);
+            await ExpectWorkAsync(left, sessions[0], HttpStatusCode.TooManyRequests, QuotaHost.LocalDenial, ct);
+            Assert.Equal(2, await AttemptsAsync(left, control, ct));
+            await ExpectWorkAsync(right, sessions[0], HttpStatusCode.TooManyRequests, QuotaHost.SharedDenial, ct);
+            await ExpectWorkAsync(right, sessions[0], HttpStatusCode.TooManyRequests, QuotaHost.LocalDenial, ct);
+            Assert.Equal(2, await AttemptsAsync(right, control, ct));
+            Assert.Equal(2, await CountAsync(left, sessions[0], control, ct));
+            output.WriteLine("Alpha: one allow per host; shared denials spent both local permits; ensuing local denials never dispatched to Redis.");
+
+            await ArmAsync(left, control, "after", ct);
+            await ExpectWorkAsync(left, sessions[1], HttpStatusCode.ServiceUnavailable, QuotaHost.Unavailable, ct);
+            Assert.Equal(3, await AttemptsAsync(left, control, ct)); // One dispatch, never replayed.
+            Assert.Equal(1, await CountAsync(right, sessions[1], control, ct)); // Redis really committed.
+            await ExpectWorkAsync(right, sessions[1], HttpStatusCode.OK, null, ct);
+            await ExpectWorkAsync(right, sessions[1], HttpStatusCode.TooManyRequests, QuotaHost.SharedDenial, ct);
+            Assert.Equal(2, await CountAsync(left, sessions[1], control, ct));
+            output.WriteLine("Beta: lost acknowledgment returned 503 without Retry-After; one actual spend survived, leaving only one shared permit.");
+
+            await ArmAsync(left, control, "before", ct);
+            await ExpectWorkAsync(left, sessions[2], HttpStatusCode.ServiceUnavailable, QuotaHost.Unavailable, ct);
+            Assert.Equal(3, await AttemptsAsync(left, control, ct));
+            Assert.Equal(0, await CountAsync(right, sessions[2], control, ct));
+            await ExpectWorkAsync(left, sessions[2], HttpStatusCode.OK, null, ct);
+            await ExpectWorkAsync(left, sessions[2], HttpStatusCode.TooManyRequests, QuotaHost.LocalDenial, ct);
+            Assert.Equal(4, await AttemptsAsync(left, control, ct));
+            Assert.Equal(1, await CountAsync(right, sessions[2], control, ct));
+            Assert.Equal(2, await CountAsync(right, sessions[0], control, ct));
+            output.WriteLine("Gamma: pre-dispatch timeout returned 503 without incrementing Redis; spent the local permit and left other tenants unchanged.");
+
+            await a.StopAsync(ct);
+            await b.StopAsync(ct);
+        } finally {
+            using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            await redis.DisposeAsync().AsTask().WaitAsync(cleanup.Token);
+        }
+    }
+
+    private static async Task ExpectWorkAsync(HttpClient client, string session, HttpStatusCode expected, string? type, CancellationToken ct) {
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/work");
+        request.Headers.TryAddWithoutValidation("Authorization", session);
+        request.Headers.Add("X-Tenant-Key", "ignored-untrusted-tenant");
+        using HttpResponseMessage response = await client.SendAsync(request, ct);
+        Assert.Equal(expected, response.StatusCode);
+        if(type is not null) {
+            Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+            Assert.True(response.Headers.CacheControl?.NoStore);
+            using JsonDocument json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
+            Assert.Equal(type, json.RootElement.GetProperty("type").GetString());
+        }
+        if(expected == HttpStatusCode.TooManyRequests)
+            Assert.True(response.Headers.RetryAfter?.Delta > TimeSpan.Zero);
+        else
+            Assert.Null(response.Headers.RetryAfter);
+    }
+
+    private static Task<int> AttemptsAsync(HttpClient client, string control, CancellationToken ct) =>
+        ReadNumberAsync<int>(client, "/fixture/attempts", control, null, ct);
+    private static Task<long> CountAsync(HttpClient client, string session, string control, CancellationToken ct) =>
+        ReadNumberAsync<long>(client, "/fixture/count", control, session, ct);
+
+    private static async Task<T> ReadNumberAsync<T>(HttpClient client, string path, string control, string? session, CancellationToken ct)
+        where T : struct {
+        using var request = new HttpRequestMessage(HttpMethod.Get, path);
+        request.Headers.Add("X-Fixture-Control", control);
+        if(session is not null)
+            request.Headers.TryAddWithoutValidation("Authorization", session);
+        using var response = await client.SendAsync(request, ct);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<T>(ct);
+    }
+
+    private static async Task ArmAsync(HttpClient client, string control, string phase, CancellationToken ct) {
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/fixture/next-fault/{phase}");
+        request.Headers.Add("X-Fixture-Control", control);
+        using var response = await client.SendAsync(request, ct);
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+    }
+
+    private static string NewFixtureKey() => Guid.NewGuid().ToString("N");
+
+    private sealed class Child : IAsyncDisposable {
+        private readonly NamedPipeServerStream _pipe;
+        private readonly Process _process;
+        private readonly ITestOutputHelper _output;
+        private readonly Task<string> _stdout;
+        private readonly Task<string> _stderr;
+
+        private Child(NamedPipeServerStream pipe, Process process, ITestOutputHelper output) {
+            _pipe = pipe;
+            _process = process;
+            _output = output;
+            _stdout = process.StandardOutput.ReadToEndAsync();
+            _stderr = process.StandardError.ReadToEndAsync();
+        }
+
+        public int ProcessId => _process.Id;
+
+        public static Child Start(ITestOutputHelper output) {
+            string pipeName = "wiaoj-quota-" + NewFixtureKey();
+            var pipe = new NamedPipeServerStream(pipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
+                PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+            try {
+                var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet") {
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                };
+                start.ArgumentList.Add(typeof(QuotaHost).Assembly.Location);
+                start.ArgumentList.Add("--filter-class");
+                start.ArgumentList.Add(typeof(QuotaHost).FullName ?? throw new InvalidOperationException("Missing host class name."));
+                start.ArgumentList.Add("--minimum-expected-tests");
+                start.ArgumentList.Add("1");
+                start.Environment[QuotaHost.PipeVariable] = pipeName;
+                Process process = Process.Start(start) ?? throw new InvalidOperationException("Could not start quota fixture host.");
+                return new Child(pipe, process, output);
+            } catch {
+                pipe.Dispose();
+                throw;
+            }
+        }
+
+        public async Task<HttpClient> ConnectAsync(int redisPort, string control, string[] sessions, CancellationToken ct) {
+            Task connected = _pipe.WaitForConnectionAsync(ct);
+            if(await Task.WhenAny(connected, _process.WaitForExitAsync(ct)) != connected && _process.HasExited)
+                throw new InvalidOperationException($"Quota host {ProcessId} exited before startup.");
+            await connected;
+            using var reader = new StreamReader(_pipe, leaveOpen: true);
+            await using var writer = new StreamWriter(_pipe, leaveOpen: true) { AutoFlush = true };
+            await writer.WriteLineAsync(redisPort.ToString(CultureInfo.InvariantCulture).AsMemory(), ct);
+            await writer.WriteLineAsync(control.AsMemory(), ct);
+            foreach(string session in sessions)
+                await writer.WriteLineAsync(session.AsMemory(), ct);
+            string ready = Assert.IsType<string>(await reader.ReadLineAsync(ct));
+            string[] fields = ready.Split('\t');
+            Assert.Equal(2, fields.Length);
+            Assert.Equal(ProcessId, int.Parse(fields[0], CultureInfo.InvariantCulture));
+            int httpPort = int.Parse(fields[1], CultureInfo.InvariantCulture);
+            return new HttpClient(new SocketsHttpHandler { UseProxy = false, UseCookies = false, AllowAutoRedirect = false }) {
+                BaseAddress = new UriBuilder("http", IPAddress.Loopback.ToString(), httpPort).Uri
+            };
+        }
+
+        public async Task StopAsync(CancellationToken ct) {
+            await using var writer = new StreamWriter(_pipe, leaveOpen: true) { AutoFlush = true };
+            await writer.WriteLineAsync("stop".AsMemory(), ct);
+            await _process.WaitForExitAsync(ct);
+            Assert.Equal(0, _process.ExitCode);
+        }
+
+        public async ValueTask DisposeAsync() {
+            try {
+                using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                if(!_process.HasExited)
+                    _process.Kill(entireProcessTree: true);
+                await _process.WaitForExitAsync(cleanup.Token);
+                _output.WriteLine($"Host {ProcessId} exited {_process.ExitCode}:\n{await _stdout.WaitAsync(cleanup.Token)}\n{await _stderr.WaitAsync(cleanup.Token)}");
+            } finally {
+                await _pipe.DisposeAsync();
+                _process.Dispose();
+            }
+        }
+    }
+}
