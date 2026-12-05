@@ -27,7 +27,7 @@ HostApplicationBuilder builder = Host.CreateApplicationBuilder();
 builder.Logging.ClearProviders();
 builder.Services.AddSingleton(trace);
 builder.AddTyto(tyto => tyto.UseDistributedLocking(locking => locking.UseRedis(_ => redis)));
-builder.Services.AddWiaojPolling(p => {
+builder.Services.AddPolling(p => {
     p.UseTytoLeaderElector();
     p.AddPoller<LeaseProbe>("fixture", options => {
         options.Leader(args[2], ttl: leaseTtl);

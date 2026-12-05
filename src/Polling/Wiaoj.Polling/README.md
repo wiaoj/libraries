@@ -54,7 +54,7 @@ public sealed class OutboxPoller : IPoller, IPollerLifecycle {
 Register in DI:
 
 ```csharp
-services.AddWiaojPolling(p => {
+services.AddPolling(p => {
     p.AddPoller<OutboxPoller>("outbox", o => {
         o.Leader("poller:outbox", ttl: TimeSpan.FromSeconds(15));
         o.ActiveInterval = TimeSpan.FromSeconds(2);
@@ -126,7 +126,7 @@ public sealed class ReminderPoller(AppDbContext db)
 Register in DI:
 
 ```csharp
-services.AddWiaojPolling(p => {
+services.AddPolling(p => {
     p.AddItemsPoller<Reminder, ReminderPoller>("reminders", o => {
         o.Leader("poller:reminders");
         o.RefreshEvery = TimeSpan.FromMinutes(1);
@@ -156,7 +156,7 @@ services.AddWiaojPolling(p => {
 Implement `IWakeSource` and register it with `AddWakeSource<TSource>()` to translate external notifications (e.g., message bus events or PostgreSQL `LISTEN/NOTIFY`) into `Wake` / `WakeAt` calls:
 
 ```csharp
-services.AddWiaojPolling(p => {
+services.AddPolling(p => {
     p.AddWakeSource<PostgresNotifyWakeSource>();
     p.AddItemsPoller<Reminder, ReminderPoller>("reminders");
 });
@@ -169,7 +169,7 @@ services.AddWiaojPolling(p => {
 By default, `Wiaoj.Polling` uses an in-process `ILeaderElector` suitable only for single-instance deployments. For multi-instance deployments, register a distributed `ILeaderElector` with `UseLeaderElector<TElector>()`:
 
 ```csharp
-services.AddWiaojPolling(p => {
+services.AddPolling(p => {
     p.UseLeaderElector<RedisLeaderElector>();
     p.AddPoller<OutboxPoller>("outbox", o => o.Leader("poller:outbox", TimeSpan.FromSeconds(15)));
 });
@@ -197,7 +197,7 @@ Handlers must observe their `CancellationToken` to unwind cleanly.
 Health checks are opt-in via `Microsoft.Extensions.Diagnostics.HealthChecks`:
 
 ```csharp
-services.AddHealthChecks().AddWiaojPolling(configure: o => {
+services.AddHealthChecks().AddPolling(configure: o => {
     o.DegradedErrorThreshold = 1;
     o.UnhealthyErrorThreshold = 3;
     o.StallTolerance = TimeSpan.FromSeconds(30);

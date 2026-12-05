@@ -15,10 +15,10 @@ package is not in the repository publishing solution.
 
 ## Usage
 
-Register `Tyto.Locking` (`IDistributedLockManager`) and enable the elector inside `AddWiaojPolling`:
+Register `Tyto.Locking` (`IDistributedLockManager`) and enable the elector inside `AddPolling`:
 
 ```csharp
-services.AddWiaojPolling(p => {
+services.AddPolling(p => {
     p.UseTytoLeaderElector();
 
     p.AddPoller<OutboxPoller>("outbox", o => {

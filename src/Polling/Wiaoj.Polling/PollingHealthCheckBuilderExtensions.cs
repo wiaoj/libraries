@@ -8,15 +8,15 @@ namespace Microsoft.Extensions.DependencyInjection;
 #pragma warning restore IDE0130 // Namespace does not match folder structure
 
 public static class PollingHealthCheckBuilderExtensions {
-    public static IHealthChecksBuilder AddWiaojPolling(
+    public static IHealthChecksBuilder AddPolling(
         this IHealthChecksBuilder builder,
         Action<PollingHealthCheckOptions> configure) {
         Preca.ThrowIfNull(builder);
         Preca.ThrowIfNull(configure);
-        return builder.AddWiaojPolling("wiaoj-polling", configure, null, null, null);
+        return builder.AddPolling("wiaoj-polling", configure, null, null, null);
     }
 
-    public static IHealthChecksBuilder AddWiaojPolling(
+    public static IHealthChecksBuilder AddPolling(
         this IHealthChecksBuilder builder,
         string name = "wiaoj-polling",
         Action<PollingHealthCheckOptions>? configure = null,

@@ -100,8 +100,10 @@ trimming/AOT compatibility; this does not certify all decorator or reflection AP
 The [package smoke](../../../.github/package-smoke/di-registration/run.sh) packs
 the candidate and compares the same service graph and lifetimes in two clean
 consumers: one executes ordinary JIT scanning, and the other runs the published
-Linux x64 Native AOT executable using only explicit registration. The latter
-restores the candidate dependency without exercising its scanning API. Run
+Linux x64 Native AOT executable using only explicit registration. An additional
+compile-only consumer verifies that calling the packaged `Scan` API with trim
+analysis enabled produces IL2026 at the call site. The unsupported scanner is
+not executed in that check. Run
 `bash .github/package-smoke/di-registration/run.sh` on Linux x64 with the pinned
 SDK and the Native AOT C toolchain. The optional argument is an absolute offline
 NuGet feed directory with the required SDK/runtime dependencies.
