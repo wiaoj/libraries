@@ -76,6 +76,36 @@ services.Decorate<IUserService>((innerService, provider) => {
 });
 ```
 
+## Assembly scanning and Native AOT
+
+`services.Scan(...)` discovers exported types and their interfaces at runtime. Use
+it on ordinary, untrimmed JIT hosts. Assembly scanning is **not supported** in
+trimmed or Native AOT apps: types and constructors can be removed. The package's
+`IsAotCompatible` metadata is not a guarantee about the scanning API.
+
+Keep the same implementation types and lifetimes, but register them explicitly in
+the AOT application's composition root. For example, replace a scan that
+registers these interfaces as singleton, scoped and transient respectively with:
+
+```csharp
+services.AddSingleton<ISingletonProbe, SingletonProbe>();
+services.AddScoped<IScopedProbe, ScopedProbe>();
+services.AddTransient<ITransientProbe, TransientProbe>();
+```
+
+With explicit registrations the container can resolve the known service types
+without enumerating assemblies. Check each separate feature you use for
+trimming/AOT compatibility; this does not certify all decorator or reflection APIs.
+
+The [package smoke](../../../.github/package-smoke/di-registration/run.sh) packs
+the candidate and compares the same service graph and lifetimes in two clean
+consumers: one executes ordinary JIT scanning, and the other runs the published
+Linux x64 Native AOT executable using only explicit registration. The latter
+restores the candidate dependency without exercising its scanning API. Run
+`bash .github/package-smoke/di-registration/run.sh` on Linux x64 with the pinned
+SDK and the Native AOT C toolchain. The optional argument is an absolute offline
+NuGet feed directory with the required SDK/runtime dependencies.
+
 ## 🔧 How It Works (Technical Details)
 
 When you call `Decorate<TService, TDecorator>()`, the library performs the following steps:
