@@ -31,6 +31,7 @@ public sealed class WebhookReceiverEndpointFilter<TEvent> : IEndpointFilter wher
         Preca.ThrowIfNull(metadata);
         this._metadata = metadata;
         this._delegateHandler = delegateHandler;
+        metadata.HasInlineHandler = delegateHandler is not null;
     }
 
     /// <inheritdoc/>
@@ -41,7 +42,8 @@ public sealed class WebhookReceiverEndpointFilter<TEvent> : IEndpointFilter wher
         ILogger logger = sp.GetRequiredService<ILogger<WebhookReceiverEndpointFilter<TEvent>>>();
         IWebhookEventRegistry eventRegistry = sp.GetRequiredService<IWebhookEventRegistry>();
         ISerializer<WebhookSerializerKey> serializer = sp.GetRequiredService<ISerializer<WebhookSerializerKey>>();
-        IIdempotencyStore? idempotencyStore = sp.GetService<IIdempotencyStore>();
+        string? ownedScope = this._metadata.OwnedIdempotencyScope;
+        IIdempotencyStore? idempotencyStore = ownedScope is null ? sp.GetService<IIdempotencyStore>() : null;
         TimeProvider timeProvider = sp.GetService<TimeProvider>() ?? TimeProvider.System;
         IOptions<WebhookInboundOptions> inboundOptions = sp.GetRequiredService<IOptions<WebhookInboundOptions>>();
 
@@ -172,6 +174,26 @@ public sealed class WebhookReceiverEndpointFilter<TEvent> : IEndpointFilter wher
             }
             activity?.SetStatus(ActivityStatusCode.Error, "Deserialization failed");
             return WebhookReceiverResponses.DeserializationFailed(eventName, httpContext.Request.Path);
+        }
+
+        if(ownedScope is not null) {
+            if(this._delegateHandler is not null) {
+                throw new InvalidOperationException("Owned webhook idempotency requires a class-based receiver handler.");
+            }
+            IWebhookReceiverHandler<TEvent> handler = sp.GetRequiredService<IWebhookReceiverHandler<TEvent>>();
+            return await OwnedInboundIdempotency.InvokeAsync(httpContext, logger, policy, ownedScope, rawPayload, timeProvider, async key => {
+                WebhookReceiverContext<TEvent> ownedContext = new() {
+                    HttpContext = httpContext,
+                    Payload = payload,
+                    EventType = eventName,
+                    IdempotencyKey = key,
+                    Signature = parsedSignature,
+                    RawBody = rawPayload.ToArray(),
+                    Headers = httpContext.Request.Headers
+                };
+                using IDisposable ownedCausality = WebhookCausalityScope.Begin(causality);
+                await handler.HandleAsync(ownedContext, httpContext.RequestAborted).ConfigureAwait(false);
+            }).ConfigureAwait(false);
         }
 
         WebhookReceiverContext<TEvent> receiverContext = new() {

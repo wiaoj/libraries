@@ -6,6 +6,8 @@
 public sealed class WebhookHubMetadata {
     private readonly Dictionary<string, WebhookHubRegistration> _registrations = new(StringComparer.OrdinalIgnoreCase);
 
+    internal string? OwnedIdempotencyScope { get; set; }
+
     /// <summary>Gets or sets the policy name inherited by the hub endpoint.</summary>
     public string? PolicyName { get; set; }
 
@@ -63,6 +65,9 @@ public sealed class WebhookHubMetadata {
     /// <param name="registration">The event registration descriptor.</param>
     public void AddRegistration(WebhookHubRegistration registration) {
         Preca.ThrowIfNull(registration);
+        if(this.OwnedIdempotencyScope is not null && registration.DelegateHandler is not null) {
+            throw new InvalidOperationException("Owned webhook idempotency requires class-based receiver handlers.");
+        }
         this._registrations[registration.EventName] = registration;
     }
 

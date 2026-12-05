@@ -41,20 +41,20 @@ public static class RandomExtensions {
         /// The range is inclusive of the minimum value and exclusive of the maximum value.
         /// </summary> 
         /// <param name="minValue">The inclusive lower bound of the random number returned.</param>
-        /// <param name="maxValue">The exclusive upper bound of the random number returned.</param>
-        /// <returns>A double-precision floating-point number greater than or equal to minValue and less than maxValue.</returns>
+        /// <param name="maxValue">The upper bound used to scale the sample.</param>
+        /// <returns>The scaled sample. Equal bounds return that bound; floating-point rounding can reach the upper bound.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public double NextDouble(double minValue, double maxValue) {
             return random.NextDouble() * (maxValue - minValue) + minValue;
         }
 
-        /// <summary>Returns a random integer from the range, including both endpoints.</summary>
+        /// <summary>Returns a random integer including both endpoints. The upper bound must be below <see cref="int.MaxValue"/>.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public int Next(Range<int> range) {
             return random.Next(range.Min, range.Max + 1);
         }
 
-        /// <summary>Returns a random double between the range bounds, including the lower bound but not the upper bound.</summary>
+        /// <summary>Scales a random double to the supplied bounds. Equal bounds return that bound; floating-point rounding can reach the upper bound.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public double Next(Range<double> range) {
             return random.NextDouble(range.Min, range.Max);
