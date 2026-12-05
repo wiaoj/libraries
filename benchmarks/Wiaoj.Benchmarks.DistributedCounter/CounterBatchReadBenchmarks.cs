@@ -36,9 +36,16 @@ public class CounterBatchReadBenchmarks {
 
         // Check the real service path and warm the pool outside measurement.
         CounterValueCollection values = this.GetValues().AsTask().GetAwaiter().GetResult();
-        if(values.Count != this.BatchSize || values[this._names[0]].Value != 1 ||
-            values[this._names[^1]].Value != this.BatchSize) {
-            throw new InvalidOperationException("Batch setup did not read the seeded values.");
+        if(values.Count != this.BatchSize) {
+            throw new InvalidOperationException($"Batch setup expected {this.BatchSize} values, got {values.Count}.");
+        }
+
+        for(int index = 0; index < this._names.Length; index++) {
+            string name = this._names[index];
+            long actual = values[name].Value;
+            if(actual != index + 1) {
+                throw new InvalidOperationException($"Batch setup expected {index + 1} for {name}, got {actual}.");
+            }
         }
     }
 

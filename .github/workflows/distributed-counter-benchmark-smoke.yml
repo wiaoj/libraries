@@ -50,14 +50,14 @@ jobs:
           dotnet run --project benchmarks/Wiaoj.Benchmarks.DistributedCounter -c Release --no-build -- \
             --redis-workload "127.0.0.1:$REDIS_PORT" 2 1,4 16,64 | tee redis-workload.log
           test "$(grep -Fc '"type":"result"' redis-workload.log)" -eq 8
-      - name: Measure CounterKey formatting allocations
+      - name: Measure CounterKey formatting and public batch read allocations
         shell: bash
         run: |
           set -o pipefail
           dotnet run --project benchmarks/Wiaoj.Benchmarks.DistributedCounter -c Release --no-build -- \
-            --filter '*CounterKeyFormatting*' --job Short \
-            --artifacts formatting-short-artifacts | tee formatting-short.log
-          grep -F 'executed benchmarks: 8' formatting-short.log
+            --filter '*CounterKeyFormatting*' '*CounterBatchRead*' --job Short \
+            --artifacts allocation-short-artifacts | tee allocation-short.log
+          grep -F 'executed benchmarks: 11' allocation-short.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ !cancelled() }}
         with:
@@ -66,7 +66,7 @@ jobs:
             benchmark-dry.log
             benchmark-smoke-artifacts/results/
             redis-workload.log
-            formatting-short.log
-            formatting-short-artifacts/results/
+            allocation-short.log
+            allocation-short-artifacts/results/
           if-no-files-found: ignore
           retention-days: 7
