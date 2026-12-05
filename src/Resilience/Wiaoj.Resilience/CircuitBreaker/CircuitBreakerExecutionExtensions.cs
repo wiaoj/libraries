@@ -215,6 +215,7 @@ public static class CircuitBreakerExecutionExtensions {
             throw;
         }
         catch {
+            cancellationToken.ThrowIfCancellationRequested();
             return fallbackValue;
         }
     }
@@ -254,6 +255,7 @@ public static class CircuitBreakerExecutionExtensions {
             throw;
         }
         catch(Exception ex) {
+            cancellationToken.ThrowIfCancellationRequested();
             return await fallbackFactory(ex, cancellationToken).ConfigureAwait(false);
         }
     }
@@ -285,6 +287,7 @@ public static class CircuitBreakerExecutionExtensions {
         } catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested) {
             throw;
         } catch {
+            cancellationToken.ThrowIfCancellationRequested();
             return fallbackValue;
         }
     }
@@ -318,6 +321,7 @@ public static class CircuitBreakerExecutionExtensions {
         } catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested) {
             throw;
         } catch(Exception exception) {
+            cancellationToken.ThrowIfCancellationRequested();
             return await fallbackFactory(exception, cancellationToken).ConfigureAwait(false);
         }
     }
