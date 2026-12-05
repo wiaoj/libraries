@@ -23,7 +23,7 @@ internal sealed class ResultEndpointFilter : IEndpointFilter {
             }
 
             if(wiaojResult is IResultPayload payload && payload.TryGetUntypedPayload(out object? value)) {
-                return TypedResults.Ok(value);
+                return NullPayloadHttpResult.OkWithPayload(value);
             }
 
             return TypedResults.NoContent();

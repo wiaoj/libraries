@@ -34,6 +34,6 @@ public interface IResult {
 }
 
 internal interface IResultPayload {
-    // True indicates that a non-null payload is available.
-    bool TryGetUntypedPayload([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out object? value);
+    // True distinguishes a successful payload (including null) from the absence of a payload.
+    bool TryGetUntypedPayload(out object? value);
 }

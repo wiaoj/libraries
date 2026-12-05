@@ -13,11 +13,62 @@ namespace Wiaoj.Results;
 /// </summary>
 /// <typeparam name="TValue">The type of the underlying success value.</typeparam>
 [JsonConverter(typeof(ResultJsonConverterFactory))]
-public readonly record struct Result<TValue> : IResult, IResultPayload {
-    private readonly TValue? _value;
+[Union]
+public readonly record struct Result<TValue> : IResult, IResultPayload, Result<TValue>.IUnionMembers {
+    private const byte SuccessTag = 1;
+    private const byte FailureTag = 2;
+    private readonly Success<TValue> _success;
     private readonly Error _singleError;
     private readonly ReadOnlyCollection<Error>? _multipleErrors;
-    private readonly bool _isSuccess;
+    private readonly byte _tag;
+
+    private bool _isSuccess => this._tag == SuccessTag;
+    private TValue _value => this._success.Value;
+
+    /// <summary>Defines the C# 15 union cases without replacing the typed <see cref="Result{TValue}.Value"/> property.</summary>
+    public interface IUnionMembers {
+        /// <summary>Creates a result from a tagged success.</summary>
+        static Result<TValue> Create(Success<TValue> value) => new(value);
+
+        /// <summary>Creates a result from a tagged failure.</summary>
+        static Result<TValue> Create(Failure value) => new(value);
+
+        /// <summary>Gets the boxed case, or null when uninitialized.</summary>
+        object? Value { get; }
+
+        /// <summary>Gets whether a case is present, independently of the success payload.</summary>
+        bool HasValue { get; }
+
+        /// <summary>Attempts to read the success case without boxing.</summary>
+        bool TryGetValue(out Success<TValue> value);
+
+        /// <summary>Attempts to read the failure case without boxing.</summary>
+        bool TryGetValue(out Failure value);
+    }
+
+    object? IUnionMembers.Value => this._tag switch {
+        SuccessTag => this._success,
+        FailureTag => this.GetFailureCase(),
+        _ => null,
+    };
+
+    bool IUnionMembers.HasValue => this._tag != 0;
+
+    bool IUnionMembers.TryGetValue(out Success<TValue> value) {
+        value = this._success;
+        return this._isSuccess;
+    }
+
+    bool IUnionMembers.TryGetValue(out Failure value) {
+        if(this._tag == FailureTag) {
+            value = this.GetFailureCase();
+            return true;
+        }
+        value = default;
+        return false;
+    }
+
+    private Failure GetFailureCase() => new(this._singleError, this._multipleErrors);
 
     /// <summary>
     /// Gets a value indicating whether the result represents a failure.
@@ -38,7 +89,7 @@ public readonly record struct Result<TValue> : IResult, IResultPayload {
     }
 
     /// <summary>
-    /// Gets the success value.
+    /// Gets the success value, which may be null when <typeparamref name="TValue"/> is nullable.
     /// </summary>
     /// <exception cref="InvalidOperationException">
     /// Thrown when <see cref="IsFailure"/> is <see langword="true"/> or the result is uninitialized.
@@ -50,13 +101,13 @@ public readonly record struct Result<TValue> : IResult, IResultPayload {
             if(!this._isSuccess)
                 ThrowValueOnFailureException();
 
-            return this._value!;
+            return this._value;
         }
     }
 
-    bool IResultPayload.TryGetUntypedPayload([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out object? value) {
-        if(this._isSuccess && typeof(TValue) != typeof(Success) && this._value is { } payload) {
-            value = payload;
+    bool IResultPayload.TryGetUntypedPayload(out object? value) {
+        if(this._isSuccess && typeof(TValue) != typeof(Success)) {
+            value = this._value;
             return true;
         }
 
@@ -118,33 +169,28 @@ public readonly record struct Result<TValue> : IResult, IResultPayload {
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private Result(TValue value) {
-        // A "value constructor" can still produce a failure: a value was promised to the caller, so a
-        // null here is a broken contract rather than a legitimate empty success. Both public success
-        // entry points (the implicit operator and Success) route through this constructor, so the check
-        // lives in one place and any future success path inherits it. `value is null` on an unconstrained
-        // generic never boxes a value type, so a non-nullable default (Result<int> from 0) stays a
-        // success: zero is a value, not an absence.
-        if(value is null) {
-            this._isSuccess = false;
-            this._value = default;
-            this._singleError = Error.Unexpected(
-                "Result.NullValue",
-                "A success value was promised, but the provided value is null.");
-            this._multipleErrors = null;
-        }
-        else {
-            this._isSuccess = true;
-            this._value = value;
-            this._singleError = default;
-            this._multipleErrors = null;
-        }
+    private Result(TValue value) : this(new Success<TValue>(value)) { }
+
+    private Result(Success<TValue> value) {
+        this._tag = SuccessTag;
+        this._success = value;
+        this._singleError = default;
+        this._multipleErrors = null;
+    }
+
+    internal static Result<TValue> FromSuccessCase(Success<TValue> value) => new(value);
+
+    private Result(Failure value) {
+        this._tag = FailureTag;
+        this._success = default;
+        this._singleError = value.FirstError;
+        this._multipleErrors = value.MultipleErrors;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private Result(Error error) {
-        this._isSuccess = false;
-        this._value = default;
+        this._tag = FailureTag;
+        this._success = default;
         this._singleError = error;
         this._multipleErrors = null;
     }
@@ -153,8 +199,8 @@ public readonly record struct Result<TValue> : IResult, IResultPayload {
         if(errors is null || errors.Count == 0)
             ThrowEmptyErrorListException();
 
-        this._isSuccess = false;
-        this._value = default;
+        this._tag = FailureTag;
+        this._success = default;
 
         if(errors.Count == 1) {
             this._singleError = errors[0];
@@ -174,8 +220,8 @@ public readonly record struct Result<TValue> : IResult, IResultPayload {
     /// propagating a failure through <c>Map</c>/<c>Then</c> does not rebuild the list on every hop.
     /// </summary>
     private Result(ReadOnlyCollection<Error> ownedErrors) {
-        this._isSuccess = false;
-        this._value = default;
+        this._tag = FailureTag;
+        this._success = default;
         this._singleError = default;
         this._multipleErrors = ownedErrors;
     }
@@ -191,7 +237,7 @@ public readonly record struct Result<TValue> : IResult, IResultPayload {
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool TryGetValue([MaybeNullWhen(false)] out TValue value) {
         if(this._isSuccess) {
-            value = this._value!;
+            value = this._value;
             return true;
         }
 
@@ -219,9 +265,7 @@ public readonly record struct Result<TValue> : IResult, IResultPayload {
     // ── Implicit operators ────────────────────────────────────────────────────
 
     /// <summary>
-    /// Implicitly converts a value to a <see cref="Result{TValue}"/>. A non-null value yields a successful
-    /// result; a <see langword="null"/> value (for a reference type or a nullable value type) yields a failed
-    /// result carrying the <c>Result.NullValue</c> error, since a value was promised but is absent.
+    /// Implicitly converts a value to a successful <see cref="Result{TValue}"/>, including null for a nullable payload.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static implicit operator Result<TValue>(TValue value) {
@@ -249,16 +293,15 @@ public readonly record struct Result<TValue> : IResult, IResultPayload {
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static implicit operator Result<TValue>(Error[] errors) {
-        // The copy is made here, so the read-only shell can adopt it: nobody outside holds the backing list.
-        return new(new ReadOnlyCollection<Error>([.. errors]));
+        if(errors is null || errors.Length == 0)
+            ThrowEmptyErrorListException();
+        return new(Failure.From(errors));
     }
 
     // ── Factory methods ───────────────────────────────────────────────────────
 
     /// <summary>
-    /// Creates a <see cref="Result{TValue}"/> from the specified value. A non-null value produces a successful
-    /// result; a <see langword="null"/> value (for a reference type or a nullable value type) produces a failed
-    /// result carrying the <c>Result.NullValue</c> error, matching the implicit conversion.
+    /// Creates a successful <see cref="Result{TValue}"/> from the specified value, which may be null for a nullable payload.
     /// </summary>
     [Pure]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -276,7 +319,7 @@ public readonly record struct Result<TValue> : IResult, IResultPayload {
     public TResult Match<TResult>(
         Func<TValue, TResult> onValue,
         Func<IReadOnlyList<Error>, TResult> onError) {
-        return !this._isSuccess ? onError(this.Errors) : onValue(this._value!);
+        return !this._isSuccess ? onError(this.Errors) : onValue(this._value);
     }
 
     /// <summary>
@@ -287,7 +330,7 @@ public readonly record struct Result<TValue> : IResult, IResultPayload {
         Action<TValue> onValue,
         Action<IReadOnlyList<Error>> onError) {
         if(!this._isSuccess) onError(this.Errors);
-        else onValue(this._value!);
+        else onValue(this._value);
     }
 
     /// <summary>
@@ -297,7 +340,7 @@ public readonly record struct Result<TValue> : IResult, IResultPayload {
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public Result<TNextValue> Then<TNextValue>(Func<TValue, Result<TNextValue>> next) {
         if(!this._isSuccess) return ToFailure<TNextValue>();
-        return next(this._value!);
+        return next(this._value);
     }
 
     /// <summary>
@@ -307,7 +350,7 @@ public readonly record struct Result<TValue> : IResult, IResultPayload {
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public Result<TNew> Map<TNew>(Func<TValue, TNew> mapper) {
         if(!this._isSuccess) return ToFailure<TNew>();
-        return mapper(this._value!);
+        return mapper(this._value);
     }
 
     /// <summary>
@@ -315,7 +358,7 @@ public readonly record struct Result<TValue> : IResult, IResultPayload {
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public Result<TValue> Do(Action<TValue> action) {
-        if(this._isSuccess) action(this._value!);
+        if(this._isSuccess) action(this._value);
         return this;
     }
 
@@ -351,7 +394,7 @@ public readonly record struct Result<TValue> : IResult, IResultPayload {
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public Result<TValue> Ensure(Func<TValue, bool> predicate, Error error) {
         if(!this._isSuccess) return this;
-        if(!predicate(this._value!)) return error;
+        if(!predicate(this._value)) return error;
         return this;
     }
 
@@ -397,7 +440,7 @@ public readonly record struct Result<TValue> : IResult, IResultPayload {
     public bool Equals(Result<TValue> other) {
         if(this._isSuccess != other._isSuccess) return false;
         return this._isSuccess
-            ? EqualityComparer<TValue>.Default.Equals(this._value!, other._value!)
+            ? EqualityComparer<TValue>.Default.Equals(this._value, other._value)
             : this.Errors.SequenceEqual(other.Errors);
     }
 
@@ -424,7 +467,7 @@ public readonly record struct Result<TValue> : IResult, IResultPayload {
     public Result<TValue> Consume(Action<TValue> action) {
         if(this._isSuccess) {
             using(this._value as IDisposable) {
-                action(this._value!);
+                action(this._value);
             }
         }
         return this;
@@ -441,12 +484,12 @@ public readonly record struct Result<TValue> : IResult, IResultPayload {
 
         if(this._value is IAsyncDisposable asyncDisposable) {
             await using(asyncDisposable.ConfigureAwait(false)) {
-                await action(this._value!, cancellationToken).ConfigureAwait(false);
+                await action(this._value, cancellationToken).ConfigureAwait(false);
             }
         }
         else {
             using(this._value as IDisposable) {
-                await action(this._value!, cancellationToken).ConfigureAwait(false);
+                await action(this._value, cancellationToken).ConfigureAwait(false);
             }
         }
     }

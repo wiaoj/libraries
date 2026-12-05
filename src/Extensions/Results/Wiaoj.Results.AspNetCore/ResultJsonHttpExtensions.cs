@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Wiaoj.Results.AspNetCore.Internal;
 
 namespace Wiaoj.Results.AspNetCore;
 
@@ -45,7 +46,10 @@ public static class ResultJsonHttpExtensions {
             return TypedResults.StatusCode(onSuccessStatusCode);
         }
 
-        return TypedResults.Json(result.Value, valueTypeInfo, statusCode: onSuccessStatusCode);
+        TValue value = result.Value;
+        return value is null
+            ? NullPayloadHttpResult.ForStatus(onSuccessStatusCode)
+            : TypedResults.Json(value, valueTypeInfo, statusCode: onSuccessStatusCode);
     }
 
     /// <summary>
@@ -56,6 +60,16 @@ public static class ResultJsonHttpExtensions {
         JsonTypeInfo<ProblemDetails> problemTypeInfo) {
         ArgumentNullException.ThrowIfNull(problemTypeInfo);
 
+        return result.IsSuccess
+            ? TypedResults.NoContent()
+            : WriteProblem(result.ToTypedProblemDetails(instance: null), problemTypeInfo);
+    }
+
+    /// <summary>Writes a non-generic success as 204, or a problem with explicit metadata.</summary>
+    public static Microsoft.AspNetCore.Http.IResult ToJsonHttpResult(
+        this Result result,
+        JsonTypeInfo<ProblemDetails> problemTypeInfo) {
+        ArgumentNullException.ThrowIfNull(problemTypeInfo);
         return result.IsSuccess
             ? TypedResults.NoContent()
             : WriteProblem(result.ToTypedProblemDetails(instance: null), problemTypeInfo);
