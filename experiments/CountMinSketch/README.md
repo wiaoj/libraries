@@ -106,14 +106,10 @@ on this host, not a throughput or allocation acceptance guarantee.
 
 ## Deliberately deferred
 
-1. **Top-K candidates:** a CMS query estimates the count of a key supplied by
-   the caller; it cannot enumerate or discover keys. Add an independently
-   bounded candidate tracker (for example, deterministic Space-Saving with a
-   stable tie-break), then optionally score its candidates with CMS. Test
-   capacity, replacement, ties, false positives/negatives and recall against
-   exact counts. Candidate objects and their byte identity/ownership need
-   explicit limits. Do not advertise mergeable Top-K until candidate-set
-   merge and partitioned accuracy are tested independently.
+1. **Top-K candidates:** a CMS query still cannot enumerate keys. The separate
+   [Space-Saving experiment](TOP-K.md) tracks candidates without injecting key
+   storage or Top-K semantics into the Count-Min Sketch. Cross-shard candidate
+   merge and combined CMS rescoring are not designed in this slice.
 2. Conservative updates and time decay/windows require their own aggregation
    and overflow/epoch semantics. Do not reuse this cellwise merge blindly.
 3. Concurrency, pooling, persistence, DI, solution wiring, packaging and
