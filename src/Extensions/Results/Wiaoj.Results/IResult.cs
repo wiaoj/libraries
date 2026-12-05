@@ -32,3 +32,8 @@ public interface IResult {
     /// </summary>
     IReadOnlyList<Error> Errors { get; }
 }
+
+internal interface IResultPayload {
+    // A successful payload may itself be null; the return value distinguishes it from no payload.
+    bool TryGetUntypedPayload(out object? value);
+}
