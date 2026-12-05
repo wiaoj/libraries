@@ -26,6 +26,21 @@ unmatched machines or workloads.
   in-memory storage, at 1, 16 and 128 keys. This measures the whole public call,
   including result and grouping allocations, not just the rented buffers.
   There is no promise that the whole result-producing path allocates 0 bytes.
+  The service rents scratch key/value arrays, not the caller-owned result
+  dictionary. Setup validates the result cardinality and every seeded value
+  before measurement.
+
+To collect measured public batch results in isolation:
+
+```shell
+dotnet run --project benchmarks/Wiaoj.Benchmarks.DistributedCounter -c Release -- --filter '*CounterBatchRead*' --job Short
+```
+
+The targeted workflow also measures these three batch sizes with `Short`.
+Compare the `Allocated` managed bytes per public batch separately from the
+Gen0/Gen1/Gen2 collection columns; a zero or absent collection count does not
+mean zero managed allocation. This is a warmed in-memory baseline, not a
+Redis allocation measurement or a pass/fail allocation target.
 
 ## Completed work under one hot key
 
