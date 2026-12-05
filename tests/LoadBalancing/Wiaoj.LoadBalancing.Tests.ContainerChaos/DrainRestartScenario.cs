@@ -206,9 +206,10 @@ public sealed class DrainRestartScenario(ITestOutputHelper output) {
                 .WithEnvironment("ASPNETCORE_HTTP_PORTS", Port.ToString(System.Globalization.CultureInfo.InvariantCulture))
                 .WithEnvironment("FIXTURE_BACKEND_NAME", id.Value)
                 .WithEnvironment("FIXTURE_CONTROL_KEY", _key)
-                .WithResourceMapping(new FileInfo(Path.Combine(files, assembly + ".dll")), $"/fixture/{assembly}.dll")
-                .WithResourceMapping(new FileInfo(Path.Combine(files, assembly + ".deps.json")), $"/fixture/{assembly}.deps.json")
-                .WithResourceMapping(new FileInfo(Path.Combine(files, assembly + ".runtimeconfig.json")), $"/fixture/{assembly}.runtimeconfig.json")
+                // The file-to-directory overload retains each source filename in /fixture/.
+                .WithResourceMapping(FilePath.Of(Path.Combine(files, assembly + ".dll")), DirectoryPath.Of("/fixture/"))
+                .WithResourceMapping(FilePath.Of(Path.Combine(files, assembly + ".deps.json")), DirectoryPath.Of("/fixture/"))
+                .WithResourceMapping(FilePath.Of(Path.Combine(files, assembly + ".runtimeconfig.json")), DirectoryPath.Of("/fixture/"))
                 .WithEntrypoint("dotnet")
                 .WithCommand($"/fixture/{assembly}.dll")
                 .WithWaitStrategy(Wait.ForUnixContainer().UntilHttpRequestIsSucceeded(check =>
