@@ -85,12 +85,13 @@ jobs:
           }
           $projects = @($projects | Where-Object { $_ -cne $fixture })
           $tracked = @($tracked | Where-Object { $_ -cne $fixture })
-          # These Load Balancing experiments are intentionally run by their explicit entry points.
+          # These opt-in suites and fixtures are run by their explicit entry points.
           $optIn = @(
             'tests/LoadBalancing/Wiaoj.LoadBalancing.Tests.Chaos/Wiaoj.LoadBalancing.Tests.Chaos.csproj'
             'tests/LoadBalancing/Wiaoj.LoadBalancing.Tests.ResiliencePilot/Wiaoj.LoadBalancing.Tests.ResiliencePilot.csproj'
             'tests/LoadBalancing/Wiaoj.LoadBalancing.Tests.ContainerChaos/Wiaoj.LoadBalancing.Tests.ContainerChaos.csproj'
             'tests/LoadBalancing/Wiaoj.LoadBalancing.ContainerBackend/Wiaoj.LoadBalancing.ContainerBackend.csproj'
+            'tests/RateLimiting/Wiaoj.RateLimiting.Tests.RedisComposition/Wiaoj.RateLimiting.Tests.RedisComposition.csproj'
           )
           foreach ($project in $optIn) {
             if (@($tracked | Where-Object { $_ -ceq $project }).Count -ne 1 -or
