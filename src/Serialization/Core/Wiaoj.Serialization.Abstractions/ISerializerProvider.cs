@@ -39,7 +39,9 @@ public interface ISerializerProvider {
     /// <exception cref="InvalidOperationException">Thrown by the default DI provider when no serializer is registered for the key.</exception>
     ISerializer? GetSerializer([NotNull] Type keyType);
 
+    /// <summary>Gets the serializer for a key type known at run time; a missing registration is an error.</summary>
     ISerializer GetRequiredSerializer([NotNull] Type keyType);
 
+    /// <summary>Gets the serializer for a key, or null if the key has no registration.</summary>
     ISerializer<TKey>? TryGetSerializer<TKey>() where TKey : notnull, ISerializerKey; 
 }

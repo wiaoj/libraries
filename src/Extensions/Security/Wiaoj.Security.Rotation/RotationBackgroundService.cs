@@ -27,6 +27,11 @@ public sealed class RotationBackgroundService<TContext>(IServiceScopeFactory sco
     private readonly KeyRotationOptions _options = options.Value;
     private readonly string _ctx = SecretContextName<TContext>.Value;
 
+    /// <summary>
+    /// Checks for rotation at startup, then waits for the configured normal or retry interval.
+    /// </summary>
+    /// <param name="stoppingToken">The host token that stops the background loop.</param>
+    /// <returns>The task representing the lifetime of the rotation loop.</returns>
     protected override async Task ExecuteAsync(CancellationToken stoppingToken) {
         logger.LogInformation(
             "[{Ctx}] Rotation background service started. " +

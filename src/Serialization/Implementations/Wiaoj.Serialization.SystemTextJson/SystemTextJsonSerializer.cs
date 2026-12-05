@@ -5,6 +5,7 @@ using System.Text.Json;
 
 namespace Wiaoj.Serialization.SystemTextJson;
 
+/// <summary>Serializes values as JSON using System.Text.Json, including asynchronous reading and writing of JSON arrays.</summary>
 [UnconditionalSuppressMessage("ReflectionAnalysis", "IL2026:RequiresUnreferencedCode",
     Justification = "Native AOT and trimming compatibility are supported when JsonSerializerOptions is configured with a JsonSerializerContext or IJsonTypeInfoResolver.")]
 [UnconditionalSuppressMessage("Aot", "IL3050:RequiresDynamicCode",

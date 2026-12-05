@@ -73,6 +73,7 @@ public static class BsonSerializerExtensions {
             ));
     }
 
+    /// <summary>Registers keyed BSON serialization with explicit write arguments and default reader and writer configuration.</summary>
     public static ISerializerConfigurator<TKey> UseBson<TKey>(
        this ISerializationBuilder builder,
        BsonSerializationArgs serializationArgs)
@@ -80,6 +81,7 @@ public static class BsonSerializerExtensions {
         return builder.UseBson<TKey>(null, null, serializationArgs);
     }
 
+    /// <summary>Registers default BSON serialization with explicit write arguments and default reader and writer configuration.</summary>
     public static ISerializerConfigurator<KeylessRegistration> UseBson(
         this ISerializationBuilder builder,
         BsonSerializationArgs serializationArgs) {
@@ -139,6 +141,7 @@ public static class BsonSerializerExtensions {
             ));
     }
 
+    /// <summary>Registers BSON with explicit write arguments only if the key has no serializer.</summary>
     public static ISerializerConfigurator<TKey> TryUseBson<TKey>(
        this ISerializationBuilder builder,
        BsonSerializationArgs serializationArgs)
@@ -146,12 +149,14 @@ public static class BsonSerializerExtensions {
         return builder.TryUseBson<TKey>(null, null, serializationArgs);
     }
 
+    /// <summary>Registers BSON with explicit write arguments only if no default serializer exists.</summary>
     public static ISerializerConfigurator<KeylessRegistration> TryUseBson(
         this ISerializationBuilder builder,
         BsonSerializationArgs serializationArgs) {
         return builder.TryUseBson<KeylessRegistration>(null, null, serializationArgs);
     }
 
+    /// <summary>Replaces the selected registration with a BSON serializer using the supplied context callbacks and write arguments.</summary>
     public static ISerializerConfigurator<TKey> UseBson<TKey>(
     this ISerializerConfigurator<TKey> configurator,
     Action<BsonSerializationContext.Builder>? serializationConfigurator = null,

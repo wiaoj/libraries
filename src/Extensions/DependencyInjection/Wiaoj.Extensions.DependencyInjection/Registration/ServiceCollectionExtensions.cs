@@ -74,7 +74,9 @@ public static class ServiceCollectionExtensions {
     /// <summary>
     /// Adds support for <see cref="Lazy{T}"/> resolution. 
     /// This allows injecting <c>Lazy&lt;IMyService&gt;</c> into constructors to delay instantiation.
-    /// Warning: Injecting <see cref="Lazy{T}"/> <see langword="where" /> <see cref="{T}" /> is a Scoped service into a Singleton service will cause a captive dependency exception when .Value is accessed.
+    /// A singleton must not use <c>Lazy&lt;T&gt;.Value</c> to resolve a scoped service.
+    /// With scope validation enabled, resolving from the root provider throws; otherwise,
+    /// the instance can outlive its intended scope.
     /// </summary>
     /// <param name="services">The service collection.</param>
     /// <returns>The service collection for chaining.</returns>

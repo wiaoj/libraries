@@ -17,8 +17,7 @@ namespace Wiaoj.Security;
 /// accepting requests.
 /// </para>
 /// <para>
-/// Registered automatically by
-/// <see cref="SecurityServiceExtensions.AddManagedSecretProtector{TContext,TDbContext}"/>.
+/// Registered automatically by the default or named <c>AddManagedProtector</c> builder registration.
 /// Runs before <see cref="RotationBackgroundService{TContext}"/>.
 /// </para>
 /// </remarks>

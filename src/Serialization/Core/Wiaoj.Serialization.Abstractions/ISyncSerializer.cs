@@ -13,6 +13,7 @@ public interface ISyncSerializer {
     /// <returns>The serialized string representation of the object.</returns>
     string SerializeToString<TValue>(TValue value);
 
+    /// <summary>Serializes a value to text using the supplied type as its serialization contract.</summary>
     string SerializeToString<TValue>(TValue value, Type type);
 
     /// <summary>

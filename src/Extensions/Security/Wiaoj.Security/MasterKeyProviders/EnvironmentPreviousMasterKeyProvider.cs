@@ -15,6 +15,10 @@ namespace Wiaoj.Security.MasterKeyProviders;
 public sealed class EnvironmentPreviousMasterKeyProvider : IPreviousMasterKeyProvider {
     private readonly string _variableName;
 
+    /// <summary>
+    /// Creates a provider that reads the previous master key for rewrapping.
+    /// </summary>
+    /// <param name="variableName">The variable containing the encoded previous key. Leave the variable unset if there is no previous key.</param>
     public EnvironmentPreviousMasterKeyProvider(string variableName = "APP_MASTER_KEY_PREVIOUS") {
         ArgumentException.ThrowIfNullOrWhiteSpace(variableName);
         this._variableName = variableName;

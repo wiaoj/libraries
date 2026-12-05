@@ -25,6 +25,16 @@ public sealed class KeyRotationService<TContext>
     private readonly string _ctx = SecretContextName<TContext>.Value;
 
     private static readonly KeyValuePair<string, object?> _ctxTag = SecurityMeter.ContextTag<TContext>();
+    /// <summary>
+    /// Creates the service that rotates this domain’s keys and reloads its protector.
+    /// </summary>
+    /// <param name="store">The store for the domain’s encryption keys.</param>
+    /// <param name="masterKeyProvider">Provides the master key used to wrap newly generated keys.</param>
+    /// <param name="protector">The protector to reload after a key change.</param>
+    /// <param name="options">The rotation, key size, and batch settings.</param>
+    /// <param name="logger">The logger for rotation status and errors.</param>
+    /// <param name="timeProvider">The clock used to determine key age and record timestamps.</param>
+    /// <param name="dataRotator">The optional service that re-encrypts application data when enabled.</param>
     public KeyRotationService(
         IEncryptionKeyStore store,
         IMasterKeyProvider masterKeyProvider,

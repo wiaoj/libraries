@@ -9,6 +9,7 @@ using Wiaoj.Security.EntityFrameworkCore;
 namespace Wiaoj.Security;
 #pragma warning restore IDE0130 // Namespace does not match folder structure
 
+/// <summary>Registers default or named encryption key stores backed by an EF Core context.</summary>
 public static class SecurityBuilderEfCoreExtensions { 
     /// <summary>
     /// Registers <see cref="EfEncryptionKeyStore{TDbContext}"/> as the
