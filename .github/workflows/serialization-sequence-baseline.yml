@@ -1,10 +1,6 @@
 name: Serialization sequence baseline
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - 'benchmarks/Wiaoj.Benchmarks.Serialization/**'
-      - '.github/workflows/serialization-sequence-baseline.yml'
 permissions:
   contents: read
 jobs:
