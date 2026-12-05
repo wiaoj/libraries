@@ -41,7 +41,10 @@ try {
         foreach ($project in $projects) {
             $name = Split-Path $project -Leaf
             $path = Join-Path $repo "src/$project/$name.csproj"
-            dotnet pack $path -c Release --no-build --no-restore --disable-build-servers -o $feed "-p:Version=$version"
+            # Restore and build this candidate's source graph here. A clean runner
+            # must not rely on test projects (or sample compilation) for its assets.
+            Write-Host "Pack isolated candidate: $name"
+            dotnet pack $path -c Release --disable-build-servers -o $feed "-p:Version=$version" -p:GeneratePackageOnBuild=false
             $package = Join-Path $feed "$name.$version.nupkg"
             $archive = [IO.Compression.ZipFile]::OpenRead($package)
             try {
@@ -68,6 +71,7 @@ try {
                 $archive.Dispose()
             }
         }
+        Write-Host "Validated isolated candidates: $($packageIds.Count)"
     } finally {
         Pop-Location
     }
