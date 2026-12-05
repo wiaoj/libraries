@@ -192,6 +192,89 @@ For a budget shared by replicas, pass your host's Redis-backed DistributedCounte
 
 The fixed window starts when the first retry is admitted. After backoff and cancellation checks, admission spends one allowance immediately before the retry strategy invokes its supplied operation. A retry cancelled during backoff consumes nothing. The `OnRetry` hook describes a scheduled candidate before the wait and may still be called for a later denial. Denial returns or rethrows the outcome that triggered the candidate. There are no refunds for races after admission or for downstream gates hidden inside the operation. Budget configuration does not make a side-effecting operation safe to retry.
 
+### Opt-in hedging trial
+
+Hedging is **off by default**. `Hedging.Start` is an explicit alternative to an automatic
+retry pipeline for an operation that is safe to replay **concurrently** against two known,
+distinct endpoints. It doesn't choose a backend, enable middleware, or add a retry strategy.
+Use it with read-only operations whose semantics permit the same request to be in flight
+twice. An idempotency key by itself isn't an assurance that concurrent replay is safe.
+
+```csharp
+// Configure a shared budget once per app-owned dependency scope.
+IRetryBudget readBudget = RetryBudget.Local(10, TimeSpan.FromSeconds(30), TimeProvider.System);
+HedgeOptions options = new(TimeSpan.FromMilliseconds(75), TimeSpan.FromSeconds(1),
+    TimeProvider.System, readBudget);
+
+HedgeExecution<ReadReply> execution = Hedging.Start<ReadReply>(
+    HedgeReplaySafety.ReplaySafe,
+    new("catalog-primary", ct => ReadOnceAsync(client, primaryOrigin, ct)),
+    new("catalog-replica", ct => ReadOnceAsync(client, replicaOrigin, ct)),
+    options,
+    static reply => reply.StatusCode switch {
+        429 => HedgeOutcome.QuotaRejected,
+        200 => HedgeOutcome.Accept,
+        _ => HedgeOutcome.Reject,
+    },
+    cancellationToken);
+
+ReadReply selected = await execution.Result;
+// Await execution.Drained separately when shutting down or disposing resources shared by the attempts.
+```
+
+- Start one primary immediately. The secondary may start only after the configured delay and
+  only while there is total time remaining. The budget doesn't spend on the primary; admission
+  is requested immediately before the extra attempt. Denial keeps the primary outcome.
+  A budget callback failure stops selection and doesn't start the secondary. If admission
+  races with cancellation, deadline, or a conclusive outcome, an already-spent allowance
+  isn't refunded, and a now-unneeded secondary doesn't start.
+- First observed acceptable outcome wins. If both are available at the same arbitration,
+  a confirmed quota rejection wins; otherwise the primary breaks an acceptable tie. Return
+  a confirmed quota rejection rather than routing around it. A quota rejection observed
+  before dispatch stops any further attempt; an already-dispatched or racing attempt can
+  only be asked to cancel. A late outcome never overrides the published result. If both
+  attempts fail or return rejected outcomes, preserve the primary result or exception.
+- Caller cancellation takes precedence when observed with the deadline. On either, the
+  coordinator stops waiting and requests cancellation of outstanding work. It doesn't
+  force an attempt, its remote server, or a budget callback to stop. `execution.Drained`
+  settles after started callbacks actually stop, including late faults the coordinator
+  observes. A callback that ignores cancellation can leave it pending indefinitely.
+- Each attempt owns a different request and its own lease until its callback really ends.
+  Acquire, release, and dispose them inside that callback. Return a materialized value, not
+  a stream, an undisposed response, or a lease. Keep shared clients and other resources
+  alive across both attempts; `Result` completion alone isn't a disposal boundary.
+- The endpoint keys are compared ordinally; the caller must ensure they identify different
+  actual destinations. Don't compose an automatic retry or redirect policy inside these
+  callbacks.
+
+For HTTP, `ResponseHeadersRead` exposes a confirmed `429` before the response body.
+Return it with `Retry-After` immediately, without reading or draining the body in your
+callback. The core classifier can't see HTTP headers until your callback returns. A slow
+or unbounded quota body must not delay that return. Disposing the response is still required:
+
+```csharp
+static async ValueTask<ReadReply> ReadOnceAsync(HttpClient client, Uri origin, CancellationToken ct) {
+    using HttpRequestMessage request = new(HttpMethod.Get, origin);
+    using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+    int status = (int)response.StatusCode;
+    var retryAfter = response.Headers.RetryAfter;
+    if (status == 429)
+        return new(status, null, retryAfter);
+
+    return new(status, await response.Content.ReadAsStringAsync(ct), retryAfter);
+}
+
+sealed record ReadReply(int StatusCode, string? Body, System.Net.Http.Headers.RetryConditionHeaderValue? RetryAfter);
+```
+
+Pass the same long-lived client to both callbacks and keep it alive until draining.
+Disposing a response doesn't guarantee that an upstream server has stopped work.
+
+The core helper has no dependency on HTTP or load balancing. The loopback tests call two
+owned HTTP origins through these callbacks, including one test that holds a 429 body
+while confirming no budget spend or secondary dispatch. This is a bounded experiment,
+not a recommendation to hedge arbitrary traffic or a throughput/latency claim.
+
 ### Fallback and cancellation
 
 Retry, timeout, circuit breaker, and composite pipeline all support a static
