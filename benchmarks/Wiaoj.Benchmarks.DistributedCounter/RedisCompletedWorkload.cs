@@ -15,7 +15,7 @@ using Wiaoj.DistributedCounter;
 
 namespace Wiaoj.Benchmarks.DistributedCounter;
 
-internal static class RedisCompletedWorkload {
+internal static partial class RedisCompletedWorkload {
     private const int Buckets = 10_001; // 0.1 ms buckets to 1 second, then an overflow bucket.
     private const long BucketTicks = TimeSpan.TicksPerMillisecond / 10;
 
@@ -37,21 +37,9 @@ internal static class RedisCompletedWorkload {
         }
         Console.CancelKeyPress += OnCancel;
         try {
-            ConfigurationOptions settings = new() {
-                AbortOnConnectFail = true,
-                BacklogPolicy = BacklogPolicy.FailFast,
-                ConnectTimeout = 5_000,
-                AsyncTimeout = 5_000,
-                BeforeSocketConnect = (target, _, _) => {
-                    if(!endpoint.Equals(target)) throw new InvalidOperationException("Redis must not connect beyond the configured loopback endpoint.");
-                }
-            };
-            settings.EndPoints.Add(endpoint);
-            await using ConnectionMultiplexer connection = await ConnectionMultiplexer.ConnectAsync(settings).WaitAsync(stop.Token);
-            IServer redis = connection.GetServer(endpoint);
-            if(redis.ServerType != ServerType.Standalone || redis.IsReplica) {
-                throw new InvalidOperationException("Use a dedicated standalone writable loopback Redis instance.");
-            }
+            await using ConnectionMultiplexer connection =
+                await ConnectionMultiplexer.ConnectAsync(LoopbackSettings(endpoint)).WaitAsync(stop.Token);
+            IServer redis = ValidateStandalone(connection, endpoint);
             Write(new {
                 type = "environment",
                 runtime = RuntimeInformation.FrameworkDescription,
@@ -80,6 +68,28 @@ internal static class RedisCompletedWorkload {
             return 130;
         }
         finally { Console.CancelKeyPress -= OnCancel; }
+    }
+
+    private static ConfigurationOptions LoopbackSettings(IPEndPoint endpoint) {
+        ConfigurationOptions settings = new() {
+            AbortOnConnectFail = true,
+            BacklogPolicy = BacklogPolicy.FailFast,
+            ConnectTimeout = 5_000,
+            AsyncTimeout = 5_000,
+            BeforeSocketConnect = (target, _, _) => {
+                if(!endpoint.Equals(target)) throw new InvalidOperationException("Redis must not connect beyond the configured loopback endpoint.");
+            }
+        };
+        settings.EndPoints.Add(endpoint);
+        return settings;
+    }
+
+    private static IServer ValidateStandalone(IConnectionMultiplexer connection, IPEndPoint endpoint) {
+        IServer redis = connection.GetServer(endpoint);
+        if(redis.ServerType != ServerType.Standalone || redis.IsReplica) {
+            throw new InvalidOperationException("Use a dedicated standalone writable loopback Redis instance.");
+        }
+        return redis;
     }
 
     private static async Task MeasureAsync(IConnectionMultiplexer connection, bool buffered, int workerCount,

@@ -124,3 +124,49 @@ is reproducible correctness and environment-specific measurement evidence,
 not a deployment SLA. For comparative experiments, extend each window, repeat,
 and keep runner shape and Redis setup constant. Fault injection, failover and
 multi-host behavior are deliberately outside this workload.
+
+## Paced offered load over loopback Redis (opt-in)
+
+Use the same **owned, disposable, standalone loopback Redis** as above. The
+existing saturated mode remains the comparison for maximum completed work;
+the paced experiment instead holds the offered arrival sequence fixed.
+
+```shell
+dotnet run --project benchmarks/Wiaoj.Benchmarks.DistributedCounter -c Release -- --verify-redis-paced-accounting
+dotnet run --project benchmarks/Wiaoj.Benchmarks.DistributedCounter -c Release -- --redis-paced "127.0.0.1:$port"
+```
+
+The two-second profiles schedule 20 and 600 batches/sec (1,280 and 38,400 logical
+increments/sec; 64 increments per batch). Each strategy has one worker and a
+four-batch waiting queue. The larger profile is intentionally designed to exert
+bounded pressure, not to require a specific strategy to shed work on every
+machine. The raw requested rate is **not** a claim about offered Redis traffic.
+The pair runs in opposite order in the second profile; treat results as one
+machine's workload, not a statistical estimate across runs.
+
+One monotonic producer offers at most the latest due slot rather than catching
+up in a burst. It counts overdue slots as generator misses and failed queue
+admissions separately. There is no retry of either. For each valid strategy
+row:
+
+- Planned batches = generator misses + queue rejections + admitted batches.
+- At the observed cutoff, admitted = acknowledged + pending. Pending includes
+  queued and in-flight work. The offer window uses monotonic deadlines; the
+  measured cutoff can be later due to scheduling, and is reported explicitly.
+- After draining previously admitted work and verifying the final Buffered
+  flush, admitted batches equal acknowledged batches; an independent backing
+  Redis read must match the exact acknowledged increment count.
+
+Results report scheduled-slot-to-batch-ack latency (including wait), a separate
+bounded drain duration and achieved acknowledgements per second including drain.
+Histograms use the existing 0.1 ms buckets; percentiles in the overflow bucket
+are null. Buffered acknowledges each batch only after flushing; this comparison
+keeps that explicit acknowledgement policy, not natural periodic-flush behavior.
+
+A worker/storage failure or timeout invalidates the comparison. A per-scenario
+failure reports observed admissions, acknowledgements and unresolved admitted
+work; partial writes or ambiguous commits are not replayed or called rollback.
+Use only a zero process exit with all four verified rows; earlier completed rows
+alone are not a full comparison. The synthetic check validates separate missed /
+rejected accounting and a faulted send without issuing Redis traffic or retrying
+it. Neither test claims a 100k SLA, multi-host failover, or production reliability.
