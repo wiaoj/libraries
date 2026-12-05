@@ -15,7 +15,7 @@ namespace Wiaoj.BloomFilter.Engine;
 /// Provides atomic bit manipulations and fast bit count operations.
 /// </summary>
 internal sealed class PooledBitArray : IDisposable {
-    private ulong[] _array;
+    private ulong[]? _array;
     private readonly DisposeState _disposeState;
 
     /// <summary>
@@ -32,14 +32,16 @@ internal sealed class PooledBitArray : IDisposable {
 
         this.Length = length;
         int arraySize = BloomMath.BitsToWordCount(length);
-        this._array = ArrayPool<ulong>.Shared.Rent(arraySize);
-        Array.Clear(this._array, 0, arraySize);
+        ulong[] array = ArrayPool<ulong>.Shared.Rent(arraySize);
+        Array.Clear(array, 0, arraySize);
+        this._array = array;
         this._disposeState = new DisposeState();
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void ThrowIfDisposed() {
+    private ulong[] GetArrayOrThrow() {
         this._disposeState.ThrowIfDisposingOrDisposed(nameof(PooledBitArray));
+        return Atomic.Read(in this._array) ?? throw new ObjectDisposedException(nameof(PooledBitArray));
     }
 
     [DoesNotReturn]
@@ -52,7 +54,7 @@ internal sealed class PooledBitArray : IDisposable {
     /// <returns><see langword="true"/> if the bit was changed from 0 to 1; otherwise, <see langword="false"/>.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool Set(long index) {
-        ThrowIfDisposed();
+        ulong[] array = GetArrayOrThrow();
         if((ulong)index >= (ulong)this.Length) {
             ThrowIndexOutOfRange();
         }
@@ -61,12 +63,12 @@ internal sealed class PooledBitArray : IDisposable {
         int bitIndex = (int)(index & 63);
         ulong mask = 1UL << bitIndex;
 
-        ulong current = Atomic.Read(ref this._array[wordIndex]);
+        ulong current = Atomic.Read(ref array[wordIndex]);
         if((current & mask) != 0) {
             return false;
         }
 
-        ulong original = Interlocked.Or(ref this._array[wordIndex], mask);
+        ulong original = Interlocked.Or(ref array[wordIndex], mask);
         return (original & mask) == 0;
     }
 
@@ -77,14 +79,14 @@ internal sealed class PooledBitArray : IDisposable {
     /// <returns><see langword="true"/> if the bit is 1; otherwise, <see langword="false"/>.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool Get(long index) {
-        ThrowIfDisposed();
+        ulong[] array = GetArrayOrThrow();
         if((ulong)index >= (ulong)this.Length) {
             ThrowIndexOutOfRange();
         }
 
         long wordIndex = index >> 6;
         int bitIndex = (int)(index & 63);
-        ulong word = Atomic.Read(ref this._array[wordIndex]);
+        ulong word = Atomic.Read(ref array[wordIndex]);
         return (word & (1UL << bitIndex)) != 0;
     }
 
@@ -94,9 +96,9 @@ internal sealed class PooledBitArray : IDisposable {
     /// <param name="destination">The stream to write data into.</param>
     /// <param name="ct">The cancellation token.</param>
     public async ValueTask WriteToStreamAsync(Stream destination, CancellationToken ct) {
-        ThrowIfDisposed();
+        ulong[] array = GetArrayOrThrow();
         int byteCount = (int)BloomMath.BitsToBytes(this.Length);
-        using UlongToByteMemoryManager manager = new(this._array);
+        using UlongToByteMemoryManager manager = new(array);
         Memory<byte> memory = manager.Memory;
 
         await destination.WriteAsync(memory[..byteCount], ct).ConfigureAwait(false);
@@ -107,9 +109,9 @@ internal sealed class PooledBitArray : IDisposable {
     /// </summary>
     /// <param name="destination">The stream to write data into.</param>
     public void WriteToStream(Stream destination) {
-        ThrowIfDisposed();
+        ulong[] array = GetArrayOrThrow();
         int byteCount = (int)BloomMath.BitsToBytes(this.Length);
-        ReadOnlySpan<byte> byteSpan = MemoryMarshal.AsBytes(this._array.AsSpan());
+        ReadOnlySpan<byte> byteSpan = MemoryMarshal.AsBytes(array.AsSpan());
         destination.Write(byteSpan[..byteCount]);
     }
 
@@ -118,8 +120,8 @@ internal sealed class PooledBitArray : IDisposable {
     /// </summary>
     /// <returns>A 64-bit unsigned checksum integer.</returns>
     public ulong CalculateChecksum() {
-        ThrowIfDisposed();
-        Span<byte> byteSpan = MemoryMarshal.AsBytes(this._array.AsSpan());
+        ulong[] array = GetArrayOrThrow();
+        Span<byte> byteSpan = MemoryMarshal.AsBytes(array.AsSpan());
         int byteCount = (int)BloomMath.BitsToBytes(this.Length);
         return XxHash3.Compute(byteSpan[..byteCount]).Value;
     }
@@ -131,8 +133,8 @@ internal sealed class PooledBitArray : IDisposable {
     /// <param name="ct">The cancellation token.</param>
     /// <returns>The calculated checksum of the loaded data.</returns>
     public async ValueTask<ulong> LoadFromStreamAsync(Stream source, CancellationToken ct) {
-        ThrowIfDisposed();
-        using UlongToByteMemoryManager manager = new(this._array);
+        ulong[] array = GetArrayOrThrow();
+        using UlongToByteMemoryManager manager = new(array);
         Memory<byte> buffer = manager.Memory;
 
         int bytesToRead = (int)BloomMath.BitsToBytes(this.Length);
@@ -155,12 +157,12 @@ internal sealed class PooledBitArray : IDisposable {
     /// </summary>
     /// <returns>The total number of set bits.</returns>
     public long GetPopCount() {
-        ThrowIfDisposed();
+        ulong[] array = GetArrayOrThrow();
         int wordCount = BloomMath.BitsToWordCount(this.Length);
         long count = 0;
 
         for(int i = 0; i < wordCount; i++) {
-            count += BitOperations.PopCount(Atomic.Read(ref this._array[i]));
+            count += BitOperations.PopCount(Atomic.Read(ref array[i]));
         }
 
         return count;
@@ -171,7 +173,7 @@ internal sealed class PooledBitArray : IDisposable {
     /// </summary>
     public void Dispose() {
         if(this._disposeState.TryBeginDispose()) {
-            ulong[]? array = Atomic.Exchange(ref this._array, null!);
+            ulong[]? array = Atomic.Exchange(ref this._array, null);
             if(array != null) {
                 ArrayPool<ulong>.Shared.Return(array);
             }
