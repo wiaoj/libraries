@@ -26,7 +26,7 @@ using ConnectionMultiplexer redis = await ConnectionMultiplexer.ConnectAsync(con
 HostApplicationBuilder builder = Host.CreateApplicationBuilder();
 builder.Logging.ClearProviders();
 builder.Services.AddSingleton(trace);
-builder.Services.AddTyto(tyto => tyto.UseDistributedLocking(locking => locking.UseRedis(_ => redis)));
+builder.AddTyto(tyto => tyto.UseDistributedLocking(locking => locking.UseRedis(_ => redis)));
 builder.Services.AddWiaojPolling(p => {
     p.UseTytoLeaderElector();
     p.AddPoller<LeaseProbe>("fixture", options => {
