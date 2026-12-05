@@ -4,8 +4,13 @@ namespace Wiaoj.LoadBalancing.Http;
 
 internal sealed class LeaseBoundHttpContent : HttpContent {
     private readonly HttpContent _inner;
+    private readonly object _gate = new();
     private ILoadBalancerLease<Uri>? _lease;
-    private int _closed;
+    private int _operations;
+    private bool _streamFactoryActive;
+    private bool _closed;
+    private bool _closing;
+    private bool _releaseRequested;
 
     public LeaseBoundHttpContent(HttpContent inner, ILoadBalancerLease<Uri> lease) {
         _inner = inner;
@@ -15,28 +20,102 @@ internal sealed class LeaseBoundHttpContent : HttpContent {
             Headers.TryAddWithoutValidation(header.Key, header.Value);
     }
 
-    private void Release() => Interlocked.Exchange(ref _lease, null)?.Dispose();
-
-    private void ReleaseAfterFailure() {
-        try {
-            Release();
-        } catch {
-            // A custom lease must not replace the read, copy, or disposal error already in flight.
+    private BodyOperation BeginOperation(bool streamFactory = false) {
+        lock(_gate) {
+            ObjectDisposedException.ThrowIf(_closed, this);
+            if(streamFactory) {
+                // HttpContent owns a single cached stream or factory task, not concurrent factories.
+                if(_streamFactoryActive)
+                    throw new InvalidOperationException("A response stream is already being created.");
+                _streamFactoryActive = true;
+            }
+            _operations++;
         }
+        return new BodyOperation(this, streamFactory);
+    }
+
+    private void MarkBodyComplete() {
+        lock(_gate)
+            _releaseRequested = true;
+    }
+
+    private void EndOperation(bool streamFactory) {
+        bool closeDeferred;
+        ILoadBalancerLease<Uri>? release;
+        lock(_gate) {
+            _operations--;
+            if(streamFactory)
+                _streamFactoryActive = false;
+            closeDeferred = streamFactory && _closing;
+            release = TakeLeaseIfIdle();
+        }
+
+        if(closeDeferred) {
+            try {
+                CloseInnerAndRelease();
+            } catch {
+                // Dispose returned before the pending factory settled. Its deferred cleanup
+                // must not replace the original factory/disposal exception reported to the waiter.
+            }
+        }
+
+        // A custom lease must not replace a read/copy failure already in flight.
+        DisposeLeasePreservingFailure(release);
+    }
+
+    private ILoadBalancerLease<Uri>? TakeLeaseIfIdle() {
+        if(_operations != 0 || _closing || !_releaseRequested)
+            return null;
+        ILoadBalancerLease<Uri>? release = _lease;
+        _lease = null;
+        return release;
     }
 
     private void Close() {
-        if(Interlocked.Exchange(ref _closed, 1) != 0)
-            return;
+        lock(_gate) {
+            if(_closed)
+                return;
+            _closed = true;
+            _closing = true;
+            // Disposing HttpContent during acquisition can discard an unfinished cached
+            // task, or race the synchronous cache assignment. Let the factory settle so
+            // the original content, not a competing owner, closes the cached stream once.
+            if(_streamFactoryActive)
+                return;
+        }
 
+        CloseInnerAndRelease();
+    }
+
+    private void CloseInnerAndRelease() {
         try {
-            // HttpContent owns and closes the stream returned by ReadAsStream.
             _inner.Dispose();
         } catch {
-            ReleaseAfterFailure();
+            DisposeLeasePreservingFailure(FinishClose());
             throw;
         }
-        Release();
+
+        FinishClose()?.Dispose();
+    }
+
+    private ILoadBalancerLease<Uri>? FinishClose() {
+        lock(_gate) {
+            _closing = false;
+            _releaseRequested = true;
+            return TakeLeaseIfIdle();
+        }
+    }
+
+    private static void DisposeLeasePreservingFailure(ILoadBalancerLease<Uri>? lease) {
+        try {
+            lease?.Dispose();
+        } catch {
+            // Cleanup must not mask the body or disposal error.
+        }
+    }
+
+    private readonly struct BodyOperation(LeaseBoundHttpContent owner, bool streamFactory) : IDisposable {
+        public void Dispose() => owner.EndOperation(streamFactory);
     }
 
     protected override bool TryComputeLength(out long length) {
@@ -46,47 +125,37 @@ internal sealed class LeaseBoundHttpContent : HttpContent {
     }
 
     protected override void SerializeToStream(Stream stream, TransportContext? context, CancellationToken cancellationToken) {
-        try {
-            _inner.CopyTo(stream, context, cancellationToken);
-        } catch {
-            ReleaseAfterFailure();
-            throw;
-        }
-        Release();
+        using var operation = BeginOperation();
+        _inner.CopyTo(stream, context, cancellationToken);
+        MarkBodyComplete();
     }
 
     protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
         SerializeToStreamAsync(stream, context, CancellationToken.None);
 
     protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context, CancellationToken cancellationToken) {
-        try {
-            await _inner.CopyToAsync(stream, context, cancellationToken).ConfigureAwait(false);
-        } catch {
-            ReleaseAfterFailure();
-            throw;
-        }
-        Release();
+        using var operation = BeginOperation();
+        await _inner.CopyToAsync(stream, context, cancellationToken).ConfigureAwait(false);
+        MarkBodyComplete();
     }
 
     protected override Stream CreateContentReadStream(CancellationToken cancellationToken) {
-        try {
-            return new LeaseBoundStream(_inner.ReadAsStream(cancellationToken), this);
-        } catch {
-            ReleaseAfterFailure();
-            throw;
-        }
+        using var operation = BeginOperation(streamFactory: true);
+        return WrapStream(_inner.ReadAsStream(cancellationToken));
     }
 
     protected override Task<Stream> CreateContentReadStreamAsync() =>
         CreateContentReadStreamAsync(CancellationToken.None);
 
     protected override async Task<Stream> CreateContentReadStreamAsync(CancellationToken cancellationToken) {
-        try {
-            return new LeaseBoundStream(await _inner.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false), this);
-        } catch {
-            ReleaseAfterFailure();
-            throw;
-        }
+        using var operation = BeginOperation(streamFactory: true);
+        return WrapStream(await _inner.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false));
+    }
+
+    private Stream WrapStream(Stream stream) {
+        lock(_gate)
+            ObjectDisposedException.ThrowIf(_closed, this);
+        return new LeaseBoundStream(stream, this);
     }
 
     protected override void Dispose(bool disposing) {
@@ -120,77 +189,49 @@ internal sealed class LeaseBoundHttpContent : HttpContent {
             inner.WriteAsync(buffer, cancellationToken);
 
         public override int Read(byte[] buffer, int offset, int count) {
-            try {
-                return FinishRead(inner.Read(buffer, offset, count), count);
-            } catch {
-                owner.ReleaseAfterFailure();
-                throw;
-            }
+            using var operation = owner.BeginOperation();
+            return FinishRead(inner.Read(buffer, offset, count), count);
         }
 
         public override int Read(Span<byte> buffer) {
-            try {
-                return FinishRead(inner.Read(buffer), buffer.Length);
-            } catch {
-                owner.ReleaseAfterFailure();
-                throw;
-            }
+            using var operation = owner.BeginOperation();
+            return FinishRead(inner.Read(buffer), buffer.Length);
         }
 
         public override int ReadByte() {
-            try {
-                int value = inner.ReadByte();
-                if(value < 0)
-                    owner.Release();
-                return value;
-            } catch {
-                owner.ReleaseAfterFailure();
-                throw;
-            }
+            using var operation = owner.BeginOperation();
+            int value = inner.ReadByte();
+            if(value < 0)
+                owner.MarkBodyComplete();
+            return value;
         }
 
         public override async Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) {
-            try {
-                return FinishRead(await inner.ReadAsync(buffer.AsMemory(offset, count), cancellationToken).ConfigureAwait(false), count);
-            } catch {
-                owner.ReleaseAfterFailure();
-                throw;
-            }
+            using var operation = owner.BeginOperation();
+            return FinishRead(await inner.ReadAsync(buffer.AsMemory(offset, count), cancellationToken).ConfigureAwait(false), count);
         }
 
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) {
-            try {
-                return FinishRead(await inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false), buffer.Length);
-            } catch {
-                owner.ReleaseAfterFailure();
-                throw;
-            }
+            using var operation = owner.BeginOperation();
+            return FinishRead(await inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false), buffer.Length);
         }
 
         private int FinishRead(int read, int requested) {
             if(read == 0 && requested != 0)
-                owner.Release();
+                owner.MarkBodyComplete();
             return read;
         }
 
         public override void CopyTo(Stream destination, int bufferSize) {
-            try {
-                inner.CopyTo(destination, bufferSize);
-            } catch {
-                owner.ReleaseAfterFailure();
-                throw;
-            }
-            owner.Release();
+            using var operation = owner.BeginOperation();
+            inner.CopyTo(destination, bufferSize);
+            owner.MarkBodyComplete();
         }
 
         public override async Task CopyToAsync(Stream destination, int bufferSize, CancellationToken cancellationToken) {
-            try {
-                await inner.CopyToAsync(destination, bufferSize, cancellationToken).ConfigureAwait(false);
-            } catch {
-                owner.ReleaseAfterFailure();
-                throw;
-            }
-            owner.Release();
+            using var operation = owner.BeginOperation();
+            await inner.CopyToAsync(destination, bufferSize, cancellationToken).ConfigureAwait(false);
+            owner.MarkBodyComplete();
         }
 
         protected override void Dispose(bool disposing) {

@@ -12,6 +12,8 @@ public sealed partial class EndpointPool<T> : IEndpointPool<T> {
     private readonly EndpointPoolOptions _options;
     private readonly ILogger _logger;
     private volatile IReadOnlyList<EndpointRuntime<T>> _entries;
+    // Internal identity lookup, read and replaced only under _gate after construction.
+    private Dictionary<EndpointId, EndpointRuntime<T>> _entriesById;
     private ReadinessSession? _readinessSession;
 
     public EndpointPool(IEnumerable<EndpointDefinition<T>> definitions) : this(definitions, EndpointPoolOptions.Default) {
@@ -27,8 +29,11 @@ public sealed partial class EndpointPool<T> : IEndpointPool<T> {
         _logger = logger;
         EndpointDefinition<T>[] validated = ValidateDefinitions(definitions);
         var entries = new EndpointRuntime<T>[validated.Length];
-        for(int i = 0; i < entries.Length; i++)
+        _entriesById = new(entries.Length);
+        for(int i = 0; i < entries.Length; i++) {
             entries[i] = new EndpointRuntime<T>(validated[i], _options);
+            _entriesById.Add(entries[i].Id, entries[i]);
+        }
 
         _entries = Array.AsReadOnly(entries);
         foreach(var entry in entries) {
@@ -45,36 +50,34 @@ public sealed partial class EndpointPool<T> : IEndpointPool<T> {
         int warmups = 0;
 
         using(_gate.EnterScope()) {
-            var byId = new Dictionary<EndpointId, EndpointRuntime<T>>(_entries.Count);
-            foreach(EndpointRuntime<T> entry in _entries)
-                byId.Add(entry.Id, entry);
-
+            var byId = _entriesById;
             var next = new EndpointRuntime<T>[validated.Length];
+            var nextById = new Dictionary<EndpointId, EndpointRuntime<T>>(validated.Length);
             for(int i = 0; i < next.Length; i++) {
                 EndpointDefinition<T> definition = validated[i];
                 next[i] = byId.TryGetValue(definition.Id, out var existing) &&
                     EqualityComparer<T>.Default.Equals(existing.Endpoint, definition.Endpoint)
                     ? RefreshMatching(existing, definition)
                     : new EndpointRuntime<T>(definition, _options);
+                nextById.Add(definition.Id, next[i]);
             }
 
             // Finish matching first: a user-supplied equality comparer implementation can throw.
             for(int i = 0; i < next.Length; i++) {
                 EndpointRuntime<T> entry = next[i];
                 EndpointDefinition<T> definition = validated[i];
-                if(_options.RequireActiveReadiness &&
-                    byId.TryGetValue(definition.Id, out var previous) &&
-                    (!ReferenceEquals(previous, entry) || entry.IsEnabled != definition.IsEnabled))
+                bool isNew = !byId.TryGetValue(definition.Id, out var previous) ||
+                    !ReferenceEquals(previous.Accounting, entry.Accounting);
+                if(_options.RequireActiveReadiness && !isNew && previous!.IsEnabled != definition.IsEnabled)
                     entry.Accounting.Signals?.ResetReadiness();
 
-                bool isNew = !byId.TryGetValue(definition.Id, out var old) ||
-                    !ReferenceEquals(old.Accounting, entry.Accounting);
                 if((entry.Accounting.Signals?.SetAdministrativeEligibility(definition.IsEnabled && !entry.Accounting.IsDraining) is true) ||
                     (isNew && definition.IsEnabled && _options.SlowStart is not null && !_options.RequireActiveReadiness))
                     warmups++;
                 entry.UpdateConfiguration(definition);
             }
 
+            _entriesById = nextById;
             _entries = Array.AsReadOnly(next);
         }
         LoadBalancingInstrumentation.EndpointChanged(_logger, EndpointTransition.ConfigurationUpdated);

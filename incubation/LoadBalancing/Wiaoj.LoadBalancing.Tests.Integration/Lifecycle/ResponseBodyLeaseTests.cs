@@ -73,9 +73,9 @@ public sealed class ResponseBodyLeaseTests {
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task BodyScope_ReleasesOnReadFaultOrCancellation(bool cancel) {
+    public async Task BodyScope_RetainsCapacityAcrossResumableReadFaultOrCancellation(bool cancel) {
         var balancer = CreateBalancer();
-        using var source = new FailingReadStream();
+        using var source = new ResumableReadStream(failFirstRead: !cancel);
         using var invoker = CreateInvoker(balancer, new StreamContent(source));
         using var request = new HttpRequestMessage(HttpMethod.Get, "http://localhost/items");
         CancellationToken token = TestContext.Current.CancellationToken;
@@ -95,7 +95,104 @@ public sealed class ResponseBodyLeaseTests {
             });
         }
 
+        Assert.Equal(1, Active(balancer));
+        Assert.False(balancer.TryAcquire(default, out _));
+        var next = new byte[1];
+        Assert.Equal(1, await stream.ReadAsync(next, token));
+        Assert.Equal(42, next[0]);
+        Assert.False(balancer.TryAcquire(default, out _));
+        Assert.Equal(0, await stream.ReadAsync(next, token));
         Assert.Equal(0, Active(balancer));
+        response.Dispose();
+        Assert.Equal(0, Active(balancer));
+        Assert.True(balancer.TryAcquire(default, out var nextLease));
+        using(nextLease)
+            Assert.Equal(1, Active(balancer));
+        Assert.Equal(0, Active(balancer));
+    }
+
+    [Fact]
+    public async Task BodyScope_DisposeDuringUncooperativeReadWaitsForTheOperationToSettle() {
+        var balancer = CreateBalancer();
+        using var source = new GatedReadStream();
+        using var invoker = CreateInvoker(balancer, new StreamContent(source));
+        using var request = new HttpRequestMessage(HttpMethod.Get, "http://localhost/items");
+        CancellationToken token = TestContext.Current.CancellationToken;
+        using var response = await invoker.SendAsync(request, token);
+        await using var stream = await response.Content.ReadAsStreamAsync(token);
+        Task<int> read = stream.ReadAsync(new byte[1], token).AsTask();
+        try {
+            await source.Started.Task.WaitAsync(token);
+            response.Dispose();
+            Assert.False(read.IsCompleted);
+            Assert.Equal(1, Active(balancer));
+            Assert.False(balancer.TryAcquire(default, out _));
+        } finally {
+            source.Finish.TrySetResult();
+        }
+
+        Assert.Equal(0, await read.WaitAsync(token));
+        Assert.Equal(0, Active(balancer));
+        response.Dispose();
+        Assert.Equal(0, Active(balancer));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task BodyScope_DisposeBeforeStreamFactoryCompletesClosesLateStreamExactlyOnce(bool synchronous) {
+        var balancer = CreateBalancer();
+        var lateStream = new SingleDisposeStream();
+        using var content = new GatedFactoryContent(lateStream);
+        using var invoker = CreateInvoker(balancer, content);
+        using var request = new HttpRequestMessage(HttpMethod.Get, "http://localhost/items");
+        CancellationToken token = TestContext.Current.CancellationToken;
+        using var response = await invoker.SendAsync(request, token);
+        Task<Stream> pending = synchronous
+            ? Task.Run(() => response.Content.ReadAsStream(token), token)
+            : response.Content.ReadAsStreamAsync(token);
+
+        try {
+            await content.Started.Task.WaitAsync(token);
+            response.Dispose();
+            Assert.False(pending.IsCompleted);
+            Assert.Equal(0, lateStream.DisposeCount);
+            Assert.Equal(1, Active(balancer));
+            Assert.False(balancer.TryAcquire(default, out _));
+        } finally {
+            content.Finish.TrySetResult();
+        }
+
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => pending.WaitAsync(token));
+        Assert.Equal(1, lateStream.DisposeCount);
+        Assert.Equal(0, Active(balancer));
+        response.Dispose();
+        Assert.Equal(1, lateStream.DisposeCount);
+    }
+
+    private sealed class GatedFactoryContent(Stream stream) : HttpContent {
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Finish { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        protected override Stream CreateContentReadStream(CancellationToken cancellationToken) {
+            Started.TrySetResult();
+            Finish.Task.GetAwaiter().GetResult();
+            return stream;
+        }
+
+        protected override async Task<Stream> CreateContentReadStreamAsync(CancellationToken cancellationToken) {
+            Started.TrySetResult();
+            await Finish.Task;
+            return stream;
+        }
+
+        protected override Task SerializeToStreamAsync(Stream destination, TransportContext? context) =>
+            throw new InvalidOperationException("This fixture exercises stream acquisition, not copying.");
+
+        protected override bool TryComputeLength(out long length) {
+            length = 0;
+            return false;
+        }
     }
 
     [Fact]
@@ -150,7 +247,7 @@ public sealed class ResponseBodyLeaseTests {
     }
 
     private static LoadBalancer<Uri> CreateBalancer() =>
-        new([new(EndpointId.From("backend"), new Uri("http://127.0.0.1/"))], new RoundRobinPolicy<Uri>());
+        new([new(EndpointId.From("backend"), new Uri("http://127.0.0.1/")) { MaxInFlight = 1 }], new RoundRobinPolicy<Uri>());
 
     private static int Active(LoadBalancer<Uri> balancer) => Assert.Single(balancer.Endpoints).InFlight;
 
@@ -171,12 +268,31 @@ public sealed class ResponseBodyLeaseTests {
             Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
     }
 
-    private sealed class FailingReadStream : MemoryStream {
+    private sealed class ResumableReadStream(bool failFirstRead) : MemoryStream([42]) {
+        private bool _failNext = failFirstRead;
         public override bool CanSeek => false;
 
-        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
-            cancellationToken.IsCancellationRequested
-                ? ValueTask.FromCanceled<int>(cancellationToken)
-                : ValueTask.FromException<int>(new IOException("Synthetic response read failed."));
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) {
+            if(cancellationToken.IsCancellationRequested)
+                return ValueTask.FromCanceled<int>(cancellationToken);
+            if(_failNext) {
+                _failNext = false;
+                return ValueTask.FromException<int>(new IOException("Synthetic resumable response read failed."));
+            }
+            return base.ReadAsync(buffer, cancellationToken);
+        }
+    }
+
+    private sealed class GatedReadStream : MemoryStream {
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Finish { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public override bool CanSeek => false;
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) {
+            Started.TrySetResult();
+            // The owned synthetic source deliberately ignores cancellation and disposal until released.
+            await Finish.Task;
+            return 0;
+        }
     }
 }

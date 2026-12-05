@@ -31,7 +31,7 @@ public sealed class ResponseOwnershipTests {
     }
 
     [Fact]
-    public async Task Send_PreservesOriginalBodyReadFailureWhenCustomLeaseDisposalAlsoThrows() {
+    public async Task Send_PreservesReadFailureAndReportsCustomLeaseFailureOnExplicitDispose() {
         var inner = new LoadBalancer<Uri>(
             [new(EndpointId.From("test"), new Uri("http://127.0.0.1/"))],
             new RoundRobinPolicy<Uri>());
@@ -50,6 +50,9 @@ public sealed class ResponseOwnershipTests {
         var error = await Assert.ThrowsAsync<IOException>(() => stream.ReadAsync(new byte[1], cancellation).AsTask());
 
         Assert.Same(readError, error);
+        Assert.Equal(1, Assert.Single(inner.Endpoints).InFlight);
+        var disposeError = await Assert.ThrowsAsync<InvalidOperationException>(async () => await stream.DisposeAsync());
+        Assert.Same(releaseError, disposeError);
         Assert.Equal(0, Assert.Single(inner.Endpoints).InFlight);
     }
 
