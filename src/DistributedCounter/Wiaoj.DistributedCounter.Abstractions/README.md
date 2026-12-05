@@ -21,6 +21,26 @@ dotnet add package Wiaoj.DistributedCounter.Abstractions
 - Implements `ISpanParsable<CounterKey>`, `IUtf8SpanParsable<CounterKey>`, and `ISpanFormattable` to support span-based parsing and formatting without unnecessary allocations.
 - Includes a dedicated `JsonConverter` (`CounterKeyJsonConverter`) for direct JSON property/value serialization.
 
+#### Span lookup and insertion
+
+Use `CounterKey.OrdinalComparer` (or opt into `OrdinalIgnoreCaseComparer`) to enable
+`Dictionary<CounterKey, TValue>.GetAlternateLookup<ReadOnlySpan<char>>()`. Spans
+are compared as supplied under the chosen mode, without trimming. If a new span
+would change when parsed (for example, surrounding whitespace is stripped),
+alternate `TryAdd` and indexer insertion throw `ArgumentException` without adding a
+key. Updating an already-matching stored key does not create a key and remains supported.
+
+To normalize incoming character text, call `CounterKey.Parse` explicitly and
+insert the resulting typed key. This does not change the interpretation of
+existing typed keys, including text preserved by the UTF-8 parser.
+
+```csharp
+var counters = new Dictionary<CounterKey, long>(CounterKey.OrdinalComparer);
+counters[CounterKey.Parse(" orders:daily ".AsSpan())] = 1;
+var lookup = counters.GetAlternateLookup<ReadOnlySpan<char>>();
+bool found = lookup.TryGetValue("orders:daily".AsSpan(), out long count);
+```
+
 ### `CounterValue` (`readonly record struct`)
 - Numerical wrapper around a `long` value.
 - Implements generic math interfaces (`IComparisonOperators`, `IAdditionOperators`, `ISubtractionOperators`).

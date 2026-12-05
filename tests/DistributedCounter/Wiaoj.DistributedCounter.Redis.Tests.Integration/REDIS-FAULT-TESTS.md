@@ -8,7 +8,7 @@ Do not point this suite at a shared or production Redis instance.
 
 ```shell
 dotnet test --project tests/DistributedCounter/Wiaoj.DistributedCounter.Redis.Tests.Integration \
-  --configuration Release --filter-class '*RedisCrossProcessRecoveryTests'
+  --configuration Release -- --filter-class '*RedisCrossProcessRecoveryTests'
 ```
 
 - **Healthy concurrent writes:** Three isolated DI providers, counters and
@@ -46,16 +46,38 @@ acknowledgement is quarantined. After the other writers stop at a barrier, the
 faulted child explicitly reconciles from the observed value. All three
 acknowledge the final Redis value before exiting with status zero.
 
-These tests do **not** prove exactly-once delivery, recovery of in-memory state
-across a process crash, automatic drift convergence without a new acknowledged
-write, or behavior under Redis Cluster or failover.
+## Distinct hosted flush cadences
 
-## Benchmark scope still open
+`RedisHostedCadenceRecoveryTests` starts three separate DI providers, Redis
+multiplexers and actual hosted auto-flushers in one process. Independently
+controlled clocks drive the 1 s, 3 s and 5 s cadences; readiness is gated on
+timer registration, then test-observed batch settlement gates assertions.
+The test checks 10,000 buffered increments, continued writes through another
+provider while one known-disconnected link is down, and exact recovery on the
+first subsequent automatic tick after connectivity returns. No explicit
+`FlushAllAsync` call or elapsed sleep decides whether a scheduled write passed.
+Connection-state polling is bounded and belongs only to observing the real
+connection state. A deliberate zero-delta update with explicit TTL lets a
+lagging provider obtain its own acknowledgement and updated base value; an
+idle tick does not constitute automatic synchronization.
 
-`Wiaoj.Benchmarks.DistributedCounter` is already in the repository solution and
-uses BenchmarkDotNet with a memory diagnoser. Its two existing benchmarks
-compare one buffered increment and one immediate increment against in-memory
-storage. The working-set recovery test is correctness evidence, not a throughput
-test. The existing benchmark does not measure alternate CounterKey lookup,
-the GetValuesAsync pooling path, or an independently sustained 100,000
-operations/second workload. No allocation or throughput SLA is claimed here.
+### Remaining evidence for #28
+
+The scheduled fixture is same-process; the separate three-PID fixture is
+same-host with explicit flush boundaries. Neither proves actual multi-host
+traffic, Redis Cluster/failover, or recovery of in-memory state after a crash.
+A multi-host acceptance run needs three independently owned test runners across
+actual hosts, dedicated Redis/links and permission to isolate one test link.
+It must verify independent identities, retain a replayable event order and
+clean up only fixture resources. It must distinguish a confirmed unsent delta
+from an applied update with no acknowledgement. The latter stays quarantined
+until explicit reconciliation with concurrent writers fenced; never blindly
+resend it. Exactly-once and absolute throughput are not inferred.
+
+## Performance coverage is separate
+
+The [DistributedCounter benchmarks](../../../benchmarks/Wiaoj.Benchmarks.DistributedCounter/README.md)
+cover alternate lookup, public batch reads, and comparable completed immediate
+and buffered work with in-memory storage. This Redis process suite measures
+correctness only. No sustained Redis or multi-host throughput, absolute
+operations-per-second threshold, or allocation SLA is claimed by this suite.

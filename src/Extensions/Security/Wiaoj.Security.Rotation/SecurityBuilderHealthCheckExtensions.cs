@@ -64,7 +64,7 @@ public static class SecurityBuilderHealthCheckExtensions {
                 checkName,
                 sp => new SecurityHealthCheck<TContext>(
                     sp.GetRequiredService<ManagedSecretProtector<TContext>>(),
-                    sp.GetRequiredService<IEncryptionKeyStore>(),
+                    ContextKeyStore<TContext>.Get(sp),
                     sp.GetRequiredService<IOptions<KeyRotationOptions>>(),
                     sp.GetRequiredService<TimeProvider>()),
                 failureStatus,

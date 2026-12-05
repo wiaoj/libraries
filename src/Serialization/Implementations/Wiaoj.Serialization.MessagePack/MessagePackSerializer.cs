@@ -171,9 +171,10 @@ public sealed class MessagePackSerializer<TKey>(MessagePackSerializerOptions opt
         Preca.ThrowIfNull(stream);
         Preca.ThrowIfNull(value);
         try {
-            await MessagePackSerializer.SerializeAsync(stream, value, options, cancellationToken);
+            await MessagePackSerializer.SerializeAsync(new MessagePackCallerStream(stream), value, options, cancellationToken).ConfigureAwait(false);
         }
-        catch(MessagePackSerializationException ex) {
+        catch(Exception ex) when(ex is MessagePackSerializationException or MessagePackCallerStream.Failure) {
+            MessagePackCallerStream.RethrowCallerFailure(ex, cancellationToken);
             throw new UnsupportedTypeException($"The type '{value.GetType().FullName}' is not supported by the async MessagePack serializer.", ex);
         }
     }
@@ -184,9 +185,10 @@ public sealed class MessagePackSerializer<TKey>(MessagePackSerializerOptions opt
         Preca.ThrowIfNull(value);
         Preca.ThrowIfNull(type);
         try {
-            await MessagePackSerializer.SerializeAsync(type, stream, value, options, cancellationToken);
+            await MessagePackSerializer.SerializeAsync(type, new MessagePackCallerStream(stream), value, options, cancellationToken).ConfigureAwait(false);
         }
-        catch(MessagePackSerializationException ex) {
+        catch(Exception ex) when(ex is MessagePackSerializationException or MessagePackCallerStream.Failure) {
+            MessagePackCallerStream.RethrowCallerFailure(ex, cancellationToken);
             throw new UnsupportedTypeException($"The type '{type.FullName}' is not supported by the async MessagePack serializer.", ex);
         }
     }
@@ -198,9 +200,10 @@ public sealed class MessagePackSerializer<TKey>(MessagePackSerializerOptions opt
         Preca.ThrowIfNull(stream);
         Preca.ThrowIfNull(values);
         try {
-            await MessagePackSerializer.SerializeAsync(stream, values, options, cancellationToken);
+            await MessagePackSerializer.SerializeAsync(new MessagePackCallerStream(stream), values, options, cancellationToken).ConfigureAwait(false);
         }
-        catch(MessagePackSerializationException ex) {
+        catch(Exception ex) when(ex is MessagePackSerializationException or MessagePackCallerStream.Failure) {
+            MessagePackCallerStream.RethrowCallerFailure(ex, cancellationToken);
             throw new UnsupportedTypeException($"The async enumerable of type '{typeof(TValue).FullName}' is not supported by the MessagePack serializer.", ex);
         }
     }
@@ -209,9 +212,10 @@ public sealed class MessagePackSerializer<TKey>(MessagePackSerializerOptions opt
     public async ValueTask<TValue?> DeserializeAsync<TValue>(Stream stream, CancellationToken cancellationToken) {
         Preca.ThrowIfNull(stream);
         try {
-            return await MessagePackSerializer.DeserializeAsync<TValue>(stream, options, cancellationToken);
+            return await MessagePackSerializer.DeserializeAsync<TValue>(WrapReadStream(stream), options, cancellationToken).ConfigureAwait(false);
         }
-        catch(MessagePackSerializationException ex) {
+        catch(Exception ex) when(ex is MessagePackSerializationException or MessagePackCallerStream.Failure) {
+            MessagePackCallerStream.RethrowCallerFailure(ex, cancellationToken);
             throw new DeserializationFormatException($"The input stream does not contain a valid MessagePack representation for the target type '{typeof(TValue).FullName}'.", ex);
         }
     }
@@ -221,9 +225,10 @@ public sealed class MessagePackSerializer<TKey>(MessagePackSerializerOptions opt
         Preca.ThrowIfNull(stream);
         Preca.ThrowIfNull(type);
         try {
-            return await MessagePackSerializer.DeserializeAsync(type, stream, options, cancellationToken);
+            return await MessagePackSerializer.DeserializeAsync(type, WrapReadStream(stream), options, cancellationToken).ConfigureAwait(false);
         }
-        catch(MessagePackSerializationException ex) {
+        catch(Exception ex) when(ex is MessagePackSerializationException or MessagePackCallerStream.Failure) {
+            MessagePackCallerStream.RethrowCallerFailure(ex, cancellationToken);
             throw new DeserializationFormatException($"The input stream does not contain a valid MessagePack representation for the target type '{type.FullName}'.", ex);
         }
     }
@@ -232,11 +237,14 @@ public sealed class MessagePackSerializer<TKey>(MessagePackSerializerOptions opt
     public async ValueTask<(bool Success, TValue? Value)> TryDeserializeAsync<TValue>(Stream stream, CancellationToken cancellationToken) {
         Preca.ThrowIfNull(stream);
         try {
-            TValue? value = await DeserializeAsync<TValue>(stream, cancellationToken);
+            TValue? value = await DeserializeAsync<TValue>(stream, cancellationToken).ConfigureAwait(false);
             return (true, value);
         }
         catch(WiaojSerializationException) {
             return (false, default);
         }
     }
+
+    private static Stream WrapReadStream(Stream stream) =>
+        stream.GetType() == typeof(MemoryStream) ? stream : new MessagePackCallerStream(stream);
 }

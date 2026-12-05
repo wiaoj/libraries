@@ -8,6 +8,11 @@ namespace Wiaoj.Results.AspNetCore;
 /// <summary>
 /// Extension methods for converting <see cref="Result{TValue}"/> into standard ASP.NET Core <see cref="Microsoft.AspNetCore.Http.IResult"/> responses.
 /// </summary>
+/// <remarks>
+/// These convenience overloads use the ASP.NET Core JSON options and do not require explicit metadata.
+/// They are intended for JIT hosts; for a trim-safe JSON response with host-supplied metadata,
+/// use <see cref="ResultJsonHttpExtensions"/> instead.
+/// </remarks>
 public static class ResultHttpExtensions {
 
     // ── ToHttpResult (Base Overloads) ─────────────────────────────────────────
@@ -272,7 +277,7 @@ public static class ResultHttpExtensions {
         return TypedResults.Problem(problem);
     }
 
-    // ── Internal AOT-Safe Custom Status Code Result ───────────────────────────
+    // ── Internal Custom Status Code Result (JIT convenience path) ──────────────
 
     private sealed class CustomStatusCodeHttpResult<T>(T? value, int statusCode) : Microsoft.AspNetCore.Http.IResult {
         public Task ExecuteAsync(HttpContext httpContext) {
