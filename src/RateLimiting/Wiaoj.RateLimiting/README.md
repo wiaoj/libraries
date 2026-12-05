@@ -43,7 +43,7 @@ dotnet add package Wiaoj.RateLimiting
 
 ### 7. `CompositeRateLimiter`
 - Evaluates an ordered sequence of algorithm tiers.
-- A request is permitted only if all configured tiers allow it. Returns the minimum remaining capacity among allowing tiers, or the maximum `RetryAfter` if any tier denies.
+- A request is permitted only if all configured tiers allow it. Returns the minimum remaining capacity when all tiers admit. On the first denial, returns that tier's decision and `RetryAfter` unchanged; later tiers are not called, and the composite does not refund permits spent by earlier tiers.
 
 ---
 
@@ -127,7 +127,7 @@ builder.Services.AddWiaojRateLimiting(limiter => {
 Decorators can be chained onto any policy in the builder:
 
 ### `WithFailOpen()` (`ResilientRateLimiter`)
-Catches storage and network exceptions thrown by the underlying storage backend and allows the request through with `RateLimitDecision.Allowed()`, logging an error to prevent API outages during infrastructure downtime. Cancellation exceptions are preserved and rethrown.
+Catches exceptions from the underlying algorithm, not just storage or network exceptions, and allows the request through with `RateLimitDecision.Allowed()` while logging an error. `OperationCanceledException` propagates. Use this only if the policy explicitly allows traffic when admission is unknown. For a strict shared quota, see the [two-process Redis example](../../../tests/RateLimiting/Wiaoj.RateLimiting.Tests.RedisComposition/README.md): its host distinguishes a confirmed quota denial (429) from storage failure or uncertain spend (503, no `Retry-After`).
 
 ### `WithNegativeCaching()` (`NegativeCacheRateLimiter`)
 Remembers denied keys in an in-memory `ConcurrentDictionary` for the duration of their `RetryAfter` window. Subsequent requests during the penalty period are rejected immediately in local RAM without making network round-trips to remote storage.

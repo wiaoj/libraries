@@ -20,7 +20,7 @@ Reference `Wiaoj.Polling.Abstractions` in your Application or Domain projects if
 | Mode | Registration | Best For |
 |---|---|---|
 | **Poller Mode** | `AddPoller<TPoller>` / `AddPoller(...)` | Batch or cursor polling (outbox publishing, queue draining, API sync, periodic sweeps) where work is pulled and processed in custom ticks. |
-| **Item Mode** | `AddItemsPoller<T, TPoller>` / `AddItemsPoller<T>(...)` | Future-dated records with per-item `DueAt` timestamps (reminders, delayed webhooks, retry schedules, cron triggers). Prefetches a look-ahead window into an in-memory min-heap and dispatches each item when due. |
+| **Item Mode** | `AddItemPoller<T, TPoller>` / `AddItemPoller<T>(...)` | Future-dated records with per-item `DueAt` timestamps (reminders, delayed webhooks, retry schedules, cron triggers). Prefetches a look-ahead window into an in-memory min-heap and dispatches each item when due. |
 
 ---
 
@@ -127,7 +127,7 @@ Register in DI:
 
 ```csharp
 services.AddPolling(p => {
-    p.AddItemsPoller<Reminder, ReminderPoller>("reminders", o => {
+    p.AddItemPoller<Reminder, ReminderPoller>("reminders", o => {
         o.Leader("poller:reminders");
         o.RefreshEvery = TimeSpan.FromMinutes(1);
         o.LookAhead = TimeSpan.FromSeconds(90);
@@ -144,6 +144,8 @@ services.AddPolling(p => {
 
 ---
 
+The example is illustrative: incrementing a record version alone does not acquire a durable claim or make dispatch exactly-once. Keep atomic claim and completion semantics in the application store when multiple workers or restarts matter.
+
 ## Runtime Control & Wake Sources
 
 `IPollingControl` and `IItemPollingControl` allow runtime inspection and control:
@@ -158,7 +160,7 @@ Implement `IWakeSource` and register it with `AddWakeSource<TSource>()` to trans
 ```csharp
 services.AddPolling(p => {
     p.AddWakeSource<PostgresNotifyWakeSource>();
-    p.AddItemsPoller<Reminder, ReminderPoller>("reminders");
+    p.AddItemPoller<Reminder, ReminderPoller>("reminders");
 });
 ```
 

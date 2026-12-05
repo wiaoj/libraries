@@ -11,7 +11,7 @@
 
 ## What measurements established
 
-[Serial readiness measurements](../../experiments/LoadBalancing/Readiness/README.md) use synthetic endpoints, fixed delays and cooperative cancellation. The polling interval is a wait between rounds, not a freshness promise: a long round or an early slow probe increases when other endpoints are observed. Code that ignores cancellation can stall the pool's monitor; no timeout claim covers that condition.
+[Serial readiness measurements](../../benchmarks/Wiaoj.Benchmarks.LoadBalancing.Readiness/README.md) use synthetic endpoints, fixed delays and cooperative cancellation. The polling interval is a wait between rounds, not a freshness promise: a long round or an early slow probe increases when other endpoints are observed. Code that ignores cancellation can stall the pool's monitor; no timeout claim covers that condition.
 
 [Concurrency measurements](synchronization.md) are historically scoped. The whole-pool CAS experiment reduced lock dependencies but underperformed the locked baseline and allocated more in that harness. It is not the current design or a reason to promise throughput, latency, or cross-process capacity.
 
