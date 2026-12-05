@@ -33,6 +33,7 @@ public static class ResiliencePipelineExecutionExtensions {
             throw;
         }
         catch {
+            cancellationToken.ThrowIfCancellationRequested();
             return fallbackValue;
         }
     }
@@ -66,6 +67,7 @@ public static class ResiliencePipelineExecutionExtensions {
             throw;
         }
         catch(Exception ex) {
+            cancellationToken.ThrowIfCancellationRequested();
             return await fallbackFactory(ex, cancellationToken).ConfigureAwait(false);
         }
     }
@@ -89,6 +91,7 @@ public static class ResiliencePipelineExecutionExtensions {
         } catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested) {
             throw;
         } catch {
+            cancellationToken.ThrowIfCancellationRequested();
             return fallbackValue;
         }
     }
@@ -114,6 +117,7 @@ public static class ResiliencePipelineExecutionExtensions {
         } catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested) {
             throw;
         } catch(Exception ex) {
+            cancellationToken.ThrowIfCancellationRequested();
             return await fallbackFactory(ex, cancellationToken).ConfigureAwait(false);
         }
     }

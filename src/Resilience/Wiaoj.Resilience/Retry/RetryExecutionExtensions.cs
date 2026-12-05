@@ -125,6 +125,7 @@ public static class RetryExecutionExtensions {
         } catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested) {
             throw;
         } catch {
+            cancellationToken.ThrowIfCancellationRequested();
             return fallbackValue;
         }
     }
@@ -160,6 +161,7 @@ public static class RetryExecutionExtensions {
         } catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested) {
             throw;
         } catch(Exception exception) {
+            cancellationToken.ThrowIfCancellationRequested();
             return await fallbackFactory(exception, cancellationToken).ConfigureAwait(false);
         }
     }
@@ -193,10 +195,16 @@ public static class RetryExecutionExtensions {
 
         try {
             TResult result = await retryStrategy.ExecuteAsync(key, state, operation, shouldRetryResult, cancellationToken).ConfigureAwait(false);
-            return shouldRetryResult(result) ? fallbackValue : result;
+            if(!shouldRetryResult(result)) {
+                return result;
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            return fallbackValue;
         } catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested) {
             throw;
         } catch {
+            cancellationToken.ThrowIfCancellationRequested();
             return fallbackValue;
         }
     }
@@ -238,9 +246,15 @@ public static class RetryExecutionExtensions {
         } catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested) {
             throw;
         } catch(Exception exception) {
+            cancellationToken.ThrowIfCancellationRequested();
             return await fallbackFactory(exception, cancellationToken).ConfigureAwait(false);
         }
 
-        return exhausted ? await fallbackFactory(null, cancellationToken).ConfigureAwait(false) : result;
+        if(!exhausted) {
+            return result;
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        return await fallbackFactory(null, cancellationToken).ConfigureAwait(false);
     }
 }
