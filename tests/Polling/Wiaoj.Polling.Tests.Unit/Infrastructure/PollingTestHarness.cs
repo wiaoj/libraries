@@ -28,7 +28,7 @@ internal sealed class PollingTestHarness : IAsyncDisposable {
         services.AddLogging();
         services.AddSingleton<TimeProvider>(clock);
         configureServices?.Invoke(services);
-        services.AddWiaojPolling(configurePolling);
+        services.AddPolling(configurePolling);
 
         return new PollingTestHarness(services.BuildServiceProvider(), clock);
     }

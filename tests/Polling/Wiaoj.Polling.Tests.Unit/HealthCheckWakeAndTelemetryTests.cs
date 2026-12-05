@@ -23,7 +23,7 @@ public sealed class HealthCheckWakeAndTelemetryTests {
                 o.IdleMin = TimeSpan.FromSeconds(10);
                 o.ErrorBackoff = TimeSpan.FromSeconds(5);
             }),
-            s => s.AddHealthChecks().AddWiaojPolling(configure: o => {
+            s => s.AddHealthChecks().AddPolling(configure: o => {
                 o.DegradedErrorThreshold = 1;
                 o.UnhealthyErrorThreshold = 2;
                 o.StallTolerance = TimeSpan.FromSeconds(15);
