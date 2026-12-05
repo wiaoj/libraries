@@ -1,5 +1,6 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 
 namespace Wiaoj.Extensions.DependencyInjection;
@@ -8,12 +9,17 @@ namespace Wiaoj.Extensions.DependencyInjection;
 /// Extension methods for assembly scanning capabilities.
 /// </summary>
 public static class AssemblyScanningExtensions {
+    internal const string ScanTrimmingMessage =
+        "Assembly scanning can miss exported types, interfaces, or constructors removed by trimming. Register services explicitly.";
+
     /// <summary>
     /// Scans assemblies and registers types based on the conventions defined in the configuration action.
     /// </summary>
     /// <param name="services">The <see cref="IServiceCollection"/> to add services to.</param>
     /// <param name="action">A delegate to configure the assembly scanning options.</param>
     /// <returns>The service collection for chaining.</returns>
+    /// <remarks>Use explicit service registration in trimmed or Native AOT applications.</remarks>
+    [RequiresUnreferencedCode(ScanTrimmingMessage)]
     public static IServiceCollection Scan(this IServiceCollection services, Action<IAssemblyScanBuilder> action) {
         AssemblyScanBuilder builder = new(services);
 
@@ -136,20 +142,22 @@ internal class AssemblyScanBuilder : IAssemblyScanBuilder {
     /// <summary>
     /// Executes the scanning and registration logic.
     /// </summary>
+    [RequiresUnreferencedCode(AssemblyScanningExtensions.ScanTrimmingMessage)]
     internal void Register() {
-        var types = this._assemblies
-            .SelectMany(a => a.GetExportedTypes())
-            .Where(t => t.IsClass && !t.IsAbstract && this._predicate(t));
-
-        foreach(var implementationType in types) {
-            if(this._asImplementedInterfaces) {
-                var interfaces = implementationType.GetInterfaces();
-                foreach(var interfaceType in interfaces) {
-                    this._services.TryAdd(new ServiceDescriptor(interfaceType, implementationType, this._lifetime));
+        foreach(Assembly assembly in this._assemblies) {
+            foreach(Type implementationType in assembly.GetExportedTypes()) {
+                if(!implementationType.IsClass || implementationType.IsAbstract || !this._predicate(implementationType)) {
+                    continue;
                 }
-            }
-            else {
-                this._services.TryAdd(new ServiceDescriptor(implementationType, implementationType, this._lifetime));
+
+                if(this._asImplementedInterfaces) {
+                    foreach(Type interfaceType in implementationType.GetInterfaces()) {
+                        this._services.TryAdd(new ServiceDescriptor(interfaceType, implementationType, this._lifetime));
+                    }
+                }
+                else {
+                    this._services.TryAdd(new ServiceDescriptor(implementationType, implementationType, this._lifetime));
+                }
             }
         }
     }
