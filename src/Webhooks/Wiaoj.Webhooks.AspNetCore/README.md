@@ -308,6 +308,45 @@ All inbound client errors emit standardized HTTP Problem Details:
 
 ---
 
+### Opt-in owned inbound idempotency
+
+Register an `IIdempotencyStore` that implements `IOwnedIdempotencyStore` and opt in on a
+route using class-based handlers. Existing routes are unchanged: the legacy
+`IIdempotencyStore` contract cannot distinguish pending and completed keys, and
+its removal has no owner token. `DisableIdempotency()` explicitly clears the opt-in.
+
+```csharp
+app.MapWebhook("/integrations/partner-a")
+    .UsePolicy("PartnerA")
+    .MapHandler<PartnerOrder>("order.created")
+    .RequireOwnedIdempotency("partner-a:orders", TimeSpan.FromMinutes(15));
+```
+
+Use a stable scope unique to the receiver and authenticated sender or tenant in the shared
+store. This constant is not derived from authentication. Use one authenticated sender or
+tenant per route, or a trusted key extractor that includes the verified sender or tenant.
+A confirmed duplicate receives an empty 200 without running the handler. A pending claim,
+missing or incompatible store, unavailable backend, or unconfirmed completion receives 503
+Problem Details (`urn:wiaoj:webhooks:inbound-idempotency-unavailable`). A 503 after handler
+execution does **not** mean the handler had no effect. Caller cancellation is not a duplicate
+or a store outage. If the request is already canceled when ownership is confirmed, the receiver
+attempts to release only its own claim. Once invocation begins, an ambiguous result does not
+release the claim early. The store receives a two-second cooperative cancellation budget per operation. The receiver
+waits for the operation to finish so request-scoped services remain valid; an uncooperative
+store can exceed the budget, but a late admission does not run the handler.
+
+Inline delegates (including `OnPing`) and class handlers that write their own HTTP response
+are not supported on owned routes. Route materialization rejects inline registrations. An inline `IResult` runs after the filter and may start
+writing the response before the store can confirm completion. Use a separate legacy route for
+these handlers. The class handler must finish its application work before it returns; the
+filter sends the acknowledgement only after the store confirms completion.
+
+Choose a window that outlasts typical handler execution and the intended retry horizon. The
+claim can expire and does not share a transaction with application work. A retry after expiry
+may execute again; this is not an exactly-once guarantee. Use durable application idempotency for irreversible effects. Turning
+this option on creates a new store key namespace; drain old traffic or plan that boundary if
+prior deliveries may be retransmitted.
+
 ## 🧪 Integration Testing with `WebApplicationFactory`
 
 ```csharp

@@ -37,7 +37,8 @@ public sealed class WebhookHubEndpointFilter : IEndpointFilter {
 
         ILogger logger = sp.GetRequiredService<ILogger<WebhookHubEndpointFilter>>();
         ISerializer<WebhookSerializerKey> serializer = sp.GetRequiredService<ISerializer<WebhookSerializerKey>>();
-        IIdempotencyStore? idempotencyStore = sp.GetService<IIdempotencyStore>();
+        string? ownedScope = this._metadata.OwnedIdempotencyScope;
+        IIdempotencyStore? idempotencyStore = ownedScope is null ? sp.GetService<IIdempotencyStore>() : null;
         TimeProvider timeProvider = sp.GetService<TimeProvider>() ?? TimeProvider.System;
         IOptions<WebhookInboundOptions> inboundOptions = sp.GetRequiredService<IOptions<WebhookInboundOptions>>();
 
@@ -167,6 +168,24 @@ public sealed class WebhookHubEndpointFilter : IEndpointFilter {
                 await idempotencyStore.RemoveAsync(idempotencyKey.Value, CancellationToken.None).ConfigureAwait(false);
             }
             return WebhookReceiverResponses.DeserializationFailed(eventName, httpContext.Request.Path);
+        }
+
+        if(ownedScope is not null) {
+            if(registration.DelegateHandler is not null) {
+                throw new InvalidOperationException("Owned webhook idempotency requires a class-based receiver handler.");
+            }
+            Type handlerServiceType = typeof(IWebhookReceiverHandler<>).MakeGenericType(registration.EventType);
+            object handlerInstance = registration.HandlerType is not null
+                ? ActivatorUtilities.GetServiceOrCreateInstance(sp, registration.HandlerType)
+                : sp.GetRequiredService(handlerServiceType);
+            MethodInfo handleMethod = handlerServiceType.GetMethod("HandleAsync")
+                ?? throw new InvalidOperationException("The webhook handler does not expose HandleAsync.");
+            return await OwnedInboundIdempotency.InvokeAsync(httpContext, logger, policy, ownedScope, rawPayload, timeProvider, async key => {
+                object ownedContext = CreateReceiverContext(registration.EventType, httpContext, payload, eventName, key, parsedSignature, rawPayload);
+                using IDisposable ownedCausality = WebhookCausalityScope.Begin(causality);
+                Task task = (Task)handleMethod.Invoke(handlerInstance, [ownedContext, httpContext.RequestAborted])!;
+                await task.ConfigureAwait(false);
+            }).ConfigureAwait(false);
         }
 
         // 9. Handler Execution (Minimal API Delegate or DI Class Handler): webhooks the handler publishes inherit this

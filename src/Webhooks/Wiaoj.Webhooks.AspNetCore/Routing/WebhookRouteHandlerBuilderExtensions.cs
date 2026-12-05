@@ -178,8 +178,8 @@ public static class WebhookRouteHandlerBuilderExtensions {
     /// </summary>
     public static RouteHandlerBuilder DisableIdempotency(this RouteHandlerBuilder builder) {
         return builder.ConfigureAllMetadata(
-            single => single.EnforceIdempotency = false,
-            hub => hub.EnforceIdempotency = false);
+            single => { single.EnforceIdempotency = false; single.OwnedIdempotencyScope = null; },
+            hub => { hub.EnforceIdempotency = false; hub.OwnedIdempotencyScope = null; });
     }
 
     /// <summary>
@@ -189,6 +189,35 @@ public static class WebhookRouteHandlerBuilderExtensions {
         return builder.ConfigureAllMetadata(
             single => { single.EnforceIdempotency = true; single.IdempotencyWindow = window; },
             hub => { hub.EnforceIdempotency = true; hub.IdempotencyWindow = window; });
+    }
+
+    /// <summary>
+    /// Requires owner-aware inbound idempotency for class-based handlers on this route.
+    /// </summary>
+    /// <param name="builder">The webhook route.</param>
+    /// <param name="scope">A stable name unique to the receiver and authenticated sender or tenant in the store.</param>
+    /// <param name="window">The positive reservation and duplicate-suppression lifetime.</param>
+    /// <returns>The route builder.</returns>
+    public static RouteHandlerBuilder RequireOwnedIdempotency(this RouteHandlerBuilder builder, string scope, TimeSpan window) {
+        Preca.ThrowIfNullOrWhiteSpace(scope);
+        Preca.ThrowIfNegativeOrZero(window);
+        return builder.ConfigureAllMetadata(
+            single => {
+                if(single.HasInlineHandler) {
+                    throw new InvalidOperationException("Owned webhook idempotency requires a class-based receiver handler.");
+                }
+                single.EnforceIdempotency = true;
+                single.OwnedIdempotencyScope = scope;
+                single.IdempotencyWindow = window;
+            },
+            hub => {
+                if(hub.Registrations.Values.Any(static registration => registration.DelegateHandler is not null)) {
+                    throw new InvalidOperationException("Owned webhook idempotency requires class-based receiver handlers.");
+                }
+                hub.EnforceIdempotency = true;
+                hub.OwnedIdempotencyScope = scope;
+                hub.IdempotencyWindow = window;
+            });
     }
 
     /// <summary>

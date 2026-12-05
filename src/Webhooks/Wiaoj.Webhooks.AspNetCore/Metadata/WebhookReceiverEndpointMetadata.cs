@@ -8,6 +8,9 @@ namespace Wiaoj.Webhooks.AspNetCore.Metadata;
 /// </summary>
 public sealed class WebhookReceiverEndpointMetadata {
 
+    internal string? OwnedIdempotencyScope { get; set; }
+    internal bool HasInlineHandler { get; set; }
+
     /// <summary>Gets or sets the name of the registered policy to inherit from.</summary>
     public string? PolicyName { get; set; }
 

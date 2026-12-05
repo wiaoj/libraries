@@ -61,4 +61,9 @@ public static class WebhookReceiverResponses {
             instance: path,
             type: "https://tools.ietf.org/html/rfc9457");
     }
+    internal static IResult IdempotencyUnavailable() => Results.Problem(
+        statusCode: StatusCodes.Status503ServiceUnavailable,
+        title: "Webhook Idempotency Unavailable",
+        detail: "The receiver could not confirm the webhook delivery state.",
+        type: "urn:wiaoj:webhooks:inbound-idempotency-unavailable");
 }
