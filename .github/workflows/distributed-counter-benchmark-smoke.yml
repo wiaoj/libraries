@@ -50,6 +50,27 @@ jobs:
           dotnet run --project benchmarks/Wiaoj.Benchmarks.DistributedCounter -c Release --no-build -- \
             --redis-workload "127.0.0.1:$REDIS_PORT" 2 1,4 16,64 | tee redis-workload.log
           test "$(grep -Fc '"type":"result"' redis-workload.log)" -eq 8
+      - name: Verify paced accounting and run the bounded offered-load comparison
+        shell: bash
+        env:
+          REDIS_PORT: ${{ job.services.redis.ports[6379] }}
+        run: |
+          set -o pipefail
+          dotnet run --project benchmarks/Wiaoj.Benchmarks.DistributedCounter -c Release --no-build -- \
+            --verify-redis-paced-accounting
+          dotnet run --project benchmarks/Wiaoj.Benchmarks.DistributedCounter -c Release --no-build -- \
+            --redis-paced "127.0.0.1:$REDIS_PORT" | tee redis-paced.log
+          sed -n 's/^redis-workload //p' redis-paced.log | jq -es '
+            map(select(.type == "paced-result")) as $rows |
+            ($rows | length) == 4 and
+            ([$rows[] | [.planned_offered_increments_per_second, .strategy]] | unique | length) == 4 and
+            all($rows[];
+              .planned_offered_batches == .generator_missed_batches + .queue_rejected_batches + .admitted_batches and
+              .admitted_batches == .acknowledged_batches_at_cutoff + .pending_batches_at_cutoff and
+              .pending_batches_at_cutoff >= 0 and .pending_batches_at_cutoff <= 5 and
+              .admitted_batches == .acknowledged_batches_after_drain and
+              .acknowledged_increments_after_drain == .redis_increments)
+          '
       - name: Measure CounterKey formatting and public batch read allocations
         shell: bash
         run: |
@@ -66,6 +87,7 @@ jobs:
             benchmark-dry.log
             benchmark-smoke-artifacts/results/
             redis-workload.log
+            redis-paced.log
             allocation-short.log
             allocation-short-artifacts/results/
           if-no-files-found: ignore
