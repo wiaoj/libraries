@@ -45,15 +45,23 @@ public sealed class ResilientRateLimiter : IRateLimitAlgorithm {
         Preca.ThrowIfNullOrEmpty(key);
         Preca.ThrowIfNegativeOrZero(cost);
 
+        cancellationToken.ThrowIfCancellationRequested();
+
+        RateLimitDecision decision;
         try {
-            return await this._inner.TryAcquireAsync(key, cost, cancellationToken).ConfigureAwait(false);
+            decision = await this._inner.TryAcquireAsync(key, cost, cancellationToken).ConfigureAwait(false);
         }
         catch(OperationCanceledException) {
+            cancellationToken.ThrowIfCancellationRequested();
             throw;
         }
         catch(Exception ex) {
+            cancellationToken.ThrowIfCancellationRequested();
             this._logger.LogStorageFailureFallback(key, this._algorithmName, ex);
-            return RateLimitDecision.Allowed();
+            decision = RateLimitDecision.Allowed();
         }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        return decision;
     }
 }
