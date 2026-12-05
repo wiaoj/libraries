@@ -4,7 +4,7 @@ using System.Runtime.CompilerServices;
 
 namespace Wiaoj.Results; 
 /// <summary>
-/// Represents a payload-less <see cref="Ok"/> or a <see cref="Failure"/>, and provides the existing result factories.
+/// Represents a payload-less <see cref="Ok"/> or a <see cref="Wiaoj.Results.Failure"/>, and provides the existing result factories.
 /// <para>
 /// Extended by:
 /// <list type="bullet">
