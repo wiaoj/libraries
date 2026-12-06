@@ -100,7 +100,7 @@
     <PackageVersion Include="Ulid" Version="1.4.1" />
 
     <!-- Messaging and workflow -->
-    <PackageVersion Include="MassTransit" Version="8.5.10" />
+    <PackageVersion Include="MassTransit" Version="8.5.12" />
     <PackageVersion Include="MediatR" Version="12.1.1" />
     <PackageVersion Include="WolverineFx" Version="6.29.2" />
     <PackageVersion Include="WolverineFx.RuntimeCompilation" Version="6.29.2" />
