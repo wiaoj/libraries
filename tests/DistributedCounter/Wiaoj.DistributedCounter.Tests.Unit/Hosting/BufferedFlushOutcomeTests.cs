@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
@@ -184,6 +185,213 @@ public sealed class BufferedFlushOutcomeTests {
         Assert.False(counter.TryBeginFlush(out _));
     }
 
+    [Fact]
+    public async Task Already_Canceled_Stop_Does_Not_Dispatch_And_Cannot_Be_Retried() {
+        RegisteredClock clock = new();
+        LegacyPartialStore storage = new();
+        BufferedDistributedCounter counter = new("expired-stop", storage);
+        await counter.IncrementAsync(4, OriginalExpiry, Ct);
+        RecordingLogger logger = new();
+        using CounterAutoFlushService service = CreateHosted(clock, counter, logger);
+        await service.StartAsync(Ct);
+        await clock.Registered.Task.WaitAsync(Ct);
+
+        await service.StopAsync(new CancellationToken(canceled: true));
+        await WaitForLoopAsync(service);
+        await service.StopAsync(Ct);
+
+        Assert.Equal(0, storage.BatchCalls);
+        Assert.Equal(4, (await counter.GetValueAsync(Ct)).Value);
+        Assert.Empty(logger.Errors);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Stop_Observes_Periodic_Flush_And_Only_Flushes_Again_Within_Budget(bool expire) {
+        RegisteredClock clock = new();
+        TaskCompletionSource entered = NewSignal();
+        TaskCompletionSource stopping = NewSignal();
+        TaskCompletionSource release = NewSignal();
+        LegacyPartialStore storage = new() {
+            BeforeBatch = async (call, token) => {
+                if(call != 1) return;
+                using CancellationTokenRegistration registration = token.Register(() => stopping.TrySetResult());
+                entered.TrySetResult();
+                await release.Task; // Intentionally ignore the canceled periodic token.
+            }
+        };
+        BufferedDistributedCounter first = new("periodic", storage);
+        BufferedDistributedCounter next = new("final", storage);
+        await first.IncrementAsync(2, OriginalExpiry, Ct);
+        RecordingLogger logger = new();
+        using CounterAutoFlushService service = CreateHosted(clock, [first, next], logger);
+        using CancellationTokenSource budget = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        await service.StartAsync(Ct);
+        try {
+            await clock.Registered.Task.WaitAsync(Ct);
+            clock.Advance();
+            await entered.Task.WaitAsync(Ct);
+            await next.IncrementAsync(3, OriginalExpiry, Ct);
+
+            Task stop = service.StopAsync(budget.Token);
+            await stopping.Task.WaitAsync(Ct);
+            Task secondStop = service.StopAsync(Ct);
+            Assert.False(stop.IsCompleted);
+            Assert.False(secondStop.IsCompleted);
+            Assert.Equal(1, storage.BatchCalls);
+
+            if(expire) {
+                await budget.CancelAsync();
+                await stop.WaitAsync(Ct);
+                await secondStop.WaitAsync(Ct);
+                Assert.Equal(1, storage.BatchCalls);
+            }
+
+            release.TrySetResult();
+            await stop.WaitAsync(Ct);
+            await secondStop.WaitAsync(Ct);
+            await WaitForLoopAsync(service);
+            await first.IncrementAsync(7, OriginalExpiry, Ct); // A duplicate stop must not flush new pending work.
+            await service.StopAsync(Ct);
+            Assert.Equal(expire ? 1 : 2, storage.BatchCalls);
+            Assert.Equal(2, (await storage.GetAsync(first.Key, Ct)).Value);
+            Assert.Equal(expire ? 0 : 3, (await storage.GetAsync(next.Key, Ct)).Value);
+            Assert.Empty(logger.Errors);
+        }
+        finally {
+            release.TrySetResult();
+        }
+    }
+
+    [Theory]
+    [InlineData("host cancellation", true)]
+    [InlineData("timeout", false)]
+    [InlineData("timeout", true)]
+    [InlineData("provider cancellation", true)]
+    public async Task Final_Flush_Deadline_Is_Bounded_And_Unknown_Outcome_Is_Not_Retried(string outcome, bool expire) {
+        TaskCompletionSource entered = NewSignal();
+        TaskCompletionSource release = NewSignal();
+        Exception? fault = outcome switch {
+            "timeout" => new TimeoutException("The transport did not confirm the batch."),
+            "provider cancellation" => new OperationCanceledException("The provider canceled independently."),
+            "host cancellation" => null,
+            _ => throw new ArgumentOutOfRangeException(nameof(outcome))
+        };
+        LegacyPartialStore storage = new() {
+            BeforeBatch = async (_, token) => {
+                entered.TrySetResult();
+                await release.Task;
+                if(fault is not null) throw fault;
+                token.ThrowIfCancellationRequested();
+            }
+        };
+        BufferedDistributedCounter counter = new("unknown-final", storage);
+        await counter.IncrementAsync(4, OriginalExpiry, Ct);
+        RecordingLogger logger = new();
+        using CounterAutoFlushService service = CreateHosted(new RegisteredClock(), counter, logger);
+        using CancellationTokenSource budget = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+
+        Task stop = service.StopAsync(budget.Token);
+        try {
+            await entered.Task.WaitAsync(Ct);
+            if(expire) {
+                await budget.CancelAsync();
+                await stop.WaitAsync(Ct); // Returns even though the provider is still blocked.
+                Assert.False(logger.UnknownOutcome.Task.IsCompleted);
+                await service.StopAsync(Ct);
+                Assert.Equal(1, storage.BatchCalls);
+            }
+            release.TrySetResult();
+            await stop.WaitAsync(Ct);
+            await logger.FinalOutcomeLogged.Task.WaitAsync(Ct);
+            Assert.True(logger.UnknownOutcome.Task.IsCompleted); // Lease released before diagnostics.
+
+            await service.StopAsync(Ct);
+            await service.FlushStorageBatchAsync(storage, [counter], Ct);
+            Assert.Equal(1, storage.BatchCalls);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => counter.GetValueAsync(Ct).AsTask());
+            if(fault is not null) {
+                Assert.Contains(logger.Errors, item => ReferenceEquals(item.Exception, fault) &&
+                    item.Message.Contains("confirmed unapplied: 0", StringComparison.Ordinal));
+            }
+            else {
+                Assert.Empty(logger.Errors);
+            }
+        }
+        finally {
+            release.TrySetResult();
+        }
+    }
+
+    private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private static Task WaitForLoopAsync(CounterAutoFlushService service) =>
+        Assert.IsAssignableFrom<Task>(service.ExecuteTask).WaitAsync(Ct);
+
+    private static CounterAutoFlushService CreateHosted(RegisteredClock clock, BufferedDistributedCounter counter,
+        RecordingLogger logger) => CreateHosted(clock, [counter], logger);
+
+    private static CounterAutoFlushService CreateHosted(RegisteredClock clock, BufferedDistributedCounter[] counters,
+        RecordingLogger logger) =>
+        new(new FixedCounterSource(counters), Options.Create(new DistributedCounterOptions {
+            AutoFlushInterval = RegisteredClock.Interval
+        }), clock, logger);
+
+    private sealed class RegisteredClock : TimeProvider {
+        public static readonly TimeSpan Interval = TimeSpan.FromSeconds(5);
+        private readonly FakeTimeProvider _clock = new();
+        public TaskCompletionSource Registered { get; } = NewSignal();
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) {
+            ITimer timer = this._clock.CreateTimer(callback, state, dueTime, period);
+            this.Registered.TrySetResult();
+            return timer;
+        }
+
+        public void Advance() => this._clock.Advance(Interval);
+    }
+
+    private sealed class RecordingLogger : ILogger<CounterAutoFlushService> {
+        public System.Collections.Concurrent.ConcurrentQueue<(Exception? Exception, string Message)> Errors { get; } = new();
+        public TaskCompletionSource UnknownOutcome { get; } = NewSignal();
+        public TaskCompletionSource FinalOutcomeLogged { get; } = NewSignal();
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) {
+            string message = formatter(state, exception);
+            if(logLevel == LogLevel.Error) {
+                this.Errors.Enqueue((exception, message));
+            }
+            if(logLevel == LogLevel.Warning && message.Contains("has an unknown storage outcome", StringComparison.Ordinal)) {
+                this.UnknownOutcome.TrySetResult();
+            }
+            // Wait for the final shutdown handler, not the earlier batch warning. Its terminal
+            // diagnostic follows all batch cleanup and classification, including any error log.
+            if((logLevel == LogLevel.Debug && message == "The final distributed counter flush was canceled during shutdown.") ||
+                (logLevel == LogLevel.Error && message == "Final batch flush failed during shutdown.")) {
+                this.FinalOutcomeLogged.TrySetResult();
+            }
+        }
+    }
+
+    private sealed class FixedCounterSource(BufferedDistributedCounter[] counters) :
+        IDistributedCounterFactory, IBufferedCounterSource {
+        private BufferedDistributedCounter[] _counters = counters;
+
+        public IEnumerable<BufferedDistributedCounter> GetBufferedCounters() => Volatile.Read(ref this._counters);
+        public IEnumerable<IDistributedCounter> GetAllTrackedCounters() => Volatile.Read(ref this._counters);
+        public void ClearCache() => Volatile.Write(ref this._counters, []);
+        public IDistributedCounter Create(string name) => throw new NotSupportedException();
+        public IDistributedCounter Create<TTag>() where TTag : notnull => throw new NotSupportedException();
+        public IDistributedCounter Create<TKey>(string name, TKey key) where TKey : notnull => throw new NotSupportedException();
+        public IDistributedCounter Create<TTag, TKey>(TKey key) where TTag : notnull where TKey : notnull =>
+            throw new NotSupportedException();
+    }
+
     private static CounterAutoFlushService CreateService(TimeProvider time) {
         DistributedCounterTestContext context = new(opt => opt.DefaultStrategy = CounterStrategy.Buffered);
         return new(context.Factory, Options.Create(context.Options), time, NullLogger<CounterAutoFlushService>.Instance);
@@ -191,13 +399,20 @@ public sealed class BufferedFlushOutcomeTests {
 
     private sealed class LegacyPartialStore : ICounterStorage {
         private readonly FakeCounterStorage _inner = new();
-        public int BatchCalls { get; private set; }
+        private int _batchCalls;
+        public int BatchCalls => Volatile.Read(ref this._batchCalls);
+        public Func<int, CancellationToken, ValueTask>? BeforeBatch { get; init; }
         public bool LoseReplacementAcknowledgement { get; set; }
         public bool LoseSingleIncrementAcknowledgement { get; set; }
 
         public async ValueTask BatchIncrementAsync(ReadOnlyMemory<CounterUpdate> updates, Memory<long> results, CancellationToken ct) {
-            this.BatchCalls++;
-            if(this.BatchCalls > 1) {
+            int call = Interlocked.Increment(ref this._batchCalls);
+            if(this.BeforeBatch is { } beforeBatch) {
+                await beforeBatch(call, ct);
+                await this._inner.BatchIncrementAsync(updates, results, CancellationToken.None);
+                return;
+            }
+            if(call > 1) {
                 await this._inner.BatchIncrementAsync(updates, results, ct);
                 return;
             }
