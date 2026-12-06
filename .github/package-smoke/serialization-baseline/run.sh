@@ -4,6 +4,14 @@ set -euo pipefail
 fixture="$(cd "$(dirname "$0")" && pwd -P)"
 repo="$(cd "$fixture/../../.." && pwd -P)"
 baseline=8bef0407d36ae22b2ef339b45340799ffedcf2c0
+# Preserve the established baseline consumer's patched runtime, not the historical
+# adapter commit's 3.1.8 floor (GHSA-qhrr-8q5h-9q3h). The candidate uses its own pin.
+baseline_messagepack=3.1.9
+candidate_messagepack="$(sed -n 's/^[[:space:]]*<PackageVersion Include="MessagePack" Version="\([^"]*\)"[[:space:]]*\/>.*$/\1/p' "$repo/Directory.Packages.props")"
+if [[ ! "$candidate_messagepack" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+    printf 'Expected one explicit MessagePack version in Directory.Packages.props.\n' >&2
+    exit 1
+fi
 work="$(mktemp -d)"
 trap 'git -C "$repo" worktree remove --force "$work/baseline" 2>/dev/null || true; rm -rf -- "$work"' EXIT
 git -C "$repo" worktree add --detach "$work/baseline" "$baseline"
@@ -41,7 +49,7 @@ native_path() {
 }
 
 consumer() {
-    local app="$1" feed="$2" version="$3"
+    local app="$1" feed="$2" version="$3" messagepack_version="$4"
     mkdir -p "$app"
     cp "$fixture/Consumer.csproj.in" "$app/Consumer.csproj"
     cp "$fixture/Program.cs" "$repo/global.json" "$app/"
@@ -64,8 +72,12 @@ consumer() {
   </packageSourceMapping>
 </configuration>
 XML
-        dotnet restore Consumer.csproj --configfile NuGet.Config --packages "$NUGET_PACKAGES" -p:SmokeVersion="$version"
-        dotnet build Consumer.csproj --no-restore -c Release -o "$app/out" -p:SmokeVersion="$version"
+        dotnet restore Consumer.csproj --configfile NuGet.Config --packages "$NUGET_PACKAGES" -p:SmokeVersion="$version" -p:MessagePackSmokeVersion="$messagepack_version"
+        dotnet build Consumer.csproj --no-restore -c Release -o "$app/out" \
+            -p:SmokeVersion="$version" -p:MessagePackSmokeVersion="$messagepack_version"
+        test -f "$app/packages/messagepack/$messagepack_version/messagepack.$messagepack_version.nupkg"
+        grep -Fq "\"MessagePack/$messagepack_version\"" "$app/out/Consumer.deps.json"
+        printf '%s resolves MessagePack %s\n' "$version" "$messagepack_version"
         for package in systemtextjson messagepack memorypack bson yamldotnet compression transcoding dependencyinjection abstractions; do
             id="wiaoj.serialization.$package"
             test -f "$app/packages/$id/$version/$id.$version.nupkg"
@@ -75,8 +87,8 @@ XML
 
 pack "$work/baseline" "$work/baseline-feed" 1.0.0-wire-baseline
 pack "$repo" "$work/candidate-feed" 1.0.0-wire-candidate
-consumer "$work/old-app" "$work/baseline-feed" 1.0.0-wire-baseline
-consumer "$work/new-app" "$work/candidate-feed" 1.0.0-wire-candidate
+consumer "$work/old-app" "$work/baseline-feed" 1.0.0-wire-baseline "$baseline_messagepack"
+consumer "$work/new-app" "$work/candidate-feed" 1.0.0-wire-candidate "$candidate_messagepack"
 
 echo "Baseline writer -> candidate reader"
 dotnet "$work/old-app/out/Consumer.dll" write "$work/old-fixtures"
