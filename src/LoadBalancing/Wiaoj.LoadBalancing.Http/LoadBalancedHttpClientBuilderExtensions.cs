@@ -6,6 +6,16 @@ namespace Wiaoj.LoadBalancing.Http;
 
 /// <summary>Composes HTTP load balancing with named or typed HTTP clients.</summary>
 public static class LoadBalancedHttpClientBuilderExtensions {
+    /// <summary>Adds load balancing using the unkeyed URI pool and default adapter options.</summary>
+    /// <param name="builder">The HTTP client builder.</param>
+    /// <returns>The same builder.</returns>
+    public static IHttpClientBuilder AddLoadBalancedHandler(this IHttpClientBuilder builder) {
+        Preca.ThrowIfNull(builder);
+
+        return AddHandler(builder, static provider => provider.GetRequiredService<ILoadBalancer<Uri>>(),
+            LoadBalancedHttpOptions.Default);
+    }
+
     /// <summary>Adds load balancing using the keyed URI pool and default adapter options.</summary>
     /// <param name="builder">The HTTP client builder.</param>
     /// <param name="poolKey">The service key used to register the URI pool.</param>
@@ -24,9 +34,11 @@ public static class LoadBalancedHttpClientBuilderExtensions {
         Preca.ThrowIfNull(poolKey);
         Preca.ThrowIfNull(options);
 
-        return builder.AddHttpMessageHandler(provider => new LoadBalancedHttpMessageHandler(
-            provider.GetRequiredKeyedService<ILoadBalancer<Uri>>(poolKey),
-            options,
-            provider.GetRequiredService<ILoggerFactory>()));
+        return AddHandler(builder, provider => provider.GetRequiredKeyedService<ILoadBalancer<Uri>>(poolKey), options);
     }
+
+    private static IHttpClientBuilder AddHandler(IHttpClientBuilder builder,
+        Func<IServiceProvider, ILoadBalancer<Uri>> resolvePool, LoadBalancedHttpOptions options) =>
+        builder.AddHttpMessageHandler(provider => new LoadBalancedHttpMessageHandler(
+            resolvePool(provider), options, provider.GetRequiredService<ILoggerFactory>()));
 }
