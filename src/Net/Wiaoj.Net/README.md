@@ -178,9 +178,19 @@ If your traffic must go through a proxy, enforce egress rules **at the proxy** (
 
 ```csharp
 services.AddHttpClient<PartnerClient>()
-    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { Proxy = new WebProxy("http://egress:3128") })
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler {
+        Proxy = new WebProxy("http://egress:3128"),
+        AllowAutoRedirect = false
+    })
     .AddProxiedDestinationCheck(OutboundNetworkPolicy.PublicOnly);
 ```
+
+For this opt-in, client creation fails unless the configured primary transport
+is a `SocketsHttpHandler` or the framework `HttpClientHandler` with
+`AllowAutoRedirect = false`. An unknown/custom primary transport is rejected,
+and the registration does not change your settings. An HTTP redirect is returned
+to the caller. If the application decides to follow it, send a new request
+through the same checked client so the new destination is evaluated.
 
 This check is **best effort**, so it doesn't replace the proxy's rules:
 
@@ -192,4 +202,6 @@ A refusal throws `OutboundNetworkPolicyException` and is counted with `stage=req
 
 ## Requirements
 
-The primary handler must be a `SocketsHttpHandler`, which is the default in `IHttpClientFactory`. With any other handler, creating the client throws, rather than sending requests unprotected.
+For the direct `AddOutboundNetworkPolicy` registration, the primary handler must
+be a `SocketsHttpHandler`, the default in `IHttpClientFactory`. With any other
+handler, creating the client throws rather than sending requests unprotected.

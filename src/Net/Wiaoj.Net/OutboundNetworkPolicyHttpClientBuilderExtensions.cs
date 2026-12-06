@@ -62,10 +62,24 @@ public static class OutboundNetworkPolicyHttpClientBuilderExtensions {
     /// Best effort: the proxy resolves host names again, so it must still enforce egress rules. See
     /// <see cref="ProxiedDestinationCheckHandler"/>. Host names are resolved with the <see cref="DnsResolver"/> registered
     /// in the container, or <see cref="DnsResolver.System"/> when there is none.
+    /// Creating the named client requires a <see cref="SocketsHttpHandler"/> or the framework
+    /// <see cref="HttpClientHandler"/> with automatic redirects disabled. Send an approved redirect as a new
+    /// request through the same client. Custom primary handlers are not supported by this registration.
     /// </remarks>
+    /// <exception cref="InvalidOperationException">Thrown by the client factory when the named client's primary
+    /// transport does not establish that automatic redirects are disabled.</exception>
     public static IHttpClientBuilder AddProxiedDestinationCheck(this IHttpClientBuilder builder, OutboundNetworkPolicy policy) {
         Preca.ThrowIfNull(builder);
         Preca.ThrowIfNull(policy);
+
+        // The first filter wraps the other filters as well as the builder's configuration actions.
+        // Run validation after that composed chain returns, rather than relying on client registration order.
+        if(!builder.Services.Any(descriptor =>
+            descriptor.ServiceType == typeof(IHttpMessageHandlerBuilderFilter) &&
+            descriptor.ImplementationType == typeof(ProxiedDestinationCheckFilter))) {
+            builder.Services.Insert(0, ServiceDescriptor.Singleton<IHttpMessageHandlerBuilderFilter, ProxiedDestinationCheckFilter>());
+        }
+        builder.Services.Configure<ProxiedDestinationCheckRegistry>(registry => registry.ClientNames.Add(builder.Name));
 
         return builder.AddHttpMessageHandler(services =>
             new ProxiedDestinationCheckHandler(policy, (DnsResolver?)services.GetService(typeof(DnsResolver)) ?? DnsResolver.System));
