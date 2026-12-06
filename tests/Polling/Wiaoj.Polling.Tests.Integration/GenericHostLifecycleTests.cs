@@ -41,9 +41,40 @@ public sealed class GenericHostLifecycleTests {
         Assert.True(probe.WakeStopped.Task.IsCompletedSuccessfully);
     }
 
-    private static IHost BuildHost(Probe probe, bool fail) {
+    [Fact]
+    public async Task Generic_host_deadline_is_not_blocked_by_a_wake_cancellation_callback() {
+        var probe = new Probe { HoldWakeCancellation = true };
+        using CancellationTokenSource timeout = new(Deadline);
+        using IHost host = BuildHost(probe, fail: false, shutdownTimeout: TimeSpan.FromMilliseconds(250));
+        Task? stop = null;
+        try {
+            probe.ReleaseInitializer.SetResult();
+            await host.StartAsync(timeout.Token);
+            Assert.True(await probe.WakeStarted.Task.WaitAsync(timeout.Token));
+
+            // Observe StopAsync from another thread: the regression blocks synchronously on entry.
+            stop = Task.Run(() => host.StopAsync(CancellationToken.None), CancellationToken.None);
+            await probe.WakeCancellationEntered.Task.WaitAsync(timeout.Token);
+            await stop.WaitAsync(timeout.Token);
+            Assert.False(probe.WakeCancellationExited.Task.IsCompleted);
+        }
+        finally {
+            probe.ReleaseWakeCancellation.TrySetResult();
+            if(stop is not null) {
+                using CancellationTokenSource cleanup = new(Deadline);
+                await stop.WaitAsync(cleanup.Token);
+            }
+        }
+
+        await probe.WakeCancellationExited.Task.WaitAsync(timeout.Token);
+        await probe.WakeStopped.Task.WaitAsync(timeout.Token);
+    }
+
+    private static IHost BuildHost(Probe probe, bool fail, TimeSpan? shutdownTimeout = null) {
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
         builder.Services.AddSingleton(probe);
+        if(shutdownTimeout is TimeSpan budget)
+            builder.Services.Configure<HostOptions>(options => options.ShutdownTimeout = budget);
         builder.Services.AddPolling(polling => {
             polling.AddWakeSource<TestWakeSource>();
             polling.AddPoller("fixture", Poll, options => options.IdleMin = options.MaxSleep = TimeSpan.FromSeconds(20));
@@ -54,13 +85,21 @@ public sealed class GenericHostLifecycleTests {
         return host;
 
         ValueTask<PollResult> Poll(CancellationToken _) {
-            probe.Tick.TrySetResult(probe.Lifetime!.ApplicationStarted.IsCancellationRequested);
+            probe.Tick.TrySetResult(probe.Lifetime.ApplicationStarted.IsCancellationRequested);
             return ValueTask.FromResult(PollResult.Idle);
         }
     }
 
     private sealed class Probe {
-        public IHostApplicationLifetime? Lifetime { get; set; }
+        private IHostApplicationLifetime? _lifetime;
+        public IHostApplicationLifetime Lifetime {
+            get => _lifetime ?? throw new InvalidOperationException("The fixture host is not built.");
+            set => _lifetime = value;
+        }
+        public bool HoldWakeCancellation { get; init; }
+        public TaskCompletionSource WakeCancellationEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource ReleaseWakeCancellation { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource WakeCancellationExited { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource InitializerEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource ReleaseInitializer { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource<bool> Tick { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -79,7 +118,14 @@ public sealed class GenericHostLifecycleTests {
 
     private sealed class TestWakeSource(Probe probe) : IWakeSource {
         public async Task RunAsync(IPollingControl control, CancellationToken cancellationToken) {
-            probe.WakeStarted.TrySetResult(probe.Lifetime!.ApplicationStarted.IsCancellationRequested);
+            using CancellationTokenRegistration registration = probe.HoldWakeCancellation
+                ? cancellationToken.Register(() => {
+                    probe.WakeCancellationEntered.TrySetResult();
+                    try { probe.ReleaseWakeCancellation.Task.GetAwaiter().GetResult(); }
+                    finally { probe.WakeCancellationExited.TrySetResult(); }
+                })
+                : default;
+            probe.WakeStarted.TrySetResult(probe.Lifetime.ApplicationStarted.IsCancellationRequested);
             try { await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken); }
             finally { probe.WakeStopped.TrySetResult(); }
         }

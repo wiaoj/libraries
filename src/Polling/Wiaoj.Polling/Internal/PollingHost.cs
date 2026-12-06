@@ -13,21 +13,33 @@ internal sealed class PollingHost(
     ILogger<PollingHost> logger,
     IHostApplicationLifetime? lifetime = null) : IHostedService, IDisposable {
 
+    private readonly object _lifecycle = new();
     private readonly CancellationTokenSource _hostDeadlineCts = new();
+    private readonly CancellationTokenSource _stoppingCts = new();
     private Task _execution = Task.CompletedTask;
-    private CancellationTokenSource? _stoppingCts;
     private Task? _drainTask;
+    private Task? _deadlineCancellation;
+    private bool _started;
+    private bool _disposeRequested;
+    private bool _signalsClosed;
 
     public Task StartAsync(CancellationToken cancellationToken) {
-        _stoppingCts = lifetime is null ? new() : CancellationTokenSource.CreateLinkedTokenSource(lifetime.ApplicationStopping);
-        CancellationToken stop = _stoppingCts.Token;
-        CancellationToken hostDeadline = _hostDeadlineCts.Token;
-        _execution = Task.Run(() => RunWhenStartedAsync(stop, hostDeadline, cancellationToken));
+        lock(_lifecycle) {
+            if(_started || _drainTask is not null || _disposeRequested) return Task.CompletedTask;
+
+            _started = true;
+            CancellationToken stop = _stoppingCts.Token;
+            CancellationToken hostDeadline = _hostDeadlineCts.Token;
+            _execution = Task.Run(() => RunWhenStartedAsync(stop, hostDeadline, cancellationToken));
+        }
         return Task.CompletedTask;
     }
 
     private async Task RunWhenStartedAsync(CancellationToken stop, CancellationToken hostDeadline, CancellationToken startup) {
-        using(var waiting = CancellationTokenSource.CreateLinkedTokenSource(stop, startup)) {
+        // Generic Host cancels ApplicationStopping synchronously before calling StopAsync.
+        // Only the startup wait, never the token passed to user work, may be linked to it.
+        using(var waiting = CancellationTokenSource.CreateLinkedTokenSource(stop, startup,
+            lifetime?.ApplicationStopping ?? CancellationToken.None)) {
             if(lifetime is not null) {
                 var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 using var registration = lifetime.ApplicationStarted.Register(() => started.TrySetResult());
@@ -40,6 +52,8 @@ internal sealed class PollingHost(
             if(waiting.IsCancellationRequested) return;
         }
 
+        if(stop.IsCancellationRequested || lifetime?.ApplicationStopping.IsCancellationRequested == true) return;
+
         var tasks = new List<Task>();
         foreach(PollRunner runner in control.Runners)
             tasks.Add(Task.Run(() => RunRunnerAsync(runner, stop, hostDeadline), CancellationToken.None));
@@ -50,12 +64,10 @@ internal sealed class PollingHost(
 
     public async Task StopAsync(CancellationToken cancellationToken) {
         // Trigger _hostDeadlineCts when HostOptions.ShutdownTimeout expires.
-        using CancellationTokenRegistration reg = cancellationToken.Register(
-            static state => PollRunner.ObserveFault(((CancellationTokenSource)state!).CancelAsync()),
-            _hostDeadlineCts);
+        using CancellationTokenRegistration reg = cancellationToken.Register(SignalDeadline);
 
-        Task cancel = _stoppingCts?.CancelAsync() ?? Task.CompletedTask;
-        Task all = _drainTask = Task.WhenAll(_execution, cancel);
+        Task all;
+        lock(_lifecycle) { all = BeginDrain(); }
         try {
             await all.WaitAsync(cancellationToken).ConfigureAwait(false);
         } catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested) {
@@ -92,23 +104,43 @@ internal sealed class PollingHost(
         }
     }
 
-    public void Dispose() {
-        Task cancel = _stoppingCts?.CancelAsync() ?? Task.CompletedTask;
-        Task all = Task.WhenAll(_drainTask ?? _execution, cancel);
-        if(all.IsCompleted) {
-            _ = all.Exception;
-            DisposeSignals();
-        } else {
-            // Detached, noncooperative callbacks can still unwind with these tokens.
-            _ = all.ContinueWith(t => {
-                _ = t.Exception;
-                DisposeSignals();
-            }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+    // Called under _lifecycle: start, stop and dispose share one execution/cancellation pair.
+    private Task BeginDrain() => _drainTask ??= Task.WhenAll(_execution, _stoppingCts.CancelAsync());
+
+    private void SignalDeadline() {
+        lock(_lifecycle) {
+            if(_signalsClosed) return;
+            _deadlineCancellation ??= _hostDeadlineCts.CancelAsync();
+            PollRunner.ObserveFault(_deadlineCancellation);
         }
     }
 
-    private void DisposeSignals() {
-        _stoppingCts?.Dispose();
-        _hostDeadlineCts.Dispose();
+    public void Dispose() {
+        Task drain;
+        lock(_lifecycle) {
+            if(_disposeRequested) return;
+            _disposeRequested = true;
+            drain = BeginDrain();
+        }
+
+        // Detached callbacks may still be running; keep the CTS instances alive until they finish.
+        _ = DisposeSignalsAfterDrainAsync(drain);
+    }
+
+    private async Task DisposeSignalsAfterDrainAsync(Task drain) {
+        try { await drain.ConfigureAwait(false); } catch(Exception) { /* The drain fault is observed. */ }
+
+        Task deadlineCancellation;
+        lock(_lifecycle) {
+            _signalsClosed = true;
+            deadlineCancellation = _deadlineCancellation ?? Task.CompletedTask;
+        }
+
+        try { await deadlineCancellation.ConfigureAwait(false); }
+        catch(Exception) { /* The deadline cancellation fault is observed. */ }
+        finally {
+            _stoppingCts.Dispose();
+            _hostDeadlineCts.Dispose();
+        }
     }
 }
