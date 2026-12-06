@@ -17,6 +17,36 @@ retries or quotas. See the [family HTTP recipe](../README.md#use-the-http-adapte
 and [local two-backend example](../README.md#two-owned-backends-opt-in-integration-recipe).
 This project is outside the release train.
 
+## One unkeyed backend pool
+
+If the app has one default HTTP pool, use `AddPool<Uri>` and
+`AddLoadBalancedHandler()` rather than giving the pool a key. For example,
+with two operator-configured backend URIs `firstAddress` and `secondAddress`:
+
+```csharp
+using Microsoft.Extensions.DependencyInjection;
+using Wiaoj.LoadBalancing;
+using Wiaoj.LoadBalancing.Http;
+using Wiaoj.LoadBalancing.Policies;
+
+services.AddLoadBalancing(lb =>
+    lb.AddPool<Uri>(
+        [new(EndpointId.From("catalog-a"), firstAddress), new(EndpointId.From("catalog-b"), secondAddress)],
+        _ => new RoundRobinPolicy<Uri>()));
+
+services.AddHttpClient("catalog", client => client.BaseAddress = new Uri("http://catalog.invalid/"))
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler {
+        AllowAutoRedirect = false,
+        UseCookies = false,
+        UseProxy = false
+    })
+    .AddLoadBalancedHandler();
+```
+
+The parameterless overload resolves only the unkeyed `ILoadBalancer<Uri>`;
+it does not fall back to a keyed pool. For multiple independent URI pools,
+use the keyed registration below.
+
 ## Named `HttpClient` with a keyed backend pool
 
 The host can compose the adapter with `IHttpClientFactory`; a second client

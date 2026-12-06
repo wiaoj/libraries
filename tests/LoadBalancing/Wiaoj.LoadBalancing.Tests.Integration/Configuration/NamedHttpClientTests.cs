@@ -96,6 +96,51 @@ public sealed class NamedHttpClientTests {
         Assert.Throws<InvalidOperationException>(() => factory.CreateClient(clientName));
     }
 
+    [Fact]
+    public async Task ParameterlessRegistrationUsesUnkeyedPoolEvenWhenAKeyedPoolExists() {
+        const string poolKey = "other-catalog-backends";
+        const string clientName = "unkeyed-catalog";
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        await using var first = await LoopbackBackend.StartAsync(context =>
+            context.Response.WriteAsync("default:" + context.Request.Path, context.RequestAborted));
+        await using var second = await LoopbackBackend.StartAsync(context =>
+            context.Response.WriteAsync("other:" + context.Request.Path, context.RequestAborted));
+        var services = new ServiceCollection();
+        services.AddLoadBalancing(lb => {
+            lb.AddKeyedPool<Uri>(poolKey, [new(EndpointId.From("other"), second.Address)],
+                _ => new RoundRobinPolicy<Uri>());
+            lb.AddPool<Uri>([new(EndpointId.From("default"), first.Address)],
+                _ => new RoundRobinPolicy<Uri>());
+        });
+        services.AddHttpClient(clientName, client => client.BaseAddress = new Uri("http://catalog.invalid/"))
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler {
+                AllowAutoRedirect = false,
+                UseCookies = false,
+                UseProxy = false
+            })
+            .AddLoadBalancedHandler();
+
+        using var provider = services.BuildServiceProvider();
+        using var client = provider.GetRequiredService<IHttpClientFactory>().CreateClient(clientName);
+        Assert.Equal("default:/items", await client.GetStringAsync("items", cancellationToken));
+        var pool = provider.GetRequiredService<IEndpointPool<Uri>>();
+        Assert.Equal(0, Assert.Single(pool.Endpoints).InFlight);
+    }
+
+    [Fact]
+    public void ParameterlessRegistrationDoesNotFallBackToAKeyedPool() {
+        const string clientName = "catalog-without-unkeyed-pool";
+        var services = new ServiceCollection();
+        services.AddLoadBalancing(lb =>
+            lb.AddKeyedPool<Uri>("catalog", [new(EndpointId.From("other"), new Uri("http://catalog.invalid/"))],
+                _ => new RoundRobinPolicy<Uri>()));
+        services.AddHttpClient(clientName).AddLoadBalancedHandler();
+
+        using var provider = services.BuildServiceProvider();
+        var factory = provider.GetRequiredService<IHttpClientFactory>();
+        Assert.Throws<InvalidOperationException>(() => factory.CreateClient(clientName));
+    }
+
     public sealed class CatalogClient(HttpClient client) : IDisposable {
         public Task<string> GetItemsAsync(CancellationToken cancellationToken) =>
             client.GetStringAsync("items", cancellationToken);
