@@ -265,18 +265,24 @@ public sealed class BufferedFlushOutcomeTests {
     }
 
     [Theory]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public async Task Final_Flush_Deadline_Is_Bounded_And_Unknown_Outcome_Is_Not_Retried(bool storageFault, bool expire) {
+    [InlineData("host cancellation", true)]
+    [InlineData("timeout", false)]
+    [InlineData("timeout", true)]
+    [InlineData("provider cancellation", true)]
+    public async Task Final_Flush_Deadline_Is_Bounded_And_Unknown_Outcome_Is_Not_Retried(string outcome, bool expire) {
         TaskCompletionSource entered = NewSignal();
         TaskCompletionSource release = NewSignal();
-        TimeoutException fault = new("The transport did not confirm the batch.");
+        Exception? fault = outcome switch {
+            "timeout" => new TimeoutException("The transport did not confirm the batch."),
+            "provider cancellation" => new OperationCanceledException("The provider canceled independently."),
+            "host cancellation" => null,
+            _ => throw new ArgumentOutOfRangeException(nameof(outcome))
+        };
         LegacyPartialStore storage = new() {
             BeforeBatch = async (_, token) => {
                 entered.TrySetResult();
                 await release.Task;
-                if(storageFault) throw fault;
+                if(fault is not null) throw fault;
                 token.ThrowIfCancellationRequested();
             }
         };
@@ -298,14 +304,14 @@ public sealed class BufferedFlushOutcomeTests {
             }
             release.TrySetResult();
             await stop.WaitAsync(Ct);
-            await logger.UnknownOutcome.Task.WaitAsync(Ct); // Lease released before diagnostics.
+            await logger.FinalOutcomeLogged.Task.WaitAsync(Ct);
+            Assert.True(logger.UnknownOutcome.Task.IsCompleted); // Lease released before diagnostics.
 
             await service.StopAsync(Ct);
             await service.FlushStorageBatchAsync(storage, [counter], Ct);
             Assert.Equal(1, storage.BatchCalls);
             await Assert.ThrowsAsync<InvalidOperationException>(() => counter.GetValueAsync(Ct).AsTask());
-            if(storageFault) {
-                await logger.FaultLogged.Task.WaitAsync(Ct);
+            if(fault is not null) {
                 Assert.Contains(logger.Errors, item => ReferenceEquals(item.Exception, fault) &&
                     item.Message.Contains("confirmed unapplied: 0", StringComparison.Ordinal));
             }
@@ -349,7 +355,7 @@ public sealed class BufferedFlushOutcomeTests {
     private sealed class RecordingLogger : ILogger<CounterAutoFlushService> {
         public System.Collections.Concurrent.ConcurrentQueue<(Exception? Exception, string Message)> Errors { get; } = new();
         public TaskCompletionSource UnknownOutcome { get; } = NewSignal();
-        public TaskCompletionSource FaultLogged { get; } = NewSignal();
+        public TaskCompletionSource FinalOutcomeLogged { get; } = NewSignal();
 
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
         public bool IsEnabled(LogLevel logLevel) => true;
@@ -359,10 +365,15 @@ public sealed class BufferedFlushOutcomeTests {
             string message = formatter(state, exception);
             if(logLevel == LogLevel.Error) {
                 this.Errors.Enqueue((exception, message));
-                this.FaultLogged.TrySetResult();
             }
             if(logLevel == LogLevel.Warning && message.Contains("has an unknown storage outcome", StringComparison.Ordinal)) {
                 this.UnknownOutcome.TrySetResult();
+            }
+            // Wait for the final shutdown handler, not the earlier batch warning. Its terminal
+            // diagnostic follows all batch cleanup and classification, including any error log.
+            if((logLevel == LogLevel.Debug && message == "The final distributed counter flush was canceled during shutdown.") ||
+                (logLevel == LogLevel.Error && message == "Final batch flush failed during shutdown.")) {
+                this.FinalOutcomeLogged.TrySetResult();
             }
         }
     }

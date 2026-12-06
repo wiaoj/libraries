@@ -88,6 +88,11 @@ internal sealed class CounterAutoFlushService : BackgroundService {
             // A provider can block before returning its first awaitable, or ignore its token afterwards.
             // Bound the host's wait without abandoning outcome processing or starting another flush.
             Task finalFlush = Task.Run(() => this.FlushOnShutdownAsync(cancellationToken));
+            // WaitAsync can finish before this task. Observe any later exception that escapes the
+            // flush's diagnostics without invoking the same logger again.
+            _ = finalFlush.ContinueWith(static faulted => { _ = faulted.Exception; },
+                CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
             await finalFlush.WaitAsync(cancellationToken).ConfigureAwait(false);
         }
         catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested) {
