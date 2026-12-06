@@ -28,6 +28,30 @@ So an endpoint accepting a rich filter language over a fixed set of fields docum
 
 ## What it adds
 
+### Endpoint-owned parameters and query-only documentation
+
+If an endpoint's own operation transformer describes a query parameter, declare the
+exact parameter name in its validation options. This prevents the global querying
+transformer from adding another copy before the endpoint transformer runs.
+
+```csharp
+app.MapPost("/assets", (Query<Asset> query) => Results.Ok())
+   .WithQueryValidation<Asset>(options => {
+       options.SelfDocumentedQueryParameters.Add("status");
+       options.DescribeBody = false;
+   });
+// The endpoint's AddOpenApiOperationTransformer is responsible for documenting status.
+```
+
+Names are case-insensitive and match the exact wire spelling (including an
+operator suffix, when applicable). Other parameters are still generated.
+`DescribeBody = false` keeps the query-string parameters and 400 documentation,
+but does not add a query request body or query-body 413/415 responses. It does not
+alter runtime binding or remove unrelated body/response documentation.
+
+Free-text `q` is generated only when the schema configures `SearchIn`.
+An equality-only filter uses its `Describe(...)` text without operator boilerplate.
+
 For each endpoint marked with `WithQueryValidation<T>()`, resolved from that entity's registered `QuerySchema<T>`:
 
 | | |

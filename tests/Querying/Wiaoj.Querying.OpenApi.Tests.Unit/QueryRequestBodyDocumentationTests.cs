@@ -36,6 +36,7 @@ public sealed class QueryRequestBodyDocumentationTests {
         QuerySchema<Product> schema = new();
         schema.Property(p => p.Name).AllowFilter(QueryOperator.Equal, QueryOperator.Contains).AllowSort();
         schema.Property(p => p.Price).AllowFilter(QueryOperator.GreaterThanOrEqual, QueryOperator.In);
+        schema.SearchIn(p => p.Name);
         schema.ConfigureLimits(maxFilters: 4, maxInValues: 10, maxSortFields: 2, maxFilterValueLength: 100, maxSearchTermLength: 64);
         return schema;
     }

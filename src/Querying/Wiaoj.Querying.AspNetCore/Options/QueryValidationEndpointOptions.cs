@@ -7,6 +7,23 @@ namespace Wiaoj.Querying.AspNetCore;
 /// </summary>
 public sealed class QueryValidationEndpointOptions {
     /// <summary>
+    /// Gets the query parameter names that the endpoint documents itself. OpenAPI generation leaves these
+    /// exact names to the endpoint's transformer without changing binding or validation.
+    /// </summary>
+    public HashSet<string> SelfDocumentedQueryParameters { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Gets or sets whether generated OpenAPI describes the query body and its binder responses.
+    /// This only affects documentation; the request binder is unchanged. Defaults to <see langword="true"/>.
+    /// </summary>
+    public bool DescribeBody {
+        get => this.DescribeBodyOverride ?? true;
+        set => this.DescribeBodyOverride = value;
+    }
+
+    internal bool? DescribeBodyOverride { get; private set; }
+
+    /// <summary>
     /// Gets the collection of query parameter names to ignore for this endpoint.
     /// Ignored parameters will not produce validation errors and will not be bound as query filters.
     /// </summary>
