@@ -90,6 +90,7 @@ public sealed class NamingPolicyAndCustomFilterEndToEndTests : IAsyncLifetime {
         (HttpStatusCode status, int[]? ids) = await GetAsync("content_type=text");
 
         Assert.Equal(HttpStatusCode.OK, status);
+        Assert.NotNull(ids);
         Assert.Equal([1, 3], ids);
     }
 
@@ -98,6 +99,7 @@ public sealed class NamingPolicyAndCustomFilterEndToEndTests : IAsyncLifetime {
         (HttpStatusCode status, int[]? ids) = await GetAsync("ContentType=text");
 
         Assert.Equal(HttpStatusCode.OK, status);
+        Assert.NotNull(ids);
         Assert.Equal([1, 3], ids);
     }
 
@@ -113,6 +115,7 @@ public sealed class NamingPolicyAndCustomFilterEndToEndTests : IAsyncLifetime {
         (HttpStatusCode status, int[]? ids) = await GetAsync("hasScreenshot=true&content_type=text");
 
         Assert.Equal(HttpStatusCode.OK, status);
+        Assert.NotNull(ids);
         Assert.Equal([3], ids);
     }
 

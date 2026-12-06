@@ -11,8 +11,8 @@ public sealed class UnixTimestampRangeTests {
 
     [Fact]
     public void MinMaxSeconds_ShouldMatchDateTimeOffsetLimits() {
-        Assert.Equal(DateTimeOffset.MinValue.ToUnixTimeSeconds(), UnixTimestamp.MinSeconds);
-        Assert.Equal(DateTimeOffset.MaxValue.ToUnixTimeSeconds(), UnixTimestamp.MaxSeconds);
+        Assert.Equal(UnixTimestamp.MinSeconds, DateTimeOffset.MinValue.ToUnixTimeSeconds());
+        Assert.Equal(UnixTimestamp.MaxSeconds, DateTimeOffset.MaxValue.ToUnixTimeSeconds());
     }
 
     [Fact]

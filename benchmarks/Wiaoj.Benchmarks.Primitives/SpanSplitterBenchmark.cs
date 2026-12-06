@@ -1,4 +1,5 @@
 ﻿#pragma warning disable WIAOJ_SPNSPLTTR // SpanSplitter is [Experimental]
+#nullable enable
 
 using BenchmarkDotNet.Attributes;
 using BenchmarkDotNet.Columns;

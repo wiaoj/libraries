@@ -11,7 +11,7 @@ internal enum BehaviorCategory {
 
 internal sealed record BehaviorRegistryItem(Type Type, BehaviorCategory Category, ServiceLifetime Lifetime);
 
-internal sealed class MediatorBuilder(IServiceCollection services) : IMediatorBuilder {
+internal sealed class MediatorBuilder : IMediatorBuilder {
     public List<Type> AssemblyMarkers { get; } = [];
     public List<Type> ManualHandlers { get; } = [];
     public List<Type> ManualPreProcessors { get; } = [];

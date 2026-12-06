@@ -43,11 +43,11 @@ public sealed class AsyncLazyTests {
         });
 
         // Birinci Çağrı: Hata fırlatmalı
-        await Assert.ThrowsAsync<InvalidOperationException>(async () => await lazy.GetValueAsync());
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => await lazy.GetValueAsync(TestContext.Current.CancellationToken));
         Assert.False(lazy.IsValueCreated); // Henüz başarılı değer oluşmadı
 
         // İkinci Çağrı: Senin mimarine göre sınıf durumu sıfırladığı için bu sefer başarılı olmalı!
-        int result = await lazy.GetValueAsync();
+        int result = await lazy.GetValueAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(42, result);
         Assert.Equal(2, executionCount); // Factory iki kez tetiklenmiş olmalı
@@ -76,11 +76,11 @@ public sealed class AsyncLazyTests {
 
         var waiters = new Task<int>[16];
         for(int i = 0; i < waiters.Length; i++) {
-            waiters[i] = ObserveFailureAndRetryAsync(lazy.GetValueAsync().AsTask());
+            waiters[i] = ObserveFailureAndRetryAsync(lazy.GetValueAsync(TestContext.Current.CancellationToken).AsTask());
         }
         releaseFailure.SetResult();
 
-        Assert.All(await Task.WhenAll(waiters).WaitAsync(TimeSpan.FromSeconds(5)), value => Assert.Equal(42, value));
+        Assert.All(await Task.WhenAll(waiters).WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken), value => Assert.Equal(42, value));
         Assert.Equal(2, calls);
 
         async Task<int> ObserveFailureAndRetryAsync(Task<int> first) {
@@ -120,7 +120,7 @@ public sealed class AsyncLazyTests {
         var retryTask = lazy.GetValueAsync(CancellationToken.None);
 
         // Testin takılmaması için hızlıca factory'nin 2. kez tetiklendiğini doğrulayalım
-        await Task.Delay(50);
+        await Task.Delay(50, TestContext.Current.CancellationToken);
         Assert.Equal(2, executionCount);
     }
 
@@ -133,7 +133,7 @@ public sealed class AsyncLazyTests {
         Assert.True(lazy.IsValueCreated);
 
         // GetValueAsync'i await etmeden Task durumuna bakıyoruz
-        var valueTask = lazy.GetValueAsync();
+        var valueTask = lazy.GetValueAsync(TestContext.Current.CancellationToken);
         Assert.True(valueTask.IsCompletedSuccessfully);
 
         Assert.Equal("AlreadyLoaded", await valueTask);
@@ -144,7 +144,7 @@ public sealed class AsyncLazyTests {
         // List<int> public, parametresiz bir constructor'a sahiptir
         AsyncLazy<List<int>> lazy = new();
 
-        var result = await lazy.GetValueAsync();
+        var result = await lazy.GetValueAsync(TestContext.Current.CancellationToken);
 
         Assert.NotNull(result);
         Assert.Empty(result);
@@ -165,7 +165,7 @@ public sealed class AsyncLazyTests {
         AsyncLazy<DummyDisposableModel> lazy = new(dummy);
 
         // Değerin yaratıldığından emin ol
-        await lazy.GetValueAsync();
+        await lazy.GetValueAsync(TestContext.Current.CancellationToken);
 
         // AsyncLazy'yi dispose et
         await lazy.DisposeAsync();

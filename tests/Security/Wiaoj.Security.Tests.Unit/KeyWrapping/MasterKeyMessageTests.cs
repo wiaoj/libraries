@@ -27,7 +27,7 @@ public class MasterKeyMessageTests {
         Environment.SetEnvironmentVariable(variable, url ? Base64Url : Base64);
 
         try {
-            MasterKey masterKey = await new EnvironmentMasterKeyProvider(variable).GetMasterKeyAsync();
+            MasterKey masterKey = await new EnvironmentMasterKeyProvider(variable).GetMasterKeyAsync(TestContext.Current.CancellationToken);
             using (masterKey) {
                 Assert.True(masterKey.Expose(key => key.SequenceEqual(Key)));
             }
@@ -47,7 +47,7 @@ public class MasterKeyMessageTests {
             .AddInMemoryCollection(new Dictionary<string, string?> { ["Security:MasterKey"] = url ? Base64Url : Base64 })
             .Build();
 
-        MasterKey masterKey = await new ConfigurationMasterKeyProvider(configuration).GetMasterKeyAsync();
+        MasterKey masterKey = await new ConfigurationMasterKeyProvider(configuration).GetMasterKeyAsync(TestContext.Current.CancellationToken);
         using (masterKey) {
             Assert.True(masterKey.Expose(key => key.SequenceEqual(Key)));
         }
@@ -58,7 +58,7 @@ public class MasterKeyMessageTests {
         string variable = $"WIAOJ_TEST_KEY_{Guid.NewGuid():N}";
 
         InvalidOperationException missing = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => new EnvironmentMasterKeyProvider(variable).GetMasterKeyAsync().AsTask());
+            () => new EnvironmentMasterKeyProvider(variable).GetMasterKeyAsync(TestContext.Current.CancellationToken).AsTask());
 
         Assert.Contains("openssl rand -base64 32", missing.Message, StringComparison.Ordinal);
     }
@@ -70,7 +70,7 @@ public class MasterKeyMessageTests {
 
         try {
             InvalidOperationException wrongLength = await Assert.ThrowsAsync<InvalidOperationException>(
-                () => new EnvironmentMasterKeyProvider(variable).GetMasterKeyAsync().AsTask());
+                () => new EnvironmentMasterKeyProvider(variable).GetMasterKeyAsync(TestContext.Current.CancellationToken).AsTask());
 
             Assert.Contains("16, 24, or 32 bytes", wrongLength.Message, StringComparison.Ordinal);
             Assert.Contains("20 bytes", wrongLength.Message, StringComparison.Ordinal);

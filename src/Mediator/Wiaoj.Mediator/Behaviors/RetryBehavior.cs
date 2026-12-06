@@ -12,6 +12,7 @@ public sealed class RetryBehavior<TRequest, TResponse> : IPipelineBehavior<TRequ
     private static readonly RetryAttribute? _attr =
         typeof(TRequest).GetCustomAttribute<RetryAttribute>(inherit: false);
 
+    /// <inheritdoc/>
     public async Task<TResponse> Handle(
         TRequest request,
         RequestHandlerDelegate<TResponse> next,

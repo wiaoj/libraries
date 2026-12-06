@@ -18,12 +18,12 @@ public class AsyncAutoResetEventTests {
 
         // 1. Sinyal
         autoResetEvent.Set();
-        await Task.Delay(50); // Context switch için minik bekleme
+        await Task.Delay(50, TestContext.Current.CancellationToken); // Context switch için minik bekleme
         Assert.Equal(1, releaseCount); // Sadece 1 kişi uyanmalı
 
         // 2. Sinyal
         autoResetEvent.Set();
-        await Task.Delay(50);
+        await Task.Delay(50, TestContext.Current.CancellationToken);
         Assert.Equal(2, releaseCount); // Şimdi 2. kişi uyanmalı
 
         // Kalanları temizleyelim (test takılmasın)
@@ -40,8 +40,8 @@ public class AsyncAutoResetEventTests {
         AsyncAutoResetEvent signal = new();
         using CancellationTokenSource canceled = new();
         Task cancelled = signal.WaitAsync(canceled.Token);
-        Task first = signal.WaitAsync();
-        Task second = signal.WaitAsync();
+        Task first = signal.WaitAsync(TestContext.Current.CancellationToken);
+        Task second = signal.WaitAsync(TestContext.Current.CancellationToken);
 
         canceled.Cancel();
         var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled);
@@ -66,7 +66,7 @@ public class AsyncAutoResetEventTests {
 
         signal.Set();
         signal.Set();
-        Assert.True(signal.WaitAsync().IsCompletedSuccessfully);
+        Assert.True(signal.WaitAsync(TestContext.Current.CancellationToken).IsCompletedSuccessfully);
         Assert.False(signal.WaitAsync(TestContext.Current.CancellationToken).IsCompleted);
     }
 

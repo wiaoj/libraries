@@ -40,7 +40,7 @@ public sealed class SecretTests {
         Action act = () => secret.Dispose();
 
         // Assert
-        Exception exception = Record.Exception(act);
+        Exception? exception = Record.Exception(act);
         Assert.Null(exception); // İkinci dispose hata vermemeli (Idempotent)
     }
 

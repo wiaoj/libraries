@@ -19,8 +19,8 @@ public sealed class AsyncLazyDeepEdgeCaseTests {
         });
 
         // 1 saniye içinde bitmezse timeout atacak
-        Task timeoutTask = Task.Delay(1000);
-        Task<string> lazyTask = lazy.GetValueAsync().AsTask();
+        Task timeoutTask = Task.Delay(1000, TestContext.Current.CancellationToken);
+        Task<string> lazyTask = lazy.GetValueAsync(TestContext.Current.CancellationToken).AsTask();
 
         Task completedTask = await Task.WhenAny(lazyTask, timeoutTask);
 
@@ -71,12 +71,12 @@ public sealed class AsyncLazyDeepEdgeCaseTests {
         AsyncLazy<ExplodingDisposable> lazy = new(explodingObject);
 
         // Nesneyi kullanıyoruz (Initialize)
-        await lazy.GetValueAsync();
+        await lazy.GetValueAsync(TestContext.Current.CancellationToken);
 
         // Action: Sistemi kapatıyoruz
         // Eğer sınıfındaki try-catch mekanizması (Debug.WriteLine kısmı) olmasaydı
         // bu satır OutOfMemoryException fırlatıp testi (ve gerçekte uygulamayı) patlatırdı.
-        Exception exception = await Record.ExceptionAsync(async () => await lazy.DisposeAsync());
+        Exception? exception = await Record.ExceptionAsync(async () => await lazy.DisposeAsync());
 
         // Assert: AsyncLazy, hatayı yuttuğu için dışarıya Exception sızmamalıdır (null olmalıdır).
         Assert.Null(exception);

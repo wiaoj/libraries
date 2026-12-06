@@ -130,14 +130,15 @@ public sealed class HmacSha256HashTests {
         byte[] larger = new byte[32]; larger[0] = 0x02;
         HmacSha256Hash a = new(smaller);
         HmacSha256Hash b = new(larger);
+        HmacSha256Hash sameValue = new(smaller);
 
         // Assert
         Assert.True(a < b);
         Assert.True(b > a);
         Assert.True(a <= b);
-        Assert.True(a <= a);
+        Assert.True(a <= sameValue);
         Assert.True(b >= a);
-        Assert.True(a >= a);
+        Assert.True(a >= sameValue);
         Assert.False(a > b);
         Assert.False(b < a);
     }
@@ -345,7 +346,7 @@ public sealed class HmacSha256HashTests {
         ms.Position = ms.Length;
 
         // Act
-        HmacSha256Hash resultStruct = await HmacSha256Hash.ComputeAsync(ms, key);
+        HmacSha256Hash resultStruct = await HmacSha256Hash.ComputeAsync(ms, key, TestContext.Current.CancellationToken);
 
         // Assert
         // 1. İşlem bittiğinde stream başa sarılmış olmalı! (En önemli acceptance criteria)
@@ -363,7 +364,7 @@ public sealed class HmacSha256HashTests {
         using var key = Secret<byte>.From(GetRandomBytes(32));
 
         // Act & Assert
-        await Assert.ThrowsAnyAsync<ArgumentNullException>(() => HmacSha256Hash.ComputeAsync(nullStream, key).AsTask());
+        await Assert.ThrowsAnyAsync<ArgumentNullException>(() => HmacSha256Hash.ComputeAsync(nullStream, key, TestContext.Current.CancellationToken).AsTask());
     }
     #endregion
 }

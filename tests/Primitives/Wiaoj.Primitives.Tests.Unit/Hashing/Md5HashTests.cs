@@ -238,7 +238,7 @@ public sealed class Md5HashTests {
         ms.Position = ms.Length;
 
         // Act
-        Md5Hash resultStruct = await Md5Hash.ComputeAsync(ms);
+        Md5Hash resultStruct = await Md5Hash.ComputeAsync(ms, TestContext.Current.CancellationToken);
 
         // Assert
         Assert.Equal(0, ms.Position);
@@ -252,7 +252,7 @@ public sealed class Md5HashTests {
         Stream nullStream = null!;
 
         // Act & Assert
-        await Assert.ThrowsAnyAsync<ArgumentNullException>(() => Md5Hash.ComputeAsync(nullStream).AsTask());
+        await Assert.ThrowsAnyAsync<ArgumentNullException>(() => Md5Hash.ComputeAsync(nullStream, TestContext.Current.CancellationToken).AsTask());
     }
 
     #endregion

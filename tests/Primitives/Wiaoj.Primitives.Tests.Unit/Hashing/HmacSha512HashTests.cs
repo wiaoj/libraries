@@ -171,7 +171,7 @@ public sealed class HmacSha512HashTests {
         ms.Position = ms.Length;
 
         // Act
-        HmacSha512Hash resultStruct = await HmacSha512Hash.ComputeAsync(ms, key);
+        HmacSha512Hash resultStruct = await HmacSha512Hash.ComputeAsync(ms, key, TestContext.Current.CancellationToken);
 
         // Assert
         Assert.Equal(0, ms.Position);

@@ -43,7 +43,9 @@ public sealed class EndpointDiscoveryTests {
         InvalidOperationException ex = Assert.Throws<InvalidOperationException>(
             () => EndpointDiscovery.CreateInstance(typeof(NoDefaultCtorEndpoint)));
 
-        Assert.Contains(typeof(NoDefaultCtorEndpoint).FullName, ex.Message);
+        string? fullName = typeof(NoDefaultCtorEndpoint).FullName;
+        Assert.NotNull(fullName);
+        Assert.Contains(fullName, ex.Message);
     }
 
     // ── RoutePrefixAttribute ──────────────────────────────────────────────────

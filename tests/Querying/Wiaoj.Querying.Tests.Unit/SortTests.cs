@@ -17,7 +17,6 @@ public class SortTests {
 
             // Assert
             Assert.True(sort.IsEmpty);
-            Assert.Equal(0, sort.Count);
             Assert.Empty(sort);
         }
 
