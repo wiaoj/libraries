@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using System.Net;
 using Wiaoj.LoadBalancing;
 using Wiaoj.LoadBalancing.HealthChecks;
@@ -6,15 +7,23 @@ using Wiaoj.LoadBalancing.Policies;
 using Wiaoj.LoadBalancing.RateLimiting;
 
 EndpointId id = EndpointId.From("package-consumer");
-EndpointPool<Uri> pool = new([new(id, new Uri("http://127.0.0.1/owned/"))]);
-LoadBalancer<Uri> balancer = new(pool, new RoundRobinPolicy<Uri>());
+const string poolKey = "package-consumer";
+const string clientName = "candidate-package";
+var services = new ServiceCollection();
+services.AddLoadBalancing(builder =>
+    builder.AddKeyedPool<Uri>(poolKey, [new(id, new Uri("http://127.0.0.1/owned/"))],
+        _ => new RoundRobinPolicy<Uri>()));
+services.AddHttpClient(clientName)
+    .ConfigurePrimaryHttpMessageHandler(() => new InProcessTransport())
+    .AddLoadBalancedHandler(poolKey);
+using var provider = services.BuildServiceProvider();
 using var readiness = new HttpEndpointReadinessProbe("/ready");
-using var route = new LoadBalancedHttpMessageHandler(balancer) { InnerHandler = new InProcessTransport() };
-using var client = new HttpMessageInvoker(route);
+using var client = provider.GetRequiredService<IHttpClientFactory>().CreateClient(clientName);
+var pool = provider.GetRequiredKeyedService<IEndpointPool<Uri>>(poolKey);
 using var request = new HttpRequestMessage(HttpMethod.Get, "http://logical.test/sample");
 using var response = await client.SendAsync(request, CancellationToken.None);
 if(response.StatusCode != HttpStatusCode.NoContent || pool.Endpoints.Single().InFlight != 0 ||
-    !typeof(IEndpointRateLimitedLoadBalancer<Uri>).Assembly.GetName().Name!.EndsWith(".RateLimiting", StringComparison.Ordinal))
+    typeof(IEndpointRateLimitedLoadBalancer<Uri>).Assembly.GetName().Name?.EndsWith(".RateLimiting", StringComparison.Ordinal) != true)
     throw new InvalidOperationException("Candidate package consumption failed.");
 
 Console.WriteLine("External package consumer routed the request and released the lease without network traffic.");
