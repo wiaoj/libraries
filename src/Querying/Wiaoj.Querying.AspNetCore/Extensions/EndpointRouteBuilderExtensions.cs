@@ -384,6 +384,10 @@ public static class EndpointRouteBuilderExtensions {
 
     private static void CopyOptions(QueryValidationEndpointOptions source, QueryValidationEndpointOptions target) {
         target.IgnoresGlobalParameters = source.IgnoresGlobalParameters;
+        if(source.DescribeBodyOverride is { } describeBody) {
+            target.DescribeBody = describeBody;
+        }
+        target.SelfDocumentedQueryParameters.UnionWith(source.SelfDocumentedQueryParameters);
         foreach(string p in source.IgnoredParameters) target.IgnoredParameters.Add(p);
         foreach(string p in source.AllowedParameters) target.AllowedParameters.Add(p);
     }

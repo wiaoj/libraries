@@ -102,4 +102,107 @@ public sealed class QueryOpenApiWireTests {
         int[] queryIds = Assert.IsType<int[]>(await queryResponse.Content.ReadFromJsonAsync<int[]>(ct));
         Assert.Equal([1], queryIds);
     }
+    public sealed record StateRow(string Title, string State);
+    public sealed record FilterOnlyRow(string State);
+    public sealed record ComputedSearchRow(string First, string Last);
+
+    [Fact]
+    public async Task Endpoint_owned_parameters_and_query_only_posts_follow_the_documented_contract() {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        WebApplicationBuilder builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
+        builder.WebHost.UseTestServer();
+        builder.Services.AddQuerying(q => q
+            .AddSchema<StateRow>(schema => {
+                schema.SearchIn(x => x.Title);
+                schema.Property(x => x.State).HasName("state").AllowFilter(QueryOperator.Equal);
+                schema.CustomFilter<string>("status", (x, value) => x.State == value)
+                    .AllowFilter(QueryOperator.Equal).Describe("Running, Completed or Cancelled.");
+            })
+            .AddSchema<FilterOnlyRow>(schema =>
+                schema.Property(x => x.State).HasName("state").AllowFilter(QueryOperator.Equal))
+            .AddSchema<ComputedSearchRow>(schema => schema.SearchIn(x => x.First + " " + x.Last)));
+        builder.Services.AddOpenApi(o => o.AddWiaojQuerying());
+
+        await using WebApplication app = builder.Build();
+        app.MapGet("/owned", (Query<StateRow> query) => Results.Ok())
+            .WithQueryValidation<StateRow>(o => o.SelfDocumentedQueryParameters.Add("Q"))
+            .AddOpenApiOperationTransformer((operation, _, _) => {
+                operation.Parameters ??= [];
+                operation.Parameters.Add(new OpenApiParameter {
+                    Name = "q", In = ParameterLocation.Query, Description = "Search by title only.",
+                    Schema = new OpenApiSchema { Type = JsonSchemaType.String }
+                });
+                return Task.CompletedTask;
+            });
+        app.MapPost("/query-only", (Query<FilterOnlyRow> query) => query.Value.Filters.Count)
+            .WithQueryValidation<FilterOnlyRow>(o => o.DescribeBody = false);
+        app.MapPost("/default", (Query<FilterOnlyRow> query) => query.Value.Filters.Count)
+            .WithQueryValidation<FilterOnlyRow>();
+        app.MapPost("/search", (Query<StateRow> query) => Results.Ok()).WithQueryValidation<StateRow>();
+        app.MapGet("/computed", (Query<ComputedSearchRow> query) => Results.Ok()).WithQueryValidation<ComputedSearchRow>();
+        app.MapOpenApi();
+        await app.StartAsync(ct);
+
+        using HttpClient client = app.GetTestClient();
+        using var document = JsonDocument.Parse(await client.GetStringAsync("/openapi/v1.json", ct));
+        JsonElement paths = document.RootElement.GetProperty("paths");
+        JsonElement owned = Operation("/owned", "get");
+        Assert.Equal("Search by title only.", Parameter(owned, "q").GetProperty("description").GetString());
+        Assert.Equal("Running, Completed or Cancelled.", Parameter(owned, "status").GetProperty("description").GetString());
+        Assert.Equal("state equals the value.", Parameter(owned, "state").GetProperty("description").GetString());
+        Assert.Equal("Free-text search across the fields the schema marks searchable.",
+            Parameter(Operation("/computed", "get"), "q").GetProperty("description").GetString());
+        Assert.True(JsonBodyProperties(Operation("/search", "post")).TryGetProperty("q", out _));
+
+        JsonElement queryOnly = Operation("/query-only", "post");
+        Assert.False(queryOnly.TryGetProperty("requestBody", out _));
+        Assert.Equal("state", Parameter(queryOnly, "state").GetProperty("name").GetString());
+        Assert.DoesNotContain(queryOnly.GetProperty("parameters").EnumerateArray(),
+            item => item.GetProperty("name").GetString() == "q");
+        JsonElement queryOnlyResponses = queryOnly.GetProperty("responses");
+        Assert.True(queryOnlyResponses.TryGetProperty("400", out _));
+        Assert.False(queryOnlyResponses.TryGetProperty("413", out _));
+        Assert.False(queryOnlyResponses.TryGetProperty("415", out _));
+
+        JsonElement normal = Operation("/default", "post");
+        Assert.False(JsonBodyProperties(normal).TryGetProperty("q", out _));
+        Assert.True(normal.GetProperty("responses").TryGetProperty("413", out _));
+        Assert.True(normal.GetProperty("responses").TryGetProperty("415", out _));
+
+        using HttpResponseMessage urlResponse = await client.PostAsync("/query-only?state=Running", null, ct);
+        urlResponse.EnsureSuccessStatusCode();
+        Assert.Equal(1, await urlResponse.Content.ReadFromJsonAsync<int>(ct));
+
+        const string filters = """{"filters":[{"field":"state","value":"Running"}]}""";
+        using HttpResponseMessage defaultBodyResponse = await client.PostAsync("/default", new StringContent(filters, Encoding.UTF8, "application/json"), ct);
+        defaultBodyResponse.EnsureSuccessStatusCode();
+        Assert.Equal(1, await defaultBodyResponse.Content.ReadFromJsonAsync<int>(ct));
+
+        // DescribeBody is an OpenAPI opt-out, not a hidden runtime binder change.
+        using HttpResponseMessage retainedBodyResponse = await client.PostAsync("/query-only", new StringContent(filters, Encoding.UTF8, "application/json"), ct);
+        retainedBodyResponse.EnsureSuccessStatusCode();
+        Assert.Equal(1, await retainedBodyResponse.Content.ReadFromJsonAsync<int>(ct));
+
+        JsonElement Operation(string path, string method) => paths.GetProperty(path).GetProperty(method);
+        static JsonElement Parameter(JsonElement operation, string name) => Assert.Single(operation.GetProperty("parameters").EnumerateArray(),
+            item => item.GetProperty("name").GetString() == name);
+        static JsonElement JsonBodyProperties(JsonElement operation) => operation.GetProperty("requestBody").GetProperty("content")
+            .GetProperty("application/json").GetProperty("schema").GetProperty("properties");
+    }
+
+    [Fact]
+    public void Descriptor_tracks_aliased_and_search_only_members_without_registering_filters() {
+        QuerySchema<ComputedSearchRow> schema = new();
+        schema.SearchIn(x => x.First, x => x.Last, x => x.Last);
+        schema.Property(x => x.First).HasName("givenName").AllowFilter(QueryOperator.Equal);
+
+        IReadOnlyList<QueryFieldDescriptor> descriptors = schema.DescribeFields();
+        Assert.Equal(2, descriptors.Count);
+        Assert.True(Assert.Single(descriptors, x => x.Name == "givenName").IsSearchable);
+        QueryFieldDescriptor last = Assert.Single(descriptors, x => x.Name == nameof(ComputedSearchRow.Last));
+        Assert.True(last.IsSearchable);
+        Assert.False(last.IsFilterable);
+        Assert.False(last.IsSortable);
+        Assert.Equal(1, schema.PropertyCount);
+    }
 }

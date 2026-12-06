@@ -205,6 +205,9 @@ public class QuerySchema<T> : IQuerySchemaParameters, DependencyInjection.IQuery
     /// </summary>
     public int PropertyCount => this._propertiesByMemberName.Count;
 
+    /// <summary>Gets whether this schema applies free-text search, including computed selectors.</summary>
+    public bool SupportsSearch => this._searchSelectors.Count > 0;
+
     /// <summary>
     /// Describes every field this schema exposes, under the name callers write in a query.
     /// </summary>
@@ -221,7 +224,19 @@ public class QuerySchema<T> : IQuerySchemaParameters, DependencyInjection.IQuery
     /// </para>
     /// </remarks>
     public IReadOnlyList<QueryFieldDescriptor> DescribeFields() {
-        List<QueryFieldDescriptor> descriptors = new(this._propertiesByMemberName.Count);
+        Dictionary<string, Type> searchMembers = new(StringComparer.OrdinalIgnoreCase);
+        foreach(Expression<Func<T, string?>> selector in this._searchSelectors) {
+            Expression? root = selector.Body;
+            while(root is MemberExpression or UnaryExpression) {
+                root = root is MemberExpression member ? member.Expression : ((UnaryExpression)root).Operand;
+            }
+
+            if(root == selector.Parameters[0] && selector.Body is MemberExpression) {
+                searchMembers.TryAdd(ExtractMemberPath(selector.Body), selector.ReturnType);
+            }
+        }
+
+        List<QueryFieldDescriptor> descriptors = new(this._propertiesByMemberName.Count + searchMembers.Count);
 
         foreach(QueryProperty<T> property in this._propertiesByMemberName.Values) {
             descriptors.Add(new QueryFieldDescriptor(
@@ -232,7 +247,14 @@ public class QuerySchema<T> : IQuerySchemaParameters, DependencyInjection.IQuery
                 DescribeOperators(property)) {
                 Description = property.Description,
                 IsCustom = property.IsCustom,
+                IsSearchable = !property.IsCustom && searchMembers.Remove(property.MemberName),
                 AllowsRepeatedFilters = property.AllowsRepeatedFilters
+            });
+        }
+
+        foreach((string member, Type type) in searchMembers) {
+            descriptors.Add(new QueryFieldDescriptor(RenderMemberName(member), type, false, false, []) {
+                IsSearchable = true
             });
         }
 
@@ -1312,12 +1334,13 @@ public class QuerySchema<T> : IQuerySchemaParameters, DependencyInjection.IQuery
 
     /// <summary>The name a field is published under: its explicit name, or its policy rendering.</summary>
     private string PublicName(QueryProperty<T> property) {
-        if(property.IsExplicitlyNamed || this._fieldNamingPolicy is null) {
-            return property.ExposedName;
-        }
+        return property.IsExplicitlyNamed ? property.ExposedName : RenderMemberName(property.ExposedName);
+    }
 
-        JsonNamingPolicy policy = this._fieldNamingPolicy;
-        return string.Join('.', property.ExposedName.Split('.').Select(policy.ConvertName));
+    private string RenderMemberName(string memberName) {
+        return this._fieldNamingPolicy is { } policy
+            ? string.Join('.', memberName.Split('.').Select(policy.ConvertName))
+            : memberName;
     }
 
     internal static uint CreateOperatorMask(ReadOnlySpan<QueryOperator> operators) {

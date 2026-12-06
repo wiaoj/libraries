@@ -32,6 +32,9 @@ public readonly record struct QueryFieldDescriptor(
     /// </summary>
     public bool IsCustom { get; init; }
 
+    /// <summary>Whether free-text search includes this member directly.</summary>
+    public bool IsSearchable { get; init; }
+
     /// <summary>Whether repeated filters on this field are accepted and combined with AND.</summary>
     public bool AllowsRepeatedFilters { get; init; }
 }

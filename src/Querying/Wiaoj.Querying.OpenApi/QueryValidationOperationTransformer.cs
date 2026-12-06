@@ -53,7 +53,8 @@ internal sealed class QueryValidationOperationTransformer(QueryOpenApiOptions op
         object? schema = ResolveSchema(context, metadata);
         IReadOnlyList<QueryFieldDescriptor> fields = schema is null ? [] : DescribeFields(schema);
 
-        if(fields.Count == 0) {
+        bool supportsSearch = schema is not null && (bool)schema.GetType().GetProperty(nameof(QuerySchema<object>.SupportsSearch))!.GetValue(schema)!;
+        if(fields.Count == 0 && !supportsSearch) {
             // A schema exposing nothing accepts nothing; inventing parameters would be worse than silence.
             return Task.CompletedTask;
         }
@@ -67,28 +68,30 @@ internal sealed class QueryValidationOperationTransformer(QueryOpenApiOptions op
         operation.Parameters ??= [];
 
         string method = context.Description.HttpMethod ?? string.Empty;
-        bool readsBody = HttpMethods.IsPost(method) || HttpMethods.IsQuery(method);
-        bool describeParameters = !readsBody || options.RequestBodyDescription == QueryRequestBodyDescription.BodyAndQueryParameters;
+        bool describesBody = (HttpMethods.IsPost(method) || HttpMethods.IsQuery(method)) && endpointOptions?.DescribeBody != false;
+        bool describeParameters = !describesBody || options.RequestBodyDescription == QueryRequestBodyDescription.BodyAndQueryParameters;
 
         // A limit of zero means the caller may send none, so none is advertised.
         if(describeParameters) {
             if(ReadLimit(schema!, nameof(QuerySchema<object>.MaxFilterCount)) > 0) {
-                DescribeFilters(operation, fields, isIgnored);
+                DescribeFilters(operation, fields, isIgnored, endpointOptions);
             }
 
             if(ReadLimit(schema!, nameof(QuerySchema<object>.MaxSortFieldsCount)) > 0) {
-                DescribeSort(operation, fields, isIgnored);
+                DescribeSort(operation, fields, isIgnored, endpointOptions);
             }
 
-            DescribeSearch(operation);
+            if(supportsSearch) {
+                DescribeSearch(operation, endpointOptions);
+            }
         }
 
         DescribeValidationFailure(operation);
 
         IReadOnlyList<string> mediaTypes = QueryPayloadMediaTypes.Resolve(context.ApplicationServices);
 
-        if(readsBody) {
-            DescribeRequestBody(operation, schema!, fields, isIgnored, mediaTypes);
+        if(describesBody) {
+            DescribeRequestBody(operation, schema!, fields, isIgnored, mediaTypes, supportsSearch);
             DescribeBodyFailures(operation, mediaTypes);
         }
 
@@ -107,10 +110,11 @@ internal sealed class QueryValidationOperationTransformer(QueryOpenApiOptions op
     private void DescribeFilters(
         OpenApiOperation operation,
         IReadOnlyList<QueryFieldDescriptor> fields,
-        Func<string, bool> isIgnored) {
+        Func<string, bool> isIgnored,
+        QueryValidationEndpointOptions? endpointOptions) {
 
         foreach(QueryFieldDescriptor field in fields) {
-            if(!field.IsFilterable || isIgnored(field.Name) || HasParameter(operation, field.Name)) {
+            if(!field.IsFilterable || isIgnored(field.Name)) {
                 continue;
             }
 
@@ -122,7 +126,7 @@ internal sealed class QueryValidationOperationTransformer(QueryOpenApiOptions op
             };
 
             foreach(OpenApiParameter parameter in parameters) {
-                if(HasParameter(operation, parameter.Name!)) {
+                if(HasParameter(operation, parameter.Name!, endpointOptions)) {
                     continue;
                 }
 
@@ -146,7 +150,8 @@ internal sealed class QueryValidationOperationTransformer(QueryOpenApiOptions op
                 : $"{field.Name} {QuerySyntax.GetOperatorToken(queryOperator)} the value.";
 
             IOpenApiSchema scalar = OperatorSchema(queryOperator, field.Type);
-            string description = field.Description is null ? $"Filter: {condition}" : $"{field.Description} Filter: {condition}";
+            string description = IsEqualityOnly(field) ? field.Description ?? condition
+                : field.Description is null ? $"Filter: {condition}" : $"{field.Description} Filter: {condition}";
             if(field.AllowsRepeatedFilters) {
                 description += " Repeat the parameter to require all supplied conditions.";
             }
@@ -168,6 +173,9 @@ internal sealed class QueryValidationOperationTransformer(QueryOpenApiOptions op
         }
     }
 
+    private static bool IsEqualityOnly(QueryFieldDescriptor field) =>
+        field.AllowedOperators.Count == 1 && field.AllowedOperators[0] == QueryOperator.Equal;
+
     private static OpenApiParameter ProseFilter(QueryFieldDescriptor field) {
         string operators = field.AllowedOperators.Count == 0
             ? "no operators configured"
@@ -180,7 +188,8 @@ internal sealed class QueryValidationOperationTransformer(QueryOpenApiOptions op
             Name = field.Name,
             In = ParameterLocation.Query,
             Required = false,
-            Description = field.Description is null ? $"Filter on {field.Name}. {usage}" : $"{field.Description} {usage}",
+            Description = IsEqualityOnly(field) ? field.Description ?? $"{field.Name} equals the value."
+                : field.Description is null ? $"Filter on {field.Name}. {usage}" : $"{field.Description} {usage}",
             // The parameter carries the equality shorthand, so it is typed as the field's value.
             Schema = ValueSchema(field.Type)
         };
@@ -203,7 +212,7 @@ internal sealed class QueryValidationOperationTransformer(QueryOpenApiOptions op
             Required = false,
             Style = ParameterStyle.DeepObject,
             Explode = true,
-            Description = field.Description ?? $"Filter on {field.Name}.",
+            Description = field.Description ?? (IsEqualityOnly(field) ? $"{field.Name} equals the value." : $"Filter on {field.Name}."),
             Schema = new OpenApiSchema {
                 Type = JsonSchemaType.Object,
                 Properties = operators,
@@ -273,11 +282,12 @@ internal sealed class QueryValidationOperationTransformer(QueryOpenApiOptions op
     private static void DescribeSort(
         OpenApiOperation operation,
         IReadOnlyList<QueryFieldDescriptor> fields,
-        Func<string, bool> isIgnored) {
+        Func<string, bool> isIgnored,
+        QueryValidationEndpointOptions? endpointOptions) {
 
         string[] sortable = [.. fields.Where(f => f.IsSortable && !isIgnored(f.Name)).Select(f => f.Name)];
 
-        if(sortable.Length == 0 || HasParameter(operation, QuerySyntax.Parameters.Sort)) {
+        if(sortable.Length == 0 || HasParameter(operation, QuerySyntax.Parameters.Sort, endpointOptions)) {
             return;
         }
 
@@ -291,8 +301,8 @@ internal sealed class QueryValidationOperationTransformer(QueryOpenApiOptions op
         });
     }
 
-    private static void DescribeSearch(OpenApiOperation operation) {
-        if(HasParameter(operation, QuerySyntax.Parameters.Q)) {
+    private static void DescribeSearch(OpenApiOperation operation, QueryValidationEndpointOptions? endpointOptions) {
+        if(HasParameter(operation, QuerySyntax.Parameters.Q, endpointOptions)) {
             return;
         }
 
@@ -325,7 +335,8 @@ internal sealed class QueryValidationOperationTransformer(QueryOpenApiOptions op
         object schema,
         IReadOnlyList<QueryFieldDescriptor> fields,
         Func<string, bool> isIgnored,
-        IReadOnlyList<string> mediaTypes) {
+        IReadOnlyList<string> mediaTypes,
+        bool supportsSearch) {
 
         operation.RequestBody ??= new OpenApiRequestBody {
             // The query string still works when the body is empty, so the body is never required.
@@ -347,7 +358,7 @@ internal sealed class QueryValidationOperationTransformer(QueryOpenApiOptions op
 
             body.Content[mediaType] = new OpenApiMediaType {
                 Schema = mediaType switch {
-                    _ when mediaType.Equals("application/json", StringComparison.OrdinalIgnoreCase) => JsonBodySchema(schema, fields, isIgnored),
+                    _ when mediaType.Equals("application/json", StringComparison.OrdinalIgnoreCase) => JsonBodySchema(schema, fields, isIgnored, supportsSearch),
                     _ when mediaType.Equals("text/plain", StringComparison.OrdinalIgnoreCase)
                         || mediaType.Equals("application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase) => new OpenApiSchema {
                             Type = JsonSchemaType.String,
@@ -367,14 +378,15 @@ internal sealed class QueryValidationOperationTransformer(QueryOpenApiOptions op
     /// <c>{ field, op, value }</c> — one alternative per filterable field, so a generated client cannot pair a field with
     /// an operator it refuses. Limits, names and ignored fields follow the query-parameter description.
     /// </summary>
-    private static OpenApiSchema JsonBodySchema(object schema, IReadOnlyList<QueryFieldDescriptor> fields, Func<string, bool> isIgnored) {
-        Dictionary<string, IOpenApiSchema> properties = new(StringComparer.Ordinal) {
-            [QuerySyntax.Parameters.Q] = new OpenApiSchema {
+    private static OpenApiSchema JsonBodySchema(object schema, IReadOnlyList<QueryFieldDescriptor> fields, Func<string, bool> isIgnored, bool supportsSearch) {
+        Dictionary<string, IOpenApiSchema> properties = new(StringComparer.Ordinal);
+        if(supportsSearch) {
+            properties[QuerySyntax.Parameters.Q] = new OpenApiSchema {
                 Type = JsonSchemaType.String,
                 MaxLength = ReadLimit(schema, nameof(QuerySchema<object>.MaxSearchTermLength)),
                 Description = "Free-text search across the fields the schema marks searchable."
-            }
-        };
+            };
+        }
 
         string[] sortable = [.. fields.Where(f => f.IsSortable && !isIgnored(f.Name)).Select(f => f.Name)];
         if(sortable.Length > 0 && ReadLimit(schema, nameof(QuerySchema<object>.MaxSortFieldsCount)) > 0) {
@@ -485,8 +497,10 @@ internal sealed class QueryValidationOperationTransformer(QueryOpenApiOptions op
             .Any(m => m.HttpMethods.Contains(HttpMethods.Query, StringComparer.OrdinalIgnoreCase));
     }
 
-    private static bool HasParameter(OpenApiOperation operation, string name) {
-        return operation.Parameters?.Any(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)) == true;
+    private static bool HasParameter(OpenApiOperation operation, string name, QueryValidationEndpointOptions? endpointOptions) {
+        return endpointOptions?.SelfDocumentedQueryParameters.Contains(name) == true ||
+            operation.Parameters?.Any(p => p.In == ParameterLocation.Query &&
+                string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)) == true;
     }
 
     /// <summary>
