@@ -380,7 +380,11 @@ public sealed class BufferedFlushOutcomeTests {
 
     private sealed class FixedCounterSource(BufferedDistributedCounter[] counters) :
         IDistributedCounterFactory, IBufferedCounterSource {
-        public IEnumerable<BufferedDistributedCounter> GetBufferedCounters() => counters;
+        private BufferedDistributedCounter[] _counters = counters;
+
+        public IEnumerable<BufferedDistributedCounter> GetBufferedCounters() => Volatile.Read(ref this._counters);
+        public IEnumerable<IDistributedCounter> GetAllTrackedCounters() => Volatile.Read(ref this._counters);
+        public void ClearCache() => Volatile.Write(ref this._counters, []);
         public IDistributedCounter Create(string name) => throw new NotSupportedException();
         public IDistributedCounter Create<TTag>() where TTag : notnull => throw new NotSupportedException();
         public IDistributedCounter Create<TKey>(string name, TKey key) where TKey : notnull => throw new NotSupportedException();
