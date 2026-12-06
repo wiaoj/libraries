@@ -44,6 +44,14 @@ internal sealed class KeyRingLoader<TContext>(
             return await BootstrapAsync(cancellationToken);
         }
 
+        return await LoadSnapshotAsync(records, cancellationToken);
+    }
+
+    // Maintenance already loaded these records. Reuse that snapshot without performing a
+    // second store read, which could be older, or bootstrapping when a read returns empty.
+    internal async Task<KeyRing<TContext>> LoadSnapshotAsync(
+        IReadOnlyList<EncryptionKeyRecord> records,
+        CancellationToken cancellationToken) {
         SecurityMeter.KeyRingReloadCount.Add(1, SecurityMeter.ContextTag<TContext>());
 
         using MasterKey masterKey = await masterKeyProvider.GetMasterKeyAsync(cancellationToken);

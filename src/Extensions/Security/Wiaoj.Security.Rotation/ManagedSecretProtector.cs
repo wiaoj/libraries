@@ -1,4 +1,4 @@
-﻿using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection;
 using Wiaoj.Concurrency;
 using Wiaoj.Primitives;
 
@@ -98,25 +98,53 @@ public sealed class ManagedSecretProtector<TContext> : ISecretProtector<TContext
     /// <param name="cancellationToken">A token to observe while waiting for the reload operation to complete.</param>
     /// <returns>A task representing the asynchronous reload operation.</returns>
     /// <exception cref="ObjectDisposedException">Thrown when this protector has been disposed.</exception>
-    public async Task ReloadAsync(CancellationToken cancellationToken = default) {
+    public Task ReloadAsync(CancellationToken cancellationToken = default) =>
+        ReloadCoreAsync(refresh: null, cancellationToken);
+
+    internal Task RefreshIfNewerAsync(
+        int observedVersion,
+        IReadOnlyList<EncryptionKeyRecord> records,
+        CancellationToken cancellationToken) =>
+        ReloadCoreAsync((observedVersion, records), cancellationToken);
+
+    private async Task ReloadCoreAsync(
+        (int Version, IReadOnlyList<EncryptionKeyRecord> Records)? refresh,
+        CancellationToken cancellationToken) {
         this._disposeState.ThrowIfDisposingOrDisposed(nameof(ManagedSecretProtector<TContext>));
 
         await this._reloadLock.WaitAsync(cancellationToken);
         try {
+            AsyncLazy<SecretProtector<TContext>> old = this._lazy;
+            if(refresh is { } observed) {
+                // The version comparison belongs inside the same lock as the publication,
+                // because another maintenance check or an explicit reload may have won.
+                if(!old.IsValueCreated ||
+                    (await old.GetValueAsync(cancellationToken)).CurrentKeyVersion.Value >= observed.Version) {
+                    return;
+                }
+            }
+
             IServiceScopeFactory scopeFactory = this._scopeFactory;
 
             AsyncLazy<SecretProtector<TContext>> newLazy = new(async innerCt => {
                 await using AsyncServiceScope scope = scopeFactory.CreateAsyncScope();
                 KeyRingLoader<TContext> loader =
                     scope.ServiceProvider.GetRequiredService<KeyRingLoader<TContext>>();
-                KeyRing<TContext> ring = await loader.LoadAsync(innerCt);
+                KeyRing<TContext> ring = refresh is { } snapshot
+                    ? await loader.LoadSnapshotAsync(snapshot.Records, innerCt)
+                    : await loader.LoadAsync(innerCt);
                 return new SecretProtector<TContext>(ring);
             });
 
             // Pre-warm before atomic reference swap
-            await newLazy.GetValueAsync(cancellationToken);
+            SecretProtector<TContext> replacement = await newLazy.GetValueAsync(cancellationToken);
+            if(refresh is { } minimum &&
+                (cancellationToken.IsCancellationRequested || replacement.CurrentKeyVersion.Value < minimum.Version)) {
+                await newLazy.DisposeAsync();
+                cancellationToken.ThrowIfCancellationRequested();
+                return;
+            }
 
-            AsyncLazy<SecretProtector<TContext>> old = this._lazy;
             this._lazy = newLazy;
 
             await old.DisposeAsync();
