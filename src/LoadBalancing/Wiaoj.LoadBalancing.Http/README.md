@@ -47,13 +47,17 @@ services.AddHttpClient(clientName, client => client.BaseAddress = new Uri("http:
         UseCookies = false,
         UseProxy = false
     })
-    .AddHttpMessageHandler(provider =>
-        new LoadBalancedHttpMessageHandler(provider.GetRequiredKeyedService<ILoadBalancer<Uri>>(poolKey)));
+    .AddLoadBalancedHandler(poolKey);
 
 // In a consumer with an injected IHttpClientFactory:
 using var client = httpClientFactory.CreateClient(clientName);
 string items = await client.GetStringAsync("items", cancellationToken);
 ```
+
+To keep the lease through the response body or to supply a context factory,
+use `.AddLoadBalancedHandler(poolKey, new LoadBalancedHttpOptions { HoldLeaseThroughResponseBody = true })`
+(or specify `ContextFactory` in the same options). A missing pool key fails
+when the client pipeline is created.
 
 The logical base address lets `HttpClient` resolve relative paths before the
 adapter replaces the destination. It is not a fallback backend. Configure
@@ -81,8 +85,7 @@ services.AddHttpClient(clientName, client => client.BaseAddress = new Uri("http:
         UseCookies = false,
         UseProxy = false
     })
-    .AddHttpMessageHandler(provider =>
-        new LoadBalancedHttpMessageHandler(provider.GetRequiredKeyedService<ILoadBalancer<Uri>>(poolKey)))
+    .AddLoadBalancedHandler(poolKey)
     .AddOutboundNetworkPolicy(OutboundNetworkPolicy.PublicOnly with {
         AllowedHosts = new HashSet<string> { "catalog-a.example.com", "catalog-b.example.com" },
         AllowedPorts = new HashSet<int> { 443 }
