@@ -55,6 +55,7 @@ internal sealed class InMemoryDelayedScheduler : IAsyncDisposable, IDisposable {
     /// <param name="logger">The logger.</param>
     /// <param name="maxCapacity">The maximum number of delayed jobs held, or <see langword="null"/> for unbounded.</param>
     /// <param name="overflowPolicy">What happens to a job scheduled while the queue is at <paramref name="maxCapacity"/>.</param>
+    /// <param name="deferWhenWriterFull">Whether a due job waits for output capacity without blocking the scheduling loop.</param>
     public InMemoryDelayedScheduler(
         ChannelWriter<WebhookDeliveryJob> writer,
         TimeProvider timeProvider,

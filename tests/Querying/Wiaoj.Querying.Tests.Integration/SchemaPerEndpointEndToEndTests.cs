@@ -84,6 +84,7 @@ public sealed class SchemaPerEndpointEndToEndTests {
 
         int[]? ids = await client.GetFromJsonAsync<int[]>("/admin/assets?OwnerId=8", TestContext.Current.CancellationToken);
 
+        Assert.NotNull(ids);
         Assert.Equal([2, 3], ids);
     }
 

@@ -126,14 +126,15 @@ public sealed class Sha256HashTests {
         byte[] larger = new byte[32]; larger[0] = 0x02;
         Sha256Hash a = new(smaller);
         Sha256Hash b = new(larger);
+        Sha256Hash sameValue = new(smaller);
 
         // Assert
         Assert.True(a < b);
         Assert.True(b > a);
         Assert.True(a <= b);
-        Assert.True(a <= a);
+        Assert.True(a <= sameValue);
         Assert.True(b >= a);
-        Assert.True(a >= a);
+        Assert.True(a >= sameValue);
         Assert.False(a > b);
         Assert.False(b < a);
     }
@@ -302,7 +303,7 @@ public sealed class Sha256HashTests {
         ms.Position = ms.Length;
 
         // Act
-        Sha256Hash resultStruct = await Sha256Hash.ComputeAsync(ms);
+        Sha256Hash resultStruct = await Sha256Hash.ComputeAsync(ms, TestContext.Current.CancellationToken);
 
         // Assert
         // 1. İşlem bittiğinde stream başa sarılmış olmalı
@@ -319,7 +320,7 @@ public sealed class Sha256HashTests {
         Stream nullStream = null!;
 
         // Act & Assert
-        await Assert.ThrowsAnyAsync<ArgumentNullException>(() => Sha256Hash.ComputeAsync(nullStream).AsTask());
+        await Assert.ThrowsAnyAsync<ArgumentNullException>(() => Sha256Hash.ComputeAsync(nullStream, TestContext.Current.CancellationToken).AsTask());
     }
 
     #endregion

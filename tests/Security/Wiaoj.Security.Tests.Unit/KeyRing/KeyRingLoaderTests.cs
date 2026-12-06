@@ -27,13 +27,13 @@ public class KeyRingLoaderTests {
         (KeyRingLoader<WebhookTestContext>? loader, InMemoryEncryptionKeyStore? store) = CreateLoader();
 
         // Act
-        using KeyRing<WebhookTestContext> ring = await loader.LoadAsync();
+        using KeyRing<WebhookTestContext> ring = await loader.LoadAsync(TestContext.Current.CancellationToken);
 
         // Assert
         Assert.Equal(1, ring.Count);
         Assert.Equal(1, ring.CurrentVersion.Value);
 
-        IReadOnlyList<EncryptionKeyRecord> storedKeys = await store.LoadKeysAsync(nameof(WebhookTestContext));
+        IReadOnlyList<EncryptionKeyRecord> storedKeys = await store.LoadKeysAsync(nameof(WebhookTestContext), TestContext.Current.CancellationToken);
         Assert.Single(storedKeys);
         Assert.Equal(1, storedKeys[0].Version);
         Assert.False(storedKeys[0].IsRetired);
@@ -45,12 +45,12 @@ public class KeyRingLoaderTests {
         (KeyRingLoader<WebhookTestContext>? loader, InMemoryEncryptionKeyStore _) = CreateLoader();
 
         // İlk seferde v1 oluşturulur
-        using(KeyRing<WebhookTestContext> initialRing = await loader.LoadAsync()) {
+        using(KeyRing<WebhookTestContext> initialRing = await loader.LoadAsync(TestContext.Current.CancellationToken)) {
             Assert.Equal(1, initialRing.CurrentVersion.Value);
         }
 
         // Act (İkinci çağrı var olanı okumalı)
-        using KeyRing<WebhookTestContext> reloadedRing = await loader.LoadAsync();
+        using KeyRing<WebhookTestContext> reloadedRing = await loader.LoadAsync(TestContext.Current.CancellationToken);
 
         // Assert
         Assert.Equal(1, reloadedRing.Count);
@@ -63,12 +63,12 @@ public class KeyRingLoaderTests {
         (KeyRingLoader<WebhookTestContext>? loader, InMemoryEncryptionKeyStore? store) = CreateLoader();
 
         // v1 bootstrap et
-        using(await loader.LoadAsync()) { }
+        using(await loader.LoadAsync(TestContext.Current.CancellationToken)) { }
 
         // v1'i retire et
-        await store.RetireKeyAsync(nameof(WebhookTestContext), 1);
+        await store.RetireKeyAsync(nameof(WebhookTestContext), 1, TestContext.Current.CancellationToken);
 
         // Act & Assert
-        await Assert.ThrowsAsync<InvalidOperationException>(async () => await loader.LoadAsync());
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => await loader.LoadAsync(TestContext.Current.CancellationToken));
     }
 }

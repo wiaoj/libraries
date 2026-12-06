@@ -10,13 +10,21 @@ namespace Wiaoj.BloomFilter.Tests.Unit.Engine;
 
 public class BloomFilterFactoryTests {
     private sealed class TestAutoSeeder(FilterName filterName) : IAutoBloomFilterSeeder {
+        private readonly TaskCompletionSource<IPersistentBloomFilter> _seeded =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         public FilterName FilterName { get; } = filterName;
-        public int InvocationCount { get; private set; }
+        public Task<IPersistentBloomFilter> Seeded => this._seeded.Task;
 
         public Task SeedAsync(IPersistentBloomFilter filter, CancellationToken cancellationToken) {
-            this.InvocationCount++;
-            filter.Add("seeded-item"u8);
-            return Task.CompletedTask;
+            try {
+                filter.Add("seeded-item"u8);
+                this._seeded.TrySetResult(filter);
+                return Task.CompletedTask;
+            } catch(Exception error) {
+                this._seeded.TrySetException(error);
+                throw;
+            }
         }
     }
 
@@ -98,14 +106,17 @@ public class BloomFilterFactoryTests {
 
             BloomFilterFactory factory = CreateFactory(options, storage: storage, seeders: [seeder]);
 
-            // Act
-            IPersistentBloomFilter filter = await factory.Create(filterName.Value, TestContext.Current.CancellationToken);
-
-            // Allow background Task.Run seeder to execute
-            await Task.Delay(100, TestContext.Current.CancellationToken);
-
-            // Assert
-            Assert.True(seeder.InvocationCount >= 1);
+            // Act and assert against actual background seeding, not elapsed time.
+            using var seedLifetime = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+            try {
+                IPersistentBloomFilter filter = await factory.Create(filterName.Value, seedLifetime.Token);
+                IPersistentBloomFilter seeded = await seeder.Seeded.WaitAsync(TimeSpan.FromSeconds(10), seedLifetime.Token);
+                Assert.Same(filter, seeded);
+            } catch {
+                // Stop pending background work on failure; successful seeding can still finish its save.
+                await seedLifetime.CancelAsync();
+                throw;
+            }
         }
     }
 }

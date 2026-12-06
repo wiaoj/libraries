@@ -24,7 +24,7 @@ public sealed class AsyncLockTests {
         });
 
         Task allTasks = Task.WhenAll(tasks);
-        Task completedTask = await Task.WhenAny(allTasks, Task.Delay(5000));
+        Task completedTask = await Task.WhenAny(allTasks, Task.Delay(5000, TestContext.Current.CancellationToken));
 
         if(completedTask != allTasks) {
             throw new TimeoutException("Test zaman aşımına uğradı! (Gerçek deadlock olabilir)");
@@ -63,7 +63,7 @@ public sealed class AsyncLockTests {
         AsyncLock asyncLock = new();
 
         // Action
-        ValueTask<AsyncLock.Scope> valueTask = asyncLock.LockAsync();
+        ValueTask<AsyncLock.Scope> valueTask = asyncLock.LockAsync(TestContext.Current.CancellationToken);
 
         // Assert: Kilit boştayken arka planda asenkron state-machine (Task) 
         // yaratılmazsa IsCompleted TRUE döner. Bu, uygulamanın RAM'ini korur.
@@ -83,7 +83,7 @@ public sealed class AsyncLockTests {
 
         // Action
         try {
-            using(await asyncLock.LockAsync()) {
+            using(await asyncLock.LockAsync(TestContext.Current.CancellationToken)) {
                 Assert.True(asyncLock.IsLocked);
 
                 // Sistem çöktü!
@@ -103,17 +103,17 @@ public sealed class AsyncLockTests {
         AsyncLock asyncLock = new();
         bool secondTaskEntered = false;
 
-        AsyncLock.Scope scope1 = await asyncLock.LockAsync();
+        AsyncLock.Scope scope1 = await asyncLock.LockAsync(TestContext.Current.CancellationToken);
 
         // İkinci task kilidi beklemeye başlar
         Task task2 = Task.Run(async () => {
-            using(await asyncLock.LockAsync()) {
+            using(await asyncLock.LockAsync(TestContext.Current.CancellationToken)) {
                 secondTaskEntered = true;
             }
         });
 
         // Küçük bir gecikme verip task2'nin gerçekten beklediğini doğrulayalım
-        await Task.Delay(50);
+        await Task.Delay(50, TestContext.Current.CancellationToken);
         Assert.False(secondTaskEntered, "İkinci task, kilit bırakılmadan içeri girdi!");
 
         // İlk kilidi bırak
@@ -133,12 +133,12 @@ public sealed class AsyncLockTests {
         // Bu test, sistemin yanlışlıkla (magic) reentrant davranmadığını kanıtlar.
 
         AsyncLock asyncLock = new();
-        AsyncLock.Scope scope = await asyncLock.LockAsync();
+        AsyncLock.Scope scope = await asyncLock.LockAsync(TestContext.Current.CancellationToken);
 
         // Aynı async flow (task) içinde kilidi tekrar almaya çalışıyoruz. 
         // 100ms içinde alamazsa timeout dönecek.
-        Task<AsyncLock.Scope> secondLockTask = asyncLock.LockAsync().AsTask();
-        Task timeoutTask = Task.Delay(100);
+        Task<AsyncLock.Scope> secondLockTask = asyncLock.LockAsync(TestContext.Current.CancellationToken).AsTask();
+        Task timeoutTask = Task.Delay(100, TestContext.Current.CancellationToken);
 
         Task finishedTask = await Task.WhenAny(secondLockTask, timeoutTask);
 
