@@ -14,24 +14,38 @@ internal sealed class PollingHost(
     IHostApplicationLifetime? lifetime = null) : IHostedService, IDisposable {
 
     private readonly CancellationTokenSource _hostDeadlineCts = new();
-    private readonly List<Task> _tasks = [];
+    private Task _execution = Task.CompletedTask;
     private CancellationTokenSource? _stoppingCts;
     private Task? _drainTask;
 
     public Task StartAsync(CancellationToken cancellationToken) {
-        _stoppingCts = new CancellationTokenSource();
+        _stoppingCts = lifetime is null ? new() : CancellationTokenSource.CreateLinkedTokenSource(lifetime.ApplicationStopping);
         CancellationToken stop = _stoppingCts.Token;
         CancellationToken hostDeadline = _hostDeadlineCts.Token;
+        _execution = Task.Run(() => RunWhenStartedAsync(stop, hostDeadline, cancellationToken));
+        return Task.CompletedTask;
+    }
 
-        foreach(PollRunner runner in control.Runners) {
-            PollRunner r = runner;
-            _tasks.Add(Task.Run(() => RunRunnerAsync(r, stop, hostDeadline), CancellationToken.None));
+    private async Task RunWhenStartedAsync(CancellationToken stop, CancellationToken hostDeadline, CancellationToken startup) {
+        using(var waiting = CancellationTokenSource.CreateLinkedTokenSource(stop, startup)) {
+            if(lifetime is not null) {
+                var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                using var registration = lifetime.ApplicationStarted.Register(() => started.TrySetResult());
+                try {
+                    await started.Task.WaitAsync(waiting.Token).ConfigureAwait(false);
+                } catch(OperationCanceledException) when(waiting.IsCancellationRequested) {
+                    return;
+                }
+            }
+            if(waiting.IsCancellationRequested) return;
         }
 
+        var tasks = new List<Task>();
+        foreach(PollRunner runner in control.Runners)
+            tasks.Add(Task.Run(() => RunRunnerAsync(runner, stop, hostDeadline), CancellationToken.None));
         foreach(IWakeSource source in wakeSources)
-            _tasks.Add(RunWakeSourceAsync(source, stop));
-
-        return Task.CompletedTask;
+            tasks.Add(RunWakeSourceAsync(source, stop));
+        await Task.WhenAll(tasks).ConfigureAwait(false);
     }
 
     public async Task StopAsync(CancellationToken cancellationToken) {
@@ -41,7 +55,7 @@ internal sealed class PollingHost(
             _hostDeadlineCts);
 
         Task cancel = _stoppingCts?.CancelAsync() ?? Task.CompletedTask;
-        Task all = _drainTask = Task.WhenAll(_tasks.Append(cancel));
+        Task all = _drainTask = Task.WhenAll(_execution, cancel);
         try {
             await all.WaitAsync(cancellationToken).ConfigureAwait(false);
         } catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested) {
@@ -79,8 +93,10 @@ internal sealed class PollingHost(
     }
 
     public void Dispose() {
-        Task all = _drainTask ?? Task.WhenAll(_tasks);
+        Task cancel = _stoppingCts?.CancelAsync() ?? Task.CompletedTask;
+        Task all = Task.WhenAll(_drainTask ?? _execution, cancel);
         if(all.IsCompleted) {
+            _ = all.Exception;
             DisposeSignals();
         } else {
             // Detached, noncooperative callbacks can still unwind with these tokens.
