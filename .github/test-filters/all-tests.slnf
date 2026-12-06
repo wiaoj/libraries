@@ -40,6 +40,7 @@
       "tests/Querying/Wiaoj.Querying.Tests.Integration/Wiaoj.Querying.Tests.Integration.csproj",
       "tests/Querying/Wiaoj.Querying.Tests.Unit/Wiaoj.Querying.Tests.Unit.csproj",
       "tests/Polling/Wiaoj.Polling.Tests.Unit/Wiaoj.Polling.Tests.Unit.csproj",
+      "tests/Polling/Wiaoj.Polling.Tests.Integration/Wiaoj.Polling.Tests.Integration.csproj",
       "tests/Polling/Wiaoj.Polling.Tyto.Redis.Tests.Integration/Wiaoj.Polling.Tyto.Redis.Tests.Integration.csproj",
       "tests/RateLimiting/Wiaoj.RateLimiting.Tests.Unit/Wiaoj.RateLimiting.Tests.Unit.csproj",
       "tests/Resilience/Wiaoj.Resilience.Tests.Unit/Wiaoj.Resilience.Tests.Unit.csproj",

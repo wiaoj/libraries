@@ -263,6 +263,7 @@
     <Project Path="tests/Querying/Wiaoj.Querying.Tests.Unit/Wiaoj.Querying.Tests.Unit.csproj" Id="28500331-19a0-440a-9400-2f19e2a2c489" />
   </Folder>
   <Folder Name="/tests/Polling/">
+    <Project Path="tests/Polling/Wiaoj.Polling.Tests.Integration/Wiaoj.Polling.Tests.Integration.csproj" />
     <Project Path="tests/Polling/Wiaoj.Polling.Tests.Unit/Wiaoj.Polling.Tests.Unit.csproj" />
     <Project Path="tests/Polling/Wiaoj.Polling.Tyto.Redis.Tests.Integration/Wiaoj.Polling.Tyto.Redis.Tests.Integration.csproj" />
     <Project Path="tests/Polling/Wiaoj.Polling.Tyto.Redis.Worker/Wiaoj.Polling.Tyto.Redis.Worker.csproj" />
