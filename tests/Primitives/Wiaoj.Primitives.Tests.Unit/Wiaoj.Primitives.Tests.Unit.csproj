@@ -19,4 +19,6 @@
     <Using Include="Xunit" />
   </ItemGroup>
 
+  <Import Project="Snowflake/SnowflakeDriftDiagnostics.targets" />
+
 </Project>

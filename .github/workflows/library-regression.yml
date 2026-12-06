@@ -142,6 +142,14 @@ jobs:
             printf 'Isolated Snowflake round %s\n' "$round"
             dotnet test --project tests/Primitives/Wiaoj.Primitives.Tests.Unit/Wiaoj.Primitives.Tests.Unit.csproj -c Release --no-build --minimum-expected-tests 5 --filter-class Wiaoj.Primitives.Tests.Unit.Snowflake.SnowflakePerformanceTests
           done
+      - name: Measure Snowflake drift wait policies (diagnostic only)
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $env:WIAOJ_SNOWFLAKE_DRIFT_REPORT = Join-Path $env:RUNNER_TEMP 'snowflake-drift-report.txt'
+          dotnet test --project tests/Primitives/Wiaoj.Primitives.Tests.Unit/Wiaoj.Primitives.Tests.Unit.csproj -c Release --no-build --minimum-expected-tests 1 --filter-class Wiaoj.Primitives.Tests.Unit.Snowflake.SnowflakeDriftDiagnosticTests
+          if ($LASTEXITCODE -ne 0) { throw 'Snowflake diagnostic execution failed.' }
+          Get-Content -LiteralPath $env:WIAOJ_SNOWFLAKE_DRIFT_REPORT
       - name: Smoke-test native MTP coverage
         run: dotnet test --project tests/DependencyInjection/Wiaoj.Extensions.DependencyInjection.Tests.Unit/Wiaoj.Extensions.DependencyInjection.Tests.Unit.csproj -c Release --no-build --coverlet
       - name: Validate packages against their published baselines
