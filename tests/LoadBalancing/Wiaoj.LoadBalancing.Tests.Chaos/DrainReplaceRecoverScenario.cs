@@ -1,10 +1,10 @@
 using System.Net;
 using System.Text;
-using System.Threading.Channels;
 using Microsoft.AspNetCore.Http;
 using Wiaoj.LoadBalancing.HealthChecks;
 using Wiaoj.LoadBalancing.Http;
 using Wiaoj.LoadBalancing.Policies;
+using Wiaoj.LoadBalancing.Testing.Chaos;
 using Wiaoj.LoadBalancing.Tests.Integration.Fixtures;
 using Xunit;
 
@@ -45,7 +45,7 @@ public sealed class DrainReplaceRecoverScenario(ITestOutputHelper output) {
             return context.Response.WriteAsync("B", context.RequestAborted);
         });
 
-        var clock = new RoundClock();
+        var clock = new ReadinessRoundClock(Interval);
         EndpointPool<Uri> pool = new([new(A, original.Address), new(B, sibling.Address)],
             new EndpointPoolOptions { RequireActiveReadiness = true, TimeProvider = clock });
         var selector = new LoadBalancer<Uri>(pool, new RoundRobinPolicy<Uri>());
@@ -74,7 +74,7 @@ public sealed class DrainReplaceRecoverScenario(ITestOutputHelper output) {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
         Task monitor = new EndpointReadinessMonitor<Uri>(pool, ProbeAsync, Interval, ProbeTimeout).RunAsync(stop.Token);
         try {
-            var nextRound = await clock.NextRoundAsync(token);
+            var nextRound = await clock.WaitForRoundAsync(token);
             output.WriteLine("01 A1 ready; B probe failed; open the only eligible stream.");
             IEndpointState<Uri> oldState = pool.Endpoints.Single(state => state.Id == A);
             using var oldResponse = await OpenAsync(client, token);
@@ -94,7 +94,7 @@ public sealed class DrainReplaceRecoverScenario(ITestOutputHelper output) {
             IEndpointState<Uri> newState = pool.Endpoints.Single(state => state.Id == A);
             Assert.NotSame(oldState, newState);
             Assert.Equal(0, newState.InFlight);
-            clock.AdvanceRound(nextRound);
+            nextRound.Advance();
             await aProbe.Task.WaitAsync(token);
             output.WriteLine("03 A2 installed with readiness pending; neither generation nor B may receive new work.");
             Assert.Equal(1, oldState.InFlight);
@@ -124,7 +124,7 @@ public sealed class DrainReplaceRecoverScenario(ITestOutputHelper output) {
             Assert.Equal(0, Volatile.Read(ref siblingHits));
 
             bReady.TrySetResult();
-            _ = await clock.NextRoundAsync(token);
+            _ = await clock.WaitForRoundAsync(token);
             output.WriteLine("06 B recovered; two real requests must reach A2 and B, never A1.");
             using var first = await OpenAsync(client, token);
             using var second = await OpenAsync(client, token);
@@ -166,43 +166,5 @@ public sealed class DrainReplaceRecoverScenario(ITestOutputHelper output) {
         });
         Assert.Contains("No eligible endpoints", error.Message, StringComparison.Ordinal);
         Assert.False(request.TryGetSelectedEndpointId(out _));
-    }
-
-    // Hold only the round delay. Probe and outer safety deadlines remain real, but no sleeps order the scenario.
-    private sealed class RoundClock : TimeProvider {
-        private readonly Channel<RoundTimer> _rounds = Channel.CreateUnbounded<RoundTimer>();
-        private long _ticks;
-        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
-        public override long GetTimestamp() => Interlocked.Read(ref _ticks);
-
-        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) {
-            if(dueTime != Interval)
-                return TimeProvider.System.CreateTimer(callback, state, dueTime, period);
-            var timer = new RoundTimer(callback, state);
-            if(!_rounds.Writer.TryWrite(timer))
-                throw new InvalidOperationException("The readiness round could not be scheduled.");
-            return timer;
-        }
-
-        public ValueTask<RoundTimer> NextRoundAsync(CancellationToken token) => _rounds.Reader.ReadAsync(token);
-        public void AdvanceRound(RoundTimer timer) {
-            Interlocked.Add(ref _ticks, Interval.Ticks);
-            timer.Fire();
-        }
-
-        public sealed class RoundTimer(TimerCallback callback, object? state) : ITimer {
-            private int _firedOrDisposed;
-            public bool Change(TimeSpan dueTime, TimeSpan period) => throw new NotSupportedException();
-            public void Dispose() => Interlocked.Exchange(ref _firedOrDisposed, 1);
-            public ValueTask DisposeAsync() {
-                Dispose();
-                return ValueTask.CompletedTask;
-            }
-
-            public void Fire() {
-                if(Interlocked.Exchange(ref _firedOrDisposed, 1) == 0)
-                    callback(state);
-            }
-        }
     }
 }

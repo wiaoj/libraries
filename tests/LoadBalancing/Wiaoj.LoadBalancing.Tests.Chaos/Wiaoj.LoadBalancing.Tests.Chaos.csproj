@@ -4,6 +4,7 @@
     <ProjectReference Include="../../../src/LoadBalancing/Wiaoj.LoadBalancing/Wiaoj.LoadBalancing.csproj" />
     <ProjectReference Include="../../../src/LoadBalancing/Wiaoj.LoadBalancing.Http/Wiaoj.LoadBalancing.Http.csproj" />
     <ProjectReference Include="../../../src/LoadBalancing/Wiaoj.LoadBalancing.HealthChecks/Wiaoj.LoadBalancing.HealthChecks.csproj" />
+    <ProjectReference Include="../../../src/LoadBalancing/Wiaoj.LoadBalancing.Testing.Chaos/Wiaoj.LoadBalancing.Testing.Chaos.csproj" />
     <Compile Include="../Wiaoj.LoadBalancing.Tests.Integration/Fixtures/LoopbackBackend.cs" Link="Fixtures/LoopbackBackend.cs" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
