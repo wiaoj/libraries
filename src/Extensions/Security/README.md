@@ -371,6 +371,8 @@ dotnet ef database update
    - Hot-reloads the in-memory key ring (atomic swap, no downtime).
    - Optionally runs `IDataRotator<TContext>` in batches.
 
+When another replica already rotated the key, an initialized replica refreshes its ring on a subsequent maintenance check that observes the completed newer version. This does not rotate keys or run data migration. The previous key remains available for reads; a check between persistence and retirement keeps the loaded ring and leaves the refresh to a later check. Propagation depends on the check interval and store visibility, not on when the first new secret or identifier arrives.
+
 Transient errors (database unavailable, network blip) are caught, logged, and retried after `RetryIntervalOnError` (default 5 min) rather than crashing.
 
 ### Forced rotation

@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
     <PackageReference Include="coverlet.MTP" />
@@ -14,6 +14,7 @@
     <ProjectReference Include="..\..\..\src\Extensions\Security\Wiaoj.Security.Rotation\Wiaoj.Security.Rotation.csproj" />
     <ProjectReference Include="..\..\..\src\Extensions\Security\Wiaoj.Security.Testing\Wiaoj.Security.Testing.csproj" />
     <ProjectReference Include="..\..\..\src\Extensions\Security\Wiaoj.Security\Wiaoj.Security.csproj" />
+    <ProjectReference Include="..\..\..\src\Identifiers\Wiaoj.Identifiers.Security\Wiaoj.Identifiers.Security.csproj" />
   </ItemGroup>
 
   <ItemGroup>

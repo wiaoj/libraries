@@ -1,168 +1,229 @@
-﻿using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection;
 using Wiaoj.Concurrency;
 using Wiaoj.Primitives;
 
 namespace Wiaoj.Security;
 
-/// <summary>
-/// A thread-safe, hot-reloadable singleton wrapper around <see cref="SecretProtector{TContext}"/>.
-/// </summary>
+/// <summary>A thread-safe, lazy, hot-reloadable singleton wrapper around <see cref="SecretProtector{TContext}"/>.</summary>
 /// <remarks>
-/// <para>
-/// <b>Lazy Initialization:</b> The inner <see cref="SecretProtector{TContext}"/> is created on demand via <see cref="AsyncLazy{T}"/>.
-/// <see cref="SecurityInitializationService{TContext}"/> pre-warms the key ring during application startup (<c>IHostedService.StartAsync</c>).
-/// </para>
-/// <para>
-/// <b>Atomic Hot-Reload:</b> <see cref="ReloadAsync"/> atomically replaces the inner protector with a freshly loaded key ring
-/// and safely disposes the old instance without dropping or blocking in-flight cryptographic operations.
-/// </para>
-/// <para>
-/// <b>Thread Safety:</b> The protector reference is volatile and concurrent reloads are serialized via a <see cref="SemaphoreSlim"/>.
-/// </para>
+/// Reload publishes a freshly loaded generation atomically. Calls that have borrowed an earlier generation
+/// finish before that generation is disposed; new calls use the replacement without waiting for those borrowers.
 /// </remarks>
 /// <typeparam name="TContext">The phantom type representing the secret domain context.</typeparam>
 public sealed class ManagedSecretProtector<TContext> : ISecretProtector<TContext>, ISubkeyDeriver<TContext>, IDisposable, IAsyncDisposable
     where TContext : ISecretContext {
 
-    private volatile AsyncLazy<SecretProtector<TContext>> _lazy;
+    private readonly object _generationGate = new();
+    private Generation _generation;
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly SemaphoreSlim _reloadLock = new(1, 1);
     private readonly DisposeState _disposeState = new();
 
-    /// <summary>
-    /// Initializes a new instance of the <see cref="ManagedSecretProtector{TContext}"/> class.
-    /// </summary>
-    /// <param name="lazy">The lazy evaluator that produces the inner <see cref="SecretProtector{TContext}"/>.</param>
+    /// <summary>Creates a managed protector with a lazily loaded key ring.</summary>
+    /// <param name="lazy">The lazy evaluator that produces the inner protector.</param>
     /// <param name="scopeFactory">The service scope factory used to resolve scoped loaders during reload.</param>
-    public ManagedSecretProtector(
-        AsyncLazy<SecretProtector<TContext>> lazy,
-        IServiceScopeFactory scopeFactory) {
-        this._lazy = lazy;
+    public ManagedSecretProtector(AsyncLazy<SecretProtector<TContext>> lazy, IServiceScopeFactory scopeFactory) {
+        this._generation = new(lazy);
         this._scopeFactory = scopeFactory;
     }
 
-    /// <summary>
-    /// Gets a value indicating whether the key ring has been successfully loaded at least once.
-    /// </summary>
-    public bool IsInitialized => this._lazy.IsValueCreated;
+    /// <summary>Gets whether the current generation has been initialized.</summary>
+    public bool IsInitialized {
+        get {
+            lock(this._generationGate) {
+                return this._generation.Lazy.IsValueCreated;
+            }
+        }
+    }
 
-    /// <summary>
-    /// Ensures the inner protector is fully initialized. Safe to invoke multiple times.
-    /// </summary>
-    /// <param name="cancellationToken">A token to observe while waiting for initialization.</param>
-    /// <returns>A <see cref="ValueTask"/> representing the initialization operation.</returns>
+    /// <summary>Ensures the inner protector is initialized.</summary>
+    /// <param name="cancellationToken">The cancellation token for initialization.</param>
+    /// <returns>A value task for initialization.</returns>
     public async ValueTask EnsureInitializedAsync(CancellationToken cancellationToken = default) {
-        await this._lazy.GetValueAsync(cancellationToken);
+        using ProtectorLease lease = this.BorrowProtector();
+        await lease.GetValueAsync(cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
-    public KeyVersion CurrentKeyVersion => this.Inner.CurrentKeyVersion;
+    public KeyVersion CurrentKeyVersion {
+        get {
+            using ProtectorLease lease = this.BorrowProtector();
+            return lease.Value.CurrentKeyVersion;
+        }
+    }
 
     /// <inheritdoc/>
     public EncryptedSecret<TContext> Protect(ReadOnlySpan<byte> plainSecret) {
-        return this.Inner.Protect(plainSecret);
+        using ProtectorLease lease = this.BorrowProtector();
+        return lease.Value.Protect(plainSecret);
     }
 
     /// <inheritdoc/>
     public EncryptedSecret<TContext> Protect(string plainText) {
-        return this.Inner.Protect(plainText);
+        using ProtectorLease lease = this.BorrowProtector();
+        return lease.Value.Protect(plainText);
     }
 
     /// <inheritdoc/>
     public Secret<byte> Unprotect(in EncryptedSecret<TContext> encrypted) {
-        return this.Inner.Unprotect(encrypted);
+        using ProtectorLease lease = this.BorrowProtector();
+        return lease.Value.Unprotect(encrypted);
     }
 
     /// <inheritdoc/>
     public bool NeedsRotation(in EncryptedSecret<TContext> encrypted) {
-        return this.Inner.NeedsRotation(encrypted);
+        using ProtectorLease lease = this.BorrowProtector();
+        return lease.Value.NeedsRotation(encrypted);
     }
 
     /// <inheritdoc/>
     public EncryptedSecret<TContext> Rotate(in EncryptedSecret<TContext> encrypted) {
-        return this.Inner.Rotate(encrypted);
+        using ProtectorLease lease = this.BorrowProtector();
+        return lease.Value.Rotate(encrypted);
     }
 
     /// <inheritdoc/>
-    /// <remarks>Reflects the key ring loaded most recently, so versions added by a reload appear here.</remarks>
-    public IReadOnlyCollection<KeyVersion> KeyVersions => this.Inner.KeyVersions;
+    public IReadOnlyCollection<KeyVersion> KeyVersions {
+        get {
+            using ProtectorLease lease = this.BorrowProtector();
+            return lease.Value.KeyVersions;
+        }
+    }
 
     /// <inheritdoc/>
     public void DeriveSubkey(KeyVersion version, ReadOnlySpan<byte> purpose, Span<byte> destination) {
-        this.Inner.DeriveSubkey(version, purpose, destination);
+        using ProtectorLease lease = this.BorrowProtector();
+        lease.Value.DeriveSubkey(version, purpose, destination);
     }
 
-    /// <summary>
-    /// Reloads the <see cref="KeyRing{TContext}"/> from the store and atomically replaces the active protector instance.
-    /// </summary>
-    /// <param name="cancellationToken">A token to observe while waiting for the reload operation to complete.</param>
-    /// <returns>A task representing the asynchronous reload operation.</returns>
+    /// <summary>Loads and publishes a new ring, then waits for borrowers of the old ring before disposing it.</summary>
+    /// <param name="cancellationToken">Cancellation is observed before publication; retirement completes once published.</param>
+    /// <returns>A task for the reload operation.</returns>
     /// <exception cref="ObjectDisposedException">Thrown when this protector has been disposed.</exception>
-    public async Task ReloadAsync(CancellationToken cancellationToken = default) {
-        this._disposeState.ThrowIfDisposingOrDisposed(nameof(ManagedSecretProtector<TContext>));
+    public Task ReloadAsync(CancellationToken cancellationToken = default) =>
+        ReloadCoreAsync(refresh: null, cancellationToken);
 
-        await this._reloadLock.WaitAsync(cancellationToken);
+    internal Task RefreshIfNewerAsync(
+        int observedVersion, IReadOnlyList<EncryptionKeyRecord> records, CancellationToken cancellationToken) =>
+        ReloadCoreAsync((observedVersion, records), cancellationToken);
+
+    private async Task ReloadCoreAsync(
+        (int Version, IReadOnlyList<EncryptionKeyRecord> Records)? refresh, CancellationToken cancellationToken) {
+        this._disposeState.ThrowIfDisposingOrDisposed(nameof(ManagedSecretProtector<TContext>));
+        await this._reloadLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try {
-            IServiceScopeFactory scopeFactory = this._scopeFactory;
+            this._disposeState.ThrowIfDisposingOrDisposed(nameof(ManagedSecretProtector<TContext>));
+            Generation old = this._generation;
+            if(refresh is { } observed &&
+                (!old.Lazy.IsValueCreated ||
+                 (await old.Lazy.GetValueAsync(cancellationToken).ConfigureAwait(false)).CurrentKeyVersion.Value >= observed.Version)) {
+                return;
+            }
 
             AsyncLazy<SecretProtector<TContext>> newLazy = new(async innerCt => {
-                await using AsyncServiceScope scope = scopeFactory.CreateAsyncScope();
-                KeyRingLoader<TContext> loader =
-                    scope.ServiceProvider.GetRequiredService<KeyRingLoader<TContext>>();
-                KeyRing<TContext> ring = await loader.LoadAsync(innerCt);
+                await using AsyncServiceScope scope = this._scopeFactory.CreateAsyncScope();
+                KeyRingLoader<TContext> loader = scope.ServiceProvider.GetRequiredService<KeyRingLoader<TContext>>();
+                KeyRing<TContext> ring = refresh is { } snapshot
+                    ? await loader.LoadSnapshotAsync(snapshot.Records, innerCt).ConfigureAwait(false)
+                    : await loader.LoadAsync(innerCt).ConfigureAwait(false);
                 return new SecretProtector<TContext>(ring);
             });
+            bool published = false;
+            try {
+                SecretProtector<TContext> replacement = await newLazy.GetValueAsync(cancellationToken).ConfigureAwait(false);
+                if(refresh is { } minimum && replacement.CurrentKeyVersion.Value < minimum.Version) {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return;
+                }
 
-            // Pre-warm before atomic reference swap
-            await newLazy.GetValueAsync(cancellationToken);
+                Task drain;
+                lock(this._generationGate) {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    this._disposeState.ThrowIfDisposingOrDisposed(nameof(ManagedSecretProtector<TContext>));
+                    this._generation = new(newLazy);
+                    published = true;
+                    drain = old.Drain();
+                }
 
-            AsyncLazy<SecretProtector<TContext>> old = this._lazy;
-            this._lazy = newLazy;
-
-            await old.DisposeAsync();
+                await drain.ConfigureAwait(false);
+                await old.Lazy.DisposeAsync().ConfigureAwait(false);
+            }
+            finally {
+                if(!published) {
+                    await newLazy.DisposeAsync().ConfigureAwait(false);
+                }
+            }
         }
         finally {
             this._reloadLock.Release();
         }
     }
 
-    // ── Disposal ──────────────────────────────────────────────────────────────
-
-    /// <summary>
-    /// Performs asynchronous disposal of the protector and its key ring resources.
-    /// </summary>
-    /// <returns>A <see cref="ValueTask"/> representing the disposal operation.</returns>
+    /// <summary>Prevents new borrows and asynchronously disposes the ring after existing borrowers finish.</summary>
+    /// <returns>A value task for disposal.</returns>
     public async ValueTask DisposeAsync() {
-        if(this._disposeState.TryBeginDispose()) {
-            try {
-                await this._lazy.DisposeAsync();
-                this._reloadLock.Dispose();
-            }
-            finally {
-                this._disposeState.SetDisposed();
-            }
+        bool ownsDisposal;
+        lock(this._generationGate) {
+            ownsDisposal = this._disposeState.TryBeginDispose();
         }
-        else {
-            await this._disposeState.WaitForDisposedAsync();
+
+        if(!ownsDisposal) {
+            await this._disposeState.WaitForDisposedAsync().ConfigureAwait(false);
+            return;
+        }
+
+        // Leave the managed semaphore available for waiters that passed the initial disposal
+        // check; they reject the disposed state after acquisition and release it safely.
+        await this._reloadLock.WaitAsync().ConfigureAwait(false);
+        try {
+            Generation generation = this._generation;
+            Task drain;
+            lock(this._generationGate) {
+                drain = generation.Drain();
+            }
+            await drain.ConfigureAwait(false);
+            await generation.Lazy.DisposeAsync().ConfigureAwait(false);
+        }
+        finally {
+            this._disposeState.SetDisposed();
+            this._reloadLock.Release();
         }
     }
 
-    /// <summary>
-    /// Synchronously disposes the protector and securely clears active key ring resources.
-    /// </summary>
-    /// <remarks>
-    /// Delegates to <see cref="DisposeAsync"/>, which owns the dispose state. Beginning disposal here first made
-    /// <see cref="DisposeAsync"/> see it already begun and wait for it to finish — forever, since it only finished
-    /// after <see cref="DisposeAsync"/> returned.
-    /// </remarks>
+    /// <summary>Synchronously disposes the protector after existing borrowers finish.</summary>
     public void Dispose() => DisposeAsync().AsTask().GetAwaiter().GetResult();
 
-    // ── Private Helpers ───────────────────────────────────────────────────────
-
-    private SecretProtector<TContext> Inner {
-        get {
+    internal ProtectorLease BorrowProtector() {
+        lock(this._generationGate) {
             this._disposeState.ThrowIfDisposingOrDisposed(nameof(ManagedSecretProtector<TContext>));
-            return this._lazy.GetValueAsync().GetAwaiter().GetResult();
+            Generation active = this._generation;
+            active.Borrowers++;
+            return new(this, active);
+        }
+    }
+
+    internal sealed class Generation(AsyncLazy<SecretProtector<TContext>> lazy) {
+        internal AsyncLazy<SecretProtector<TContext>> Lazy { get; } = lazy;
+        internal int Borrowers { get; set; }
+        internal TaskCompletionSource? Drained { get; private set; }
+
+        // Must be called once, under the parent's gate, only after new borrows are excluded.
+        internal Task Drain() => this.Borrowers == 0
+            ? Task.CompletedTask
+            : (this.Drained = new(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
+    }
+
+    internal readonly struct ProtectorLease(ManagedSecretProtector<TContext> owner, Generation generation) : IDisposable {
+        internal SecretProtector<TContext> Value => this.GetValueAsync(default).GetAwaiter().GetResult();
+        internal ValueTask<SecretProtector<TContext>> GetValueAsync(CancellationToken cancellationToken) =>
+            generation.Lazy.GetValueAsync(cancellationToken);
+
+        public void Dispose() {
+            lock(owner._generationGate) {
+                if(--generation.Borrowers == 0) {
+                    generation.Drained?.TrySetResult();
+                }
+            }
         }
     }
 }

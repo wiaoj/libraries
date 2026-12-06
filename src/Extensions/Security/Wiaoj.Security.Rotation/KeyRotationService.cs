@@ -1,4 +1,4 @@
-﻿using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using System.Diagnostics;
 using System.Security.Cryptography;
@@ -55,7 +55,8 @@ public sealed class KeyRotationService<TContext>
     // ── Public API ────────────────────────────────────────────────────────────
 
     /// <summary>
-    /// Checks whether the current key needs rotation and performs it if so.
+    /// Checks whether the current key needs rotation and performs it if so. A current key
+    /// already committed by another replica is imported into this replica's loaded ring.
     /// </summary>
     /// <returns><see langword="true"/> if a rotation was performed.</returns>
     public async Task<bool> RotateIfNeededAsync(CancellationToken ct = default) {
@@ -74,6 +75,11 @@ public sealed class KeyRotationService<TContext>
         TimeSpan age = this._timeProvider.GetUtcNow() - current.CreatedAt;
 
         if(!current.IsExpired(this._options.RotationInterval, this._timeProvider)) {
+            // Save and retire are independent store operations. Until there is one
+            // active version, loading the new ring could drop the previous active key.
+            if(!keys.Any(key => !key.IsRetired && key.Version != current.Version)) {
+                await this._protector.RefreshIfNewerAsync(current.Version, keys, ct);
+            }
             this._logger.LogDebug(
                 "[{Ctx}] Key v{V} is valid (age {Age:d\\d\\ hh\\:mm}, limit {Limit:d\\d}). No rotation.",
                 this._ctx, current.Version, age, this._options.RotationInterval);
