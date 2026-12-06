@@ -49,6 +49,23 @@ through the factory. Do not share one singleton `DbContext` across operations.
   exercised end-to-end against SQLite. This is not an all-provider integration
   test.
 
+## Outbox event identity
+
+The built-in `UseSystemTextJson` outbox registration restores the original
+`DomainEvent.Id` and `OccurredAt` from the existing JSON when its object
+contract exposes those base members. This also applies to a configured
+source-generated context that exposes the members. No schema migration or
+different stored representation is required. The row ID identifies one handler's
+delivery; it is never used as the event ID.
+
+A payload that omitted the original ID or time stays readable, but missing
+values keep the event constructor's defaults. These values cannot be recovered
+from an omitted JSON field. Options such as `IgnoreReadOnlyProperties` and
+immutable contracts without accessible member metadata retain their configured
+behavior. Application code can use an explicit constructor binding or a custom
+event converter for those contracts. Explicit constructor bindings and
+`UseSerializer` registrations retain ownership of their materialization.
+
 The [DDD family guide](https://github.com/wiaoj/libraries/tree/main/src/Extensions/Ddd)
 has the complete SQLite example and migration notes for former repository and
 Unit of Work consumers.
