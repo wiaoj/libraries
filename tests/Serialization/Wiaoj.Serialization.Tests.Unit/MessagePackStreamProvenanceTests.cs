@@ -126,9 +126,8 @@ public sealed class MessagePackStreamProvenanceTests {
 
     [Fact]
     public async Task FormatterIoIsNotMistakenForCallerStreamIo() {
-        var formatterError = new IOException("Synthetic MessagePack formatter fault.");
         var resolver = global::MessagePack.Resolvers.CompositeResolver.Create(
-            [new FaultingFormatter(formatterError)],
+            [new FaultingFormatter()],
             [global::MessagePack.Resolvers.StandardResolver.Instance]);
         var serializer = new Wiaoj.Serialization.MessagePack.MessagePackSerializer<ContractKey>(
             global::MessagePack.MessagePackSerializerOptions.Standard.WithResolver(resolver));
@@ -209,13 +208,14 @@ public sealed class MessagePackStreamProvenanceTests {
             ValueTask.FromException(fault);
     }
 
-    internal sealed class FaultingFormatter(IOException failure)
-        : global::MessagePack.Formatters.IMessagePackFormatter<string> {
+    internal sealed class FaultingFormatter : global::MessagePack.Formatters.IMessagePackFormatter<string> {
+        private readonly IOException _failure = new("Synthetic MessagePack formatter fault.");
+
         public void Serialize(ref global::MessagePack.MessagePackWriter writer, string value,
-            global::MessagePack.MessagePackSerializerOptions options) => throw failure;
+            global::MessagePack.MessagePackSerializerOptions options) => throw this._failure;
 
         public string Deserialize(ref global::MessagePack.MessagePackReader reader,
-            global::MessagePack.MessagePackSerializerOptions options) => throw failure;
+            global::MessagePack.MessagePackSerializerOptions options) => throw this._failure;
     }
 
     private sealed class FaultingSeekMetadata(byte[] payload, string member, Exception fault)
