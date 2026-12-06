@@ -31,14 +31,18 @@ public sealed class OutboxTests {
         return provider == "sqlite" ? OutboxHarness.Sqlite(timeProvider) : OutboxHarness.InMemory(timeProvider);
     }
 
-    private static OutboxProcessor<OutboxTestContext> CreateProcessor(OutboxHarness harness, OutboxOptions options) {
+    private static OutboxProcessor<OutboxTestContext> CreateProcessor(OutboxHarness harness, OutboxOptions options) =>
+        CreateProcessor(harness, options, new OutboxClaimStrategyFactory());
+
+    private static OutboxProcessor<OutboxTestContext> CreateProcessor(
+        OutboxHarness harness, OutboxOptions options, OutboxClaimStrategyFactory claimStrategyFactory) {
         return new OutboxProcessor<OutboxTestContext>(
             harness.Services,
             new StaticOptionsMonitor<OutboxOptions>(options),
             harness.Services.GetRequiredService<ISerializer<DddEfCoreOutboxSerializerKey>>(),
             NullLogger<OutboxProcessor<OutboxTestContext>>.Instance,
             new OutboxInstanceInfo("worker-1"),
-            new OutboxClaimStrategyFactory(),
+            claimStrategyFactory,
             harness.Services.GetRequiredService<IOutboxAliasRegistry>(),
             harness.Services.GetRequiredService<OutboxHandlerCatalog>(),
             harness.Services.GetRequiredService<OutboxSignal<OutboxTestContext>>());
@@ -64,6 +68,82 @@ public sealed class OutboxTests {
             .ToListAsync(TestContext.Current.CancellationToken);
     }
 
+
+    public sealed class TheClaimedBatchOrder {
+        [Fact]
+        public async Task Dispatches_the_same_claimed_rows_in_occurrence_order_despite_return_order() {
+            FakeTimeProvider time = new(Origin.AddMinutes(5));
+            DispatchOrder log = new();
+            await using OutboxHarness harness = OutboxHarness.Sqlite(time, services => {
+                services.RemoveAll<IPostDomainEventHandler<InvoiceRaised>>();
+                services.AddSingleton(log);
+                services.AddScoped<IPostDomainEventHandler<InvoiceRaised>, OrderedInvoiceHandler>();
+            });
+            using(IServiceScope scope = harness.Services.CreateScope()) {
+                OutboxTestContext context = scope.ServiceProvider.GetRequiredService<OutboxTestContext>();
+                foreach((long id, DateTimeOffset when) in new[] { (3L, Origin.AddMinutes(1)), (2L, Origin), (1L, Origin) }) {
+                    Invoice invoice = new(new InvoiceId(id), $"INV-{id}");
+                    invoice.Raise(when);
+                    context.Invoices.Add(invoice);
+                }
+
+                await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+            }
+
+            List<OutboxMessage> rows = await ReadRowsAsync(harness);
+            Assert.Equal(3, rows.Count);
+            ISerializer<DddEfCoreOutboxSerializerKey> serializer =
+                harness.Services.GetRequiredService<ISerializer<DddEfCoreOutboxSerializerKey>>();
+            long ReadInvoiceId(OutboxMessage row) =>
+                Assert.IsType<InvoiceRaised>(serializer.DeserializeFromString(row.Payload, typeof(InvoiceRaised))).InvoiceId;
+            long[] tiedById = rows.Where(row => row.OccurredAtTicks == Origin.UtcTicks)
+                .OrderBy(row => row.Id).Select(ReadInvoiceId).ToArray();
+            Assert.Equal(2, tiedById.Length);
+            Assert.Single(rows, row => row.OccurredAtTicks == Origin.AddMinutes(1).UtcTicks);
+            long[] expected = [.. tiedById, 3];
+
+            ReverseSqliteClaim claim = new();
+            OutboxProcessor<OutboxTestContext> processor =
+                CreateProcessor(harness, new OutboxOptions(), new OutboxClaimStrategyFactory(claim));
+            Assert.Equal(3, await processor.ProcessBatchAsync(TestContext.Current.CancellationToken));
+
+            Assert.Equal(expected.Reverse(), claim.Returned.Select(ReadInvoiceId));
+            Assert.Equal(expected, log.InvoiceIds);
+            List<OutboxMessage> completed = await ReadRowsAsync(harness);
+            Assert.Equal(rows.Select(row => row.Id).Order(), completed.Select(row => row.Id).Order());
+            Assert.All(completed, row => Assert.NotNull(row.ProcessedAtTicks));
+        }
+    }
+
+    public sealed class DispatchOrder {
+        public List<long> InvoiceIds { get; } = [];
+    }
+
+    [DomainEventHandlerAlias("invoices.order")]
+    public sealed class OrderedInvoiceHandler(DispatchOrder order) : IPostDomainEventHandler<InvoiceRaised> {
+        public ValueTask Handle(InvoiceRaised @event, CancellationToken cancellationToken = default) {
+            order.InvoiceIds.Add(@event.InvoiceId);
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class ReverseSqliteClaim : IOutboxClaimStrategy {
+        public IReadOnlyList<OutboxMessage> Returned { get; private set; } = [];
+
+        public async Task<IReadOnlyList<OutboxMessage>> ClaimAsync(
+            DbContext dbContext,
+            int batchSize,
+            string workerId,
+            long nowTicks,
+            long lockExpiresAtTicks,
+            string? partitionKey,
+            CancellationToken cancellationToken) {
+            IReadOnlyList<OutboxMessage> claimed = await new SqliteOutboxClaimStrategy().ClaimAsync(
+                dbContext, batchSize, workerId, nowTicks, lockExpiresAtTicks, partitionKey, cancellationToken);
+            this.Returned = claimed.OrderByDescending(row => row.OccurredAtTicks).ThenByDescending(row => row.Id).ToArray();
+            return this.Returned;
+        }
+    }
 
     public sealed class TheFailedPreCommitRetry {
         [Theory]
