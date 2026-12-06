@@ -16,6 +16,7 @@ public sealed class TimeoutBehavior<TRequest, TResponse> : IPipelineBehavior<TRe
     private static readonly TimeoutAttribute? _attr =
         typeof(TRequest).GetCustomAttribute<TimeoutAttribute>(inherit: false);
 
+    /// <inheritdoc/>
     public async Task<TResponse> Handle(
         TRequest request,
         RequestHandlerDelegate<TResponse> next,

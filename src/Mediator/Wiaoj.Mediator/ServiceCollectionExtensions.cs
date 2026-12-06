@@ -21,7 +21,7 @@ public static class ServiceCollectionExtensions {
         this IServiceCollection services,
         Action<IMediatorBuilder> configure) {
 
-        MediatorBuilder builder = new(services);
+        MediatorBuilder builder = new();
         configure(builder);
 
         // ── Collect all candidate types ──────────────────────────────────────

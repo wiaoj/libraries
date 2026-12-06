@@ -137,14 +137,14 @@ public class SnowflakeEdgeCaseTests {
         var generationTask = Task.Run(() => gen.NextId());
 
         // Jeneratörün bekleme moduna geçtiğinden emin olmak için kısa bir süre bekliyoruz
-        await Task.Delay(200);
+        await Task.Delay(200, TestContext.Current.CancellationToken);
         Assert.False(generationTask.IsCompleted, "Jeneratör tolerans aşımında beklemeliydi ama beklemedi!");
 
         // Saati tekrar ileri alarak jeneratörü "hapisten" çıkarıyoruz
         timeProvider.SetUtcNow(startTime.AddMilliseconds(100));
 
         // Assert
-        var id2 = await Task.WhenAny(generationTask, Task.Delay(2000)) == generationTask
+        var id2 = await Task.WhenAny(generationTask, Task.Delay(2000, TestContext.Current.CancellationToken)) == generationTask
             ? await generationTask
             : throw new TimeoutException("Jeneratör saat düzelmesine rağmen uyanmadı!");
 

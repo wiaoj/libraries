@@ -554,7 +554,7 @@ public sealed class PercentageTests {
         return T.Parse(utf8Text, provider);
     }
 
-    private static bool TryParseUtf8Helper<T>(ReadOnlySpan<byte> utf8Text, IFormatProvider? provider, out T result) where T : IUtf8SpanParsable<T> {
+    private static bool TryParseUtf8Helper<T>(ReadOnlySpan<byte> utf8Text, IFormatProvider? provider, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out T result) where T : IUtf8SpanParsable<T> {
         return T.TryParse(utf8Text, provider, out result);
     }
 

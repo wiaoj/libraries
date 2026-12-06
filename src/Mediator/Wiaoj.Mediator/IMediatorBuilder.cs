@@ -80,8 +80,12 @@ public interface IMediatorBuilder {
     // Introspection (used by TryAdd extension methods)
     // ─────────────────────────────────────────────────────────────────────────
 
+    /// <summary>Gets whether the specified behavior type is registered with this builder.</summary>
     bool HasBehavior(Type behaviorType);
+    /// <summary>Gets whether the specified handler type is registered with this builder.</summary>
     bool HasHandler(Type handlerType);
+    /// <summary>Gets whether the specified pre-processor type is registered with this builder.</summary>
     bool HasPreProcessor(Type processorType);
+    /// <summary>Gets whether the specified post-processor type is registered with this builder.</summary>
     bool HasPostProcessor(Type processorType);
 }

@@ -209,7 +209,7 @@ public sealed class MessagePackStreamProvenanceTests {
             ValueTask.FromException(fault);
     }
 
-    private sealed class FaultingFormatter(IOException failure)
+    internal sealed class FaultingFormatter(IOException failure)
         : global::MessagePack.Formatters.IMessagePackFormatter<string> {
         public void Serialize(ref global::MessagePack.MessagePackWriter writer, string value,
             global::MessagePack.MessagePackSerializerOptions options) => throw failure;

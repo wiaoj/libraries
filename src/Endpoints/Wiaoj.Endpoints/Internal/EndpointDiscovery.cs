@@ -4,7 +4,7 @@ using System.Reflection;
 namespace Wiaoj.Endpoints.Internal; 
 /// <summary>
 /// Scans assemblies for non-abstract <see cref="IEndpoint"/> implementations.
-/// Results are used by <see cref="EndpointRouteBuilderExtensions.MapEndpoints"/>.
+/// Results are used by <see cref="Microsoft.AspNetCore.Routing.EndpointRouteBuilderExtensions.MapEndpoints(Microsoft.AspNetCore.Routing.IEndpointRouteBuilder, System.Reflection.Assembly)"/>.
 /// </summary>
 internal static class EndpointDiscovery {
 

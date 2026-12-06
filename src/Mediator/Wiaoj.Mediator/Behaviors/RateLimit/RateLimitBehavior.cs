@@ -20,6 +20,7 @@ public sealed class RateLimitBehavior<TRequest, TResponse> : IPipelineBehavior<T
         ? SlidingWindowRegistry.GetOrCreate(typeof(TRequest), _attr.MaxRequests, _attr.Window)
         : null;
 
+    /// <inheritdoc/>
     public async Task<TResponse> Handle(
         TRequest request,
         RequestHandlerDelegate<TResponse> next,

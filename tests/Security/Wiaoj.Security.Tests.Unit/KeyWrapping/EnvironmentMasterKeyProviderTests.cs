@@ -40,7 +40,7 @@ public class EnvironmentMasterKeyProviderTests {
         EnvironmentMasterKeyProvider provider = new(EnvVarName);
 
         // Act & Assert
-        await Assert.ThrowsAsync<InvalidOperationException>(() => provider.GetMasterKeyAsync().AsTask());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => provider.GetMasterKeyAsync(TestContext.Current.CancellationToken).AsTask());
     }
 
     [Fact]
@@ -51,7 +51,7 @@ public class EnvironmentMasterKeyProviderTests {
 
         try {
             // Act & Assert
-            await Assert.ThrowsAsync<InvalidOperationException>(() => provider.GetMasterKeyAsync().AsTask());
+            await Assert.ThrowsAsync<InvalidOperationException>(() => provider.GetMasterKeyAsync(TestContext.Current.CancellationToken).AsTask());
         }
         finally {
             Environment.SetEnvironmentVariable(EnvVarName, null);
@@ -72,7 +72,7 @@ public class EnvironmentMasterKeyProviderTests {
 
         try {
             // Act & Assert
-            await Assert.ThrowsAsync<InvalidOperationException>(() => provider.GetMasterKeyAsync().AsTask());
+            await Assert.ThrowsAsync<InvalidOperationException>(() => provider.GetMasterKeyAsync(TestContext.Current.CancellationToken).AsTask());
         }
         finally {
             Environment.SetEnvironmentVariable(EnvVarName, null);
@@ -92,7 +92,7 @@ public class EnvironmentMasterKeyProviderTests {
 
         try {
             // Act
-            using MasterKey masterKey = await provider.GetMasterKeyAsync();
+            using MasterKey masterKey = await provider.GetMasterKeyAsync(TestContext.Current.CancellationToken);
 
             // Assert
             masterKey.Expose(span => {

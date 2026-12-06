@@ -4,7 +4,7 @@ namespace Wiaoj.Endpoints;
 /// <summary>
 /// Declares the route prefix for all endpoints defined in an <see cref="IEndpoint"/>.
 /// <para>
-/// When present, <see cref="EndpointRouteBuilderExtensions.MapEndpoints"/> creates a
+/// When present, <see cref="Microsoft.AspNetCore.Routing.EndpointRouteBuilderExtensions.MapEndpoints(Microsoft.AspNetCore.Routing.IEndpointRouteBuilder, System.Reflection.Assembly)"/> creates a
 /// <see cref="Microsoft.AspNetCore.Routing.RouteGroupBuilder"/> scoped to <see cref="Prefix"/>
 /// and passes it to <see cref="IEndpoint.Map"/>. The module's individual
 /// <c>MapGet</c> / <c>MapPost</c> / etc. calls are then relative to that prefix.

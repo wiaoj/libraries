@@ -15,7 +15,7 @@ public class ConfigurationMasterKeyProviderTests {
         ConfigurationMasterKeyProvider provider = new(config, "Missing:Key");
 
         // Act & Assert
-        await Assert.ThrowsAsync<InvalidOperationException>(() => provider.GetMasterKeyAsync().AsTask());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => provider.GetMasterKeyAsync(TestContext.Current.CancellationToken).AsTask());
     }
 
     [Fact]
@@ -35,7 +35,7 @@ public class ConfigurationMasterKeyProviderTests {
         ConfigurationMasterKeyProvider provider = new(config, "Security:MasterKey");
 
         // Act
-        using MasterKey masterKey = await provider.GetMasterKeyAsync();
+        using MasterKey masterKey = await provider.GetMasterKeyAsync(TestContext.Current.CancellationToken);
 
         // Assert
         masterKey.Expose(span => {

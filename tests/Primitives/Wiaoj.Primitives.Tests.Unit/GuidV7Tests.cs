@@ -460,8 +460,9 @@ public sealed class GuidV7Tests {
     [Fact]
     public void Comparison_Operators_GreaterOrEqualLessOrEqual_SameId() {
         GuidV7 id = GuidV7.Create();
-        Assert.True(id >= id);
-        Assert.True(id <= id);
+        GuidV7 sameValue = GuidV7.Parse(id.ToString());
+        Assert.True(id >= sameValue);
+        Assert.True(id <= sameValue);
     }
 
     [Fact]
@@ -620,11 +621,11 @@ public sealed class GuidV7Tests {
         return T.Parse(s, null);
     }
 
-    private static bool TryParseVia<T>(string s, out T result) where T : IParsable<T> {
+    private static bool TryParseVia<T>(string s, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out T result) where T : IParsable<T> {
         return T.TryParse(s, null, out result);
     }
 
-    private static bool TryParseSpanVia<T>(ReadOnlySpan<char> s, out T result) where T : ISpanParsable<T> {
+    private static bool TryParseSpanVia<T>(ReadOnlySpan<char> s, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out T result) where T : ISpanParsable<T> {
         return T.TryParse(s, null, out result);
     }
 }

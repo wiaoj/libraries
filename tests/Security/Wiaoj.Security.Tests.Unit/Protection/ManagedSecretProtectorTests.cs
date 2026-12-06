@@ -31,7 +31,7 @@ public class ManagedSecretProtectorTests {
 
         // Act
         Assert.False(protector.IsInitialized);
-        await protector.EnsureInitializedAsync();
+        await protector.EnsureInitializedAsync(TestContext.Current.CancellationToken);
 
         // Assert
         Assert.True(protector.IsInitialized);

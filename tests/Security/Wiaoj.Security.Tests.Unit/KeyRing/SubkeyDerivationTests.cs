@@ -217,7 +217,7 @@ public class SubkeyDerivationTests {
         deriver.DeriveSubkey(KeyVersion.Of(1), Purpose, beforeRotation);
 
         await using(AsyncServiceScope scope = provider.CreateAsyncScope()) {
-            await scope.ServiceProvider.GetRequiredService<KeyRotationService<WebhookTestContext>>().ForceRotateAsync();
+            await scope.ServiceProvider.GetRequiredService<KeyRotationService<WebhookTestContext>>().ForceRotateAsync(TestContext.Current.CancellationToken);
         }
 
         Assert.Equal(KeyVersion.Of(2), deriver.CurrentKeyVersion);

@@ -126,14 +126,15 @@ public sealed class Sha512HashTests {
         byte[] larger = new byte[64]; larger[0] = 0x02;
         Sha512Hash a = new(smaller);
         Sha512Hash b = new(larger);
+        Sha512Hash sameValue = new(smaller);
 
         // Assert
         Assert.True(a < b);
         Assert.True(b > a);
         Assert.True(a <= b);
-        Assert.True(a <= a);
+        Assert.True(a <= sameValue);
         Assert.True(b >= a);
-        Assert.True(a >= a);
+        Assert.True(a >= sameValue);
         Assert.False(a > b);
         Assert.False(b < a);
     }
@@ -305,7 +306,7 @@ public sealed class Sha512HashTests {
         ms.Position = ms.Length;
 
         // Act
-        Sha512Hash resultStruct = await Sha512Hash.ComputeAsync(ms);
+        Sha512Hash resultStruct = await Sha512Hash.ComputeAsync(ms, TestContext.Current.CancellationToken);
 
         // Assert
         Assert.Equal(0, ms.Position);
@@ -320,7 +321,7 @@ public sealed class Sha512HashTests {
         Stream nullStream = null!;
 
         // Act & Assert
-        await Assert.ThrowsAnyAsync<ArgumentNullException>(() => Sha512Hash.ComputeAsync(nullStream).AsTask());
+        await Assert.ThrowsAnyAsync<ArgumentNullException>(() => Sha512Hash.ComputeAsync(nullStream, TestContext.Current.CancellationToken).AsTask());
     }
 
     #endregion

@@ -99,7 +99,7 @@ public class AesGcmKeyComprehensiveTests : IDisposable {
     [Fact]
     public async Task EncryptAsync_Stream_Works() {
         MemoryStream ms = new(Encoding.UTF8.GetBytes("stream-test"));
-        byte[] enc = await this._defaultKey.EncryptAsync(ms);
+        byte[] enc = await this._defaultKey.EncryptAsync(ms, TestContext.Current.CancellationToken);
         using Secret<byte> dec = this._defaultKey.Decrypt(enc);
         dec.Expose(s => Assert.Equal("stream-test", Encoding.UTF8.GetString(s)));
     }
@@ -108,7 +108,7 @@ public class AesGcmKeyComprehensiveTests : IDisposable {
     public async Task DecryptToAsync_Stream_Works() {
         byte[] enc = this._defaultKey.Encrypt("stream-test"u8.ToArray());
         using MemoryStream ms = new();
-        await this._defaultKey.DecryptToAsync(enc, ms);
+        await this._defaultKey.DecryptToAsync(enc, ms, TestContext.Current.CancellationToken);
         Assert.Equal("stream-test", Encoding.UTF8.GetString(ms.ToArray()));
     }
 
