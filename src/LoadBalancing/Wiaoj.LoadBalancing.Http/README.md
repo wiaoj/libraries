@@ -61,3 +61,45 @@ redirects, credentials, cookies, proxies and deadlines at the host; do not
 treat the DI key as a security or network policy. The
 [named-client integration test](../../../tests/LoadBalancing/Wiaoj.LoadBalancing.Tests.Integration/Configuration/NamedHttpClientTests.cs)
 runs the same registration against two loopback backends.
+
+## Enforce outbound network policy on the selected backend
+
+To use [Wiaoj.Net](../../Net/Wiaoj.Net/README.md), reference it in the
+**host application**. The HTTP adapter does not depend on it. Keep the
+keyed pool above and replace the `AddHttpClient` registration with this
+one. For this example, the two operator-configured backend addresses are
+`https://catalog-a.example.com/` and `https://catalog-b.example.com/`;
+replace both addresses and allowed host names with your own.
+
+```csharp
+using Wiaoj.Net;
+
+// Use this registration instead of the AddHttpClient chain above.
+services.AddHttpClient(clientName, client => client.BaseAddress = new Uri("http://catalog.invalid/"))
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler {
+        AllowAutoRedirect = false,
+        UseCookies = false,
+        UseProxy = false
+    })
+    .AddHttpMessageHandler(provider =>
+        new LoadBalancedHttpMessageHandler(provider.GetRequiredKeyedService<ILoadBalancer<Uri>>(poolKey)))
+    .AddOutboundNetworkPolicy(OutboundNetworkPolicy.PublicOnly with {
+        AllowedHosts = new HashSet<string> { "catalog-a.example.com", "catalog-b.example.com" },
+        AllowedPorts = new HashSet<int> { 443 }
+    });
+```
+
+Load Balancing selects a backend and rewrites the request URI before
+the transport runs. When opening a connection, Wiaoj.Net checks that
+backend's host and port, resolves its host name, and connects only to a
+permitted IP address. The logical `catalog.invalid` address is not a
+connection target. TLS still validates the selected backend's HTTPS
+host. Redirects are disabled so the transport does not follow a response
+to a different destination on its own.
+
+`PublicOnly` does not permit loopback or private networks by default,
+so do not reuse this policy unchanged with the loopback test above. For
+private backends, explicitly allow only the trusted networks you need.
+This registration covers this client, not separately configured
+readiness clients, and does not retry a rejected connection on a
+different backend.
