@@ -81,7 +81,7 @@ internal sealed class OutboxProcessor<TContext>(
         }
     }
 
-    /// <summary>Claims one batch and runs it. Returns how many rows were claimed.</summary>
+    /// <summary>Claims one batch and runs it in occurrence order, with delivery IDs breaking ties. Returns how many rows were claimed.</summary>
     internal async Task<int> ProcessBatchAsync(CancellationToken cancellationToken) {
         OutboxOptions currentOptions = options.CurrentValue;
 
@@ -115,7 +115,9 @@ internal sealed class OutboxProcessor<TContext>(
 
         logger.LogZombieMessagesClaimed(claimed.Count);
 
-        foreach(OutboxMessage message in claimed) {
+        // UPDATE ... RETURNING / OUTPUT does not promise the candidate selection order.
+        // This is per-batch order only; eligibility, other workers and retries are unchanged.
+        foreach(OutboxMessage message in claimed.OrderBy(row => row.OccurredAtTicks).ThenBy(row => row.Id)) {
             if(cancellationToken.IsCancellationRequested) {
                 break;
             }

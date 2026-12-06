@@ -15,6 +15,13 @@ internal sealed class OutboxClaimStrategyFactory {
 
     private readonly ConcurrentDictionary<string, IOutboxClaimStrategy> _strategies = new(StringComparer.Ordinal);
 
+    public OutboxClaimStrategyFactory() { }
+
+    internal OutboxClaimStrategyFactory(IOutboxClaimStrategy sqliteStrategy) {
+        Preca.ThrowIfNull(sqliteStrategy);
+        this._strategies[SqliteProvider] = sqliteStrategy;
+    }
+
     /// <summary>Resolves the strategy for <paramref name="dbContext"/>'s provider.</summary>
     public IOutboxClaimStrategy Create(DbContext dbContext) {
         Preca.ThrowIfNull(dbContext);
