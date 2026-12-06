@@ -116,7 +116,7 @@ When enabled via `.AddAutoFlush()`, `CounterAutoFlushService`:
 3. Groups counters by their assigned `ICounterStorage` reference.
 4. Rents array buffers from `ArrayPool<T>` and flushes each storage group, using per-item outcomes when supported.
 5. Settles each captured update before reporting results, retries only confirmed unapplied work, and synchronizes confirmed remote values.
-6. Stops admitting periodic flushes at shutdown. If existing periodic work has ended and the host's shutdown token is still active, the worker attempts one final flush. Repeated stop calls do not start another flush.
+6. Stops admitting periodic flushes at shutdown. If existing periodic work has ended and the host's shutdown token is still active, the worker attempts one final flush. The first stop call owns the attempt and its deadline, even if its token is already canceled. Repeated stop calls do not start another flush.
 
 The final flush is best effort, not a durability guarantee. If the host's shutdown deadline is already expired, no final storage call is made. If a provider ignores cancellation, the host stops waiting at its deadline without starting an overlapping flush. An already dispatched operation can still settle later; an unconfirmed outcome is not automatically retried.
 

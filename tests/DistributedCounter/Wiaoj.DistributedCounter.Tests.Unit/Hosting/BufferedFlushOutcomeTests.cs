@@ -252,6 +252,7 @@ public sealed class BufferedFlushOutcomeTests {
             await stop.WaitAsync(Ct);
             await secondStop.WaitAsync(Ct);
             await WaitForLoopAsync(service);
+            await first.IncrementAsync(7, OriginalExpiry, Ct); // A duplicate stop must not flush new pending work.
             await service.StopAsync(Ct);
             Assert.Equal(expire ? 1 : 2, storage.BatchCalls);
             Assert.Equal(2, (await storage.GetAsync(first.Key, Ct)).Value);
@@ -264,9 +265,10 @@ public sealed class BufferedFlushOutcomeTests {
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Final_Flush_Deadline_Is_Bounded_And_Unknown_Outcome_Is_Not_Retried(bool storageFault) {
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Final_Flush_Deadline_Is_Bounded_And_Unknown_Outcome_Is_Not_Retried(bool storageFault, bool expire) {
         TaskCompletionSource entered = NewSignal();
         TaskCompletionSource release = NewSignal();
         TimeoutException fault = new("The transport did not confirm the batch.");
@@ -287,7 +289,7 @@ public sealed class BufferedFlushOutcomeTests {
         Task stop = service.StopAsync(budget.Token);
         try {
             await entered.Task.WaitAsync(Ct);
-            if(!storageFault) {
+            if(expire) {
                 await budget.CancelAsync();
                 await stop.WaitAsync(Ct); // Returns even though the provider is still blocked.
                 Assert.False(logger.UnknownOutcome.Task.IsCompleted);
@@ -303,6 +305,7 @@ public sealed class BufferedFlushOutcomeTests {
             Assert.Equal(1, storage.BatchCalls);
             await Assert.ThrowsAsync<InvalidOperationException>(() => counter.GetValueAsync(Ct).AsTask());
             if(storageFault) {
+                await logger.FaultLogged.Task.WaitAsync(Ct);
                 Assert.Contains(logger.Errors, item => ReferenceEquals(item.Exception, fault) &&
                     item.Message.Contains("confirmed unapplied: 0", StringComparison.Ordinal));
             }
@@ -346,6 +349,7 @@ public sealed class BufferedFlushOutcomeTests {
     private sealed class RecordingLogger : ILogger<CounterAutoFlushService> {
         public System.Collections.Concurrent.ConcurrentQueue<(Exception? Exception, string Message)> Errors { get; } = new();
         public TaskCompletionSource UnknownOutcome { get; } = NewSignal();
+        public TaskCompletionSource FaultLogged { get; } = NewSignal();
 
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
         public bool IsEnabled(LogLevel logLevel) => true;
@@ -353,7 +357,10 @@ public sealed class BufferedFlushOutcomeTests {
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
             Func<TState, Exception?, string> formatter) {
             string message = formatter(state, exception);
-            if(logLevel == LogLevel.Error) this.Errors.Enqueue((exception, message));
+            if(logLevel == LogLevel.Error) {
+                this.Errors.Enqueue((exception, message));
+                this.FaultLogged.TrySetResult();
+            }
             if(logLevel == LogLevel.Warning && message.Contains("has an unknown storage outcome", StringComparison.Ordinal)) {
                 this.UnknownOutcome.TrySetResult();
             }
