@@ -11,7 +11,8 @@ public sealed class NamedHttpClientTests {
     [Fact]
     public async Task NamedFactoryClientUsesItsKeyedPoolAndReleasesBothLeases() {
         const string clientName = "catalog";
-        const string poolKey = "catalog-backends";
+        const string otherClientName = "catalog-with-options";
+        var poolKey = Guid.NewGuid();
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
         await using var first = await LoopbackBackend.StartAsync(context =>
             context.Response.WriteAsync("a:" + context.Request.Path, context.RequestAborted));
@@ -33,13 +34,29 @@ public sealed class NamedHttpClientTests {
                 UseCookies = false,
                 UseProxy = false
             })
-            .AddHttpMessageHandler(provider =>
-                new LoadBalancedHttpMessageHandler(provider.GetRequiredKeyedService<ILoadBalancer<Uri>>(poolKey)));
+            .AddLoadBalancedHandler(poolKey);
+
+        int contextCalls = 0;
+        services.AddHttpClient(otherClientName, client => client.BaseAddress = new Uri("http://catalog.invalid/"))
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler {
+                AllowAutoRedirect = false,
+                UseCookies = false,
+                UseProxy = false
+            })
+            .AddLoadBalancedHandler(poolKey, new LoadBalancedHttpOptions {
+                ContextFactory = _ => {
+                    Interlocked.Increment(ref contextCalls);
+                    return default;
+                }
+            });
 
         using var provider = services.BuildServiceProvider();
-        using var client = provider.GetRequiredService<IHttpClientFactory>().CreateClient(clientName);
+        var factory = provider.GetRequiredService<IHttpClientFactory>();
+        using var client = factory.CreateClient(clientName);
+        using var otherClient = factory.CreateClient(otherClientName);
         Assert.Equal("a:/items", await client.GetStringAsync("items", cancellationToken));
-        Assert.Equal("b:/items", await client.GetStringAsync("items", cancellationToken));
+        Assert.Equal("b:/items", await otherClient.GetStringAsync("items", cancellationToken));
+        Assert.Equal(1, contextCalls);
         var pool = provider.GetRequiredKeyedService<IEndpointPool<Uri>>(poolKey);
         Assert.All(pool.Endpoints, endpoint => Assert.Equal(0, endpoint.InFlight));
     }
