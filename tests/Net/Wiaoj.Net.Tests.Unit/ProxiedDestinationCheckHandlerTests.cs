@@ -130,29 +130,43 @@ public sealed class ProxiedDestinationCheckHandlerTests {
         [Fact]
         public async Task Should_Check_With_The_Registered_Resolver() {
             FakeDnsResolver resolver = Resolver();
-            RecordingProxy proxy = new();
+            List<DnsEndPoint> connections = [];
             ServiceCollection services = new();
             services.AddSingleton<DnsResolver>(resolver);
             services.AddHttpClient("proxied")
-                .ConfigurePrimaryHttpMessageHandler(() => proxy)
+                .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler {
+                    AllowAutoRedirect = false,
+                    UseProxy = false,
+                    ConnectCallback = (context, _) => {
+                        connections.Add(context.DnsEndPoint);
+                        return ValueTask.FromException<Stream>(new IOException("No connection is made by this test."));
+                    }
+                })
                 .AddProxiedDestinationCheck(OutboundNetworkPolicy.PublicOnly);
 
             await using ServiceProvider provider = services.BuildServiceProvider();
             HttpClient client = provider.GetRequiredService<IHttpClientFactory>().CreateClient("proxied");
 
             await Assert.ThrowsAsync<OutboundNetworkPolicyException>(() => client.GetAsync("https://internal.test/", Ct));
-            using HttpResponseMessage response = await client.GetAsync("https://partner.test/", Ct);
+            await Assert.ThrowsAsync<HttpRequestException>(() => client.GetAsync("https://partner.test/", Ct));
 
-            Assert.Equal([new Uri("https://partner.test/")], proxy.Sent);
+            Assert.Equal("partner.test", Assert.Single(connections).Host);
             Assert.Equal(2, resolver.Lookups);
         }
 
         [Fact]
         public async Task Should_Fall_Back_To_The_System_Resolver_For_IP_Literals_And_Ports() {
-            RecordingProxy proxy = new();
+            int connections = 0;
             ServiceCollection services = new();
             services.AddHttpClient("proxied")
-                .ConfigurePrimaryHttpMessageHandler(() => proxy)
+                .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler {
+                    AllowAutoRedirect = false,
+                    UseProxy = false,
+                    ConnectCallback = (_, _) => {
+                        connections++;
+                        return ValueTask.FromException<Stream>(new IOException("No connection is made by this test."));
+                    }
+                })
                 .AddProxiedDestinationCheck(OutboundNetworkPolicy.WebOnly);
 
             await using ServiceProvider provider = services.BuildServiceProvider();
@@ -160,7 +174,7 @@ public sealed class ProxiedDestinationCheckHandlerTests {
 
             await Assert.ThrowsAsync<OutboundNetworkPolicyException>(() => client.GetAsync("http://127.0.0.1/", Ct));
             await Assert.ThrowsAsync<OutboundNetworkPolicyException>(() => client.GetAsync("https://8.8.8.8:8443/", Ct));
-            Assert.Empty(proxy.Sent);
+            Assert.Equal(0, connections);
         }
     }
 }
