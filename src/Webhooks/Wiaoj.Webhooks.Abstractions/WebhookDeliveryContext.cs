@@ -15,6 +15,16 @@ public sealed class WebhookDeliveryContext : ICloneable<WebhookDeliveryContext> 
     /// <summary>Gets the unique identifier of the delivery job currently being executed.</summary>
     public required WebhookJobId JobId { get; init; }
 
+    /// <summary>
+    /// Gets the id the receiver is told, as <c>webhook-id</c>, when it is not the job's: an application that keeps its own
+    /// deliveries (and only uses the engine to sign and send one attempt) names them by its own id, which a receiver may
+    /// already be deduplicating on. The same on every attempt of one delivery. <see langword="null"/> sends <see cref="JobId"/>.
+    /// </summary>
+    public string? MessageId { get; init; }
+
+    /// <summary>Gets what <c>webhook-id</c> carries and is signed under: <see cref="MessageId"/>, else <see cref="JobId"/>.</summary>
+    public string WebhookId => this.MessageId ?? this.JobId.ToString();
+
     /// <summary>Gets the destination endpoint configuration.</summary>
     public required WebhookEndpoint Endpoint { get; init; }
 
@@ -53,6 +63,7 @@ public sealed class WebhookDeliveryContext : ICloneable<WebhookDeliveryContext> 
 
         return new WebhookDeliveryContext {
             JobId = this.JobId,
+            MessageId = this.MessageId,
             Endpoint = this.Endpoint,
             PartitionKey = this.PartitionKey,
             EventType = this.EventType,
@@ -67,6 +78,7 @@ public sealed class WebhookDeliveryContext : ICloneable<WebhookDeliveryContext> 
     public WebhookDeliveryContext ShallowClone() {
         return new() {
             JobId = this.JobId,
+            MessageId = this.MessageId,
             Endpoint = this.Endpoint,
             PartitionKey = this.PartitionKey,
             EventType = this.EventType,
