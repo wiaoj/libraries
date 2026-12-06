@@ -60,4 +60,46 @@ public sealed class NamedHttpClientTests {
         var pool = provider.GetRequiredKeyedService<IEndpointPool<Uri>>(poolKey);
         Assert.All(pool.Endpoints, endpoint => Assert.Equal(0, endpoint.InFlight));
     }
+
+    [Fact]
+    public async Task TypedFactoryClientUsesTheKeyedPool() {
+        const string poolKey = "typed-catalog-backends";
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        await using var backend = await LoopbackBackend.StartAsync(context =>
+            context.Response.WriteAsync("typed:" + context.Request.Path, context.RequestAborted));
+        var services = new ServiceCollection();
+        services.AddLoadBalancing(lb =>
+            lb.AddKeyedPool<Uri>(poolKey, [new(EndpointId.From("typed"), backend.Address)],
+                _ => new RoundRobinPolicy<Uri>()));
+        services.AddHttpClient<CatalogClient>(client => client.BaseAddress = new Uri("http://catalog.invalid/"))
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler {
+                AllowAutoRedirect = false,
+                UseCookies = false,
+                UseProxy = false
+            })
+            .AddLoadBalancedHandler(poolKey);
+
+        using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        using var client = scope.ServiceProvider.GetRequiredService<CatalogClient>();
+        Assert.Equal("typed:/items", await client.GetItemsAsync(cancellationToken));
+    }
+
+    [Fact]
+    public void MissingPoolKeyFailsWhenFactoryCreatesThePipeline() {
+        const string clientName = "catalog-without-pool";
+        var services = new ServiceCollection();
+        services.AddHttpClient(clientName).AddLoadBalancedHandler("not-registered");
+
+        using var provider = services.BuildServiceProvider();
+        var factory = provider.GetRequiredService<IHttpClientFactory>();
+        Assert.Throws<InvalidOperationException>(() => factory.CreateClient(clientName));
+    }
+
+    public sealed class CatalogClient(HttpClient client) : IDisposable {
+        public Task<string> GetItemsAsync(CancellationToken cancellationToken) =>
+            client.GetStringAsync("items", cancellationToken);
+
+        public void Dispose() => client.Dispose();
+    }
 }
