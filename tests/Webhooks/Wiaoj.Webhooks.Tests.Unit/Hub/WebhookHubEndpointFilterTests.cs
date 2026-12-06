@@ -1,5 +1,8 @@
 ﻿using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using System.Text;
 using Wiaoj.Serialization;
 using Wiaoj.Serialization.SystemTextJson;
@@ -12,6 +15,7 @@ using Wiaoj.Webhooks.Idempotency;
 using Wiaoj.Webhooks.Internal;
 using Wiaoj.Webhooks.Signing;
 using Wiaoj.Webhooks.Tests.Unit.Fakes;
+using Wiaoj.Webhooks.Tests.Unit.TestData;
 
 namespace Wiaoj.Webhooks.Tests.Unit.Hub;
 
@@ -263,6 +267,179 @@ public sealed class WebhookHubEndpointFilterTests {
         // Assert: Invalid signature must be rejected with 401 Unauthorized
         IStatusCodeHttpResult statusResult = Assert.IsType<IStatusCodeHttpResult>(result, exactMatch: false);
         Assert.Equal(StatusCodes.Status401Unauthorized, statusResult.StatusCode);
+    }
+
+    private const string ActualIngressPath = "/api/webhooks/customer-instance";
+    private const string ConfiguredRouteTemplate = "/api/webhooks/{tenant}";
+
+    [Theory]
+    [InlineData(null, true, true, 200)]
+    [InlineData("other-benign-event", true, true, 200)]
+    [InlineData("other-benign-event", false, true, 200)]
+    [InlineData(null, true, false, 400)]
+    [InlineData("other-benign-event", true, false, 400)]
+    public async Task IgnoredEventsLogOnlyConfiguredRouteWhenPresent(
+        string? wireEvent, bool hasRoute, bool ignoreUnhandled, int expectedStatus) {
+        WebhookHubMetadata metadata = new() {
+            RequireSignature = false,
+            EventExtractor = new HeaderEventDiscriminatorExtractor("X-GitHub-Event"),
+            IgnoreUnhandledEvents = ignoreUnhandled,
+        };
+        CapturingLogger<WebhookHubEndpointFilter> logger = new();
+        (DefaultHttpContext context, ServiceProvider provider) = CreateContext("""{"OrderId":"ORD-1","Total":1}""",
+            configureServices: services => services.AddSingleton<ILogger<WebhookHubEndpointFilter>>(logger));
+        using(provider) {
+            SetIngress(context, hasRoute);
+            if(wireEvent is not null) {
+                context.Request.Headers["X-GitHub-Event"] = wireEvent;
+            }
+
+            WebhookHubEndpointFilter filter = new(metadata);
+            object? result = await filter.InvokeAsync(new DefaultEndpointFilterInvocationContext(context),
+                static _ => throw new InvalidOperationException("Unexpected next filter."));
+
+            Assert.Equal(expectedStatus, Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode);
+            if(ignoreUnhandled) {
+                LogEntry entry = Assert.Single(logger.Entries);
+                Assert.Contains("Ignored with 200 OK.", entry.Rendered, StringComparison.Ordinal);
+                Assert.Equal(hasRoute, entry.Fields.ContainsKey("RouteTemplate"));
+                if(hasRoute) {
+                    Assert.Equal(ConfiguredRouteTemplate, entry.Fields["RouteTemplate"]);
+                }
+            }
+            else {
+                Assert.Empty(logger.Entries);
+            }
+            AssertDoesNotLog(logger.Entries, ActualIngressPath, wireEvent);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RecognizedHubEventLogsCanonicalNameButHandlerStillReceivesWireName(bool classHandler) {
+        const string registrationName = "order.created";
+        const string wireEventName = "Order.Created";
+        const string fixtureIdempotencyKey = "demo-delivery-018";
+        List<string> handlerEventNames = [];
+        CapturingLogger<WebhookHubEndpointFilter> logger = new();
+        (DefaultHttpContext context, ServiceProvider provider) = CreateContext("""{"OrderId":"ORD-1","Total":1}""",
+            configureServices: services => {
+                services.AddSingleton<ILogger<WebhookHubEndpointFilter>>(logger);
+                services.AddSingleton<IWebhookReceiverHandler<OrderPayload>>(new RecordingOrderHandler(handlerEventNames));
+            });
+        using(provider) {
+            SetIngress(context, hasRoute: true);
+            context.Request.Headers["X-GitHub-Event"] = wireEventName;
+            context.Request.Headers[WebhookHeaderNames.WebhookId] = fixtureIdempotencyKey;
+
+            WebhookHubMetadata metadata = new() {
+                RequireSignature = false,
+                EnforceIdempotency = true,
+                EventExtractor = new HeaderEventDiscriminatorExtractor("X-GitHub-Event"),
+            };
+            if(classHandler) {
+                metadata.AddRegistration(new WebhookHubRegistration(registrationName, typeof(OrderPayload), handlerType: null));
+            }
+            else {
+                metadata.AddRegistration(new WebhookHubRegistration(registrationName, typeof(OrderPayload),
+                    (Action<WebhookReceiverContext<OrderPayload>>)(received => handlerEventNames.Add(received.EventType))));
+            }
+
+            WebhookHubEndpointFilter filter = new(metadata);
+            for(int attempt = 0; attempt < 2; attempt++) {
+                object? result = await filter.InvokeAsync(new DefaultEndpointFilterInvocationContext(context),
+                    static _ => throw new InvalidOperationException("Unexpected next filter."));
+                Assert.Equal(StatusCodes.Status200OK, Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode);
+            }
+
+            Assert.Equal(wireEventName, Assert.Single(handlerEventNames));
+            Assert.All(logger.Entries.Where(entry => entry.EventId.Id == 7001),
+                entry => Assert.Equal(ConfiguredRouteTemplate, entry.Fields["Path"]));
+            Assert.Equal(2, logger.Entries.Count(entry => entry.EventId.Id == 7001));
+            LogEntry processed = Assert.Single(logger.Entries, entry => entry.EventId.Id == 7004);
+            Assert.Equal(registrationName, processed.Fields["EventName"]);
+            LogEntry duplicate = Assert.Single(logger.Entries, entry => entry.EventId.Id == 7003);
+            Assert.False(duplicate.Fields.ContainsKey("IdempotencyKey"));
+            AssertDoesNotLog(logger.Entries, ActualIngressPath, wireEventName, fixtureIdempotencyKey);
+        }
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task SignatureRejectionOnlyLogsConfiguredRoute(bool typedEndpoint, bool hasRoute) {
+        CapturingLogger<WebhookHubEndpointFilter> hubLogger = new();
+        CapturingLogger<WebhookReceiverEndpointFilter<OrderCreatedWebhookEvent>> typedLogger = new();
+        (DefaultHttpContext context, ServiceProvider provider) = CreateContext("{}",
+            configureServices: services => {
+                services.AddSingleton<ILogger<WebhookHubEndpointFilter>>(hubLogger);
+                services.AddSingleton<ILogger<WebhookReceiverEndpointFilter<OrderCreatedWebhookEvent>>>(typedLogger);
+            });
+        using(provider) {
+            SetIngress(context, hasRoute);
+            IEndpointFilter filter = typedEndpoint
+                ? new WebhookReceiverEndpointFilter<OrderCreatedWebhookEvent>(new WebhookReceiverEndpointMetadata { RequireSignature = true })
+                : new WebhookHubEndpointFilter(new WebhookHubMetadata { RequireSignature = true });
+            object? result = await filter.InvokeAsync(new DefaultEndpointFilterInvocationContext(context),
+                static _ => throw new InvalidOperationException("Unexpected next filter."));
+
+            Assert.Equal(StatusCodes.Status401Unauthorized, Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode);
+            List<LogEntry> entries = typedEndpoint ? typedLogger.Entries : hubLogger.Entries;
+            LogEntry warning = Assert.Single(entries, entry => entry.EventId.Id == 7002);
+            Assert.Equal(hasRoute, warning.Fields.ContainsKey("Path"));
+            if(hasRoute) {
+                Assert.Equal(ConfiguredRouteTemplate, warning.Fields["Path"]);
+            }
+            AssertDoesNotLog(entries, ActualIngressPath);
+        }
+    }
+
+    private static void SetIngress(DefaultHttpContext context, bool hasRoute) {
+        context.Request.Path = ActualIngressPath;
+        if(hasRoute) {
+            context.SetEndpoint(new RouteEndpoint(static _ => Task.CompletedTask, RoutePatternFactory.Parse(ConfiguredRouteTemplate),
+                0, EndpointMetadataCollection.Empty, "test-webhook"));
+        }
+    }
+
+    private static void AssertDoesNotLog(List<LogEntry> entries, params string?[] ingressValues) {
+        foreach(string? value in ingressValues) {
+            if(value is null) {
+                continue;
+            }
+            foreach(LogEntry entry in entries) {
+                Assert.DoesNotContain(value, entry.Rendered, StringComparison.Ordinal);
+                Assert.All(entry.Fields.Values, field => Assert.DoesNotContain(value, field?.ToString() ?? "", StringComparison.Ordinal));
+            }
+        }
+    }
+
+    private sealed class RecordingOrderHandler(List<string> events) : IWebhookReceiverHandler<OrderPayload> {
+        public Task HandleAsync(WebhookReceiverContext<OrderPayload> context, CancellationToken cancellationToken = default) {
+            events.Add(context.EventType);
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed record LogEntry(EventId EventId, string Rendered, Dictionary<string, object?> Fields);
+
+    private sealed class CapturingLogger<T> : ILogger<T> {
+        public List<LogEntry> Entries { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) {
+            Dictionary<string, object?> fields = state is IEnumerable<KeyValuePair<string, object?>> values
+                ? values.ToDictionary()
+                : [];
+            this.Entries.Add(new LogEntry(eventId, formatter(state, exception), fields));
+        }
     }
 
     private sealed record PushPayload(string Ref, string Pusher);
