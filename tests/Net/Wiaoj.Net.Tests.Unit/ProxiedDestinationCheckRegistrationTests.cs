@@ -26,6 +26,44 @@ public sealed class ProxiedDestinationCheckRegistrationTests {
         Assert.True(primary is HttpClientHandler http ? http.AllowAutoRedirect : ((SocketsHttpHandler)primary).AllowAutoRedirect);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AppliesRedirectRequirementWhenResolvingTypedClient(bool allowAutoRedirect) {
+        int connections = 0;
+        var resolver = new FakeDnsResolver(new Dictionary<string, IPAddress[]>());
+        using var primary = new SocketsHttpHandler {
+            AllowAutoRedirect = allowAutoRedirect,
+            UseProxy = false,
+            ConnectCallback = (_, _) => {
+                Interlocked.Increment(ref connections);
+                throw new InvalidOperationException("Client resolution must not open a connection.");
+            }
+        };
+        ServiceCollection services = new();
+        services.AddSingleton<DnsResolver>(resolver);
+        services.AddHttpClient<TypedProxyClient>()
+            .AddProxiedDestinationCheck(OutboundNetworkPolicy.WebOnly)
+            .ConfigurePrimaryHttpMessageHandler(() => primary);
+
+        using var host = services.BuildServiceProvider();
+        if(allowAutoRedirect) {
+            var error = Assert.Throws<InvalidOperationException>(() => host.GetRequiredService<TypedProxyClient>());
+            Assert.Contains("AllowAutoRedirect", error.Message, StringComparison.Ordinal);
+        } else {
+            using var client = host.GetRequiredService<TypedProxyClient>().Client;
+            Assert.NotNull(client);
+        }
+
+        Assert.Equal(allowAutoRedirect, primary.AllowAutoRedirect);
+        Assert.Equal(0, resolver.Lookups);
+        Assert.Equal(0, Volatile.Read(ref connections));
+    }
+
+    private sealed class TypedProxyClient(HttpClient httpClient) {
+        public HttpClient Client { get; } = httpClient;
+    }
+
     [Fact]
     public void RejectsUnknownPrimaryOnlyForNamedOptInWithoutSending() {
         using var unknown = new ProxiedDestinationCheckHandlerTests.RecordingProxy();

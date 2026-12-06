@@ -192,6 +192,17 @@ and the registration does not change your settings. An HTTP redirect is returned
 to the caller. If the application decides to follow it, send a new request
 through the same checked client so the new destination is evaluated.
 
+Typed clients use the same builder and validation. Use a client type with a
+constructor accepting `HttpClient`:
+
+```csharp
+services.AddHttpClient<PartnerClient>()
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler {
+        AllowAutoRedirect = false
+    })
+    .AddProxiedDestinationCheck(OutboundNetworkPolicy.PublicOnly);
+```
+
 This check is **best effort**, so it doesn't replace the proxy's rules:
 
 - **Ports and IP literals** are decided exactly.
