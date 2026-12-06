@@ -4,7 +4,7 @@ namespace Wiaoj.Webhooks.Signing;
 
 /// <summary>
 /// Signs a delivery as <see href="https://www.standardwebhooks.com/">Standard Webhooks</see> do: <c>webhook-id</c> (the
-/// job's id, the same on every attempt), <c>webhook-timestamp</c> and <c>webhook-signature</c>
+/// delivery's <see cref="WebhookDeliveryContext.WebhookId"/>, the same on every attempt), <c>webhook-timestamp</c> and <c>webhook-signature</c>
 /// (<see cref="StandardWebhooksSignature"/>).
 /// </summary>
 /// <remarks>
@@ -28,7 +28,7 @@ public sealed class StandardWebhooksSigningMiddleware : IWebhookMiddleware {
         Preca.ThrowIfNull(context);
         Preca.ThrowIfNull(next);
 
-        string id = context.JobId.ToString();
+        string id = context.WebhookId;
         long timestamp = this._timeProvider.GetUtcNow().ToUnixTimeSeconds();
         ReadOnlyMemory<byte> body = context.Utf8Payload;
 

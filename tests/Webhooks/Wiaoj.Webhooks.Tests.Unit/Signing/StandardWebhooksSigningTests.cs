@@ -76,6 +76,39 @@ public sealed class StandardWebhooksSigningTests {
     }
 
     [Fact]
+    public async Task AMessageIdOfTheApplications_IsSentAndSignedInsteadOfTheJobsId_AndSurvivesAClone() {
+        const string messageId = "whd_4fZ2kq9Lr7";
+        FakeSecretProtector<WebhookSigningContext> protector = new();
+        FakeTimeProvider time = new(DateTimeOffset.FromUnixTimeSeconds(SpecTimestamp));
+        StandardWebhooksSigningMiddleware middleware = new(protector, time);
+        WebhookDeliveryContext context = WebhookTestFactory.CreateContext(
+            jobId: WebhookJobId.Parse(JobId),
+            endpoint: WebhookTestFactory.CreateEndpoint(protector.Protect(SpecSecret)),
+            serializedPayload: SpecBody);
+        context = new WebhookDeliveryContext {
+            JobId = context.JobId,
+            MessageId = messageId,
+            Endpoint = context.Endpoint,
+            PartitionKey = context.PartitionKey,
+            EventType = context.EventType,
+            Event = context.Event,
+            SerializedPayload = context.SerializedPayload,
+            AttemptHistory = context.AttemptHistory,
+        }.DeepClone();
+
+        await middleware.InvokeAsync(context, static (_, _) => Task.CompletedTask, TestContext.Current.CancellationToken);
+
+        IReadOnlyDictionary<string, string> headers = context.GetHeaders();
+        Assert.Equal(messageId, headers[StandardWebhooksSignature.IdHeader]);
+        Assert.True(StandardWebhooksSignature.Verify(messageId, SpecTimestamp, Encoding.UTF8.GetBytes(SpecBody),
+            headers[StandardWebhooksSignature.SignatureHeader], StandardWebhooksSignature.KeyOf(Encoding.UTF8.GetBytes(SpecSecret)),
+            TimeSpan.FromMinutes(5), time.GetUtcNow()));
+        Assert.False(StandardWebhooksSignature.Verify(JobId, SpecTimestamp, Encoding.UTF8.GetBytes(SpecBody),
+            headers[StandardWebhooksSignature.SignatureHeader], StandardWebhooksSignature.KeyOf(Encoding.UTF8.GetBytes(SpecSecret)),
+            TimeSpan.FromMinutes(5), time.GetUtcNow()));
+    }
+
+    [Fact]
     public async Task TheMiddleware_SignsUnderBothSecretsWhileOneIsRotated() {
         FakeSecretProtector<WebhookSigningContext> protector = new();
         FakeTimeProvider time = new(DateTimeOffset.FromUnixTimeSeconds(SpecTimestamp));
