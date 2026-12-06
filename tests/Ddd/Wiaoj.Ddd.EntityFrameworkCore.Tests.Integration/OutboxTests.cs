@@ -1,4 +1,6 @@
 using Microsoft.EntityFrameworkCore;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Wiaoj.Ddd.DomainEvents;
@@ -10,6 +12,7 @@ using Wiaoj.Ddd.EntityFrameworkCore.Internal.Claim;
 using Wiaoj.Ddd.EntityFrameworkCore.Outbox;
 using Wiaoj.Ddd.EntityFrameworkCore.Tests.Integration.Fixtures;
 using Wiaoj.Serialization;
+using Wiaoj.Serialization.SystemTextJson;
 
 namespace Wiaoj.Ddd.EntityFrameworkCore.Tests.Integration;
 
@@ -142,6 +145,229 @@ public sealed class OutboxTests {
                 dbContext, batchSize, workerId, nowTicks, lockExpiresAtTicks, partitionKey, cancellationToken);
             this.Returned = claimed.OrderByDescending(row => row.OccurredAtTicks).ThenByDescending(row => row.Id).ToArray();
             return this.Returned;
+        }
+    }
+
+    public sealed class TheEventMetadata {
+        [Fact]
+        public void Existing_json_round_trips_unchanged_with_default_and_generated_metadata() {
+            // This is the existing default JSON shape for a derived event with the original read-only base metadata.
+            const string legacy = """{"InvoiceId":509,"Id":"019ca8e9-8a00-7654-8123-123456789abc","OccurredAt":"2026-03-01T15:00:00+03:00"}""";
+            Guid originalId = Guid.Parse("019ca8e9-8a00-7654-8123-123456789abc");
+            DateTimeOffset originalTime = Origin.ToOffset(TimeSpan.FromHours(3));
+            ISerializer<DddEfCoreOutboxSerializerKey> GetSerializer(ServiceProvider provider) =>
+                provider.GetRequiredService<ISerializer<DddEfCoreOutboxSerializerKey>>();
+
+            using ServiceProvider reflectionProvider = RegisterSerializer(configure: null);
+            using ServiceProvider generatedProvider = RegisterSerializer(options =>
+                options.TypeInfoResolver = OutboxOccurrenceJsonContext.Default);
+            foreach(ServiceProvider provider in new[] { reflectionProvider, generatedProvider }) {
+                ISerializer<DddEfCoreOutboxSerializerKey> serializer = GetSerializer(provider);
+                InvoiceOccurrence evt = Assert.IsType<InvoiceOccurrence>(
+                    serializer.DeserializeFromString(legacy, typeof(InvoiceOccurrence)));
+                Assert.Equal(originalId, evt.Id);
+                Assert.True(originalTime.EqualsExact(evt.OccurredAt));
+                Assert.Equal(509L, evt.InvoiceId);
+                AssertSameJson(legacy, serializer.SerializeToString(evt, typeof(InvoiceOccurrence)));
+            }
+
+            // Outside the keyed Outbox configuration the base members stay get-only.
+            InvoiceOccurrence ordinary = Assert.IsType<InvoiceOccurrence>(JsonSerializer.Deserialize<InvoiceOccurrence>(legacy));
+            Assert.NotEqual(originalId, ordinary.Id);
+        }
+
+        [Fact]
+        public void Custom_naming_and_payload_constructor_keep_working() {
+            using ServiceProvider provider = RegisterSerializer(options => {
+                options.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
+                options.TypeInfoResolver = OutboxOccurrenceJsonContext.Default;
+            });
+            ISerializer<DddEfCoreOutboxSerializerKey> serializer =
+                provider.GetRequiredService<ISerializer<DddEfCoreOutboxSerializerKey>>();
+            ParameterizedOccurrence original = new(509);
+            string payload = serializer.SerializeToString(original, typeof(ParameterizedOccurrence));
+            Assert.Contains("\"invoiceId\":509", payload, StringComparison.Ordinal);
+            ParameterizedOccurrence restored = Assert.IsType<ParameterizedOccurrence>(
+                serializer.DeserializeFromString(payload, typeof(ParameterizedOccurrence)));
+            Assert.Equal(original.InvoiceId, restored.InvoiceId);
+            Assert.Equal(original.Id, restored.Id);
+            Assert.True(original.OccurredAt.EqualsExact(restored.OccurredAt));
+        }
+
+        [Fact]
+        public void Custom_event_converter_and_read_only_omission_remain_in_charge() {
+            using ServiceProvider custom = RegisterSerializer(options => options.Converters.Add(new OccurrenceConverter()));
+            ISerializer<DddEfCoreOutboxSerializerKey> customSerializer =
+                custom.GetRequiredService<ISerializer<DddEfCoreOutboxSerializerKey>>();
+            InvoiceOccurrence converted = Assert.IsType<InvoiceOccurrence>(
+                customSerializer.DeserializeFromString("509", typeof(InvoiceOccurrence)));
+            Assert.Equal(509L, converted.InvoiceId);
+            Assert.Equal(Origin, converted.OccurredAt);
+            Assert.Equal("509", customSerializer.SerializeToString(converted, typeof(InvoiceOccurrence)));
+
+            using ServiceProvider omission = RegisterSerializer(options => options.IgnoreReadOnlyProperties = true);
+            ISerializer<DddEfCoreOutboxSerializerKey> omissionSerializer =
+                omission.GetRequiredService<ISerializer<DddEfCoreOutboxSerializerKey>>();
+            JsonSerializerOptions outside = new() { IgnoreReadOnlyProperties = true };
+            AssertSameJson(JsonSerializer.Serialize(converted, outside),
+                omissionSerializer.SerializeToString(converted, typeof(InvoiceOccurrence)));
+        }
+
+        [Fact]
+        public void Explicit_event_constructor_and_custom_serializer_are_not_replaced() {
+            const string legacy = """{"Id":"019ca8e9-8a00-7654-8123-123456789abc","OccurredAt":"2026-03-01T15:00:00+03:00"}""";
+            Guid originalId = Guid.Parse("019ca8e9-8a00-7654-8123-123456789abc");
+            using ServiceProvider provider = RegisterSerializer(configure: null);
+            ISerializer<DddEfCoreOutboxSerializerKey> serializer =
+                provider.GetRequiredService<ISerializer<DddEfCoreOutboxSerializerKey>>();
+            ConstructorOwnedOccurrence restored = Assert.IsType<ConstructorOwnedOccurrence>(
+                serializer.DeserializeFromString(legacy, typeof(ConstructorOwnedOccurrence)));
+            Assert.Equal(originalId, restored.BoundId);
+            Assert.NotEqual(originalId, restored.Id);
+            Assert.True(Origin.ToOffset(TimeSpan.FromHours(3)).AddHours(1).EqualsExact(restored.OccurredAt));
+
+            ServiceCollection services = new();
+            SystemTextJsonSerializer<DddEfCoreOutboxSerializerKey> applicationSerializer = new();
+            new DddEfCoreOptionsBuilder(services).UseSerializer(_ => applicationSerializer);
+            using ServiceProvider custom = services.BuildServiceProvider();
+            Assert.Same(applicationSerializer, custom.GetRequiredService<ISerializer<DddEfCoreOutboxSerializerKey>>());
+        }
+
+        [Fact]
+        public void A_legacy_payload_without_an_Id_still_reads_but_cannot_restore_it() {
+            const string legacy = """{"InvoiceId":509,"OccurredAt":"2026-03-01T15:00:00+03:00"}""";
+            using ServiceProvider provider = RegisterSerializer(configure: null);
+            ISerializer<DddEfCoreOutboxSerializerKey> serializer =
+                provider.GetRequiredService<ISerializer<DddEfCoreOutboxSerializerKey>>();
+            InvoiceOccurrence restored = Assert.IsType<InvoiceOccurrence>(
+                serializer.DeserializeFromString(legacy, typeof(InvoiceOccurrence)));
+            Assert.Equal(509L, restored.InvoiceId);
+            Assert.True(Origin.ToOffset(TimeSpan.FromHours(3)).EqualsExact(restored.OccurredAt));
+            Assert.Equal(7, restored.Id.Version);
+        }
+
+        private static ServiceProvider RegisterSerializer(Action<JsonSerializerOptions>? configure) {
+            ServiceCollection services = new();
+            DddEfCoreOptionsBuilder builder = new(services);
+            if(configure is null) {
+                builder.UseSystemTextJson();
+            } else {
+                builder.UseSystemTextJson(configure);
+            }
+            return services.BuildServiceProvider();
+        }
+
+        private static void AssertSameJson(string expectedJson, string actualJson) {
+            using JsonDocument expected = JsonDocument.Parse(expectedJson);
+            using JsonDocument actual = JsonDocument.Parse(actualJson);
+            Assert.True(JsonElement.DeepEquals(expected.RootElement, actual.RootElement), actualJson);
+        }
+
+        private sealed class OccurrenceConverter : JsonConverter<InvoiceOccurrence> {
+            public override InvoiceOccurrence Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+                new(Origin) { InvoiceId = reader.GetInt64() };
+
+            public override void Write(Utf8JsonWriter writer, InvoiceOccurrence value, JsonSerializerOptions options) =>
+                writer.WriteNumberValue(value.InvoiceId);
+        }
+
+        [Fact]
+        public async Task Preserves_the_occurrence_across_persisted_fan_out_and_a_real_retry() {
+            FakeTimeProvider time = new(Origin.AddHours(2));
+            OccurrenceLog log = new();
+            await using OutboxHarness harness = OutboxHarness.Sqlite(time, services => {
+                services.RemoveAll<ISerializer<DddEfCoreOutboxSerializerKey>>();
+                new DddEfCoreOptionsBuilder(services).UseSystemTextJson();
+                services.AddSingleton(log);
+                services.AddScoped<IPostDomainEventHandler<InvoiceOccurrence>, OccurrenceLedger>();
+                services.AddScoped<IPostDomainEventHandler<InvoiceOccurrence>, OccurrenceNotify>();
+            });
+            InvoiceOccurrence original = new(Origin.ToOffset(TimeSpan.FromHours(3))) { InvoiceId = 509 };
+
+            using(IServiceScope scope = harness.Services.CreateScope()) {
+                OutboxTestContext context = scope.ServiceProvider.GetRequiredService<OutboxTestContext>();
+                Invoice invoice = new(new InvoiceId(original.InvoiceId), "INV-509");
+                invoice.RaiseDomainEvent(original);
+                context.Invoices.Add(invoice);
+                await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+            }
+
+            List<OutboxMessage> originalRows = await ReadRowsAsync(harness);
+            Assert.Equal(2, originalRows.Count);
+            OutboxMessage ledger = Assert.Single(originalRows, row => row.HandlerAlias == "invoices.occurrence.ledger");
+            OutboxMessage notify = Assert.Single(originalRows, row => row.HandlerAlias == "invoices.occurrence.notify");
+            Assert.NotEqual(ledger.Id, notify.Id);
+            Assert.All(originalRows, row => {
+                Assert.NotEqual(original.Id, row.Id);
+                Assert.Equal(Origin.UtcTicks, row.OccurredAtTicks);
+            });
+
+            OutboxProcessor<OutboxTestContext> processor = CreateProcessor(harness, new OutboxOptions());
+            Assert.Equal(2, await processor.ProcessBatchAsync(TestContext.Current.CancellationToken));
+
+            List<OutboxMessage> rowsAfterFailure = await ReadRowsAsync(harness);
+            Assert.NotNull(Assert.Single(rowsAfterFailure, row => row.Id == ledger.Id).ProcessedAtTicks);
+            OutboxMessage retry = Assert.Single(rowsAfterFailure, row => row.Id == notify.Id);
+            Assert.Equal(1, retry.Attempts);
+            Assert.Null(retry.ProcessedAtTicks);
+            Assert.True(retry.NextAttemptAtTicks > time.GetUtcNow().UtcTicks);
+
+            time.SetUtcNow(new DateTimeOffset(retry.NextAttemptAtTicks, TimeSpan.Zero).AddSeconds(1));
+            Assert.Equal(1, await processor.ProcessBatchAsync(TestContext.Current.CancellationToken));
+            List<OutboxMessage> completedRows = await ReadRowsAsync(harness);
+            Assert.Equal(2, completedRows.Count);
+            Assert.All(completedRows, row => Assert.NotNull(row.ProcessedAtTicks));
+
+            Assert.Single(log.Events, call => call.Handler == "ledger");
+            Assert.Equal(2, log.Events.Count(call => call.Handler == "notify"));
+            Assert.All(log.Events, call => {
+                Assert.NotSame(original, call.Event);
+                Assert.Equal(original.Id, call.Event.Id);
+                Assert.True(original.OccurredAt.EqualsExact(call.Event.OccurredAt));
+                Assert.Equal(original.InvoiceId, call.Event.InvoiceId);
+            });
+        }
+    }
+
+    [DomainEventAlias("invoices.occurrence.v1")]
+    public sealed record InvoiceOccurrence : DomainEvent {
+        public InvoiceOccurrence() { }
+        public InvoiceOccurrence(DateTimeOffset occurredAt) : base(occurredAt) { }
+        public long InvoiceId { get; init; }
+    }
+
+    public sealed record ParameterizedOccurrence(long InvoiceId) : DomainEvent;
+
+    public sealed record ConstructorOwnedOccurrence : DomainEvent {
+        [JsonConstructor]
+        public ConstructorOwnedOccurrence(Guid id, DateTimeOffset occurredAt) : base(occurredAt.AddHours(1)) {
+            this.BoundId = id;
+        }
+
+        [JsonIgnore]
+        public Guid BoundId { get; }
+    }
+
+    public sealed class OccurrenceLog {
+        public List<(string Handler, InvoiceOccurrence Event)> Events { get; } = [];
+    }
+
+    [DomainEventHandlerAlias("invoices.occurrence.ledger")]
+    public sealed class OccurrenceLedger(OccurrenceLog log) : IPostDomainEventHandler<InvoiceOccurrence> {
+        public ValueTask Handle(InvoiceOccurrence @event, CancellationToken cancellationToken = default) {
+            log.Events.Add(("ledger", @event));
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    [DomainEventHandlerAlias("invoices.occurrence.notify")]
+    public sealed class OccurrenceNotify(OccurrenceLog log) : IPostDomainEventHandler<InvoiceOccurrence> {
+        public ValueTask Handle(InvoiceOccurrence @event, CancellationToken cancellationToken = default) {
+            bool firstAttempt = !log.Events.Any(call => call.Handler == "notify");
+            log.Events.Add(("notify", @event));
+            return firstAttempt
+                ? ValueTask.FromException(new InvalidOperationException("One controlled notification retry."))
+                : ValueTask.CompletedTask;
         }
     }
 
@@ -460,3 +686,7 @@ internal sealed class StaticOptionsMonitor<T>(T value) : IOptionsMonitor<T> {
     public T Get(string? name) => value;
     public IDisposable? OnChange(Action<T, string?> listener) => null;
 }
+
+[JsonSerializable(typeof(OutboxTests.InvoiceOccurrence))]
+[JsonSerializable(typeof(OutboxTests.ParameterizedOccurrence))]
+internal partial class OutboxOccurrenceJsonContext : JsonSerializerContext;

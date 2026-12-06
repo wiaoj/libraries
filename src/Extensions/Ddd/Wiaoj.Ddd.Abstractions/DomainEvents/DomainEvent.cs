@@ -5,18 +5,24 @@ using Wiaoj.Ddd.ValueObjects;
 namespace Wiaoj.Ddd.DomainEvents; 
 /// <summary>A base event that records the occurrence time and uses it to create a version 7 GUID.</summary>
 public abstract record DomainEvent : IDomainEvent {
+    private Guid _id;
+    private DateTimeOffset _occurredAt;
+
     /// <summary>Gets the version 7 identifier created for this occurrence.</summary>
-    public Guid Id { get; }
+    public Guid Id => this._id;
     /// <summary>Gets the timestamp supplied when the event was created.</summary>
-    public DateTimeOffset OccurredAt { get; }
+    public DateTimeOffset OccurredAt => this._occurredAt;
 
     /// <summary>Creates an event timestamped with the current UTC time.</summary>
     protected DomainEvent() : this(TimeProvider.System.GetUtcNow()) { }
     /// <summary>Creates an event with an explicit occurrence time.</summary>
     protected DomainEvent(DateTimeOffset occurredAt) {
-        Id = Guid.CreateVersion7(occurredAt);
-        OccurredAt = occurredAt;
+        this._id = Guid.CreateVersion7(occurredAt);
+        this._occurredAt = occurredAt;
     }
+
+    internal void RestoreId(Guid id) => this._id = id;
+    internal void RestoreOccurredAt(DateTimeOffset occurredAt) => this._occurredAt = occurredAt;
 }
 
 

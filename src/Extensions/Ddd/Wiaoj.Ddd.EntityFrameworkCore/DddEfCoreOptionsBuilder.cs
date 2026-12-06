@@ -67,9 +67,10 @@ public sealed class DddEfCoreOptionsBuilder(IServiceCollection services) {
 
         JsonSerializerOptions options = new();
         configure(options);
+        JsonSerializerOptions outboxOptions = OutboxJsonContract.Configure(options);
 
         services.TryAddSingleton<ISerializer<DddEfCoreOutboxSerializerKey>>(
-            _ => new SystemTextJsonSerializer<DddEfCoreOutboxSerializerKey>(options));
+            _ => new SystemTextJsonSerializer<DddEfCoreOutboxSerializerKey>(outboxOptions));
 
         this._isSerializerConfigured = true;
         return this;
