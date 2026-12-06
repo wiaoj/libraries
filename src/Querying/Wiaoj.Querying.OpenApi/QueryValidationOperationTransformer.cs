@@ -362,7 +362,9 @@ internal sealed class QueryValidationOperationTransformer(QueryOpenApiOptions op
                     _ when mediaType.Equals("text/plain", StringComparison.OrdinalIgnoreCase)
                         || mediaType.Equals("application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase) => new OpenApiSchema {
                             Type = JsonSchemaType.String,
-                            Description = "The query in the query-string syntax: `name[op]=value&sort=-field&q=text`."
+                            Description = supportsSearch
+                                ? "The query in the query-string syntax: `name[op]=value&sort=-field&q=text`."
+                                : "The query in the query-string syntax: `name[op]=value&sort=-field`."
                         },
                     _ => new OpenApiSchema {
                         Type = JsonSchemaType.String,

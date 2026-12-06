@@ -253,7 +253,14 @@ public class QuerySchema<T> : IQuerySchemaParameters, DependencyInjection.IQuery
         }
 
         foreach((string member, Type type) in searchMembers) {
-            descriptors.Add(new QueryFieldDescriptor(RenderMemberName(member), type, false, false, []) {
+            string name = RenderMemberName(member);
+            // A search-only member has no standalone wire field. If its rendered name
+            // collides with a configured field, keep that configured field authoritative.
+            if(descriptors.Exists(field => string.Equals(field.Name, name, StringComparison.OrdinalIgnoreCase))) {
+                continue;
+            }
+
+            descriptors.Add(new QueryFieldDescriptor(name, type, false, false, []) {
                 IsSearchable = true
             });
         }

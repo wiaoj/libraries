@@ -166,6 +166,8 @@ public sealed class QueryOpenApiWireTests {
 
         JsonElement normal = Operation("/default", "post");
         Assert.False(JsonBodyProperties(normal).TryGetProperty("q", out _));
+        Assert.DoesNotContain("q=text", TextBodyDescription(normal), StringComparison.Ordinal);
+        Assert.Contains("q=text", TextBodyDescription(Operation("/search", "post")), StringComparison.Ordinal);
         Assert.True(normal.GetProperty("responses").TryGetProperty("413", out _));
         Assert.True(normal.GetProperty("responses").TryGetProperty("415", out _));
 
@@ -186,6 +188,8 @@ public sealed class QueryOpenApiWireTests {
         JsonElement Operation(string path, string method) => paths.GetProperty(path).GetProperty(method);
         static JsonElement Parameter(JsonElement operation, string name) => Assert.Single(operation.GetProperty("parameters").EnumerateArray(),
             item => item.GetProperty("name").GetString() == name);
+        static string TextBodyDescription(JsonElement operation) => operation.GetProperty("requestBody").GetProperty("content")
+            .GetProperty("text/plain").GetProperty("schema").GetProperty("description").GetString()!;
         static JsonElement JsonBodyProperties(JsonElement operation) => operation.GetProperty("requestBody").GetProperty("content")
             .GetProperty("application/json").GetProperty("schema").GetProperty("properties");
     }
@@ -204,5 +208,18 @@ public sealed class QueryOpenApiWireTests {
         Assert.False(last.IsFilterable);
         Assert.False(last.IsSortable);
         Assert.Equal(1, schema.PropertyCount);
+    }
+
+    [Fact]
+    public void A_search_only_member_cannot_shadow_an_explicit_wire_alias() {
+        QuerySchema<ComputedSearchRow> schema = new();
+        schema.SearchIn(x => x.Last);
+        schema.Property(x => x.First).HasName("last").AllowFilter(QueryOperator.Equal);
+
+        QueryFieldDescriptor field = Assert.Single(schema.DescribeFields());
+        Assert.Equal("last", field.Name);
+        Assert.True(field.IsFilterable);
+        Assert.False(field.IsSearchable);
+        Assert.True(schema.SupportsSearch);
     }
 }
