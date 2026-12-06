@@ -94,7 +94,7 @@ public class QueryRequestBinderTests {
         [InlineData("status", "Active", "status", QueryOperator.Equal, "Active")]
         [InlineData("category", "Books", "category", QueryOperator.Equal, "Books")]
         [InlineData("isFeatured", "true", "isFeatured", QueryOperator.Equal, "true")]
-        public void Should_Bind_Implicit_Equality_When_Brackets_Are_Omitted(
+        public async Task Should_Bind_Implicit_Equality_When_Brackets_Are_Omitted(
             string key,
             string value,
             string expectedField,
@@ -107,7 +107,7 @@ public class QueryRequestBinderTests {
             });
 
             // Act
-            QueryRequest result = QueryRequestBinder.BindAsync(context).Result;
+            QueryRequest result = await QueryRequestBinder.BindAsync(context);
 
             // Assert
             FilterConditionNode filter = Assert.Single(result.Filters);

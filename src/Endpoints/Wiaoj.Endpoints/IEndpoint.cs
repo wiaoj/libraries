@@ -7,11 +7,11 @@ namespace Wiaoj.Endpoints;
 /// <para>
 /// Implement this interface to declare endpoints for a single feature or bounded context.
 /// All implementations are discovered and registered automatically by
-/// <see cref="EndpointRouteBuilderExtensions.MapEndpoints"/>.
+/// <see cref="Microsoft.AspNetCore.Routing.EndpointRouteBuilderExtensions.MapEndpoints(Microsoft.AspNetCore.Routing.IEndpointRouteBuilder, System.Reflection.Assembly)"/>.
 /// </para>
 /// <para>
 /// When <see cref="RoutePrefixAttribute"/> is applied to the implementing class,
-/// the <paramref name="app"/> passed to <see cref="Map"/> is a
+/// the <c>app</c> argument passed to <see cref="Map"/> is a
 /// <see cref="RouteGroupBuilder"/> scoped to that prefix.
 /// Without the attribute, the root <see cref="IEndpointRouteBuilder"/> is passed directly.
 /// </para>

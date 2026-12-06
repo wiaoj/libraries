@@ -53,8 +53,8 @@ public sealed class ResultProblemDetailsProjectionTests {
             // Arrange - the defect #210 describes: two different NotFound answers shared one `type`, because it
             // was keyed on the status code alone.
             // Act
-            string userMissing = Error.NotFound("User.NotFound", "Missing.").ToProblemDetails(null, Named).Type;
-            string orderMissing = Error.NotFound("Order.NotFound", "Missing.").ToProblemDetails(null, Named).Type;
+            string? userMissing = Error.NotFound("User.NotFound", "Missing.").ToProblemDetails(null, Named).Type;
+            string? orderMissing = Error.NotFound("Order.NotFound", "Missing.").ToProblemDetails(null, Named).Type;
 
             // Assert
             Assert.NotEqual(userMissing, orderMissing);
@@ -66,7 +66,7 @@ public sealed class ResultProblemDetailsProjectionTests {
             ProblemDetailsProjection projection = new() { TypeNamespace = $"{ProducerNamespace}/" };
 
             // Act
-            string type = Error.NotFound("User.NotFound", "Missing.").ToProblemDetails(null, projection).Type;
+            string? type = Error.NotFound("User.NotFound", "Missing.").ToProblemDetails(null, projection).Type;
 
             // Assert
             Assert.Equal($"{ProducerNamespace}/User.NotFound", type);
@@ -78,7 +78,7 @@ public sealed class ResultProblemDetailsProjectionTests {
             ProblemDetailsProjection projection = new() { TypeNamespace = "   " };
 
             // Act
-            string type = Error.NotFound("User.NotFound", "Missing.").ToProblemDetails(null, projection).Type;
+            string? type = Error.NotFound("User.NotFound", "Missing.").ToProblemDetails(null, projection).Type;
 
             // Assert
             Assert.Equal("about:blank", type);

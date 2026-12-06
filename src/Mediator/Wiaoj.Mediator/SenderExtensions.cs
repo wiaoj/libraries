@@ -2,6 +2,7 @@
 
 namespace Wiaoj.Mediator;
 
+/// <summary>Send helpers for requests that do not require a caller-supplied instance.</summary>
 public static class SenderExtensions { 
     /// <summary>
     /// Sends a parameterless request by specifying both request and response types explicitly.

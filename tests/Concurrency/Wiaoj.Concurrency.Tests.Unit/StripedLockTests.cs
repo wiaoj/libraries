@@ -25,7 +25,7 @@ public class StripedLockTests {
         });
 
         // t1'in kilidi aldığından emin olmak için minik bekleme
-        await Task.Delay(50);
+        await Task.Delay(50, TestContext.Current.CancellationToken);
 
         var t2 = Task.Run(async () => {
             using(await stripedLock.LockAsync("User2")) {

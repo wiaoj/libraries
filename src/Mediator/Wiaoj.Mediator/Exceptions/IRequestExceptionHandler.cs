@@ -4,7 +4,7 @@ namespace Wiaoj.Mediator;
 /// <summary>
 /// Handles exceptions thrown during request processing.
 /// <para>
-/// Call <see cref="ExceptionContext{TResponse}.SetHandled"/> on the <paramref name="context"/> to swallow
+/// Call <see cref="ExceptionContext{TResponse}.SetHandled"/> on the exception context to swallow
 /// the exception and return a fallback value. If not called, the exception is re-thrown after this handler returns.
 /// </para>
 /// </summary>

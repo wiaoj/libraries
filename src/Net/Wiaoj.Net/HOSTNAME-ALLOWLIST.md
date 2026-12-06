@@ -31,9 +31,10 @@ With `AddProxiedDestinationCheck`, the request URL is checked before being
 sent to the proxy. A proxy may resolve the name differently; it must still
 enforce its own network egress restrictions. Disable automatic redirects on
 the inner transport and send each redirect hop through the policy as a new
-request. The built-in transports reject automatic redirect mode when this
-check is enabled; if you supply a custom transport, ensure it does not
-silently follow redirects. The direct TCP policy applies where a socket
+request. The named registration requires a known framework primary transport
+with automatic redirects disabled; custom primary transports are not supported.
+If you compose `ProxiedDestinationCheckHandler` directly instead, you are
+responsible for preserving that boundary in your handler chain. The direct TCP policy applies where a socket
 is opened, not on every request that reuses a pooled connection. The
 direct policy requires the request to use the configured TCP connect
 callback; do not claim protection for transports that do not invoke it

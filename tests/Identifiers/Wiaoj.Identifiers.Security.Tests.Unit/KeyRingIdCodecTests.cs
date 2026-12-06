@@ -136,7 +136,7 @@ public sealed class KeyRingIdCodecTests {
         Assert.False(new KeyRingIdCodec<IdentifierContext>(new FakeSubkeyDeriver(1)).TryDecode("inv", written, out _));
         Assert.False(codec.TryDecode("ord", "ord" + written["inv".Length..], out _));
         Assert.False(codec.TryDecode("inv", written[..^1] + (written[^1] == 'a' ? 'b' : 'a'), out _));
-        Assert.False(codec.TryDecode("inv", written[..^1], out _));
+        Assert.False(codec.TryDecode("inv", written.AsSpan(0, written.Length - 1), out _));
         Assert.False(codec.TryDecode("inv", "inv_", out _));
         Assert.False(codec.TryDecode("inv", "inv_9" + written["inv_1".Length..], out _));
     }
