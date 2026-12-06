@@ -162,6 +162,69 @@ public sealed class KeyRotationServiceTests {
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Reload_publishes_a_new_generation_without_disposing_an_inflight_borrower(bool passive) {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        for(int i = 0; i < 50; i++) {
+            var store = new InMemoryEncryptionKeyStore();
+            var clock = new TestClock();
+            await using ServiceProvider writer = Replica(store, clock, new CountingMaster());
+            await using ServiceProvider observer = Replica(store, clock, new CountingMaster());
+            var first = writer.GetRequiredService<ManagedSecretProtector<RotationContext>>();
+            var second = observer.GetRequiredService<ManagedSecretProtector<RotationContext>>();
+            await first.EnsureInitializedAsync(ct);
+            await second.EnsureInitializedAsync(ct);
+            await InScope(writer, rotation => rotation.ForceRotateAsync(ct));
+
+            // Hold the same borrow normal reads acquire, deliberately pausing between acquisition and use.
+            ManagedSecretProtector<RotationContext>.ProtectorLease lease = second.BorrowProtector();
+            SecretProtector<RotationContext> borrowed = lease.Value;
+            using CancellationTokenSource cancellation = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            Task reload = passive
+                ? InScope(observer, rotation => rotation.RotateIfNeededAsync(cancellation.Token))
+                : second.ReloadAsync(cancellation.Token);
+            try {
+                Assert.Equal(2, second.CurrentKeyVersion.Value);
+                cancellation.Cancel();
+                Assert.Equal(1, borrowed.CurrentKeyVersion.Value);
+                var fromOld = borrowed.Protect("borrowed");
+                Assert.Equal("borrowed", Reveal(second, fromOld));
+                Assert.False(reload.IsCompleted);
+            }
+            finally {
+                lease.Dispose();
+                await reload.WaitAsync(ct);
+            }
+
+            Assert.Throws<ObjectDisposedException>(() => borrowed.Protect("after release"));
+        }
+    }
+
+    [Fact]
+    public async Task Shutdown_excludes_new_borrowers_but_waits_for_existing_uses() {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        var store = new InMemoryEncryptionKeyStore();
+        await using ServiceProvider host = Replica(store, new TestClock(), new CountingMaster());
+        var protector = host.GetRequiredService<ManagedSecretProtector<RotationContext>>();
+        await protector.EnsureInitializedAsync(ct);
+        ManagedSecretProtector<RotationContext>.ProtectorLease lease = protector.BorrowProtector();
+        SecretProtector<RotationContext> borrowed = lease.Value;
+        Task shutdown = protector.DisposeAsync().AsTask();
+        try {
+            Assert.False(shutdown.IsCompleted);
+            Assert.Throws<ObjectDisposedException>(() => protector.Protect("after shutdown starts"));
+            borrowed.Protect("in flight");
+        }
+        finally {
+            lease.Dispose();
+            await shutdown.WaitAsync(ct);
+        }
+
+        Assert.Throws<ObjectDisposedException>(() => borrowed.Protect("after release"));
+    }
+
     private static ServiceProvider Replica(IEncryptionKeyStore store, TimeProvider clock, CountingMaster master) {
         IServiceCollection services = new ServiceCollection();
         services.AddLogging();
