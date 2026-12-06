@@ -17,6 +17,8 @@ internal sealed class CounterAutoFlushService : BackgroundService {
     private readonly DistributedCounterOptions _options;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<CounterAutoFlushService> _logger;
+    private readonly TaskCompletionSource _shutdownFinished = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private int _shutdownStarted;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="CounterAutoFlushService"/> class.
@@ -50,10 +52,11 @@ internal sealed class CounterAutoFlushService : BackgroundService {
 
         try {
             while(await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false)) {
+                if(Volatile.Read(ref this._shutdownStarted) != 0) break;
                 try {
                     await FlushAllStoragesAsync(stoppingToken).ConfigureAwait(false);
                 }
-                catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested) {
+                catch(OperationCanceledException ex) when(IsExpectedCancellation(ex, stoppingToken)) {
                     break;
                 }
                 catch(Exception ex) {
@@ -61,23 +64,59 @@ internal sealed class CounterAutoFlushService : BackgroundService {
                 }
             }
         }
-        catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested) { }
+        catch(OperationCanceledException ex) when(IsExpectedCancellation(ex, stoppingToken)) { }
     }
 
     /// <inheritdoc/>
     public override async Task StopAsync(CancellationToken cancellationToken) {
-        // Stop periodic admissions before taking the last snapshot.
-        await base.StopAsync(cancellationToken).ConfigureAwait(false);
-        this._logger.LogInformation("Application is stopping. Performing final distributed counter flush...");
+        if(Interlocked.Exchange(ref this._shutdownStarted, 1) != 0) {
+            try {
+                await this._shutdownFinished.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested) { }
+            return;
+        }
+
         try {
+            // BackgroundService requests cancellation even if the host's wait budget is already spent.
+            await base.StopAsync(cancellationToken).ConfigureAwait(false);
+            if(cancellationToken.IsCancellationRequested || this.ExecuteTask is { IsCompleted: false }) {
+                this._logger.LogDebug("Skipping final distributed counter flush because shutdown did not leave time to drain.");
+                return;
+            }
+
+            // A provider can block before returning its first awaitable, or ignore its token afterwards.
+            // Bound the host's wait without abandoning outcome processing or starting another flush.
+            Task finalFlush = Task.Run(() => this.FlushOnShutdownAsync(cancellationToken));
+            await finalFlush.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested) {
+            this._logger.LogDebug("Shutdown stopped waiting for the distributed counter flush.");
+        }
+        finally {
+            this._shutdownFinished.TrySetResult();
+        }
+    }
+
+    private async Task FlushOnShutdownAsync(CancellationToken cancellationToken) {
+        try {
+            cancellationToken.ThrowIfCancellationRequested();
+            this._logger.LogInformation("Application is stopping. Performing final distributed counter flush...");
             await FlushAllStoragesAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch(OperationCanceledException ex) when(IsExpectedCancellation(ex, cancellationToken)) {
+            this._logger.LogDebug("The final distributed counter flush was canceled during shutdown.");
         }
         catch(Exception ex) {
             this._logger.LogError(ex, "Final batch flush failed during shutdown.");
         }
     }
 
+    private static bool IsExpectedCancellation(OperationCanceledException exception, CancellationToken token) =>
+        token.IsCancellationRequested && exception.CancellationToken == token;
+
     private async Task FlushAllStoragesAsync(CancellationToken cancellationToken) {
+        cancellationToken.ThrowIfCancellationRequested();
         IEnumerable<BufferedDistributedCounter> counters = this._source.GetBufferedCounters();
 
         // Group buffered counters by their assigned storage
@@ -171,8 +210,12 @@ internal sealed class CounterAutoFlushService : BackgroundService {
             }
 
             if(failure is not null) {
-                activity?.SetStatus(ActivityStatusCode.Error, failure.Message);
-                this._logger.LogFlushFailed(captured, failure);
+                if(failure is not OperationCanceledException cancellation || !IsExpectedCancellation(cancellation, cancellationToken)) {
+                    activity?.SetStatus(ActivityStatusCode.Error, failure.Message);
+                    this._logger.LogError(new EventId(201), failure,
+                        "Distributed counter batch flush failed. Updates acquired: {Acquired}; confirmed unapplied: {NotApplied}; unknown: {Unknown}.",
+                        captured, rejected, unknown);
+                }
                 System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
             }
 
@@ -180,7 +223,9 @@ internal sealed class CounterAutoFlushService : BackgroundService {
             DistributedCounterMetrics.RecordFlush();
             TimeSpan elapsed = Stopwatch.GetElapsedTime(startTimestamp);
             DistributedCounterMetrics.RecordFlushDuration(elapsed.TotalMilliseconds);
-            this._logger.LogBatchFlushCompleted(captured - rejected - unknown, elapsed.TotalMilliseconds);
+            if(unknown == 0 && rejected == 0) {
+                this._logger.LogBatchFlushCompleted(captured, elapsed.TotalMilliseconds);
+            }
         }
         finally {
             ArrayPool<CounterUpdate>.Shared.Return(updates, clearArray: true);

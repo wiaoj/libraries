@@ -84,7 +84,7 @@ builder.Services.AddDistributedCounter(counter => {
 - Calls to `TryIncrementAsync` or `TryDecrementAsync` first force a local flush to storage, then evaluate the limit remotely.
 - Pending deltas are collected and committed in batches by `CounterAutoFlushService`.
 - If an external process changes the remote value, the counter detects the drift during flush response synchronization and adjusts its local base value (self-healing).
-- If a storage flush fails, the uncommitted local delta is rolled back into memory to prevent data loss.
+- Confirmed unapplied updates remain buffered; unknown post-dispatch outcomes are not automatically retried.
 
 ---
 
@@ -116,7 +116,9 @@ When enabled via `.AddAutoFlush()`, `CounterAutoFlushService`:
 3. Groups counters by their assigned `ICounterStorage` reference.
 4. Rents array buffers from `ArrayPool<T>` and flushes each storage group, using per-item outcomes when supported.
 5. Settles each captured update before reporting results, retries only confirmed unapplied work, and synchronizes confirmed remote values.
-6. Performs a final batch flush when `StopAsync` is invoked during application shutdown.
+6. Stops admitting periodic flushes at shutdown. If existing periodic work has ended and the host's shutdown token is still active, the worker attempts one final flush. Repeated stop calls do not start another flush.
+
+The final flush is best effort, not a durability guarantee. If the host's shutdown deadline is already expired, no final storage call is made. If a provider ignores cancellation, the host stops waiting at its deadline without starting an overlapping flush. An already dispatched operation can still settle later; an unconfirmed outcome is not automatically retried.
 
 ---
 
