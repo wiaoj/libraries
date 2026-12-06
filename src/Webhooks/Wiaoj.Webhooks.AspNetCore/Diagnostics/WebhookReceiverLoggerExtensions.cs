@@ -1,4 +1,6 @@
-﻿using Microsoft.Extensions.Logging;
+﻿using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Logging;
 
 namespace Wiaoj.Webhooks.AspNetCore.Diagnostics;
 
@@ -6,6 +8,60 @@ namespace Wiaoj.Webhooks.AspNetCore.Diagnostics;
 /// Structured zero-allocation logging extensions for the inbound webhook receiver engine.
 /// </summary>
 public static partial class WebhookReceiverLoggerExtensions {
+    private static readonly Action<ILogger, string, Exception?> InboundReceivedWithoutRoute = LoggerMessage.Define<string>(
+        LogLevel.Debug, new EventId(7001, nameof(LogInboundWebhookReceived)),
+        "Received inbound webhook request for event '{EventName}'.");
+
+    private static readonly Action<ILogger, Exception?> SignatureFailedWithoutRoute = LoggerMessage.Define(
+        LogLevel.Warning, new EventId(7002, nameof(LogInboundSignatureVerificationFailed)),
+        "Inbound webhook signature verification failed. Request rejected with 401 Unauthorized.");
+
+    private static readonly Action<ILogger, Exception?> DuplicateSkippedWithoutKey = LoggerMessage.Define(
+        LogLevel.Debug, new EventId(7003, nameof(LogInboundDuplicateSkipped)),
+        "Duplicate inbound webhook intercepted. Skipping execution and returning 200 OK.");
+
+    // RoutePattern.RawText comes from endpoint configuration and contains no bound request values.
+    internal static string? GetConfiguredRouteTemplate(HttpContext context) =>
+        (context.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText;
+
+    internal static void LogInboundWebhookReceivedForRoute(this ILogger logger, string eventName, string? routeTemplate) {
+        if(string.IsNullOrEmpty(routeTemplate)) {
+            InboundReceivedWithoutRoute(logger, eventName, null);
+        }
+        else {
+            logger.LogInboundWebhookReceived(eventName, routeTemplate);
+        }
+    }
+
+    internal static void LogInboundSignatureVerificationFailedForRoute(this ILogger logger, string? routeTemplate) {
+        if(string.IsNullOrEmpty(routeTemplate)) {
+            SignatureFailedWithoutRoute(logger, null);
+        }
+        else {
+            logger.LogInboundSignatureVerificationFailed(routeTemplate);
+        }
+    }
+
+    internal static void LogInboundDuplicateSkippedWithoutKey(this ILogger logger) => DuplicateSkippedWithoutKey(logger, null);
+
+    internal static void LogInboundMissingDiscriminator(this ILogger logger, string? routeTemplate) {
+        if(string.IsNullOrEmpty(routeTemplate)) {
+            logger.LogInformation("Inbound webhook contained no extractable event discriminator. Ignored with 200 OK.");
+        }
+        else {
+            logger.LogInformation("Inbound webhook on route '{RouteTemplate}' contained no extractable event discriminator. Ignored with 200 OK.", routeTemplate);
+        }
+    }
+
+    internal static void LogInboundUnregisteredEvent(this ILogger logger, string? routeTemplate) {
+        if(string.IsNullOrEmpty(routeTemplate)) {
+            logger.LogInformation("Inbound webhook has no registered handler. Ignored with 200 OK.");
+        }
+        else {
+            logger.LogInformation("Inbound webhook on route '{RouteTemplate}' has no registered handler. Ignored with 200 OK.", routeTemplate);
+        }
+    }
+
     /// <summary>Logs that an incoming webhook request was received.</summary>
     [LoggerMessage(
         EventId = 7001,

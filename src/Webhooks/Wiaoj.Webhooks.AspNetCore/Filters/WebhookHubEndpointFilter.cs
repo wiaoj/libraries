@@ -36,6 +36,7 @@ public sealed class WebhookHubEndpointFilter : IEndpointFilter {
         IServiceProvider sp = httpContext.RequestServices;
 
         ILogger logger = sp.GetRequiredService<ILogger<WebhookHubEndpointFilter>>();
+        string? routeTemplate = WebhookReceiverLoggerExtensions.GetConfiguredRouteTemplate(httpContext);
         ISerializer<WebhookSerializerKey> serializer = sp.GetRequiredService<ISerializer<WebhookSerializerKey>>();
         string? ownedScope = this._metadata.OwnedIdempotencyScope;
         IIdempotencyStore? idempotencyStore = ownedScope is null ? sp.GetService<IIdempotencyStore>() : null;
@@ -89,7 +90,7 @@ public sealed class WebhookHubEndpointFilter : IEndpointFilter {
         if(policy.RequireSignature) {
             string signatureHeader = httpContext.Request.Headers[policy.HeaderName].ToString();
             if(string.IsNullOrWhiteSpace(signatureHeader)) {
-                logger.LogInboundSignatureVerificationFailed(httpContext.Request.Path);
+                logger.LogInboundSignatureVerificationFailedForRoute(routeTemplate);
                 return WebhookReceiverResponses.UnauthorizedSignature(httpContext.Request.Path);
             }
 
@@ -110,7 +111,7 @@ public sealed class WebhookHubEndpointFilter : IEndpointFilter {
                 httpContext.RequestAborted).ConfigureAwait(false);
 
             if(!isValid) {
-                logger.LogInboundSignatureVerificationFailed(httpContext.Request.Path);
+                logger.LogInboundSignatureVerificationFailedForRoute(routeTemplate);
                 return WebhookReceiverResponses.UnauthorizedSignature(httpContext.Request.Path);
             }
 
@@ -121,22 +122,22 @@ public sealed class WebhookHubEndpointFilter : IEndpointFilter {
         // 5. Extract Discriminator Event Name
         if(!policy.EventExtractor.TryExtractEventName(httpContext, rawPayload.Span, out string? eventName) || string.IsNullOrWhiteSpace(eventName)) {
             if(policy.IgnoreUnhandledEvents) {
-                logger.LogInformation("Inbound webhook on path '{Path}' contained no extractable event discriminator. Ignored with 200 OK.", httpContext.Request.Path);
+                logger.LogInboundMissingDiscriminator(routeTemplate);
                 return WebhookReceiverResponses.Ok;
             }
             return WebhookReceiverResponses.InvalidBody(httpContext.Request.Path);
         }
 
-        logger.LogInboundWebhookReceived(eventName, httpContext.Request.Path);
-
         // 6. Match Event Registration
         if(!this._metadata.TryGetRegistration(eventName, out WebhookHubRegistration? registration) || registration is null) {
             if(policy.IgnoreUnhandledEvents) {
-                logger.LogInformation("Inbound webhook event '{EventName}' on path '{Path}' has no registered handler. Ignored with 200 OK.", eventName, httpContext.Request.Path);
+                logger.LogInboundUnregisteredEvent(routeTemplate);
                 return WebhookReceiverResponses.Ok;
             }
             return WebhookReceiverResponses.DeserializationFailed(eventName, httpContext.Request.Path);
         }
+
+        logger.LogInboundWebhookReceivedForRoute(registration.EventName, routeTemplate);
 
         // 7. Inbound Idempotency Check
         IdempotencyKey? idempotencyKey = null;
@@ -145,7 +146,7 @@ public sealed class WebhookHubEndpointFilter : IEndpointFilter {
             if(idempotencyKey.HasValue) {
                 bool isClaimed = await idempotencyStore.TryMarkProcessedAsync(idempotencyKey.Value, policy.IdempotencyWindow, httpContext.RequestAborted).ConfigureAwait(false);
                 if(!isClaimed) {
-                    logger.LogInboundDuplicateSkipped(idempotencyKey.Value.Value);
+                    logger.LogInboundDuplicateSkippedWithoutKey();
                     return WebhookReceiverResponses.Ok;
                 }
             }
@@ -206,7 +207,7 @@ public sealed class WebhookHubEndpointFilter : IEndpointFilter {
 
                 if(handlerInstance is null) {
                     throw new InvalidOperationException(
-                        $"No handler registered for event '{eventName}' (type: '{registration.EventType.FullName}'). Register '{handlerServiceType.FullName}' in DI or provide a delegate.");
+                        $"No handler registered for event '{registration.EventName}' (type: '{registration.EventType.FullName}'). Register '{handlerServiceType.FullName}' in DI or provide a delegate.");
                 }
 
                 MethodInfo handleMethod = handlerServiceType.GetMethod("HandleAsync")
@@ -230,7 +231,7 @@ public sealed class WebhookHubEndpointFilter : IEndpointFilter {
         }
 
         double durationMs = Stopwatch.GetElapsedTime(startTimestamp).TotalMilliseconds;
-        logger.LogInboundWebhookProcessed(eventName, durationMs);
+        logger.LogInboundWebhookProcessed(registration.EventName, durationMs);
 
         return WebhookReceiverResponses.Ok;
     }

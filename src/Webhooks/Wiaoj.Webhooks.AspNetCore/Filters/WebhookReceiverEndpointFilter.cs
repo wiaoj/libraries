@@ -40,6 +40,7 @@ public sealed class WebhookReceiverEndpointFilter<TEvent> : IEndpointFilter wher
         IServiceProvider sp = httpContext.RequestServices;
 
         ILogger logger = sp.GetRequiredService<ILogger<WebhookReceiverEndpointFilter<TEvent>>>();
+        string? routeTemplate = WebhookReceiverLoggerExtensions.GetConfiguredRouteTemplate(httpContext);
         IWebhookEventRegistry eventRegistry = sp.GetRequiredService<IWebhookEventRegistry>();
         ISerializer<WebhookSerializerKey> serializer = sp.GetRequiredService<ISerializer<WebhookSerializerKey>>();
         string? ownedScope = this._metadata.OwnedIdempotencyScope;
@@ -48,7 +49,7 @@ public sealed class WebhookReceiverEndpointFilter<TEvent> : IEndpointFilter wher
         IOptions<WebhookInboundOptions> inboundOptions = sp.GetRequiredService<IOptions<WebhookInboundOptions>>();
 
         string eventName = eventRegistry.GetEventName<TEvent>();
-        logger.LogInboundWebhookReceived(eventName, httpContext.Request.Path);
+        logger.LogInboundWebhookReceivedForRoute(eventName, routeTemplate);
 
         long startTimestamp = Stopwatch.GetTimestamp();
 
@@ -107,7 +108,7 @@ public sealed class WebhookReceiverEndpointFilter<TEvent> : IEndpointFilter wher
         if(policy.RequireSignature) {
             string signatureHeader = httpContext.Request.Headers[policy.HeaderName].ToString();
             if(string.IsNullOrWhiteSpace(signatureHeader)) {
-                logger.LogInboundSignatureVerificationFailed(httpContext.Request.Path);
+                logger.LogInboundSignatureVerificationFailedForRoute(routeTemplate);
                 WebhookInboundMeter.SignatureFailedCount.Add(1, telemetryTags);
                 activity?.SetStatus(ActivityStatusCode.Error, "Missing signature header");
                 return WebhookReceiverResponses.UnauthorizedSignature(httpContext.Request.Path);
@@ -130,7 +131,7 @@ public sealed class WebhookReceiverEndpointFilter<TEvent> : IEndpointFilter wher
                 httpContext.RequestAborted).ConfigureAwait(false);
 
             if(!isValid) {
-                logger.LogInboundSignatureVerificationFailed(httpContext.Request.Path);
+                logger.LogInboundSignatureVerificationFailedForRoute(routeTemplate);
                 WebhookInboundMeter.SignatureFailedCount.Add(1, telemetryTags);
                 activity?.SetStatus(ActivityStatusCode.Error, "Invalid cryptographic signature");
                 return WebhookReceiverResponses.UnauthorizedSignature(httpContext.Request.Path);
@@ -148,7 +149,7 @@ public sealed class WebhookReceiverEndpointFilter<TEvent> : IEndpointFilter wher
                 activity?.SetTag("webhook.idempotency_key", idempotencyKey.Value.Value);
                 bool isClaimed = await idempotencyStore.TryMarkProcessedAsync(idempotencyKey.Value, policy.IdempotencyWindow, httpContext.RequestAborted).ConfigureAwait(false);
                 if(!isClaimed) {
-                    logger.LogInboundDuplicateSkipped(idempotencyKey.Value.Value);
+                    logger.LogInboundDuplicateSkippedWithoutKey();
                     activity?.SetTag("webhook.deduplicated", true);
                     return WebhookReceiverResponses.Ok;
                 }
