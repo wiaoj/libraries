@@ -84,7 +84,7 @@ CursorResult<AssetSummaryResponse> page = await db.Assets
 
 Behind `WithQueryValidation`, a `QueryValidationException` thrown from the handler becomes the same 400 `ValidationProblem` that an invalid query string gets.
 
-**Cursor keys.** Built-in codecs cover strings, integers, `decimal`, floating point, `bool`, `Guid`, `DateTime`, `DateTimeOffset`, `DateOnly`, `TimeOnly`, `TimeSpan` and enums. A strongly-typed id needs a codec. A nullable value type cannot be a cursor key.
+**Cursor keys.** Built-in codecs cover strings, integers, `decimal`, floating point, `bool`, `Guid`, `DateTime`, `DateTimeOffset`, `DateOnly`, `TimeOnly`, `TimeSpan` and enums. A strongly-typed id needs a codec. Nullable value sort keys use the underlying type’s codec for non-null values. Null keys sort last in both public directions, and subsequent keys and the final tie-breaker decide the position within a null group. Use a non-null unique tie-breaker.
 
 **The cursor itself.** Version 2 records null keys distinctly from empty strings. Earlier cursor versions are rejected with `InvalidCursor`; request the first page without a cursor. A cursor records the sort it was issued for as a fingerprint. That fingerprint detects a changed sort; it is not a signature. If the endpoint should accept only cursors it issued, opt in below.
 

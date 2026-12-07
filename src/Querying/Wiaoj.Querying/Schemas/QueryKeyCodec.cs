@@ -70,7 +70,7 @@ internal static class BuiltInQueryKeyCodecs {
     /// cursor compares equal to the column value it came from.
     /// </remarks>
     public static IQueryKeyCodec? For<T>() {
-        Type type = typeof(T);
+        Type type = Nullable.GetUnderlyingType(typeof(T)) ?? typeof(T);
 
         // An enum is written as its underlying number, which is what it is stored and ordered by.
         if(type.IsEnum) {

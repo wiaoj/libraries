@@ -16,6 +16,7 @@ public sealed class QueryCursorKeyTests {
     public sealed class Row {
         public long Id { get; set; }
         public int? Rank { get; set; }
+        public DateTimeOffset? LockedAt { get; set; }
         public Ref Reference { get; set; }
         public Status Status { get; set; }
         public decimal Price { get; set; }
@@ -33,10 +34,24 @@ public sealed class QueryCursorKeyTests {
 
     public sealed class Declaring {
         [Fact]
-        public void Should_Refuse_A_Nullable_Value_Type() {
-            InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => new QuerySchema<Row>().Property(r => r.Rank).AsCursor());
+        public void Should_Not_Use_A_Nullable_Default_Codec_For_The_Unique_Tie_Breaker() {
+            QuerySchema<Row> schema = new();
+            schema.TieBreaker(r => r.Rank);
 
-            Assert.Contains("nullable", error.Message, StringComparison.Ordinal);
+            Assert.Throws<InvalidOperationException>(() => schema.ResolveCursorKeys(Sort.Parse("")));
+        }
+
+        [Fact]
+        public void Should_Expose_A_Nullable_Thread_Timestamp_As_A_Cursor_Sort() {
+            QuerySchema<Row> schema = new();
+            schema.Property(r => r.LockedAt).HasName("lockedAt").AllowSort().AsCursor();
+            schema.TieBreaker(r => r.Id);
+
+            QueryCursorKey key = schema.ResolveCursorKeys(QueryRequest.CreateBuilder().OrderBy("lockedAt").Build().Sort)[0];
+            DateTimeOffset instant = new(2026, 12, 6, 10, 0, 0, TimeSpan.Zero);
+
+            Assert.True(schema.IsSortAllowed("lockedAt"));
+            Assert.Equal(instant, Assert.IsType<DateTimeOffset>(key.Codec.Decode(key.Codec.Encode(instant))));
         }
 
         [Fact]

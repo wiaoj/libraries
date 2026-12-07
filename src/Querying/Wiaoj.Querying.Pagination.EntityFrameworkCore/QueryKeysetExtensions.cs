@@ -187,7 +187,7 @@ public static class QueryKeysetExtensions {
         bool first = true;
         for(int i = 0; i < keys.Count; i++) {
             Expression key = keyBodies[i];
-            if(!key.Type.IsValueType) {
+            if(AllowsNull(key.Type)) {
                 // false (non-null) before true (null) in the public order, regardless of the key direction.
                 // Reverse both levels when seeking backwards so taking a window returns the nearest rows.
                 expression = OrderLevel<TEntity>(expression, IsNull(key), entity, first, reverse);
@@ -241,17 +241,25 @@ public static class QueryKeysetExtensions {
             return forward ? Expression.Constant(false) : Expression.Not(IsNull(key));
         }
 
-        Expression compare = Compare(key, pivot, greaterThan);
-        if(key.Type.IsValueType) {
-            return compare;
+        if(!AllowsNull(key.Type)) {
+            return Compare(key, pivot, greaterThan);
         }
 
         Expression isNull = IsNull(key);
+        Expression compare = Compare(NonNullKey(key), pivot, greaterThan);
         return forward ? Expression.OrElse(isNull, compare) : Expression.AndAlso(Expression.Not(isNull), compare);
     }
 
-    private static BinaryExpression IsNull(Expression key) =>
-        Expression.ReferenceEqual(key, Expression.Constant(null, key.Type));
+    private static bool AllowsNull(Type type) => !type.IsValueType || Nullable.GetUnderlyingType(type) is not null;
+
+    private static Expression IsNull(Expression key) =>
+        key.Type.IsValueType
+            ? Expression.Not(Expression.Property(key, nameof(Nullable<int>.HasValue)))
+            : Expression.ReferenceEqual(key, Expression.Constant(null, key.Type));
+
+    // A boxed Nullable<T> with a value is a boxed T, so build the comparison on the non-null member.
+    private static Expression NonNullKey(Expression key) =>
+        Nullable.GetUnderlyingType(key.Type) is not null ? Expression.Property(key, nameof(Nullable<int>.Value)) : key;
 
     private static MethodCallExpression CursorParameter(Type type, object value) =>
         Expression.Call(typeof(EF), nameof(EF.Parameter), [type], Expression.Constant(value, type));
@@ -279,6 +287,14 @@ public static class QueryKeysetExtensions {
             return Relational(Expression.Convert(key, underlying), CursorParameter(underlying, Convert.ChangeType(value, underlying, System.Globalization.CultureInfo.InvariantCulture)), greaterThan);
         }
 
+        if(type == typeof(bool)) {
+            // false < true; expression trees do not define relational operators on Boolean.
+            Expression parameter = CursorParameter(type, value);
+            return greaterThan
+                ? Expression.AndAlso(key, Expression.Not(parameter))
+                : Expression.AndAlso(Expression.Not(key), parameter);
+        }
+
         if(type.IsPrimitive || DeclaresOperator(type, greaterThan ? "op_GreaterThan" : "op_LessThan")) {
             return Relational(key, CursorParameter(type, value), greaterThan);
         }
@@ -292,6 +308,9 @@ public static class QueryKeysetExtensions {
         }
 
         Type type = key.Type;
+        if(Nullable.GetUnderlyingType(type) is not null) {
+            return Expression.AndAlso(Expression.Not(IsNull(key)), EqualTo(NonNullKey(key), value));
+        }
 
         if(type.IsEnum) {
             Type underlying = Enum.GetUnderlyingType(type);
@@ -416,7 +435,7 @@ public static class QueryKeysetExtensions {
             int length = BinaryPrimitives.ReadInt32BigEndian(buffer.AsSpan(offset));
             offset += sizeof(int);
 
-            if(length == NullKeyLength && !keys[i].Selector.ReturnType.IsValueType) {
+            if(length == NullKeyLength && AllowsNull(keys[i].Selector.ReturnType)) {
                 continue;
             }
 

@@ -1557,14 +1557,12 @@ public sealed class PropertyRuleBuilder<T, TProperty> {
     /// <see cref="TimeOnly"/>, <see cref="TimeSpan"/> and enums. Other types — a strongly-typed id — take a codec.
     /// </para>
     /// <para>
-    /// A null reference key sorts after all non-null values in forward order. The cursor encodes it separately
-    /// from an empty string and continues through ties using the remaining keys. Nullable value types are not supported.
+    /// A null key sorts after all non-null values in the public order, including for descending sorts. The cursor
+    /// encodes null separately and continues through ties using the remaining keys. Nullable value types with a
+    /// built-in codec use the underlying type's codec for non-null values.
     /// </para>
     /// </remarks>
     public PropertyRuleBuilder<T, TProperty> AsCursor() {
-        // Nullable value-type selectors are not supported by the keyset expression contract.
-        this.EnsureNotNullable();
-
         IQueryKeyCodec codec = BuiltInQueryKeyCodecs.For<TProperty>()
             ?? throw new InvalidOperationException(
                 $"'{this._property.ExposedName}' is a {typeof(TProperty).Name}, which has no built-in cursor codec. " +
@@ -1576,8 +1574,8 @@ public sealed class PropertyRuleBuilder<T, TProperty> {
     /// <summary>
     /// Allows the field to be sorted by on an endpoint that pages with a cursor, carried through the given codec.
     /// </summary>
-    /// <param name="encode">Writes a value as text. Must round-trip exactly through <paramref name="decode"/>.</param>
-    /// <param name="decode">Reads text written by <paramref name="encode"/>.</param>
+    /// <param name="encode">Writes a non-null value as text. Must round-trip exactly through <paramref name="decode"/>.</param>
+    /// <param name="decode">Reads a non-null key from text written by <paramref name="encode"/>.</param>
     /// <returns>The property rule builder for method chaining.</returns>
     /// <example>
     /// <code>
@@ -1591,16 +1589,7 @@ public sealed class PropertyRuleBuilder<T, TProperty> {
         return this.SetCursorCodec(new QueryKeyCodec<TProperty>(encode, decode));
     }
 
-    private void EnsureNotNullable() {
-        if(Nullable.GetUnderlyingType(typeof(TProperty)) is not null) {
-            throw new InvalidOperationException(
-                $"'{this._property.ExposedName}' uses a nullable value type, which is not supported as a cursor key.");
-        }
-    }
-
     private PropertyRuleBuilder<T, TProperty> SetCursorCodec(IQueryKeyCodec codec) {
-        this.EnsureNotNullable();
-
         if(!this._property.IsSortable) {
             this.AllowSort();
         }
