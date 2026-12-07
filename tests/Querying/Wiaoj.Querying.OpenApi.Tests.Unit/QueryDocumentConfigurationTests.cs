@@ -26,6 +26,7 @@ public sealed class QueryDocumentConfigurationTests {
         public Status Status { get; set; }
         public long Revision { get; set; }
         public DateTimeOffset UpdatedAt { get; set; }
+        public DateTimeOffset? LockedAt { get; set; }
     }
 
     private static OpenApiOperation Transform(
@@ -86,6 +87,16 @@ public sealed class QueryDocumentConfigurationTests {
             Assert.NotNull(Parameter(operation, "is_deprecated"));
             Assert.Null(Parameter(operation, "ContentType"));
             Assert.Contains("content_type", Parameter(operation, "sort")!.Description, StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public void Should_Document_The_Alias_Of_A_Nullable_Cursor_Sort() {
+            OpenApiOperation operation = Transform(q => q.AddSchema<Key>(schema =>
+                schema.Property(k => k.LockedAt).HasName("lockedAt").AllowSort().AsCursor()));
+
+            OpenApiParameter sort = Assert.IsType<OpenApiParameter>(Parameter(operation, "sort"));
+            Assert.Contains("lockedAt", sort.Description, StringComparison.Ordinal);
+            Assert.DoesNotContain("LockedAt", sort.Description, StringComparison.Ordinal);
         }
 
         [Fact]
