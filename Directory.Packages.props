@@ -106,7 +106,7 @@
     <PackageVersion Include="WolverineFx.RuntimeCompilation" Version="6.29.2" />
 
     <!-- Redis client and Redis test containers -->
-    <PackageVersion Include="StackExchange.Redis" Version="2.10.1" />
+    <PackageVersion Include="StackExchange.Redis" Version="2.10.14" />
     <PackageVersion Include="Testcontainers.Redis" Version="4.14.0" />
 
     <!-- Serialization -->
