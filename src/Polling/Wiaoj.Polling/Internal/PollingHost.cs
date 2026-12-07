@@ -71,6 +71,9 @@ internal sealed class PollingHost(
         try {
             await all.WaitAsync(cancellationToken).ConfigureAwait(false);
         } catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested) {
+            // WaitAsync can resume before the other cancellation registration runs.
+            // Signal the deadline before this method unregisters that callback.
+            SignalDeadline();
             PollRunner.ObserveFault(all);
             logger.LogWarning("Polling host deadline reached; some callbacks may still be running.");
         }

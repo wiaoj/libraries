@@ -81,6 +81,35 @@ public sealed class PublicationRegressionTests {
     }
 
     [Fact]
+    public async Task HostDeadlineCancelsActiveTickWithInfiniteShutdownGrace() {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var h = PollingTestHarness.Create(p => p.AddPoller("active", async token => {
+            using var registration = token.Register(() => cancelled.TrySetResult());
+            started.TrySetResult();
+            await finish.Task;
+            return PollResult.Idle;
+        }, o => {
+            o.CancelActiveTickOnShutdown = false;
+            o.ShutdownGracePeriod = Timeout.InfiniteTimeSpan;
+        }));
+        await h.StartAsync(ct);
+        try {
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(2), ct);
+            using var deadline = new CancellationTokenSource();
+            Task shutdown = h.StopAsync(deadline.Token);
+            Assert.False(cancelled.Task.IsCompleted);
+            deadline.Cancel();
+            await shutdown.WaitAsync(TimeSpan.FromSeconds(2), ct);
+            await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(2), ct);
+        } finally {
+            finish.TrySetResult();
+        }
+    }
+
+    [Fact]
     public async Task OversizedFetchIsRejectedBeforeHandlingAnyItem() {
         CancellationToken ct = TestContext.Current.CancellationToken;
         int handled = 0;
