@@ -9,7 +9,7 @@ for durable ownership and idempotency. A cancelling token is not a fencing
 guarantee and cannot terminate an uncooperative handler.
 
 This opt-in adapter is validated against `Tyto.Locking.Abstractions`
-`0.1.0-alpha.16`. Configure a compatible Tyto lock manager and provider in
+`0.1.0-alpha.18`. Configure a compatible Tyto lock manager and provider in
 the host. The in-memory polling elector is not distributed. This pilot
 package is not in the repository publishing solution.
 
