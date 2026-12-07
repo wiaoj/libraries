@@ -4,7 +4,7 @@ using Microsoft.AspNetCore.Http;
 using Wiaoj.LoadBalancing.HealthChecks;
 using Wiaoj.LoadBalancing.Http;
 using Wiaoj.LoadBalancing.Policies;
-using Wiaoj.LoadBalancing.Testing.Chaos;
+using Wiaoj.LoadBalancing.Tests.Chaos.Helpers;
 using Wiaoj.LoadBalancing.Tests.Integration.Fixtures;
 using Xunit;
 

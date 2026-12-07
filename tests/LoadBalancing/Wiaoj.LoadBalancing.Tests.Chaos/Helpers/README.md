@@ -1,13 +1,13 @@
 # Load Balancing chaos helpers
 
-This non-packable project is for test projects only. It is not referenced by a production package, not part of the release train, and does not create listeners or inject faults into other processes.
+This helper is internal to the existing opt-in Chaos test project. It has no separate project, is not part of the release train, and does not create listeners or inject faults into other processes.
 
 ## Advance a readiness round by hand
 
-Reference `Wiaoj.LoadBalancing.Testing.Chaos.csproj` from a test project. Use one clock per readiness monitor and pass the same interval to both; the probe timeout must be different so it remains a real time limit.
+Add the scenario to the opt-in Chaos test project and import its `Helpers` namespace. Use one clock per readiness monitor and pass the same interval to both; the probe timeout must be different so it remains a real time limit.
 
 ```csharp
-using Wiaoj.LoadBalancing.Testing.Chaos;
+using Wiaoj.LoadBalancing.Tests.Chaos.Helpers;
 
 TimeSpan interval = TimeSpan.FromMinutes(1);
 var clock = new ReadinessRoundClock(interval);
@@ -22,4 +22,4 @@ var afterNextProbe = await clock.WaitForRoundAsync(cancellationToken);
 
 The clock intercepts the configured one-shot round delay, advances its virtual time once when released, and leaves other timers and safety deadlines real. It does not change the machine clock.
 
-See the [runnable readiness traffic scenario](../../../tests/LoadBalancing/Wiaoj.LoadBalancing.Tests.Chaos/README.md#readiness-downup-under-a-fixed-request-schedule) for an executable example including assertions, cleanup, and the exact `dotnet test` invocation.
+See the [runnable readiness traffic scenario](../README.md#readiness-downup-under-a-fixed-request-schedule) for an executable example including assertions, cleanup, and the exact `dotnet test` invocation.

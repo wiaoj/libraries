@@ -1,10 +1,10 @@
 using System.Threading.Channels;
 
-namespace Wiaoj.LoadBalancing.Testing.Chaos;
+namespace Wiaoj.LoadBalancing.Tests.Chaos.Helpers;
 
 /// <summary>Manually releases readiness-round delays in a test; all other timers remain real.</summary>
 /// <remarks>Use a dedicated instance for one monitor. The round interval must differ from the probe timeout.</remarks>
-public sealed class ReadinessRoundClock : TimeProvider {
+internal sealed class ReadinessRoundClock : TimeProvider {
     private readonly Channel<ScheduledRound> _rounds = Channel.CreateUnbounded<ScheduledRound>();
     private readonly TimeSpan _interval;
     private long _ticks;

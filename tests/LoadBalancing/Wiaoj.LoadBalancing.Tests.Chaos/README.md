@@ -25,4 +25,4 @@ While A is excluded, two extra requests make B return fixture-defined **502** an
 
 Run only this scenario, using the same project command above and adding `--filter-class '*ReadinessTrafficScenario'` to the arguments after `--`. Output includes phase counts, response status, backend, and diagnostic elapsed real time from just before `SendAsync` through completion of the response body read. These durations are not service recovery time or performance gates. The virtual clock moves only at probe-round boundaries.
 
-The reusable [test-only helper](../../../src/LoadBalancing/Wiaoj.LoadBalancing.Testing.Chaos/README.md) does not need a network, deployment, system time change, or external service. The runnable scenario starts its own listeners; no existing service is touched.
+The reusable [test-only helper](Helpers/README.md) does not need a network, deployment, system time change, or external service. The runnable scenario starts its own listeners; no existing service is touched.

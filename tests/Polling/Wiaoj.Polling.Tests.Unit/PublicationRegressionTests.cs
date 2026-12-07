@@ -80,6 +80,54 @@ public sealed class PublicationRegressionTests {
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task HostDeadlineCancelsActiveWorkWithInfiniteShutdownGrace(bool itemMode) {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        var started = Signal();
+        var cancelled = Signal();
+        var finish = Signal();
+        await using var h = PollingTestHarness.Create(p => {
+            if(itemMode) {
+                p.AddItemPoller<Item>("active-item", o => {
+                    o.DueAt = item => item.Due;
+                    o.Key = item => item.Id;
+                    o.Fetch = (_, _, _, _) => Task.FromResult(new List<Item> { new(1, DateTimeOffset.UnixEpoch) });
+                    o.Handle = (_, _, token) => HoldActiveWorkAsync(token);
+                    o.ShutdownGracePeriod = Timeout.InfiniteTimeSpan;
+                });
+            } else {
+                p.AddPoller("active-tick", async token => {
+                    await HoldActiveWorkAsync(token);
+                    return PollResult.Idle;
+                }, o => {
+                    o.CancelActiveTickOnShutdown = false;
+                    o.ShutdownGracePeriod = Timeout.InfiniteTimeSpan;
+                });
+            }
+        });
+        await h.StartAsync(ct);
+        try {
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(2), ct);
+            using var deadline = new CancellationTokenSource();
+            Task shutdown = h.StopAsync(deadline.Token);
+            Assert.False(shutdown.IsCompleted);
+            Assert.False(cancelled.Task.IsCompleted);
+            deadline.Cancel();
+            await shutdown.WaitAsync(TimeSpan.FromSeconds(2), ct);
+            await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(2), ct);
+        } finally {
+            finish.TrySetResult();
+        }
+
+        async Task HoldActiveWorkAsync(CancellationToken token) {
+            using var registration = token.Register(() => cancelled.TrySetResult());
+            started.TrySetResult();
+            await finish.Task;
+        }
+    }
+
     [Fact]
     public async Task OversizedFetchIsRejectedBeforeHandlingAnyItem() {
         CancellationToken ct = TestContext.Current.CancellationToken;
