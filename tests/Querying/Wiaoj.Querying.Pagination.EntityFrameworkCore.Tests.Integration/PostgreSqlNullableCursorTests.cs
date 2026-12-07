@@ -36,6 +36,7 @@ public sealed class PostgreSqlNullableCursorTests {
     [InlineData("moderationRank", true, true, "mixed", 2, "11,21,12,33,32,31")]
     [InlineData("default", false, true, "mixed", 2, "11,12,21,31,32,33")]
     [InlineData("lockedAt,-resolvedAt", false, false, "mixed", 2, "11,12,21,33,32,31")]
+    [InlineData("tie-breaker-only", false, false, "mixed", 2, "11,12,21,31,32,33")]
     public async Task Thread_cursor_pages_cross_nulls_and_ties(
         string field, bool descending, bool signed, string dataset, int pageSize, string expectedIds) {
         CancellationToken ct = TestContext.Current.CancellationToken;
@@ -64,9 +65,10 @@ public sealed class PostgreSqlNullableCursorTests {
         await db.SaveChangesAsync(ct);
         db.ChangeTracker.Clear();
 
-        CursorSchema schema = new();
+        bool tieBreakerOnly = field == "tie-breaker-only";
+        CursorSchema schema = new(useDefaultSort: !tieBreakerOnly);
         KeysetCursorSigning signing = new("test.postgres.cursor", new KeysetCursorSigningKey("k1", new byte[32]));
-        QueryRequest query = field == "default"
+        QueryRequest query = field is "default" or "tie-breaker-only"
             ? QueryRequest.CreateBuilder().Build()
             : new(Sort.Parse(descending ? "-" + field : field));
         int[][] pages = expectedIds.Split(',', StringSplitOptions.RemoveEmptyEntries)
@@ -116,7 +118,16 @@ public sealed class PostgreSqlNullableCursorTests {
                 : await db.Rows.AsNoTracking().ToCursorResultAsync(query, schema, request, ct);
             var command = Assert.Single(recorder.Reads);
             Assert.Contains("ORDER BY", command.Sql, StringComparison.Ordinal);
-            Assert.Contains("IS NULL", command.Sql, StringComparison.Ordinal);
+            if(tieBreakerOnly) {
+                string order = command.Sql[command.Sql.IndexOf("ORDER BY", StringComparison.Ordinal)..];
+                Assert.Matches(direction == CursorDirection.Backward
+                    ? """^ORDER BY \w+\."Id" DESC\s+LIMIT """
+                    : """^ORDER BY \w+\."Id"(?: ASC)?\s+LIMIT """, order);
+                Assert.DoesNotContain("IS NULL", command.Sql, StringComparison.Ordinal);
+            }
+            else {
+                Assert.Contains("IS NULL", command.Sql, StringComparison.Ordinal);
+            }
             Assert.Contains("LIMIT", command.Sql, StringComparison.Ordinal);
             Assert.DoesNotContain("OFFSET", command.Sql, StringComparison.Ordinal);
             if(!token.IsEmpty) {
@@ -170,16 +181,18 @@ public sealed class PostgreSqlNullableCursorTests {
     }
 
     private sealed class CursorSchema : QuerySchema<Row, CursorRow> {
-        public CursorSchema() {
+        public CursorSchema(bool useDefaultSort) {
             Project(x => new CursorRow(x.Id, x.LockedAt, x.ResolvedAt, x.IsLocked, x.ModerationRank));
             Property(x => x.LockedAt).HasName("lockedAt").AllowSort().AsCursor();
             Property(x => x.ResolvedAt).HasName("resolvedAt").AllowSort().AsCursor();
             Property(x => x.IsLocked).HasName("isLocked").AllowSort().AsCursor();
-            Property(x => x.ModerationRank).HasName("moderationRank").AllowSort().AsCursor(
-                rank => rank is { } present ? present.Value.ToString(CultureInfo.InvariantCulture)
-                    : throw new InvalidOperationException("A null key must not be encoded as text."),
+            QueryKeyCodec<ModerationRank> rankCodec = new(
+                rank => rank.Value.ToString(CultureInfo.InvariantCulture),
                 text => new ModerationRank(int.Parse(text, CultureInfo.InvariantCulture)));
-            DefaultSort(x => x.LockedAt);
+            Property(x => x.ModerationRank).HasName("moderationRank").AsCursor(rankCodec);
+            if(useDefaultSort) {
+                DefaultSort(x => x.LockedAt);
+            }
             TieBreaker(x => x.Id);
         }
     }

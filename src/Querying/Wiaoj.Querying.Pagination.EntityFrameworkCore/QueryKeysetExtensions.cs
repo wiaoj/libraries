@@ -52,7 +52,7 @@ public static class QueryKeysetExtensions {
     /// </exception>
     /// <remarks>
     /// The ordering is the caller's sort, or the schema's default sort, followed by the tie-breaker; with neither sort,
-    /// the tie-breaker alone. Null reference keys are sorted last regardless of direction.
+    /// the tie-breaker alone in ascending order. Null keys are sorted last regardless of direction.
     /// An ordering applied to <paramref name="source"/> before this call is replaced.
     /// </remarks>
     /// <example>

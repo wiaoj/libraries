@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Wiaoj.Querying.Tests.Unit;
 
 /// <summary>
@@ -18,6 +20,7 @@ public sealed class QueryCursorKeyTests {
         public int? Rank { get; set; }
         public DateTimeOffset? LockedAt { get; set; }
         public Ref Reference { get; set; }
+        public Ref? OptionalReference { get; set; }
         public Status Status { get; set; }
         public decimal Price { get; set; }
         public string Name { get; set; } = "";
@@ -52,6 +55,26 @@ public sealed class QueryCursorKeyTests {
 
             Assert.True(schema.IsSortAllowed("lockedAt"));
             Assert.Equal(instant, Assert.IsType<DateTimeOffset>(key.Codec.Decode(key.Codec.Encode(instant))));
+        }
+
+        [Theory]
+        [InlineData("Reference", typeof(Ref))]
+        [InlineData("OptionalReference", typeof(Ref?))]
+        public void Should_Reuse_A_Typed_Codec_For_Present_Values(string field, Type selectorType) {
+            QueryKeyCodec<Ref> codec = new(
+                reference => reference.Value.ToString(CultureInfo.InvariantCulture),
+                text => new Ref(long.Parse(text, CultureInfo.InvariantCulture)));
+            QuerySchema<Row> schema = new();
+            schema.Property(r => r.Reference).AsCursor(codec);
+            schema.Property(r => r.OptionalReference).AsCursor(codec);
+            schema.TieBreaker(r => r.Id);
+
+            QueryCursorKey key = schema.ResolveCursorKeys(Sort.Parse(field))[0];
+
+            Assert.Equal(selectorType, key.Selector.ReturnType);
+            Assert.Same(codec, key.Codec);
+            Ref value = new(-12);
+            Assert.Equal(value, Assert.IsType<Ref>(key.Codec.Decode(key.Codec.Encode(value))));
         }
 
         [Fact]

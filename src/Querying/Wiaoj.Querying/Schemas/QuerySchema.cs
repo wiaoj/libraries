@@ -1589,7 +1589,15 @@ public sealed class PropertyRuleBuilder<T, TProperty> {
         return this.SetCursorCodec(new QueryKeyCodec<TProperty>(encode, decode));
     }
 
-    private PropertyRuleBuilder<T, TProperty> SetCursorCodec(IQueryKeyCodec codec) {
+    /// <summary>Allows the field to be used as a cursor sort key with a reusable codec.</summary>
+    /// <param name="codec">The codec for non-null values of the field.</param>
+    /// <returns>The property rule builder for method chaining.</returns>
+    public PropertyRuleBuilder<T, TProperty> AsCursor(QueryKeyCodec<TProperty> codec) {
+        Preca.ThrowIfNull(codec);
+        return this.SetCursorCodec(codec);
+    }
+
+    internal PropertyRuleBuilder<T, TProperty> SetCursorCodec(IQueryKeyCodec codec) {
         if(!this._property.IsSortable) {
             this.AllowSort();
         }

@@ -86,6 +86,24 @@ Behind `WithQueryValidation`, a `QueryValidationException` thrown from the handl
 
 **Cursor keys.** Built-in codecs cover strings, integers, `decimal`, floating point, `bool`, `Guid`, `DateTime`, `DateTimeOffset`, `DateOnly`, `TimeOnly`, `TimeSpan` and enums. A strongly-typed id needs a codec. Nullable value sort keys use the underlying type’s codec for non-null values. Null keys sort last in both public directions, and subsequent keys and the final tie-breaker decide the position within a null group. Use a non-null unique tie-breaker.
 
+**Custom cursor codecs.** A codec round-trips the key value as text in the cursor; it does not define database ordering.
+Use the same codec for both `ModerationRank` and `ModerationRank?` fields if they share a wire format:
+
+~~~csharp
+QueryKeyCodec<ModerationRank> rankCodec = new(
+    rank => rank.Value.ToString(CultureInfo.InvariantCulture),
+    text => new ModerationRank(int.Parse(text, CultureInfo.InvariantCulture)));
+
+// In the query schema:
+Property(row => row.ModerationRank).HasName("moderationRank").AsCursor(rankCodec);
+TieBreaker(row => row.Id);
+~~~
+
+For a nullable field the codec only sees present values. In this example EF maps the rank to an integer with
+`HasConversion(rank => rank.Value, value => new ModerationRank(value))`; the database provider must still
+translate the comparison used to continue a page. The sort fingerprint does not identify the codec format,
+so preserve the ability to read existing cursor values when changing an encoding.
+
 **The cursor itself.** Version 2 records null keys distinctly from empty strings. Earlier cursor versions are rejected with `InvalidCursor`; request the first page without a cursor. A cursor records the sort it was issued for as a fingerprint. That fingerprint detects a changed sort; it is not a signature. If the endpoint should accept only cursors it issued, opt in below.
 
 ### Opt in to signed keyset cursors
