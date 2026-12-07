@@ -2,6 +2,7 @@ using System.Data.Common;
 using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using Npgsql;
 using NpgsqlTypes;
 using Wiaoj.Pagination;
@@ -31,6 +32,8 @@ public sealed class PostgreSqlNullableCursorTests {
     [InlineData("resolvedAt", true, true, "single-null", 2, "31")]
     [InlineData("isLocked", false, true, "mixed", 2, "12,21,11,31,32,33")]
     [InlineData("isLocked", true, false, "mixed", 2, "11,21,12,33,32,31")]
+    [InlineData("moderationRank", false, false, "mixed", 2, "12,21,11,31,32,33")]
+    [InlineData("moderationRank", true, true, "mixed", 2, "11,21,12,33,32,31")]
     [InlineData("default", false, true, "mixed", 2, "11,12,21,31,32,33")]
     [InlineData("lockedAt,-resolvedAt", false, false, "mixed", 2, "11,12,21,33,32,31")]
     public async Task Thread_cursor_pages_cross_nulls_and_ties(
@@ -43,11 +46,14 @@ public sealed class PostgreSqlNullableCursorTests {
         ReadRecorder recorder = new();
         await using CursorDb db = new(new DbContextOptionsBuilder<CursorDb>().UseNpgsql(connection).AddInterceptors(recorder).Options);
         // A temp table is scoped to this one connection. No shared tables are created or deleted.
-        await db.Database.ExecuteSqlRawAsync("""CREATE TEMP TABLE "cursor_probe" ("Id" integer PRIMARY KEY, "LockedAt" timestamptz NULL, "ResolvedAt" timestamptz NULL, "IsLocked" boolean NULL)""", ct);
+        await db.Database.ExecuteSqlRawAsync("""CREATE TEMP TABLE "cursor_probe" ("Id" integer PRIMARY KEY, "LockedAt" timestamptz NULL, "ResolvedAt" timestamptz NULL, "IsLocked" boolean NULL, "ModerationRank" integer NULL)""", ct);
         DateTimeOffset early = new(2026, 12, 6, 10, 0, 0, TimeSpan.Zero);
         DateTimeOffset late = early.AddHours(1);
         if(dataset is "mixed" or "all-values") {
-            db.Rows.AddRange(new(12, early, early, false), new(21, late, early, false), new(11, early, late, true));
+            db.Rows.AddRange(
+                new Row(12, early, early, false) { ModerationRank = new(-10) },
+                new Row(21, late, early, false) { ModerationRank = new(-10) },
+                new Row(11, early, late, true) { ModerationRank = new(20) });
         }
         if(dataset is "mixed" or "all-null" or "single-null") {
             db.Rows.Add(new(31, null, null, null));
@@ -136,23 +142,43 @@ public sealed class PostgreSqlNullableCursorTests {
         return CursorToken.Parse(cursor.Value);
     }
 
-    public sealed record Row(int Id, DateTimeOffset? LockedAt, DateTimeOffset? ResolvedAt, bool? IsLocked);
-    public sealed record CursorRow(int Id, DateTimeOffset? LockedAt, DateTimeOffset? ResolvedAt, bool? IsLocked);
+    // Deliberately implements no equality or relational operators.
+    public readonly struct ModerationRank(int value) : IComparable<ModerationRank> {
+        public int Value { get; } = value;
+
+        public int CompareTo(ModerationRank other) => this.Value.CompareTo(other.Value);
+
+        public override bool Equals(object? obj) => obj is ModerationRank other && this.Value == other.Value;
+
+        public override int GetHashCode() => this.Value;
+    }
+
+    public sealed record Row(int Id, DateTimeOffset? LockedAt, DateTimeOffset? ResolvedAt, bool? IsLocked) {
+        public ModerationRank? ModerationRank { get; init; }
+    }
+
+    public sealed record CursorRow(int Id, DateTimeOffset? LockedAt, DateTimeOffset? ResolvedAt, bool? IsLocked, ModerationRank? ModerationRank);
 
     private sealed class CursorDb(DbContextOptions<CursorDb> options) : DbContext(options) {
         public DbSet<Row> Rows => Set<Row>();
 
         protected override void OnModelCreating(ModelBuilder model) {
             model.Entity<Row>().ToTable("cursor_probe").Property(x => x.Id).ValueGeneratedNever();
+            model.Entity<Row>().Property(x => x.ModerationRank).HasConversion(
+                new ValueConverter<ModerationRank, int>(rank => rank.Value, value => new ModerationRank(value)));
         }
     }
 
     private sealed class CursorSchema : QuerySchema<Row, CursorRow> {
         public CursorSchema() {
-            Project(x => new CursorRow(x.Id, x.LockedAt, x.ResolvedAt, x.IsLocked));
+            Project(x => new CursorRow(x.Id, x.LockedAt, x.ResolvedAt, x.IsLocked, x.ModerationRank));
             Property(x => x.LockedAt).HasName("lockedAt").AllowSort().AsCursor();
             Property(x => x.ResolvedAt).HasName("resolvedAt").AllowSort().AsCursor();
             Property(x => x.IsLocked).HasName("isLocked").AllowSort().AsCursor();
+            Property(x => x.ModerationRank).HasName("moderationRank").AllowSort().AsCursor(
+                rank => rank is { } present ? present.Value.ToString(CultureInfo.InvariantCulture)
+                    : throw new InvalidOperationException("A null key must not be encoded as text."),
+                text => new ModerationRank(int.Parse(text, CultureInfo.InvariantCulture)));
             DefaultSort(x => x.LockedAt);
             TieBreaker(x => x.Id);
         }
