@@ -16,44 +16,59 @@ internal sealed class IdentifierSchemaTransformer : IOpenApiSchemaTransformer {
         OpenApiSchema schema,
         OpenApiSchemaTransformerContext context,
         CancellationToken cancellationToken) {
-        if(context.JsonPropertyInfo?.CustomConverter is not null ||
-           schema.AllOf is { Count: > 0 } || schema.AnyOf is { Count: > 0 } || schema.OneOf is { Count: > 0 } ||
-           schema.Not is not null || schema.Const is not null || schema.Enum is { Count: > 0 })
+        if(context.JsonPropertyInfo?.CustomConverter is not null || HasCompositionOrValueConstraint(schema))
             return Task.CompletedTask;
 
         JsonTypeInfo info = context.JsonTypeInfo;
-        if(schema.Type is { } type && type.HasFlag(JsonSchemaType.Array) &&
-           schema.Items is null && info.Kind == JsonTypeInfoKind.Enumerable &&
-           info.ElementType is { } element && IdentifierShape(info.Options.GetTypeInfo(element)) is { } itemShape) {
-            // The exporter drops unconstrained custom-converter items instead of passing an empty
-            // item to transformers. Add only the missing item schema, not a second array schema.
-            schema.Items = new OpenApiSchema { Type = itemShape };
+        if(schema.Type is { } collectionType && info.ElementType is { } element) {
+            if(collectionType.HasFlag(JsonSchemaType.Array) && info.Kind == JsonTypeInfoKind.Enumerable)
+                schema.Items = DescribeCollectionValue(info.Options.GetTypeInfo(element), schema.Items);
+            else if(collectionType.HasFlag(JsonSchemaType.Object) && info.Kind == JsonTypeInfoKind.Dictionary &&
+                    info.KeyType == typeof(string) && schema.AdditionalPropertiesAllowed &&
+                    schema.Properties is not { Count: > 0 })
+                schema.AdditionalProperties = DescribeCollectionValue(info.Options.GetTypeInfo(element), schema.AdditionalProperties);
+
             return Task.CompletedTask;
         }
 
-        if(schema.Type is { } objectType && objectType.HasFlag(JsonSchemaType.Object) &&
-           schema.AdditionalPropertiesAllowed && schema.AdditionalProperties is null &&
-           schema.Properties is not { Count: > 0 } &&
-           info.Kind == JsonTypeInfoKind.Dictionary && info.KeyType == typeof(string) &&
-           info.ElementType is { } valueType && IdentifierShape(info.Options.GetTypeInfo(valueType)) is { } valueShape) {
-            // As with array items, the exporter omits unconstrained custom-converter values.
-            schema.AdditionalProperties = new OpenApiSchema { Type = valueShape };
-            return Task.CompletedTask;
-        }
-
-        if(schema.Type is not null || schema.Properties is { Count: > 0 } ||
-           schema.Items is not null || schema.AdditionalProperties is not null)
-            return Task.CompletedTask;
-
-        if(IdentifierShape(info) is { } shape)
+        if(!HasValueShape(schema) && IdentifierShape(info) is { } shape) {
             // Top-level schemas also receive the framework's nullable wrapper; inline DTO
             // properties do not always receive it (for example when they have a default of null).
             schema.Type = context.JsonPropertyInfo is null || IsFrameworkComponent(schema)
                 ? JsonSchemaType.String
                 : shape;
+        }
 
         return Task.CompletedTask;
     }
+
+    private static IOpenApiSchema? DescribeCollectionValue(JsonTypeInfo valueInfo, IOpenApiSchema? value) {
+        if(IdentifierShape(valueInfo) is not { } shape)
+            return value;
+
+        // The exporter drops unconstrained custom-converter items/values. An earlier host
+        // transformer may supply annotations on one instead. This is an inline nullable value,
+        // not the shared component or the top-level schema handled by the framework's wrapper.
+        if(value is null)
+            return new OpenApiSchema { Type = shape };
+
+        if(value is OpenApiSchema concrete && !HasValueShape(concrete) && !HasCompositionOrValueConstraint(concrete) &&
+           !IsFrameworkComponent(concrete))
+            concrete.Type = shape;
+
+        return value;
+    }
+
+    private static bool HasValueShape(OpenApiSchema schema) =>
+        schema.Type is not null || schema.Properties is { Count: > 0 } || schema.Required is { Count: > 0 } ||
+        schema.Items is not null || schema.AdditionalProperties is not null || !schema.AdditionalPropertiesAllowed ||
+        schema.Format is not null || schema.Pattern is not null;
+
+    private static bool HasCompositionOrValueConstraint(OpenApiSchema schema) =>
+        schema.AllOf is { Count: > 0 } || schema.AnyOf is { Count: > 0 } || schema.OneOf is { Count: > 0 } ||
+        schema.Not is not null || schema.Const is not null || schema.Enum is { Count: > 0 } ||
+        schema.Minimum is not null || schema.Maximum is not null ||
+        schema.MinLength is not null || schema.MaxLength is not null || schema.MultipleOf is not null;
 
     private static JsonSchemaType? IdentifierShape(JsonTypeInfo info) {
         Type? underlying = Nullable.GetUnderlyingType(info.Type);

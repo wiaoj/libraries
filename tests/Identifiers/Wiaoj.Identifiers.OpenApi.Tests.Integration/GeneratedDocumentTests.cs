@@ -206,6 +206,18 @@ public sealed class GeneratedDocumentTests {
         JsonElement hostValues = Resolve(v3, ResponseSchema(v3, "/dictionary-host-values", "get").GetProperty("additionalProperties"));
         Assert.Equal("integer", hostValues.GetProperty("type").GetString());
         Assert.Equal("int64", hostValues.GetProperty("format").GetString());
+        foreach((string path, string child, string description) in new[] {
+            ("/annotated-dictionary", "additionalProperties", "Host value description"),
+            ("/annotated-array", "items", "Host item description")
+        }) {
+            JsonElement annotated = Resolve(root, ResponseSchema(root, path, "get").GetProperty(child));
+            JsonElement annotatedV3 = Resolve(v3, ResponseSchema(v3, path, "get").GetProperty(child));
+            Assert.Equal(description, annotated.GetProperty("description").GetString());
+            AssertStringOrNull(annotated);
+            Assert.Equal(description, annotatedV3.GetProperty("description").GetString());
+            Assert.Equal("string", annotatedV3.GetProperty("type").GetString());
+            Assert.True(annotatedV3.GetProperty("nullable").GetBoolean());
+        }
         foreach(string path in new[] { "/dictionary-numeric", "/dictionary-custom-value", "/dictionary-custom-map", "/dictionary-custom-property" }) {
             Assert.True(JsonElement.DeepEquals(ResponseSchema(root, path, "get"), ResponseSchema(baseline.RootElement, path, "get")), path);
         }
@@ -249,11 +261,12 @@ public sealed class GeneratedDocumentTests {
             options.SerializerOptions.Converters.Add(new NumberConverter<HostConvertedId>());
             options.SerializerOptions.Converters.Add(new MapAsNumberConverter<VersionedId>());
         });
-        builder.Services.AddOpenApi(options => options.AddWiaojIdentifiers());
+        builder.Services.AddOpenApi(options => options.AddSchemaTransformer(AnnotateCollectionValues).AddWiaojIdentifiers());
         builder.Services.AddOpenApi("baseline", options => options.ShouldInclude = _ => true);
         builder.Services.AddOpenApi("inline", options => {
             options.ShouldInclude = _ => true;
             options.CreateSchemaReferenceId = _ => null;
+            options.AddSchemaTransformer(AnnotateCollectionValues);
             options.AddWiaojIdentifiers();
         });
         builder.Services.AddOpenApi("partner", options => {
@@ -275,6 +288,7 @@ public sealed class GeneratedDocumentTests {
                     schema.AdditionalProperties = new OpenApiSchema { Type = JsonSchemaType.Integer, Format = "int64" };
                 return Task.CompletedTask;
             });
+            options.AddSchemaTransformer(AnnotateCollectionValues);
             options.AddWiaojIdentifiers();
             options.AddSchemaTransformer((schema, context, _) => {
                 if(context.JsonTypeInfo.Type == typeof(OrderId)) schema.Title = "Host title";
@@ -297,6 +311,8 @@ public sealed class GeneratedDocumentTests {
         app.MapGet("/dictionary-custom-value", () => TypedResults.Ok(new Dictionary<string, HostConvertedId> { ["a"] = HostConvertedId.From(new(7)) }));
         app.MapGet("/dictionary-custom-map", () => TypedResults.Ok(new Dictionary<string, VersionedId>()));
         app.MapGet("/dictionary-custom-property", () => TypedResults.Ok(new CustomMapBody(new Dictionary<string, OrderId>())));
+        app.MapGet("/annotated-dictionary", () => TypedResults.Ok(new Dictionary<string, OrderId?> { ["empty"] = null }));
+        app.MapGet("/annotated-array", () => TypedResults.Ok<OrderId?[]>([null]));
         app.MapGet("/orders/{id}", (OrderId id, VersionedId? q) => TypedResults.Ok(new RouteResult(id, q)));
         app.MapPost("/orders", (OrderBody body) => TypedResults.Ok(body));
         app.MapGet("/sample", () => TypedResults.Ok(new OrderBody(OrderId.FromGuid(Guid.Parse(RawGuid)),
@@ -316,6 +332,17 @@ public sealed class GeneratedDocumentTests {
             await app.DisposeAsync();
             throw;
         }
+    }
+
+    private static Task AnnotateCollectionValues(
+        OpenApiSchema schema,
+        OpenApiSchemaTransformerContext context,
+        CancellationToken cancellationToken) {
+        if(context.JsonTypeInfo.Type == typeof(Dictionary<string, OrderId?>))
+            schema.AdditionalProperties = new OpenApiSchema { Description = "Host value description" };
+        if(context.JsonTypeInfo.Type == typeof(OrderId?[]))
+            schema.Items = new OpenApiSchema { Description = "Host item description" };
+        return Task.CompletedTask;
     }
 
     private static HttpClient CreateClient(WebApplication app) {
