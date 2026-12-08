@@ -205,6 +205,28 @@ varies by language, include `Accept-Language` in its cache policy. Use `request.
 explicit `HttpInputLimits` when you need to distinguish `LimitExceeded` from a successful parse with
 no acceptable language (null).
 
+## Read Fetch Metadata request headers
+
+The adapter reads `HttpContext.Request.Headers` without combining repeated lines and delegates
+to the [core Fetch Metadata readers](../Wiaoj.Http/README.md#fetch-metadata). No DI registration
+or middleware is required.
+
+```csharp
+using Wiaoj.Http;
+using Wiaoj.Http.AspNetCore;
+
+var headers = context.Request.Headers;
+var limits = new HttpInputLimits(maxCharacters: 128, maxItems: 1);
+var site = headers.ReadFetchSite(limits);
+var mode = headers.ReadFetchMode(limits);
+var destination = headers.ReadFetchDestination(limits);
+var user = headers.ReadFetchUser(limits);
+```
+
+Parameterless calls use `HttpInputLimits.Unlimited`. Inspect `Status` or use `TryGetValue`
+before reading `Value`. In particular, an absent `Sec-Fetch-User` is not a parsed false.
+The adapter does not authorize requests.
+
 ## Explicit overloads
 
 No method or constructor has optional parameters. CancellationToken = default is the only allowed

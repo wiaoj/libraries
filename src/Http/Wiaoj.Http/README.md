@@ -22,7 +22,7 @@ var status = PreconditionEvaluator.TryEvaluate(
 // Success, NotModified (If-None-Match uses weak comparison).
 ```
 
-[API map](#apis) · [Query and typed header creation](#query-and-typed-header-creation) · [Readers and URI references](#readers-and-uri-references) · [Protocol semantics and limits](#protocol-semantics-and-limits) · [Verification](#verification)
+[API map](#apis) · [Query and typed header creation](#query-and-typed-header-creation) · [Readers and URI references](#readers-and-uri-references) · [Fetch Metadata](#fetch-metadata) · [Protocol semantics and limits](#protocol-semantics-and-limits) · [Verification](#verification)
 
 ## Wiaoj dependencies
 
@@ -45,6 +45,7 @@ constants and the typed core cache policy; the core has no ASP.NET Core dependen
 | AcceptLanguageHeader | Stable quality ordering with span scanning and pooled overflow storage |
 | LanguageMatcher | Prefix fallback with array/list scanning and alternate HashSet/FrozenSet span lookup |
 | LanguageCatalog | Immutable FrozenDictionary prepared once; lookup of a parsed tag allocates no managed memory |
+| FetchMetadataHeaderReader | Typed singleton readers for the four Sec-Fetch request fields, preserving absent and invalid states |
 | EntityTag | Strong/weak comparisons, materialized lists, allocation-free raw condition scanning and TryFormat |
 | CacheControl | Invariant formatting into stack storage; negative durations/invalid visibility rejected in constructor/init |
 | VaryList | Immutable fields, bulk merge, cached rendering and field-token validation |
@@ -214,6 +215,42 @@ Only final public results are materialized; temporary buffers are disposed befor
 inputs use bounded stack storage, and larger inputs use Wiaoj-managed pooled overflow. There is no
 global cache of request-controlled keys. Small Vary lists use linear comparisons; stable language
 catalogs use frozen indexes instead of rebuilding dictionaries per request.
+
+## Fetch Metadata
+
+`FetchMetadataHeaderReader` reads raw HTTP field values after the transport has split header names
+from values. It does not parse an entire request. Pass `null` for a missing field and preserve
+each line for a present field; do not take the first value or split on commas.
+
+```csharp
+var limits = new HttpInputLimits(maxCharacters: 128, maxItems: 1);
+var site = FetchMetadataHeaderReader.ReadSite(["same-origin"], limits);
+var mode = FetchMetadataHeaderReader.ReadMode(["navigate"], limits);
+var destination = FetchMetadataHeaderReader.ReadDestination(["document"], limits);
+var user = FetchMetadataHeaderReader.ReadUser(["?1"], limits);
+
+if(site.TryGetValue(out FetchSite relationship)) {
+    Console.WriteLine(relationship); // SameOrigin
+}
+```
+
+| Field | Typed result |
+| --- | --- |
+| `Sec-Fetch-Site` | `FetchSite` (including the explicit `none` token) |
+| `Sec-Fetch-Mode` | `FetchMode` |
+| `Sec-Fetch-Dest` | `FetchDestination` (the `empty` token is a value, not an empty field) |
+| `Sec-Fetch-User` | `bool`: `?1` is true, `?0` is false. The browser send algorithm emits only `?1` or omits the field. |
+
+A missing field returns `Absent`; present-empty, repeated, comma-joined, or malformed values
+return `Invalid`. For the three token fields, a syntactically valid but unrecognized token
+returns `Unsupported`. Known tokens are case-sensitive. HTTP OWS (space and tab) is accepted
+at the edges only. Limits apply to raw characters (before trimming) and raw field lines, per
+header; when exceeded, the result is `LimitExceeded`. These results describe wire values,
+not browser identity, trust, or an authorization decision.
+
+References: [Fetch Metadata §2](https://www.w3.org/TR/fetch-metadata/#headers),
+[Fetch request modes and destinations](https://fetch.spec.whatwg.org/#requests),
+and [RFC 9651](https://www.rfc-editor.org/rfc/rfc9651.html).
 
 ## Protocol semantics and limits
 
