@@ -55,6 +55,19 @@ public sealed class ExplicitIdCodecTests {
     }
 
     [Fact]
+    public void Typed_guid_v7_decode_keeps_the_existing_version_only_rule() {
+        const string text = "codec_v7_01890abc12347def4fed123456789abc";
+        IdCodec codec = PlainIdCodec.Instance;
+        using var overridden = IdCodec.Override(codec);
+
+        Assert.True(CodecV7Id.TryParse(text, out CodecV7Id generated));
+        Assert.True(codec.TryDecodeGuid(text, out CodecV7Id fromChars));
+        Assert.True(codec.TryDecodeGuid("codec_v7_01890abc12347def4fed123456789abc"u8, out CodecV7Id fromBytes));
+        Assert.Equal(generated, fromChars);
+        Assert.Equal(generated, fromBytes);
+    }
+
+    [Fact]
     public void Explicit_unsupported_codec_does_not_fall_back_to_plain() {
         using var overridden = IdCodec.Override(PlainIdCodec.Instance);
         IdCodec encrypted = CreateEncryptedCodec();

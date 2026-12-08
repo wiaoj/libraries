@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Composition.Hosting;
 using System.Reflection;
 using System.Runtime.Loader;
 using Microsoft.CodeAnalysis;
@@ -118,7 +119,11 @@ public sealed class IdentifierCodeFixTests {
 
     private static async Task<List<(Diagnostic, CodeAction)>> GetActionsAsync(Document document) {
         var (_, diagnostics) = await GenerateAsync(document);
-        var provider = new IdentifierDeclarationCodeFixProvider();
+        // Discover the MEF export the host loads instead of calling the provider constructor.
+        using var composition = new ContainerConfiguration()
+            .WithAssembly(typeof(IdentifierDeclarationCodeFixProvider).Assembly)
+            .CreateContainer();
+        CodeFixProvider provider = Assert.Single(composition.GetExports<CodeFixProvider>());
         List<(Diagnostic, CodeAction)> actions = [];
         foreach(Diagnostic diagnostic in diagnostics.Where(d => provider.FixableDiagnosticIds.Contains(d.Id))) {
             var context = new CodeFixContext(document, diagnostic, (action, _) => actions.Add((diagnostic, action)),
