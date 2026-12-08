@@ -42,6 +42,17 @@ internal static class IdentifierEmitter {
     /// <summary>Creates an identifier from its raw GUID, validating the identifier kind.</summary>
     public static {{name}} FromGuid({{guid}} value) => new({{parsedValue}});
 
+    /// <summary>Attempts to create an identifier from its raw GUID, validating the identifier kind.</summary>
+    public static bool TryFromGuid({{guid}} value, out {{name}} identifier) {
+        if(value == {{guid}}.Empty{{(isStrict ? " || value.Version != 7" : "")}}) {
+            identifier = default;
+            return false;
+        }
+
+        identifier = new({{parsedValue}});
+        return true;
+    }
+
     private static {{valueType}} ValidateValue({{valueType}} value) {
         if({{(isStrict ? "value.ToGuid()" : "value")}} == {{guid}}.Empty) {
             throw new global::System.ArgumentException("A GUID identifier cannot be empty.", nameof(value));

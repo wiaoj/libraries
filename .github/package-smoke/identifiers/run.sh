@@ -8,6 +8,16 @@ fi
 feed="$(cd "$1" && pwd -P)"
 version="$2"
 [[ "$version" =~ ^[0-9][0-9A-Za-z.+-]*$ ]] || exit 2
+# Both Roslyn assets must reach a NuGet consumer; Workspaces/MEF are supplied by the IDE.
+package="$(find "$feed" -maxdepth 1 -iname "Wiaoj.Identifiers.Abstractions.${version}.nupkg" -print -quit)"
+[[ -n "$package" ]]
+entries="$(unzip -Z1 "$package")"
+grep -Fxq 'analyzers/dotnet/cs/Wiaoj.Identifiers.Generators.dll' <<< "$entries"
+grep -Fxq 'analyzers/dotnet/cs/Wiaoj.Identifiers.CodeFixes.dll' <<< "$entries"
+if grep -Eq '/(Microsoft\.CodeAnalysis|System\.Composition)[^/]*\.dll$' <<< "$entries"; then
+    echo "Do not redistribute the IDE's Roslyn or MEF assemblies." >&2
+    exit 1
+fi
 fixture="$(cd "$(dirname "$0")" && pwd -P)"
 repo="$(cd "$fixture/../../.." && pwd -P)"
 work="$(mktemp -d)"

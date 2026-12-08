@@ -254,6 +254,40 @@ public abstract class IdCodec {
         return false;
     }
 
+    /// <summary>Reads a typed Snowflake identifier from ASCII UTF-8 using this codec.</summary>
+    public bool TryDecode<TId>(ReadOnlySpan<byte> utf8Text, out TId id) where TId : struct, ISnowflakeIdentifier<TId> {
+        if(this.TryDecode(TId.Prefix, utf8Text, out SnowflakeId value)) {
+            id = TId.From(value);
+            return true;
+        }
+
+        id = default;
+        return false;
+    }
+
+    /// <summary>Writes a typed GUID or GuidV7 identifier using this codec, regardless of its ambient codec policy.</summary>
+    /// <exception cref="NotSupportedException">This codec does not support GUID identifiers.</exception>
+    public string EncodeGuid<TId>(TId id) where TId : struct, IGuidIdentifier<TId> =>
+        this.EncodeGuid(TId.Prefix, id.ToGuid());
+
+    /// <summary>Reads a typed GUID or GuidV7 identifier using this codec and validates its identifier kind.</summary>
+    public bool TryDecodeGuid<TId>(ReadOnlySpan<char> text, out TId id) where TId : struct, IGuidIdentifier<TId> {
+        if(this.TryDecodeGuid(TId.Prefix, text, out Guid value))
+            return TId.TryFromGuid(value, out id);
+
+        id = default;
+        return false;
+    }
+
+    /// <summary>Reads a typed GUID or GuidV7 identifier from ASCII UTF-8 using this codec.</summary>
+    public bool TryDecodeGuid<TId>(ReadOnlySpan<byte> utf8Text, out TId id) where TId : struct, IGuidIdentifier<TId> {
+        if(this.TryDecodeGuid(TId.Prefix, utf8Text, out Guid value))
+            return TId.TryFromGuid(value, out id);
+
+        id = default;
+        return false;
+    }
+
     /// <summary>
     /// Returns the payload after <paramref name="prefix"/> and the separator; <paramref name="matched"/> is
     /// <see langword="false"/> when <paramref name="text"/> does not start with them.

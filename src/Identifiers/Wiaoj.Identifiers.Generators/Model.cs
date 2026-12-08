@@ -15,6 +15,7 @@ internal sealed record IdentifierTarget(
     IdentifierValueKind Kind,
     IdentifierCodecKind Codec,
     LocationInfo Location,
+    bool WrongShape,
     EquatableArray<DiagnosticInfo> Diagnostics) {
     public string FullName => this.Namespace.Length == 0 ? this.Name : $"{this.Namespace}.{this.Name}";
 }

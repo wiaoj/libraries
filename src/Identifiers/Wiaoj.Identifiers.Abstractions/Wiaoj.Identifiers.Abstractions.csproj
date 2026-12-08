@@ -28,6 +28,9 @@
 	<ItemGroup>
 		<ProjectReference Include="..\Wiaoj.Identifiers.Generators\Wiaoj.Identifiers.Generators.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
 		<None Include="..\Wiaoj.Identifiers.Generators\bin\$(Configuration)\netstandard2.0\Wiaoj.Identifiers.Generators.dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
+		<!-- The IDE-only provider ships alongside the generator, without Workspaces or MEF runtime dependencies. -->
+		<ProjectReference Include="..\Wiaoj.Identifiers.CodeFixes\Wiaoj.Identifiers.CodeFixes.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
+		<None Include="..\Wiaoj.Identifiers.CodeFixes\bin\$(Configuration)\netstandard2.0\Wiaoj.Identifiers.CodeFixes.dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
 	</ItemGroup>
 
 	<ItemGroup>

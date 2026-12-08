@@ -129,6 +129,41 @@ For GUID/GUID v7 types declared with `Codec = IdentifierCodec.Plain`, use
 `GetAlternateLookup<ReadOnlySpan<char>>()`. Text lookup accepts only the same
 canonical spelling as normal parsing. The comparer never uses the host's current codec.
 
+## Passing a codec explicitly
+
+Generated `Parse` and `ToString` follow the identifier's configured policy.
+Use a codec instance directly when the caller needs to select the codec. Typed
+overloads take the prefix from the ID type; a caller does not have to retype it.
+
+```csharp
+[Identifier("order", Kind = IdentifierKind.GuidV7)]
+public readonly partial record struct OrderId;
+```
+
+```csharp
+IdCodec codec = PlainIdCodec.Instance;
+OrderId id = OrderId.New();
+string text = codec.EncodeGuid(id);
+bool parsed = codec.TryDecodeGuid(text.AsSpan(), out OrderId fromText);
+bool parsedUtf8 = codec.TryDecodeGuid(Encoding.UTF8.GetBytes(text), out OrderId fromUtf8);
+```
+
+`EncodeGuid` / `TryDecodeGuid` work for both Guid kinds. The typed decoder
+checks the prefix and validates GuidV7 just like the generated parser. Explicit
+methods never fall back to the ambient or plain codec when the passed codec
+does not support GUIDs. For Snowflake, use `Encode` / `TryDecode`, with either
+`char` or UTF-8 input. Identifier text is canonical; it does not vary with culture
+or custom numeric format providers.
+
+## IDE Quick Fix
+
+On diagnostic `WIAOJID002`, a Roslyn IDE that loads package code fixes offers
+**Use readonly partial record struct** for simple empty, top-level declarations.
+The fix preserves the identifier attribute, the declared name, comments, and
+accessibility. It does not rewrite classes, split declarations, members, primary
+constructors, or other shapes that may require a design decision. The provider
+ships in the Abstractions package as an IDE asset, not a runtime dependency.
+
 ## Upgrading generic Snowflake code
 
 Replace `IIdentifier<TSelf>` with `ISnowflakeIdentifier<TSelf>` in generic constraints

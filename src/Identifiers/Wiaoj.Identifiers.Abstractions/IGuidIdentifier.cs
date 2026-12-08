@@ -12,6 +12,23 @@ public interface IGuidIdentifier<TSelf> where TSelf : struct, IGuidIdentifier<TS
     /// <summary>Creates an identifier from a raw GUID, validating the selected identifier kind.</summary>
     static abstract TSelf FromGuid(Guid value);
 
+    /// <summary>Attempts to create an identifier from a raw GUID, validating the selected identifier kind.</summary>
+    static virtual bool TryFromGuid(Guid value, out TSelf identifier) {
+        if(value != Guid.Empty) {
+            try {
+                identifier = TSelf.FromGuid(value);
+                return true;
+            }
+            catch(ArgumentException) {
+            }
+            catch(InvalidCastException) {
+            }
+        }
+
+        identifier = default;
+        return false;
+    }
+
     /// <summary>Returns the raw GUID used by persistence providers.</summary>
     Guid ToGuid();
 }

@@ -1,0 +1,96 @@
+using System.Globalization;
+using System.Text;
+
+namespace Wiaoj.Identifiers.Tests.Unit;
+
+[Trait("Category", "Unit")]
+[Trait("Feature", "Identifiers")]
+public sealed class ExplicitIdCodecTests {
+    private const string RawV7Text = "01890abc12347def8fed123456789abc";
+    private const string RawV4Text = "01890abc12344def8fed123456789abc";
+
+    [Theory]
+    [InlineData("tr-TR")]
+    [InlineData("en-US")]
+    public void Guid_and_GuidV7_round_trip_canonical_text_regardless_of_ambient_codec_or_culture(string cultureName) {
+        IdCodec codec = PlainIdCodec.Instance;
+        CultureInfo savedCulture = CultureInfo.CurrentCulture;
+        using var overridden = IdCodec.Override(CreateEncryptedCodec());
+        try {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(cultureName);
+            var plain = CodecGuidId.FromGuid(Guid.ParseExact(RawV4Text, "N"));
+            var versioned = CodecV7Id.FromGuid(Guid.ParseExact(RawV7Text, "N"));
+
+            Assert.Equal("codec_guid_" + RawV4Text, codec.EncodeGuid(plain));
+            Assert.Equal("codec_v7_" + RawV7Text, codec.EncodeGuid(versioned));
+            Assert.True(codec.TryDecodeGuid("codec_guid_" + RawV4Text, out CodecGuidId charGuid));
+            Assert.True(codec.TryDecodeGuid("codec_guid_01890abc12344def8fed123456789abc"u8, out CodecGuidId utf8Guid));
+            Assert.True(codec.TryDecodeGuid("codec_v7_" + RawV7Text, out CodecV7Id charV7));
+            Assert.True(codec.TryDecodeGuid("codec_v7_01890abc12347def8fed123456789abc"u8, out CodecV7Id utf8V7));
+            Assert.Equal(plain, charGuid);
+            Assert.Equal(plain, utf8Guid);
+            Assert.Equal(versioned, charV7);
+            Assert.Equal(versioned, utf8V7);
+        }
+        finally {
+            CultureInfo.CurrentCulture = savedCulture;
+        }
+    }
+
+    [Theory]
+    [InlineData("codec_v7_01890abc12344def8fed123456789abc")] // wrong version
+    [InlineData("codec_v7_00000000000000000000000000000000")] // default / empty
+    [InlineData("codec_guid_01890abc12347def8fed123456789abc")] // valid GUID but wrong ID type
+    [InlineData("codec_v7_01890ABC12347DEF8FED123456789ABC")] // noncanonical
+    [InlineData("codec_v7_01890àbc12347def8fed123456789abc")] // non-ASCII
+    [InlineData("codec_v7_")]
+    [InlineData("")]
+    public void Strict_guid_decode_rejects_invalid_form_without_exposing_an_ID(string text) {
+        IdCodec codec = PlainIdCodec.Instance;
+
+        Assert.False(codec.TryDecodeGuid(text, out CodecV7Id fromChars));
+        Assert.False(codec.TryDecodeGuid(Encoding.UTF8.GetBytes(text), out CodecV7Id fromBytes));
+        Assert.Equal(default, fromChars);
+        Assert.Equal(default, fromBytes);
+    }
+
+    [Fact]
+    public void Explicit_unsupported_codec_does_not_fall_back_to_plain() {
+        using var overridden = IdCodec.Override(PlainIdCodec.Instance);
+        IdCodec encrypted = CreateEncryptedCodec();
+        var id = CodecV7Id.FromGuid(Guid.ParseExact(RawV7Text, "N"));
+
+        Assert.Throws<NotSupportedException>(() => encrypted.EncodeGuid(id));
+        Assert.False(encrypted.TryDecodeGuid("codec_v7_" + RawV7Text, out CodecV7Id charId));
+        Assert.False(encrypted.TryDecodeGuid("codec_v7_01890abc12347def8fed123456789abc"u8, out CodecV7Id utf8Id));
+        Assert.Equal(default, charId);
+        Assert.Equal(default, utf8Id);
+    }
+
+    [Fact]
+    public void Snowflake_UTF8_decode_uses_explicit_codec_and_checks_prefix() {
+        using var overridden = IdCodec.Override(PlainIdCodec.Instance);
+        IdCodec encrypted = CreateEncryptedCodec();
+        var value = CodecSnowflakeId.From(new(61));
+        string encoded = encrypted.Encode(value);
+
+        Assert.NotEqual("codec_snow_z", encoded);
+        Assert.True(encrypted.TryDecode(Encoding.UTF8.GetBytes(encoded), out CodecSnowflakeId decoded));
+        Assert.Equal(value, decoded);
+        Assert.False(encrypted.TryDecode("codec_snow_z"u8, out CodecSnowflakeId _));
+        Assert.False(PlainIdCodec.Instance.TryDecode("codec_other_z"u8, out CodecSnowflakeId _));
+        Assert.True(PlainIdCodec.Instance.TryDecode("codec_snow_z"u8, out CodecSnowflakeId plain));
+        Assert.Equal(value, plain);
+    }
+
+    private static AesIdCodec CreateEncryptedCodec() => new(new byte[32]);
+}
+
+[Identifier("codec_guid", Kind = IdentifierKind.Guid)]
+internal readonly partial record struct CodecGuidId;
+
+[Identifier("codec_v7", Kind = IdentifierKind.GuidV7)]
+internal readonly partial record struct CodecV7Id;
+
+[Identifier("codec_snow")]
+internal readonly partial record struct CodecSnowflakeId;
