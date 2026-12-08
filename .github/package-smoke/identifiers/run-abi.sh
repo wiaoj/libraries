@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [[ $# != 3 ]]; then
-    echo "Usage: bash $0 <base repository checkout> <new NuGet feed> <new package version>" >&2
+    echo "Usage: bash $0 <pre-unification baseline checkout> <new NuGet feed> <new package version>" >&2
     exit 2
 fi
 base="$(cd "$1" && pwd -P)"
@@ -46,7 +46,7 @@ CONFIG
 
 dotnet build LegacyConsumer/LegacyConsumer.csproj -c Release -o "$work/consumer" \
     -p:IdentifierBaselinePackageVersion="$old_version"
-echo "Running against the original base package."
+echo "Running against the pre-unification baseline package."
 dotnet "$work/consumer/LegacyConsumer.dll"
 dotnet "$work/consumer/LegacyConsumer.dll" --old-dual
 
