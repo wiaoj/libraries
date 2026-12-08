@@ -183,8 +183,13 @@ and hand-written implementations. This is a breaking API rename, not a change to
 `[Identifier]`, the default Snowflake kind, existing serialized text, or stored values.
 The backing-kind contracts still expose different underlying values. Use
 `ITypedIdentifier<TSelf>` for generic code that only calls the codec. Hand-written
-implementations of `ISnowflakeIdentifier<TSelf>` or `IGuidIdentifier<TSelf>` do
-not need to add codec dispatch methods.
+implementations of exactly one of `ISnowflakeIdentifier<TSelf>` or
+`IGuidIdentifier<TSelf>` do not need to add codec dispatch methods. A single
+hand-written type implementing **both** contracts previously used the Snowflake
+route for typed codec calls. It now needs to explicitly implement the three
+`ITypedIdentifier<TSelf>` codec methods to select a backing, then be recompiled.
+A plain `default` literal as the text argument is also ambiguous with both span
+overloads; use a typed empty span when that input is intended.
 
 ## Declaring identifiers
 

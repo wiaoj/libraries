@@ -1,7 +1,26 @@
+using System.Runtime;
 using Wiaoj.Identifiers;
 using Wiaoj.Primitives.Snowflake;
 
 IdCodec codec = PlainIdCodec.Instance;
+if(args is ["--old-dual"]) {
+    CheckOldTypedCalls(codec, new OldDualId(new(61)), "old_dual_snow_z");
+    Console.WriteLine("The original typed codec chose Snowflake for an old dual-backing identifier.");
+    return;
+}
+
+if(args is ["--new-dual"]) {
+    try {
+        CheckOldTypedCalls(codec, new OldDualId(new(61)), "old_dual_snow_z");
+    }
+    catch(AmbiguousImplementationException) {
+        Console.WriteLine("The unrecompiled dual-backing type needs an explicit typed codec implementation.");
+        return;
+    }
+
+    throw new InvalidOperationException("An old dual-backing type unexpectedly inferred a typed codec.");
+}
+
 CheckOldTypedCalls(codec, OldGeneratedId.From(new(61)), "abc_z");
 CheckOldTypedCalls(codec, new OldHandwrittenId(new(61)), "old_z");
 
@@ -39,4 +58,17 @@ internal readonly record struct OldGuidId(Guid Value) : IGuidIdentifier<OldGuidI
     public static OldGuidId FromGuid(Guid value) => new(value);
 
     public Guid ToGuid() => this.Value;
+}
+
+internal readonly record struct OldDualId(SnowflakeId Value) : ISnowflakeIdentifier<OldDualId>, IGuidIdentifier<OldDualId> {
+    static string ISnowflakeIdentifier<OldDualId>.Prefix => "old_dual_snow";
+    static string IGuidIdentifier<OldDualId>.Prefix => "old_dual_guid";
+
+    public static OldDualId From(SnowflakeId value) => new(value);
+
+    public static OldDualId New() => new(new(61));
+
+    public static OldDualId FromGuid(Guid value) => new(new(61));
+
+    public Guid ToGuid() => new("01890abc-1234-4def-8fed-123456789abc");
 }

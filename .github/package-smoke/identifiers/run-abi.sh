@@ -48,6 +48,7 @@ dotnet build LegacyConsumer/LegacyConsumer.csproj -c Release -o "$work/consumer"
     -p:IdentifierBaselinePackageVersion="$old_version"
 echo "Running against the original base package."
 dotnet "$work/consumer/LegacyConsumer.dll"
+dotnet "$work/consumer/LegacyConsumer.dll" --old-dual
 
 package="$(find "$new_feed" -maxdepth 1 -iname "Wiaoj.Identifiers.Abstractions.${new_version}.nupkg" -print -quit)"
 [[ -n "$package" ]]
@@ -56,3 +57,4 @@ unzip -p "$package" 'lib/net11.0/Wiaoj.Identifiers.Abstractions.dll' > "$work/ne
 mv "$work/new.dll" "$work/consumer/Wiaoj.Identifiers.Abstractions.dll"
 echo "Running the same, unrecompiled consumer with only the Identifier assembly swapped."
 dotnet "$work/consumer/LegacyConsumer.dll"
+dotnet "$work/consumer/LegacyConsumer.dll" --new-dual

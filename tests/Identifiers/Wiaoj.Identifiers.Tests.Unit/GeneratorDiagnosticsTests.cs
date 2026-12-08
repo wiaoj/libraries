@@ -38,6 +38,28 @@ public sealed class GeneratorDiagnosticsTests {
     private static string[] Ids(ImmutableArray<Diagnostic> diagnostics) => [.. diagnostics.Select(d => d.Id)];
 
     [Fact]
+    public void A_handwritten_dual_backing_requires_an_explicit_codec_choice() {
+        var (diagnostics, errors, _) = Run("""
+            using System;
+            using Wiaoj.Identifiers;
+            using Wiaoj.Primitives.Snowflake;
+
+            public readonly record struct DualId(SnowflakeId Value) : ISnowflakeIdentifier<DualId>, IGuidIdentifier<DualId> {
+                static string ISnowflakeIdentifier<DualId>.Prefix => "dual_snow";
+                static string IGuidIdentifier<DualId>.Prefix => "dual_guid";
+                public static DualId From(SnowflakeId value) => new(value);
+                public static DualId New() => default;
+                public static DualId FromGuid(Guid value) => default;
+                public Guid ToGuid() => default;
+            }
+            """);
+
+        Assert.Empty(diagnostics);
+        Assert.NotEmpty(errors);
+        Assert.All(errors, error => Assert.Equal("CS8705", error.Id));
+    }
+
+    [Fact]
     public void Raw_create_methods_already_declared_in_a_separate_partial_survive_without_controlling_the_codec() {
         const string contracts = """
             using Wiaoj.Identifiers;

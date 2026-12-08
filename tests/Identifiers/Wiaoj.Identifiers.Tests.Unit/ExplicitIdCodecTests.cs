@@ -46,6 +46,35 @@ public sealed class ExplicitIdCodecTests {
     }
 
     [Fact]
+    public void A_dual_contract_identifier_can_explicitly_select_its_typed_codec_backing() {
+        AssertRoundTrip(PlainIdCodec.Instance, new DualChoice(new(61)), "dual_snow_z");
+    }
+
+    private readonly record struct DualChoice(SnowflakeId Value) : ISnowflakeIdentifier<DualChoice>, IGuidIdentifier<DualChoice> {
+        static string ISnowflakeIdentifier<DualChoice>.Prefix => "dual_snow";
+        static string IGuidIdentifier<DualChoice>.Prefix => "dual_guid";
+        public static DualChoice From(SnowflakeId value) => new(value);
+        public static DualChoice New() => new(new(61));
+        public static DualChoice FromGuid(Guid value) => new(new(61));
+        public Guid ToGuid() => Guid.ParseExact(RawV4Text, "N");
+
+        static string ITypedIdentifier<DualChoice>.EncodeUsingCodec(IdCodec codec, DualChoice id) =>
+            codec.Encode("dual_snow", id.Value);
+
+        static bool ITypedIdentifier<DualChoice>.TryDecodeUsingCodec(IdCodec codec, ReadOnlySpan<char> text, out DualChoice id) {
+            bool valid = codec.TryDecode("dual_snow", text, out SnowflakeId value);
+            id = valid ? From(value) : default;
+            return valid;
+        }
+
+        static bool ITypedIdentifier<DualChoice>.TryDecodeUsingCodec(IdCodec codec, ReadOnlySpan<byte> text, out DualChoice id) {
+            bool valid = codec.TryDecode("dual_snow", text, out SnowflakeId value);
+            id = valid ? From(value) : default;
+            return valid;
+        }
+    }
+
+    [Fact]
     public void Raw_guid_factories_validate_the_kind_and_return_default_on_rejection() {
         Guid v4 = Guid.ParseExact(RawV4Text, "N");
         Guid v7 = Guid.ParseExact(RawV7Text, "N");
