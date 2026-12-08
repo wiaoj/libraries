@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -122,12 +124,70 @@ public sealed class GeneratedDocumentTests {
         JsonElement hostShape = ResponseField(partner.RootElement, "/external", "get", "shape");
         Assert.Equal("integer", hostShape.GetProperty("type").GetString());
         Assert.Equal("int64", hostShape.GetProperty("format").GetString());
+        JsonElement hostEnum = ResponseField(partner.RootElement, "/external", "get", "choice");
+        Assert.False(hostEnum.TryGetProperty("type", out _));
+        Assert.Equal(7, hostEnum.GetProperty("enum")[0].GetInt32());
 
         using JsonDocument actual = JsonDocument.Parse(await client.GetStringAsync("/external", ct));
         foreach(string name in new[] { "unrelated", "replacement", "perProperty" }) {
             Assert.False(ResponseField(enabled.RootElement, "/external", "get", name).TryGetProperty("type", out _));
             Assert.Equal(7, actual.RootElement.GetProperty(name).GetInt32());
         }
+    }
+
+    [Fact]
+    public async Task Nullable_values_do_not_make_required_components_nullable_in_other_document_versions() {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        await using WebApplication app = await StartAsync(ct);
+        using HttpClient client = CreateClient(app);
+        using JsonDocument partner = await DocumentAsync(client, "partner", ct);
+        using JsonDocument inline = await DocumentAsync(client, "inline", ct);
+        JsonElement v3 = partner.RootElement;
+        JsonElement noRefs = inline.RootElement;
+        AssertIdentifierString(ResponseField(v3, "/orders", "post", "versioned"));
+        AssertIdentifierString(ResponseField(noRefs, "/orders", "post", "versioned"));
+
+        JsonElement nullableRef = ResponseField(v3, "/orders/{id}", "get", "query");
+        Assert.Contains(nullableRef.GetProperty("oneOf").EnumerateArray(), part =>
+            part.TryGetProperty("nullable", out JsonElement flag) && flag.GetBoolean());
+        Assert.Contains(nullableRef.GetProperty("oneOf").EnumerateArray(), part =>
+            Resolve(v3, part).TryGetProperty("type", out JsonElement type) && type.GetString() == "string");
+        AssertStringOrNull(ResponseField(noRefs, "/orders", "post", "optional"));
+        AssertStringOrNull(ResponseField(noRefs, "/orders/{id}", "get", "query"));
+
+        JsonElement array = ResponseSchema(noRefs, "/nullable-items", "get");
+        AssertStringOrNull(Resolve(noRefs, array.GetProperty("items")));
+        JsonElement nullableResponse = ResponseSchema(noRefs, "/nullable-result", "get");
+        AssertNullableReferenceOrInline(noRefs, nullableResponse);
+        AssertNullableReferenceOrInline(noRefs, Resolve(noRefs, ContentSchema(
+            Operation(noRefs, "/nullable-body", "post").GetProperty("requestBody"))));
+        using JsonDocument standard = await DocumentAsync(client, "v1", ct);
+        AssertNullableReferenceOrInline(standard.RootElement, ResponseSchema(standard.RootElement, "/nullable-result", "get"));
+        AssertNullableReferenceOrInline(standard.RootElement, Resolve(standard.RootElement, ContentSchema(
+            Operation(standard.RootElement, "/nullable-body", "post").GetProperty("requestBody"))));
+        AssertStringOrNull(Resolve(standard.RootElement, ResponseSchema(standard.RootElement, "/nullable-items", "get").GetProperty("items")));
+        using JsonDocument items = JsonDocument.Parse(await client.GetStringAsync("/nullable-items", ct));
+        Assert.Equal(V7Text, items.RootElement[0].GetString());
+        Assert.Equal(JsonValueKind.Null, items.RootElement[1].ValueKind);
+        using HttpResponseMessage nullBody = await client.PostAsJsonAsync<VersionedId?>("/nullable-body", null, ct);
+        Assert.Equal(HttpStatusCode.OK, nullBody.StatusCode);
+        Assert.True(await nullBody.Content.ReadFromJsonAsync<bool>(ct));
+    }
+
+    private static void AssertNullableReferenceOrInline(JsonElement root, JsonElement schema) {
+        if(schema.TryGetProperty("oneOf", out JsonElement alternatives)) {
+            string?[] types = alternatives.EnumerateArray().Select(part => Resolve(root, part).GetProperty("type").GetString()).ToArray();
+            Assert.Equal(new[] { "null", "string" }, types.Order(StringComparer.Ordinal));
+        }
+        else {
+            AssertStringOrNull(schema);
+        }
+    }
+
+    private static void AssertStringOrNull(JsonElement schema) {
+        Assert.True(schema.TryGetProperty("type", out JsonElement type), schema.GetRawText());
+        string?[] types = type.EnumerateArray().Select(part => part.GetString()).ToArray();
+        Assert.Equal(new[] { "null", "string" }, types.Order(StringComparer.Ordinal));
     }
 
     private static async Task<WebApplication> StartAsync(CancellationToken ct) {
@@ -137,6 +197,11 @@ public sealed class GeneratedDocumentTests {
         builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.Converters.Add(new NumberConverter<HostConvertedId>()));
         builder.Services.AddOpenApi(options => options.AddWiaojIdentifiers());
         builder.Services.AddOpenApi("baseline", options => options.ShouldInclude = _ => true);
+        builder.Services.AddOpenApi("inline", options => {
+            options.ShouldInclude = _ => true;
+            options.CreateSchemaReferenceId = _ => null;
+            options.AddWiaojIdentifiers();
+        });
         builder.Services.AddOpenApi("partner", options => {
             options.ShouldInclude = _ => true;
             options.OpenApiVersion = OpenApiSpecVersion.OpenApi3_0;
@@ -148,6 +213,8 @@ public sealed class GeneratedDocumentTests {
                     schema.Type = JsonSchemaType.Integer;
                     schema.Format = "int64";
                 }
+                if(context.JsonTypeInfo.Type == typeof(HostEnumId))
+                    schema.Enum = [JsonValue.Create(7)];
                 return Task.CompletedTask;
             });
             options.AddWiaojIdentifiers();
@@ -170,7 +237,11 @@ public sealed class GeneratedDocumentTests {
         app.MapGet("/sample", () => TypedResults.Ok(new OrderBody(OrderId.FromGuid(Guid.Parse(RawGuid)),
             VersionedId.FromGuid(Guid.Parse("01900000-0000-7000-8000-000000000001")),
             TicketId.From(new(61)), ProtectedTicketId.From(new(61)), Guid.Parse(RawGuid))));
-        app.MapGet("/external", () => TypedResults.Ok(new ExternalBody(HostShapeId.From(new(7)),
+        app.MapGet("/nullable-items", () => TypedResults.Ok<VersionedId?[]>([
+            VersionedId.FromGuid(Guid.Parse("01900000-0000-7000-8000-000000000001")), null]));
+        app.MapGet("/nullable-result", () => TypedResults.Ok<VersionedId?>(null));
+        app.MapPost("/nullable-body", ([FromBody] VersionedId? input) => TypedResults.Ok(input is null));
+        app.MapGet("/external", () => TypedResults.Ok(new ExternalBody(HostShapeId.From(new(7)), HostEnumId.From(new(7)),
             new Unrelated(), HostConvertedId.From(new(7)), PropertyConvertedId.From(new(7)))));
         try {
             await app.StartAsync(ct);
@@ -194,9 +265,11 @@ public sealed class GeneratedDocumentTests {
     private static JsonElement ContentSchema(JsonElement body) =>
         body.GetProperty("content").GetProperty("application/json").GetProperty("schema");
     private static JsonElement ResponseField(JsonElement root, string path, string verb, string field) {
-        JsonElement response = Operation(root, path, verb).GetProperty("responses").GetProperty("200");
-        return Resolve(root, Resolve(root, ContentSchema(response)).GetProperty("properties").GetProperty(field));
+        return Resolve(root, ResponseSchema(root, path, verb).GetProperty("properties").GetProperty(field));
     }
+
+    private static JsonElement ResponseSchema(JsonElement root, string path, string verb) =>
+        Resolve(root, ContentSchema(Operation(root, path, verb).GetProperty("responses").GetProperty("200")));
     private static JsonElement Resolve(JsonElement root, JsonElement schema) {
         const string prefix = "#/components/schemas/";
         return schema.TryGetProperty("$ref", out JsonElement reference) && reference.GetString() is { } value &&
@@ -221,13 +294,15 @@ public readonly partial record struct TicketId;
 public readonly partial record struct ProtectedTicketId;
 [Identifier("shape", Codec = IdentifierCodec.Plain)]
 public readonly partial record struct HostShapeId;
+[Identifier("choice", Codec = IdentifierCodec.Plain)]
+public readonly partial record struct HostEnumId;
 [Identifier("replaced", Codec = IdentifierCodec.Plain)]
 public readonly partial record struct HostConvertedId;
 [Identifier("property", Codec = IdentifierCodec.Plain)]
 public readonly partial record struct PropertyConvertedId;
 public sealed record RouteResult(OrderId Id, VersionedId? Query);
 public sealed record OrderBody(OrderId Order, VersionedId Versioned, TicketId Ticket, ProtectedTicketId Protected, Guid Raw, OrderId? Optional = null);
-public sealed record ExternalBody(HostShapeId Shape, Unrelated Unrelated, HostConvertedId Replacement,
+public sealed record ExternalBody(HostShapeId Shape, HostEnumId Choice, Unrelated Unrelated, HostConvertedId Replacement,
     [property: JsonConverter(typeof(NumberConverter<PropertyConvertedId>))] PropertyConvertedId PerProperty);
 [JsonConverter(typeof(NumberConverter<Unrelated>))]
 public readonly record struct Unrelated;
