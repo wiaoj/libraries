@@ -31,6 +31,37 @@ internal static class IdentifierEmitter {
         string description = isGuid ? "GUID" : "Snowflake";
         string debuggerValue = "{Prefix,nq}: {" + comparisonValue + "}";
         string emptyDescription = isGuid ? "empty" : "zero";
+        string guidTryFromBody = $$"""
+{
+        if(value == {{guid}}.Empty{{(isStrict ? " || value.Version != 7" : "")}}) {
+            identifier = default;
+            return false;
+        }
+
+        identifier = new({{parsedValue}});
+        return true;
+    }
+""";
+        string rawTryFrom = target.HasRawTryFromCollision ? "" : isGuid ? $$"""
+
+    /// <summary>Attempts to create an identifier from a non-empty raw GUID accepted by this identifier kind.</summary>
+    public static bool TryFromGuid({{guid}} value, out {{name}} identifier) {{guidTryFromBody}}
+""" : $$"""
+
+    /// <summary>Attempts to create an identifier from a non-empty raw Snowflake value.</summary>
+    public static bool TryFromSnowflake({{snowflake}} value, out {{name}} identifier) {
+        if(value.Value == 0) {
+            identifier = default;
+            return false;
+        }
+
+        identifier = new(value);
+        return true;
+    }
+""";
+        // A consumer's pre-existing public method never controls explicit codec validation.
+        string guidCodecTryFrom = target.HasRawTryFromCollision ? guidTryFromBody : "=> TryFromGuid(value, out identifier);";
+
         string valueMembers = isGuid ? $$"""
 
     /// <summary>Gets the underlying {{description}}.</summary>
@@ -41,6 +72,8 @@ internal static class IdentifierEmitter {
 
     /// <summary>Creates an identifier from its raw GUID, validating the identifier kind.</summary>
     public static {{name}} FromGuid({{guid}} value) => new({{parsedValue}});
+
+    static bool global::Wiaoj.Identifiers.{{interfaceName}}<{{name}}>.TryFromGuid({{guid}} value, out {{name}} identifier) {{guidCodecTryFrom}}
 
     private static {{valueType}} ValidateValue({{valueType}} value) {
         if({{(isStrict ? "value.ToGuid()" : "value")}} == {{guid}}.Empty) {
@@ -100,6 +133,7 @@ internal static class IdentifierEmitter {
     static string global::Wiaoj.Identifiers.{{interfaceName}}<{{name}}>.Prefix => Prefix;
 
 {{valueMembers}}
+{{rawTryFrom}}
 {{alternateComparer}}
     /// <summary>The identifier whose value is {{emptyDescription}}.</summary>
     public static readonly {{name}} Empty = default;

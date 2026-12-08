@@ -233,26 +233,17 @@ public abstract class IdCodec {
         return this.TryDecode(prefix, chars, out value);
     }
 
-    /// <summary>Returns <paramref name="id"/> as text.</summary>
-    /// <typeparam name="TId">The identifier type.</typeparam>
-    /// <param name="id">The identifier.</param>
-    /// <returns>The text.</returns>
-    public string Encode<TId>(TId id) where TId : struct, ISnowflakeIdentifier<TId> => this.Encode(TId.Prefix, id.Value);
+    /// <summary>Writes a typed identifier using this codec, without falling back to another codec.</summary>
+    /// <exception cref="NotSupportedException">This codec does not support the identifier's kind.</exception>
+    public string Encode<TId>(TId id) where TId : struct, ITypedIdentifier<TId> => TId.EncodeUsingCodec(this, id);
 
-    /// <summary>Reads an identifier of type <typeparamref name="TId"/> from <paramref name="text"/>.</summary>
-    /// <typeparam name="TId">The identifier type.</typeparam>
-    /// <param name="text">The text.</param>
-    /// <param name="id">The identifier when the text is valid.</param>
-    /// <returns><see langword="true"/> when the text is valid.</returns>
-    public bool TryDecode<TId>(ReadOnlySpan<char> text, out TId id) where TId : struct, ISnowflakeIdentifier<TId> {
-        if(this.TryDecode(TId.Prefix, text, out SnowflakeId value)) {
-            id = TId.From(value);
-            return true;
-        }
+    /// <summary>Reads a typed identifier from text with this codec, preserving its prefix and kind validation.</summary>
+    public bool TryDecode<TId>(ReadOnlySpan<char> text, out TId id) where TId : struct, ITypedIdentifier<TId> =>
+        TId.TryDecodeUsingCodec(this, text, out id);
 
-        id = default;
-        return false;
-    }
+    /// <summary>Reads a typed identifier from ASCII UTF-8 using this codec.</summary>
+    public bool TryDecode<TId>(ReadOnlySpan<byte> utf8Text, out TId id) where TId : struct, ITypedIdentifier<TId> =>
+        TId.TryDecodeUsingCodec(this, utf8Text, out id);
 
     /// <summary>
     /// Returns the payload after <paramref name="prefix"/> and the separator; <paramref name="matched"/> is

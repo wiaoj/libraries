@@ -3,6 +3,7 @@
   <ItemGroup>
     <PackageReference Include="coverlet.MTP" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" />
     <PackageReference Include="Microsoft.AspNetCore.TestHost" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="xunit.v3" />
@@ -10,6 +11,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\..\src\Identifiers\Wiaoj.Identifiers\Wiaoj.Identifiers.csproj" />
+    <ProjectReference Include="..\..\..\src\Identifiers\Wiaoj.Identifiers.CodeFixes\Wiaoj.Identifiers.CodeFixes.csproj" />
     <!-- As an analyzer, so the identifiers declared in these tests are generated; as a reference, to drive the generator directly. -->
     <ProjectReference Include="..\..\..\src\Identifiers\Wiaoj.Identifiers.Generators\Wiaoj.Identifiers.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="true" />
   </ItemGroup>
