@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/identifier-native-aot.yml'
       - '.github/package-smoke/identifiers/**'
+      - '.github/package-smoke/identifier-openapi/**'
       - 'src/Identifiers/**'
       - 'src/Extensions/Primitives/**'
       - 'src/Preconditions/**'
@@ -58,3 +59,9 @@ jobs:
       - name: Run a consumer compiled against the base package without rebuilding it
         if: github.event_name == 'pull_request'
         run: bash .github/package-smoke/identifiers/run-abi.sh .identifier-abi-base "$RUNNER_TEMP/id-feed" "$SMOKE_VERSION"
+      - name: Pack and run the optional OpenAPI adapter from NuGet
+        shell: bash
+        run: |
+          dotnet pack src/Identifiers/Wiaoj.Identifiers.OpenApi/Wiaoj.Identifiers.OpenApi.csproj \
+            -c Release -o "$RUNNER_TEMP/id-feed" -p:PackageVersion="$SMOKE_VERSION" -p:GeneratePackageOnBuild=false
+          bash .github/package-smoke/identifier-openapi/run.sh "$RUNNER_TEMP/id-feed" "$SMOKE_VERSION"

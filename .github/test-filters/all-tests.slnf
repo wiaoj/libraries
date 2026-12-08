@@ -18,6 +18,7 @@
       "tests/Idempotency/Wiaoj.Idempotency.Redis.Tests.Integration/Wiaoj.Idempotency.Redis.Tests.Integration.csproj",
       "tests/Idempotency/Wiaoj.Idempotency.Tests.Unit/Wiaoj.Idempotency.Tests.Unit.csproj",
       "tests/Identifiers/Wiaoj.Identifiers.EntityFrameworkCore.Tests.Integration/Wiaoj.Identifiers.EntityFrameworkCore.Tests.Integration.csproj",
+      "tests/Identifiers/Wiaoj.Identifiers.OpenApi.Tests.Integration/Wiaoj.Identifiers.OpenApi.Tests.Integration.csproj",
       "tests/Identifiers/Wiaoj.Identifiers.Security.Tests.Unit/Wiaoj.Identifiers.Security.Tests.Unit.csproj",
       "tests/Identifiers/Wiaoj.Identifiers.Tests.Unit/Wiaoj.Identifiers.Tests.Unit.csproj",
       "tests/LoadBalancing/Wiaoj.LoadBalancing.Testing.Tests.Unit/Wiaoj.LoadBalancing.Testing.Tests.Unit.csproj",

@@ -42,3 +42,6 @@ src/Identifiers/Wiaoj.Identifiers.CodeFixes/Wiaoj.Identifiers.CodeFixes.csproj
 src/experiments/Sketches/CountMinSketch/Wiaoj.Experiments.CountMinSketch.csproj
 src/experiments/Sketches/HyperLogLog/Wiaoj.Sketches.HyperLogLog.Verifier.csproj
 src/experiments/Sketches/Wiaoj.Sketches.csproj
+
+# Opt-in identifier OpenAPI adapter: local package validation before release.
+src/Identifiers/Wiaoj.Identifiers.OpenApi/Wiaoj.Identifiers.OpenApi.csproj

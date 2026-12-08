@@ -176,6 +176,10 @@ accessibility. It does not rewrite classes, split declarations, members, primary
 constructors, or other shapes that may require a design decision. The provider
 ships in the Abstractions package as an IDE asset, not a runtime dependency.
 
+## OpenAPI
+
+The optional [Wiaoj.Identifiers.OpenApi](../Wiaoj.Identifiers.OpenApi/README.md) adapter documents identifiers as prefixed strings in JSON request and response schemas. It does not change request binding or serialization.
+
 ## Upgrading generic Snowflake code
 
 Replace `IIdentifier<TSelf>` with `ISnowflakeIdentifier<TSelf>` in generic constraints

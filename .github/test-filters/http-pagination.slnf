@@ -11,6 +11,7 @@
       "tests/Pagination/Wiaoj.Pagination.Signing.Tests.Unit/Wiaoj.Pagination.Signing.Tests.Unit.csproj",
       "tests/Pagination/Wiaoj.Pagination.Tests.Unit/Wiaoj.Pagination.Tests.Unit.csproj",
       "tests/Pagination/Wiaoj.Pagination.AspNetCore.Tests.Unit/Wiaoj.Pagination.AspNetCore.Tests.Unit.csproj",
+      "tests/Identifiers/Wiaoj.Identifiers.OpenApi.Tests.Integration/Wiaoj.Identifiers.OpenApi.Tests.Integration.csproj",
       "tests/Pagination/Wiaoj.Pagination.OpenApi.Tests.Unit/Wiaoj.Pagination.OpenApi.Tests.Unit.csproj",
       "tests/Pagination/Wiaoj.Pagination.OpenApi.Tests.Integration/Wiaoj.Pagination.OpenApi.Tests.Integration.csproj",
       "tests/Pagination/Wiaoj.Pagination.EntityFrameworkCore.Tests.Integration/Wiaoj.Pagination.EntityFrameworkCore.Tests.Integration.csproj",
