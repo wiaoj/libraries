@@ -129,6 +129,53 @@ For GUID/GUID v7 types declared with `Codec = IdentifierCodec.Plain`, use
 `GetAlternateLookup<ReadOnlySpan<char>>()`. Text lookup accepts only the same
 canonical spelling as normal parsing. The comparer never uses the host's current codec.
 
+## Creating an identifier from a raw value
+
+Use the generated `TryFromGuid(Guid, out TId)` to create a Guid or GuidV7
+identifier without exceptions on invalid input. Both reject `Guid.Empty`;
+GuidV7 also rejects GUIDs whose version is not 7. Use
+`TryFromSnowflake(SnowflakeId, out TId)` for a nonzero raw Snowflake ID.
+These factories assign `default` to their output on rejection. Snowflake's old
+`From` and wire decoders still support the zero/empty sentinel for compatibility.
+If a partial type already declares a conflicting factory, the generator leaves
+that member alone; typed codec validation still follows the identifier kind.
+
+## Passing a codec explicitly
+
+Generated `Parse` and `ToString` follow the identifier's configured policy.
+Use a codec instance directly when the caller needs to select the codec. Typed
+overloads take the prefix from the ID type; a caller does not have to retype it.
+
+```csharp
+[Identifier("order", Kind = IdentifierKind.GuidV7)]
+public readonly partial record struct OrderId;
+```
+
+```csharp
+IdCodec codec = PlainIdCodec.Instance;
+OrderId id = OrderId.New();
+string text = codec.Encode(id);
+bool parsed = codec.TryDecode(text.AsSpan(), out OrderId fromText);
+bool parsedUtf8 = codec.TryDecode(Encoding.UTF8.GetBytes(text), out OrderId fromUtf8);
+```
+
+The same typed `Encode` and `TryDecode` methods work for Guid, GuidV7 and
+Snowflake IDs through `ITypedIdentifier<TId>`. The typed decoder checks the
+prefix and validates GuidV7 just like the generated parser. Explicit methods
+never fall back to the ambient or plain codec when the passed codec does not
+support GUIDs. The existing raw `EncodeGuid(prefix, Guid)` and
+`TryDecodeGuid(prefix, text, out Guid)` APIs remain available. Identifier text
+is canonical; it does not vary with culture or custom numeric format providers.
+
+## IDE Quick Fix
+
+On diagnostic `WIAOJID002`, a Roslyn IDE that loads package code fixes offers
+**Use readonly partial record struct** for simple empty, top-level declarations.
+The fix preserves the identifier attribute, the declared name, comments, and
+accessibility. It does not rewrite classes, split declarations, members, primary
+constructors, or other shapes that may require a design decision. The provider
+ships in the Abstractions package as an IDE asset, not a runtime dependency.
+
 ## OpenAPI
 
 The optional [Wiaoj.Identifiers.OpenApi](../Wiaoj.Identifiers.OpenApi/README.md) adapter documents identifiers as prefixed strings in JSON request and response schemas. It does not change request binding or serialization.
@@ -138,7 +185,15 @@ The optional [Wiaoj.Identifiers.OpenApi](../Wiaoj.Identifiers.OpenApi/README.md)
 Replace `IIdentifier<TSelf>` with `ISnowflakeIdentifier<TSelf>` in generic constraints
 and hand-written implementations. This is a breaking API rename, not a change to
 `[Identifier]`, the default Snowflake kind, existing serialized text, or stored values.
-There is no common base interface; the two contracts expose different underlying values.
+The backing-kind contracts still expose different underlying values. Use
+`ITypedIdentifier<TSelf>` for generic code that only calls the codec. Hand-written
+implementations of exactly one of `ISnowflakeIdentifier<TSelf>` or
+`IGuidIdentifier<TSelf>` do not need to add codec dispatch methods. A single
+hand-written type implementing **both** contracts previously used the Snowflake
+route for typed codec calls. It now needs to explicitly implement the three
+`ITypedIdentifier<TSelf>` codec methods to select a backing, then be recompiled.
+A plain `default` literal as the text argument is also ambiguous with both span
+overloads; use a typed empty span when that input is intended.
 
 ## Declaring identifiers
 
@@ -158,14 +213,6 @@ The generator reports these as compile errors:
 | Supported identifier kind | `WIAOJID005` |
 
 For Snowflake identifiers the database stores the underlying numeric value, never the codec text. For Entity Framework Core, [Wiaoj.Identifiers.EntityFrameworkCore](../Wiaoj.Identifiers.EntityFrameworkCore/README.md) maps identifiers to `bigint` columns and generates keys.
-
-## Replacing `OpaqueId`
-
-`Wiaoj.Primitives.OpaqueId` and its obfuscators were removed: they looked like encryption but weren't. To migrate:
-
-1. **Declare a type:** create an `[Identifier("…")]` type for each kind of identifier.
-2. **Register a codec:** call `AddIdentifiers().UseAesCodec()` with a new random key.
-3. **Plan for the text change:** existing public identifier strings change, because the construction and the key are different. Store and compare `Value`, never the text.
 
 ## GUID-backed identifiers
 

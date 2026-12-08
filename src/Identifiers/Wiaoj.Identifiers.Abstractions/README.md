@@ -19,7 +19,7 @@ The source generator is included, so declaring identifiers needs nothing else.
 
 ## What is here
 
-- **Declaring:** `[Identifier("…")]`, `ISnowflakeIdentifier<TSelf>` for Snowflake, `IGuidIdentifier<TSelf>` for GUID and GUID v7, and the source generator with its diagnostics `WIAOJID001`–`WIAOJID006`.
+- **Declaring:** `[Identifier("…")]`, `ISnowflakeIdentifier<TSelf>` for Snowflake, `IGuidIdentifier<TSelf>` for GUID and GUID v7, `ITypedIdentifier<TSelf>` for shared generic codec calls, and the source generator with its diagnostics `WIAOJID001`–`WIAOJID006`.
 - **Codecs:** `IdCodec` (`Current`, `Install`, `Override`), `PlainIdCodec` and `AesIdCodec`.
 
 **Dependencies:** `Wiaoj.Primitives` (for `SnowflakeId`) and `Wiaoj.Preconditions`.

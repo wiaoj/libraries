@@ -1,4 +1,6 @@
 using System.Collections.Immutable;
+using System.Reflection;
+using System.Runtime.Loader;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Wiaoj.Identifiers.Generators;
@@ -34,6 +36,96 @@ public sealed class GeneratorDiagnosticsTests {
     }
 
     private static string[] Ids(ImmutableArray<Diagnostic> diagnostics) => [.. diagnostics.Select(d => d.Id)];
+
+    [Fact]
+    public void A_handwritten_dual_backing_requires_an_explicit_codec_choice() {
+        var (diagnostics, errors, _) = Run("""
+            using System;
+            using Wiaoj.Identifiers;
+            using Wiaoj.Primitives.Snowflake;
+
+            public readonly record struct DualId(SnowflakeId Value) : ISnowflakeIdentifier<DualId>, IGuidIdentifier<DualId> {
+                static string ISnowflakeIdentifier<DualId>.Prefix => "dual_snow";
+                static string IGuidIdentifier<DualId>.Prefix => "dual_guid";
+                public static DualId From(SnowflakeId value) => new(value);
+                public static DualId New() => default;
+                public static DualId FromGuid(Guid value) => default;
+                public Guid ToGuid() => default;
+            }
+            """);
+
+        Assert.Empty(diagnostics);
+        Assert.NotEmpty(errors);
+        Assert.All(errors, error => Assert.Equal("CS8705", error.Id));
+    }
+
+    [Fact]
+    public void Raw_create_methods_already_declared_in_a_separate_partial_survive_without_controlling_the_codec() {
+        const string contracts = """
+            using Wiaoj.Identifiers;
+            [Identifier("custom_guid", Kind = IdentifierKind.GuidV7)]
+            public readonly partial record struct CustomGuidId;
+            [Identifier("custom_snow")]
+            public readonly partial record struct CustomSnowflakeId;
+            """;
+        const string extensions = """
+            using System;
+            using Wiaoj.Identifiers;
+            using RawGuid = System.Guid;
+            using RawSnow = Wiaoj.Primitives.Snowflake.SnowflakeId;
+
+            public readonly partial record struct CustomGuidId {
+                public static bool TryFromGuid(RawGuid input, out CustomGuidId id) {
+                    id = default;
+                    return input.Version == 4;
+                }
+            }
+
+            public readonly partial record struct CustomSnowflakeId {
+                public static bool TryFromSnowflake(RawSnow input, out CustomSnowflakeId id) {
+                    id = default;
+                    return false;
+                }
+            }
+
+            public static class Consumer {
+                public static bool Check() {
+                    var codec = PlainIdCodec.Instance;
+                    return CustomGuidId.TryFromGuid(new RawGuid("01890abc-1234-4def-8fed-123456789abc"), out _) &&
+                        !codec.TryDecode("custom_guid_01890abc12344def8fed123456789abc", out CustomGuidId _) &&
+                        codec.TryDecode("custom_guid_01890abc12347def8fed123456789abc"u8, out CustomGuidId good) &&
+                        good.ToGuid().Version == 7 &&
+                        !CustomSnowflakeId.TryFromSnowflake(new RawSnow(61), out _) &&
+                        codec.TryDecode("custom_snow_z"u8, out CustomSnowflakeId snow) && snow.Value.Value == 61;
+                }
+            }
+            """;
+
+        var parse = new CSharpParseOptions(LanguageVersion.Latest);
+        CSharpCompilation compilation = CSharpCompilation.Create("TestRawIdentifierCollisions",
+            [CSharpSyntaxTree.ParseText(contracts, parse, "Contracts.cs"),
+             CSharpSyntaxTree.ParseText(extensions, parse, "Extensions.cs")],
+            References, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var ct = TestContext.Current.CancellationToken;
+        CSharpGeneratorDriver.Create([new IdentifierGenerator().AsSourceGenerator()], parseOptions: parse)
+            .RunGeneratorsAndUpdateCompilation(compilation, out Compilation output, out var diagnostics, ct);
+        Assert.Empty(diagnostics);
+        using MemoryStream dll = new();
+        var emit = output.Emit(dll, cancellationToken: ct);
+        Assert.True(emit.Success, string.Join(Environment.NewLine, emit.Diagnostics));
+        dll.Position = 0;
+
+        AssemblyLoadContext load = new("identifier-factory-overlap", isCollectible: true);
+        try {
+            Assembly assembly = load.LoadFromStream(dll);
+            MethodInfo? method = assembly.GetType("Consumer")?.GetMethod("Check");
+            Assert.NotNull(method);
+            Assert.True(Assert.IsType<bool>(method.Invoke(null, null)));
+        }
+        finally {
+            load.Unload();
+        }
+    }
 
     [Fact]
     public void Should_Generate_Code_That_Compiles_For_Valid_Identifiers() {

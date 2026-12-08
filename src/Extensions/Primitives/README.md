@@ -93,7 +93,7 @@ UnixTimestamp creationTime = internalId.ToUnixTimestamp();
 ```
 
 ### Public identifiers
-`OpaqueId` and the `Wiaoj.Primitives.Obfuscation` namespace have been removed. Their obfuscators looked like encryption but were not: the keys came straight from the seed's first bytes, the ciphers were custom, and nothing detected a forged value. Strongly typed, prefixed public identifiers, with a plain or AES-encrypted form, are moving to `Wiaoj.Identifiers`.
+For strongly typed, prefixed public identifiers, see [Wiaoj.Identifiers](../../Identifiers/Wiaoj.Identifiers/README.md).
 
 ### NanoId
 For completely random, highly collision-resistant public identifiers.

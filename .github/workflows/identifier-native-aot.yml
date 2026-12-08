@@ -28,6 +28,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Check out the pre-unification binary baseline
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          # The fixture deliberately compiles a pre-unification dual-backing type.
+          # Using the moving PR base would stop compiling it after this change merges.
+          ref: f212e2139a71d8bc8af324640c1585bef73fb48b
+          path: .identifier-abi-base
+          persist-credentials: false
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
           global-json-file: global.json
@@ -47,6 +56,9 @@ jobs:
           done
       - name: Publish and run a clean package-only consumer
         run: bash .github/package-smoke/identifiers/run.sh "$RUNNER_TEMP/id-feed" "$SMOKE_VERSION"
+      - name: Run a consumer compiled against the base package without rebuilding it
+        if: github.event_name == 'pull_request'
+        run: bash .github/package-smoke/identifiers/run-abi.sh .identifier-abi-base "$RUNNER_TEMP/id-feed" "$SMOKE_VERSION"
       - name: Pack and run the optional OpenAPI adapter from NuGet
         shell: bash
         run: |

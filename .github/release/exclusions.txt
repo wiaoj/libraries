@@ -35,6 +35,9 @@ src/Webhooks/Wiaoj.Webhooks.Testing/Wiaoj.Webhooks.Testing.csproj
 src/Webhooks/Wiaoj.Webhooks.Transports.InMemory/Wiaoj.Webhooks.Transports.InMemory.csproj
 src/Webhooks/Wiaoj.Webhooks/Wiaoj.Webhooks.csproj
 
+# IDE-only assembly embedded in Wiaoj.Identifiers.Abstractions, not a standalone package.
+src/Identifiers/Wiaoj.Identifiers.CodeFixes/Wiaoj.Identifiers.CodeFixes.csproj
+
 # Standalone sketch verifier: not a shipping package.
 src/experiments/Sketches/CountMinSketch/Wiaoj.Experiments.CountMinSketch.csproj
 src/experiments/Sketches/HyperLogLog/Wiaoj.Sketches.HyperLogLog.Verifier.csproj

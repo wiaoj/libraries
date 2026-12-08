@@ -18,15 +18,20 @@ public sealed class IdentifierGenerator : IIncrementalGenerator {
     private const int MaxPrefixLength = 32;
 
     public void Initialize(IncrementalGeneratorInitializationContext context) {
-        IncrementalValuesProvider<IdentifierTarget> targets = context.SyntaxProvider.ForAttributeWithMetadataName(
+        var inspections = context.SyntaxProvider.ForAttributeWithMetadataName(
             AttributeName,
             static (node, _) => node is TypeDeclarationSyntax,
             static (context, cancellationToken) => Inspect(context, cancellationToken));
 
-        context.RegisterSourceOutput(targets.Collect(), static (output, all) => Emit(output, all));
+        // A code fix needs the real source tree, not a reconstructed external-file location.
+        context.RegisterSourceOutput(inspections.Where(static inspected => inspected.WrongShapeLocation is not null),
+            static (output, inspected) => output.ReportDiagnostic(
+                Diagnostic.Create(Diagnostics.WrongShape, inspected.WrongShapeLocation, inspected.Target.Name)));
+        context.RegisterSourceOutput(inspections.Select(static (inspected, _) => inspected.Target).Collect(),
+            static (output, all) => Emit(output, all));
     }
 
-    private static IdentifierTarget Inspect(GeneratorAttributeSyntaxContext context, CancellationToken cancellationToken) {
+    private static (IdentifierTarget Target, Location? WrongShapeLocation) Inspect(GeneratorAttributeSyntaxContext context, CancellationToken cancellationToken) {
         INamedTypeSymbol symbol = (INamedTypeSymbol)context.TargetSymbol;
         AttributeData attribute = context.Attributes[0];
         string? prefix = attribute.ConstructorArguments.Length == 1 ? attribute.ConstructorArguments[0].Value as string : null;
@@ -63,14 +68,37 @@ public sealed class IdentifierGenerator : IIncrementalGenerator {
             diagnostics.Add(new DiagnosticInfo(Diagnostics.NestedOrGeneric, location, symbol.Name));
         }
 
-        if(!IsReadonlyPartialRecordStruct(symbol, cancellationToken)) {
-            diagnostics.Add(new DiagnosticInfo(Diagnostics.WrongShape, location, symbol.Name));
-        }
+        bool wrongShape = !IsReadonlyPartialRecordStruct(symbol, cancellationToken);
 
+        bool hasRawTryFromCollision = HasRawTryFromCollision(symbol, context.SemanticModel.Compilation, kind);
         string ns = symbol.ContainingNamespace.IsGlobalNamespace ? "" : symbol.ContainingNamespace.ToDisplayString();
         string accessibility = symbol.DeclaredAccessibility == Accessibility.Public ? "public" : "internal";
 
-        return new IdentifierTarget(ns, symbol.Name, accessibility, prefix ?? "", kind, codec, location, new EquatableArray<DiagnosticInfo>([.. diagnostics]));
+        return (new IdentifierTarget(ns, symbol.Name, accessibility, prefix ?? "", kind, codec, location, wrongShape, hasRawTryFromCollision,
+            new EquatableArray<DiagnosticInfo>([.. diagnostics])),
+            wrongShape ? ((TypeDeclarationSyntax)context.TargetNode).Identifier.GetLocation() : null);
+    }
+
+    // Check the merged type symbol, so aliases and members in other partial declarations are included.
+    private static bool HasRawTryFromCollision(INamedTypeSymbol symbol, Compilation compilation, IdentifierValueKind kind) {
+        bool snowflake = kind == IdentifierValueKind.Snowflake;
+        string name = snowflake ? "TryFromSnowflake" : "TryFromGuid";
+        INamedTypeSymbol? raw = compilation.GetTypeByMetadataName(
+            snowflake ? "Wiaoj.Primitives.Snowflake.SnowflakeId" : "System.Guid");
+
+        foreach(ISymbol member in symbol.GetMembers(name)) {
+            if(member is not IMethodSymbol method ||
+               (method.Arity == 0 && method.Parameters.Length == 2 &&
+                method.Parameters[0].RefKind == RefKind.None &&
+                // C# does not allow overloads that differ only by ref/out/in.
+                method.Parameters[1].RefKind != RefKind.None &&
+                SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, raw) &&
+                SymbolEqualityComparer.Default.Equals(method.Parameters[1].Type, symbol))) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Every declaration must be a <c>readonly partial record struct</c> with no parameter list of its own.</summary>
@@ -122,7 +150,7 @@ public sealed class IdentifierGenerator : IIncrementalGenerator {
             }
 
             // A struct the rules refuse gets no members: the diagnostic is the one error, not a cascade from invalid code.
-            if(target.Diagnostics.Count > 0 || !seen.Add(target.FullName)) {
+            if(target.WrongShape || target.Diagnostics.Count > 0 || !seen.Add(target.FullName)) {
                 continue;
             }
 
