@@ -129,6 +129,10 @@ For GUID/GUID v7 types declared with `Codec = IdentifierCodec.Plain`, use
 `GetAlternateLookup<ReadOnlySpan<char>>()`. Text lookup accepts only the same
 canonical spelling as normal parsing. The comparer never uses the host's current codec.
 
+## OpenAPI
+
+The optional [Wiaoj.Identifiers.OpenApi](../Wiaoj.Identifiers.OpenApi/README.md) adapter documents identifiers as prefixed strings in JSON request and response schemas. It does not change request binding or serialization.
+
 ## Upgrading generic Snowflake code
 
 Replace `IIdentifier<TSelf>` with `ISnowflakeIdentifier<TSelf>` in generic constraints

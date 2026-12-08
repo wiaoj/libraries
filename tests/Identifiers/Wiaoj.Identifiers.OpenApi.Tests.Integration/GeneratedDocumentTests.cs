@@ -1,0 +1,241 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.OpenApi;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.OpenApi;
+
+namespace Wiaoj.Identifiers.OpenApi.Tests.Integration;
+
+[Trait("Category", "Integration")]
+public sealed class GeneratedDocumentTests {
+    private const string RawGuid = "12345678-1234-4234-8234-1234567890ab";
+    private const string OrderText = "order_123456781234423482341234567890ab";
+    private const string V7Text = "versioned_01900000000070008000000000000001";
+
+    [Fact]
+    public async Task Request_and_response_schemas_describe_actual_json() {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        await using WebApplication app = await StartAsync(ct);
+        using HttpClient client = CreateClient(app);
+        using JsonDocument document = await DocumentAsync(client, "v1", ct);
+        JsonElement root = document.RootElement;
+        JsonElement post = Operation(root, "/orders", "post");
+        JsonElement request = Resolve(root, ContentSchema(post.GetProperty("requestBody")));
+        JsonElement response = Resolve(root, ContentSchema(post.GetProperty("responses").GetProperty("200")));
+        foreach(JsonElement schema in new[] { request, response }) {
+            JsonElement properties = schema.GetProperty("properties");
+            foreach(string name in new[] { "order", "versioned", "ticket", "protected" })
+                AssertIdentifierString(Resolve(root, properties.GetProperty(name)));
+            JsonElement raw = Resolve(root, properties.GetProperty("raw"));
+            Assert.Equal("string", raw.GetProperty("type").GetString());
+            Assert.Equal("uuid", raw.GetProperty("format").GetString());
+            JsonElement nullable = Resolve(root, properties.GetProperty("optional"));
+            if(nullable.TryGetProperty("oneOf", out JsonElement alternatives)) {
+                Assert.Contains(alternatives.EnumerateArray(), part => Resolve(root, part).GetProperty("type").GetString() == "null");
+                Assert.Contains(alternatives.EnumerateArray(), part => Resolve(root, part).GetProperty("type").GetString() == "string");
+            }
+            else {
+                string?[] types = nullable.GetProperty("type").EnumerateArray().Select(part => part.GetString()).ToArray();
+                Assert.Equal(new[] { "null", "string" }, types.Order(StringComparer.Ordinal));
+            }
+            Assert.DoesNotContain(schema.GetProperty("required").EnumerateArray(), p => p.GetString() == "optional");
+        }
+
+        using JsonDocument sample = JsonDocument.Parse(await client.GetStringAsync("/sample", ct));
+        JsonElement values = sample.RootElement;
+        Assert.Equal(OrderText, values.GetProperty("order").GetString());
+        Assert.Equal(V7Text, values.GetProperty("versioned").GetString());
+        Assert.Equal("ticket_z", values.GetProperty("ticket").GetString());
+        Assert.StartsWith("protected_", values.GetProperty("protected").GetString());
+        Assert.Equal(RawGuid, values.GetProperty("raw").GetString());
+        Assert.Equal(JsonValueKind.Null, values.GetProperty("optional").ValueKind);
+
+        Dictionary<string, JsonElement> body = values.EnumerateObject().ToDictionary(p => p.Name, p => p.Value);
+        foreach(bool withOptional in new[] { false, true }) {
+            if(withOptional)
+                body["optional"] = JsonSerializer.SerializeToElement(OrderText);
+            else
+                body.Remove("optional");
+            using HttpResponseMessage echo = await client.PostAsJsonAsync("/orders", body, ct);
+            Assert.Equal(HttpStatusCode.OK, echo.StatusCode);
+            using JsonDocument echoed = JsonDocument.Parse(await echo.Content.ReadAsStringAsync(ct));
+            foreach(string name in new[] { "order", "versioned", "ticket", "protected", "raw" })
+                Assert.Equal(values.GetProperty(name).GetString(), echoed.RootElement.GetProperty(name).GetString());
+            Assert.Equal(withOptional ? OrderText : null, echoed.RootElement.GetProperty("optional").GetString());
+        }
+        body["order"] = JsonSerializer.SerializeToElement(RawGuid);
+        using HttpResponseMessage wrongGuid = await client.PostAsJsonAsync("/orders", body, ct);
+        Assert.Equal(HttpStatusCode.BadRequest, wrongGuid.StatusCode);
+        body["order"] = values.GetProperty("order");
+        body["ticket"] = JsonSerializer.SerializeToElement(61);
+        using HttpResponseMessage numericTicket = await client.PostAsJsonAsync("/orders", body, ct);
+        Assert.Equal(HttpStatusCode.BadRequest, numericTicket.StatusCode);
+    }
+
+    [Fact]
+    public async Task Route_and_query_keep_the_framework_schema_and_binding() {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        await using WebApplication app = await StartAsync(ct);
+        using HttpClient client = CreateClient(app);
+        using JsonDocument enabled = await DocumentAsync(client, "v1", ct);
+        using JsonDocument baseline = await DocumentAsync(client, "baseline", ct);
+        JsonElement parameters = Operation(enabled.RootElement, "/orders/{id}", "get").GetProperty("parameters");
+        Assert.True(JsonElement.DeepEquals(parameters, Operation(baseline.RootElement, "/orders/{id}", "get").GetProperty("parameters")));
+        JsonElement id = parameters.EnumerateArray().Single(p => p.GetProperty("in").GetString() == "path");
+        JsonElement query = parameters.EnumerateArray().Single(p => p.GetProperty("in").GetString() == "query");
+        Assert.True(id.GetProperty("required").GetBoolean());
+        Assert.False(query.TryGetProperty("required", out JsonElement required) && required.GetBoolean());
+        AssertIdentifierString(id.GetProperty("schema"));
+        AssertIdentifierString(query.GetProperty("schema"));
+        using JsonDocument absent = JsonDocument.Parse(await client.GetStringAsync($"/orders/{OrderText}", ct));
+        Assert.Equal(OrderText, absent.RootElement.GetProperty("id").GetString());
+        Assert.Equal(JsonValueKind.Null, absent.RootElement.GetProperty("query").ValueKind);
+        using JsonDocument present = JsonDocument.Parse(await client.GetStringAsync($"/orders/{OrderText}?q={V7Text}", ct));
+        Assert.Equal(V7Text, present.RootElement.GetProperty("query").GetString());
+        using HttpResponseMessage malformed = await client.GetAsync($"/orders/{OrderText}?q={RawGuid}", ct);
+        Assert.Equal(HttpStatusCode.BadRequest, malformed.StatusCode);
+    }
+
+    [Fact]
+    public async Task Named_documents_preserve_host_options_transformers_and_converter_overrides() {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        await using WebApplication app = await StartAsync(ct);
+        using HttpClient client = CreateClient(app);
+        using JsonDocument enabled = await DocumentAsync(client, "v1", ct);
+        using JsonDocument baseline = await DocumentAsync(client, "baseline", ct);
+        using JsonDocument partner = await DocumentAsync(client, "partner", ct);
+        Assert.False(ResponseField(baseline.RootElement, "/orders", "post", "order").TryGetProperty("type", out _));
+        Assert.StartsWith("3.0.", partner.RootElement.GetProperty("openapi").GetString());
+        JsonElement order = ResponseField(partner.RootElement, "/orders", "post", "order");
+        AssertIdentifierString(order);
+        Assert.Equal("Host description", order.GetProperty("description").GetString());
+        Assert.Equal("Host title", order.GetProperty("title").GetString());
+        Assert.True(partner.RootElement.GetProperty("components").GetProperty("schemas").TryGetProperty("ExternalOrderId", out _));
+        JsonElement hostShape = ResponseField(partner.RootElement, "/external", "get", "shape");
+        Assert.Equal("integer", hostShape.GetProperty("type").GetString());
+        Assert.Equal("int64", hostShape.GetProperty("format").GetString());
+
+        using JsonDocument actual = JsonDocument.Parse(await client.GetStringAsync("/external", ct));
+        foreach(string name in new[] { "unrelated", "replacement", "perProperty" }) {
+            Assert.False(ResponseField(enabled.RootElement, "/external", "get", name).TryGetProperty("type", out _));
+            Assert.Equal(7, actual.RootElement.GetProperty(name).GetInt32());
+        }
+    }
+
+    private static async Task<WebApplication> StartAsync(CancellationToken ct) {
+        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        builder.Logging.SetMinimumLevel(LogLevel.Warning);
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.Converters.Add(new NumberConverter<HostConvertedId>()));
+        builder.Services.AddOpenApi(options => options.AddWiaojIdentifiers());
+        builder.Services.AddOpenApi("baseline", options => options.ShouldInclude = _ => true);
+        builder.Services.AddOpenApi("partner", options => {
+            options.ShouldInclude = _ => true;
+            options.OpenApiVersion = OpenApiSpecVersion.OpenApi3_0;
+            var defaultReferenceId = options.CreateSchemaReferenceId;
+            options.CreateSchemaReferenceId = info => info.Type == typeof(OrderId) ? "ExternalOrderId" : defaultReferenceId(info);
+            options.AddSchemaTransformer((schema, context, _) => {
+                if(context.JsonTypeInfo.Type == typeof(OrderId)) schema.Description = "Host description";
+                if(context.JsonTypeInfo.Type == typeof(HostShapeId)) {
+                    schema.Type = JsonSchemaType.Integer;
+                    schema.Format = "int64";
+                }
+                return Task.CompletedTask;
+            });
+            options.AddWiaojIdentifiers();
+            options.AddSchemaTransformer((schema, context, _) => {
+                if(context.JsonTypeInfo.Type == typeof(OrderId)) schema.Title = "Host title";
+                return Task.CompletedTask;
+            });
+        });
+        WebApplication app = builder.Build();
+        // The fixed test codec applies to API traffic only; document generation has no current codec.
+        IdCodec codec = new AesIdCodec(new byte[32]);
+        app.UseWhen(context => !context.Request.Path.StartsWithSegments("/openapi"), branch =>
+            branch.Use(async (context, next) => {
+                using IDisposable scope = IdCodec.Override(codec);
+                await next(context);
+            }));
+        app.MapOpenApi();
+        app.MapGet("/orders/{id}", (OrderId id, VersionedId? q) => TypedResults.Ok(new RouteResult(id, q)));
+        app.MapPost("/orders", (OrderBody body) => TypedResults.Ok(body));
+        app.MapGet("/sample", () => TypedResults.Ok(new OrderBody(OrderId.FromGuid(Guid.Parse(RawGuid)),
+            VersionedId.FromGuid(Guid.Parse("01900000-0000-7000-8000-000000000001")),
+            TicketId.From(new(61)), ProtectedTicketId.From(new(61)), Guid.Parse(RawGuid))));
+        app.MapGet("/external", () => TypedResults.Ok(new ExternalBody(HostShapeId.From(new(7)),
+            new Unrelated(), HostConvertedId.From(new(7)), PropertyConvertedId.From(new(7)))));
+        try {
+            await app.StartAsync(ct);
+            return app;
+        }
+        catch {
+            await app.DisposeAsync();
+            throw;
+        }
+    }
+
+    private static HttpClient CreateClient(WebApplication app) {
+        string address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()?.Addresses.Single()
+            ?? throw new InvalidOperationException("Missing Kestrel address.");
+        return new HttpClient { BaseAddress = new Uri(address) };
+    }
+    private static async Task<JsonDocument> DocumentAsync(HttpClient client, string name, CancellationToken ct) =>
+        JsonDocument.Parse(await client.GetStringAsync($"/openapi/{name}.json", ct));
+    private static JsonElement Operation(JsonElement root, string path, string verb) =>
+        root.GetProperty("paths").GetProperty(path).GetProperty(verb);
+    private static JsonElement ContentSchema(JsonElement body) =>
+        body.GetProperty("content").GetProperty("application/json").GetProperty("schema");
+    private static JsonElement ResponseField(JsonElement root, string path, string verb, string field) {
+        JsonElement response = Operation(root, path, verb).GetProperty("responses").GetProperty("200");
+        return Resolve(root, Resolve(root, ContentSchema(response)).GetProperty("properties").GetProperty(field));
+    }
+    private static JsonElement Resolve(JsonElement root, JsonElement schema) {
+        const string prefix = "#/components/schemas/";
+        return schema.TryGetProperty("$ref", out JsonElement reference) && reference.GetString() is { } value &&
+            value.StartsWith(prefix, StringComparison.Ordinal)
+            ? root.GetProperty("components").GetProperty("schemas").GetProperty(value[prefix.Length..]) : schema;
+    }
+    private static void AssertIdentifierString(JsonElement schema) {
+        Assert.Equal("string", schema.GetProperty("type").GetString());
+        Assert.False(schema.TryGetProperty("format", out _));
+        Assert.False(schema.TryGetProperty("pattern", out _));
+        Assert.False(schema.TryGetProperty("example", out _));
+    }
+}
+
+[Identifier("order", Kind = IdentifierKind.Guid, Codec = IdentifierCodec.Plain)]
+public readonly partial record struct OrderId;
+[Identifier("versioned", Kind = IdentifierKind.GuidV7, Codec = IdentifierCodec.Plain)]
+public readonly partial record struct VersionedId;
+[Identifier("ticket", Codec = IdentifierCodec.Plain)]
+public readonly partial record struct TicketId;
+[Identifier("protected")]
+public readonly partial record struct ProtectedTicketId;
+[Identifier("shape", Codec = IdentifierCodec.Plain)]
+public readonly partial record struct HostShapeId;
+[Identifier("replaced", Codec = IdentifierCodec.Plain)]
+public readonly partial record struct HostConvertedId;
+[Identifier("property", Codec = IdentifierCodec.Plain)]
+public readonly partial record struct PropertyConvertedId;
+public sealed record RouteResult(OrderId Id, VersionedId? Query);
+public sealed record OrderBody(OrderId Order, VersionedId Versioned, TicketId Ticket, ProtectedTicketId Protected, Guid Raw, OrderId? Optional = null);
+public sealed record ExternalBody(HostShapeId Shape, Unrelated Unrelated, HostConvertedId Replacement,
+    [property: JsonConverter(typeof(NumberConverter<PropertyConvertedId>))] PropertyConvertedId PerProperty);
+[JsonConverter(typeof(NumberConverter<Unrelated>))]
+public readonly record struct Unrelated;
+public sealed class NumberConverter<T> : JsonConverter<T> where T : struct {
+    public override T Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
+        _ = reader.GetInt32();
+        return default;
+    }
+
+    public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options) => writer.WriteNumberValue(7);
+}
