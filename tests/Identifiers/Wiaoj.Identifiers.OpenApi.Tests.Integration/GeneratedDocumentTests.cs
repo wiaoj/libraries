@@ -149,7 +149,9 @@ public sealed class GeneratedDocumentTests {
 
         JsonElement nullableRef = ResponseField(v3, "/orders/{id}", "get", "query");
         Assert.Contains(nullableRef.GetProperty("oneOf").EnumerateArray(), part =>
-            part.TryGetProperty("nullable", out JsonElement flag) && flag.GetBoolean());
+            part.TryGetProperty("nullable", out JsonElement flag) && flag.GetBoolean() &&
+            part.TryGetProperty("enum", out JsonElement alternatives) &&
+            alternatives.GetArrayLength() == 1 && alternatives[0].ValueKind == JsonValueKind.Null);
         Assert.Contains(nullableRef.GetProperty("oneOf").EnumerateArray(), part =>
             Resolve(v3, part).TryGetProperty("type", out JsonElement type) && type.GetString() == "string");
         AssertStringOrNull(ResponseField(noRefs, "/orders", "post", "optional"));
@@ -174,6 +176,55 @@ public sealed class GeneratedDocumentTests {
         Assert.True(await nullBody.Content.ReadFromJsonAsync<bool>(ct));
     }
 
+    [Fact]
+    public async Task String_keyed_dictionary_value_schema_matches_json_and_keeps_host_overrides() {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        await using WebApplication app = await StartAsync(ct);
+        using HttpClient client = CreateClient(app);
+        using JsonDocument enabled = await DocumentAsync(client, "v1", ct);
+        using JsonDocument baseline = await DocumentAsync(client, "baseline", ct);
+        using JsonDocument partner = await DocumentAsync(client, "partner", ct);
+        JsonElement root = enabled.RootElement;
+        JsonElement v3 = partner.RootElement;
+
+        JsonElement request = Resolve(root, ContentSchema(Operation(root, "/dictionary", "post").GetProperty("requestBody")));
+        JsonElement response = ResponseSchema(root, "/dictionary", "post");
+        foreach(JsonElement dictionary in new[] { request, response }) {
+            Assert.Equal("object", dictionary.GetProperty("type").GetString());
+            AssertStringOrNull(Resolve(root, dictionary.GetProperty("additionalProperties")));
+        }
+
+        JsonElement v3Dictionary = ResponseSchema(v3, "/dictionary", "post");
+        JsonElement v3Values = Resolve(v3, v3Dictionary.GetProperty("additionalProperties"));
+        Assert.Equal("string", v3Values.GetProperty("type").GetString());
+        Assert.True(v3Values.GetProperty("nullable").GetBoolean());
+        AssertIdentifierString(Resolve(root, ResponseSchema(root, "/dictionary-strict", "get").GetProperty("additionalProperties")));
+        Assert.False(ResponseSchema(baseline.RootElement, "/dictionary", "post").TryGetProperty("additionalProperties", out _));
+
+        // Host contracts and existing built-in schemas are not inferred a second time.
+        Assert.False(ResponseSchema(v3, "/dictionary-strict", "get").GetProperty("additionalProperties").GetBoolean());
+        JsonElement hostValues = Resolve(v3, ResponseSchema(v3, "/dictionary-host-values", "get").GetProperty("additionalProperties"));
+        Assert.Equal("integer", hostValues.GetProperty("type").GetString());
+        Assert.Equal("int64", hostValues.GetProperty("format").GetString());
+        foreach(string path in new[] { "/dictionary-numeric", "/dictionary-custom-value", "/dictionary-custom-map", "/dictionary-custom-property" }) {
+            Assert.True(JsonElement.DeepEquals(ResponseSchema(root, path, "get"), ResponseSchema(baseline.RootElement, path, "get")), path);
+        }
+
+        using HttpResponseMessage echo = await client.PostAsJsonAsync("/dictionary",
+            new Dictionary<string, string?> { ["present"] = V7Text, ["empty"] = null }, ct);
+        Assert.Equal(HttpStatusCode.OK, echo.StatusCode);
+        using JsonDocument echoed = JsonDocument.Parse(await echo.Content.ReadAsStringAsync(ct));
+        Assert.Equal(V7Text, echoed.RootElement.GetProperty("present").GetString());
+        Assert.Equal(JsonValueKind.Null, echoed.RootElement.GetProperty("empty").ValueKind);
+        using HttpResponseMessage numeric = await client.PostAsJsonAsync("/dictionary",
+            new Dictionary<string, int> { ["invalid"] = 7 }, ct);
+        Assert.Equal(HttpStatusCode.BadRequest, numeric.StatusCode);
+        using JsonDocument customMap = JsonDocument.Parse(await client.GetStringAsync("/dictionary-custom-map", ct));
+        Assert.Equal(7, customMap.RootElement.GetInt32());
+        using JsonDocument customProperty = JsonDocument.Parse(await client.GetStringAsync("/dictionary-custom-property", ct));
+        Assert.Equal(7, customProperty.RootElement.GetProperty("map").GetInt32());
+    }
+
     private static void AssertNullableReferenceOrInline(JsonElement root, JsonElement schema) {
         if(schema.TryGetProperty("oneOf", out JsonElement alternatives)) {
             string?[] types = alternatives.EnumerateArray().Select(part => Resolve(root, part).GetProperty("type").GetString()).ToArray();
@@ -194,7 +245,10 @@ public sealed class GeneratedDocumentTests {
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
         builder.Logging.SetMinimumLevel(LogLevel.Warning);
         builder.WebHost.UseUrls("http://127.0.0.1:0");
-        builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.Converters.Add(new NumberConverter<HostConvertedId>()));
+        builder.Services.ConfigureHttpJsonOptions(options => {
+            options.SerializerOptions.Converters.Add(new NumberConverter<HostConvertedId>());
+            options.SerializerOptions.Converters.Add(new MapAsNumberConverter<VersionedId>());
+        });
         builder.Services.AddOpenApi(options => options.AddWiaojIdentifiers());
         builder.Services.AddOpenApi("baseline", options => options.ShouldInclude = _ => true);
         builder.Services.AddOpenApi("inline", options => {
@@ -215,6 +269,10 @@ public sealed class GeneratedDocumentTests {
                 }
                 if(context.JsonTypeInfo.Type == typeof(HostEnumId))
                     schema.Enum = [JsonValue.Create(7)];
+                if(context.JsonTypeInfo.Type == typeof(Dictionary<string, TicketId>))
+                    schema.AdditionalPropertiesAllowed = false;
+                if(context.JsonTypeInfo.Type == typeof(Dictionary<string, OrderId>))
+                    schema.AdditionalProperties = new OpenApiSchema { Type = JsonSchemaType.Integer, Format = "int64" };
                 return Task.CompletedTask;
             });
             options.AddWiaojIdentifiers();
@@ -232,6 +290,13 @@ public sealed class GeneratedDocumentTests {
                 await next(context);
             }));
         app.MapOpenApi();
+        app.MapPost("/dictionary", (Dictionary<string, VersionedId?> body) => TypedResults.Ok(body));
+        app.MapGet("/dictionary-strict", () => TypedResults.Ok(new Dictionary<string, TicketId> { ["a"] = TicketId.From(new(7)) }));
+        app.MapGet("/dictionary-host-values", () => TypedResults.Ok(new Dictionary<string, OrderId> { ["a"] = OrderId.FromGuid(Guid.Parse(RawGuid)) }));
+        app.MapGet("/dictionary-numeric", () => TypedResults.Ok(new Dictionary<string, int> { ["number"] = 7 }));
+        app.MapGet("/dictionary-custom-value", () => TypedResults.Ok(new Dictionary<string, HostConvertedId> { ["a"] = HostConvertedId.From(new(7)) }));
+        app.MapGet("/dictionary-custom-map", () => TypedResults.Ok(new Dictionary<string, VersionedId>()));
+        app.MapGet("/dictionary-custom-property", () => TypedResults.Ok(new CustomMapBody(new Dictionary<string, OrderId>())));
         app.MapGet("/orders/{id}", (OrderId id, VersionedId? q) => TypedResults.Ok(new RouteResult(id, q)));
         app.MapPost("/orders", (OrderBody body) => TypedResults.Ok(body));
         app.MapGet("/sample", () => TypedResults.Ok(new OrderBody(OrderId.FromGuid(Guid.Parse(RawGuid)),
@@ -313,4 +378,16 @@ public sealed class NumberConverter<T> : JsonConverter<T> where T : struct {
     }
 
     public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options) => writer.WriteNumberValue(7);
+}
+
+public sealed record CustomMapBody(
+    [property: JsonConverter(typeof(MapAsNumberConverter<OrderId>))] Dictionary<string, OrderId> Map);
+public sealed class MapAsNumberConverter<T> : JsonConverter<Dictionary<string, T>> {
+    public override Dictionary<string, T> Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
+        _ = reader.GetInt32();
+        return new();
+    }
+
+    public override void Write(Utf8JsonWriter writer, Dictionary<string, T> value, JsonSerializerOptions options) =>
+        writer.WriteNumberValue(7);
 }

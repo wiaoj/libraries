@@ -31,6 +31,16 @@ internal sealed class IdentifierSchemaTransformer : IOpenApiSchemaTransformer {
             return Task.CompletedTask;
         }
 
+        if(schema.Type is { } objectType && objectType.HasFlag(JsonSchemaType.Object) &&
+           schema.AdditionalPropertiesAllowed && schema.AdditionalProperties is null &&
+           schema.Properties is not { Count: > 0 } &&
+           info.Kind == JsonTypeInfoKind.Dictionary && info.KeyType == typeof(string) &&
+           info.ElementType is { } valueType && IdentifierShape(info.Options.GetTypeInfo(valueType)) is { } valueShape) {
+            // As with array items, the exporter omits unconstrained custom-converter values.
+            schema.AdditionalProperties = new OpenApiSchema { Type = valueShape };
+            return Task.CompletedTask;
+        }
+
         if(schema.Type is not null || schema.Properties is { Count: > 0 } ||
            schema.Items is not null || schema.AdditionalProperties is not null)
             return Task.CompletedTask;
