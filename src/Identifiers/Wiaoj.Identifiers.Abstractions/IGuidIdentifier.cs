@@ -2,7 +2,7 @@ namespace Wiaoj.Identifiers;
 
 /// <summary>Exposes the underlying database value and factories of a generated GUID-backed identifier.</summary>
 /// <typeparam name="TSelf">The identifier type.</typeparam>
-public interface IGuidIdentifier<TSelf> where TSelf : struct, IGuidIdentifier<TSelf> {
+public interface IGuidIdentifier<TSelf> : ITypedIdentifier<TSelf> where TSelf : struct, IGuidIdentifier<TSelf> {
     /// <summary>Gets the prefix written for this identifier.</summary>
     static abstract string Prefix { get; }
 
@@ -31,4 +31,25 @@ public interface IGuidIdentifier<TSelf> where TSelf : struct, IGuidIdentifier<TS
 
     /// <summary>Returns the raw GUID used by persistence providers.</summary>
     Guid ToGuid();
+
+    static string ITypedIdentifier<TSelf>.EncodeUsingCodec(IdCodec codec, TSelf id) =>
+        codec.EncodeGuid(TSelf.Prefix, id.ToGuid());
+
+    static bool ITypedIdentifier<TSelf>.TryDecodeUsingCodec(IdCodec codec, ReadOnlySpan<char> text, out TSelf id) {
+        if(codec.TryDecodeGuid(TSelf.Prefix, text, out Guid value)) {
+            return TSelf.TryFromGuid(value, out id);
+        }
+
+        id = default;
+        return false;
+    }
+
+    static bool ITypedIdentifier<TSelf>.TryDecodeUsingCodec(IdCodec codec, ReadOnlySpan<byte> utf8Text, out TSelf id) {
+        if(codec.TryDecodeGuid(TSelf.Prefix, utf8Text, out Guid value)) {
+            return TSelf.TryFromGuid(value, out id);
+        }
+
+        id = default;
+        return false;
+    }
 }

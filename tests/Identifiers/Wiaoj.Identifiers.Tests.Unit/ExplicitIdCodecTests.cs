@@ -11,6 +11,41 @@ public sealed class ExplicitIdCodecTests {
     private const string RawV4Text = "01890abc12344def8fed123456789abc";
 
     [Fact]
+    public void The_same_generic_codec_calls_support_all_generated_and_handwritten_identifier_kinds() {
+        IdCodec codec = PlainIdCodec.Instance;
+        Guid guid = Guid.ParseExact(RawV4Text, "N");
+        Guid v7 = Guid.ParseExact(RawV7Text, "N");
+
+        AssertRoundTrip(codec, CodecGuidId.FromGuid(guid), "codec_guid_" + RawV4Text);
+        AssertRoundTrip(codec, CodecV7Id.FromGuid(v7), "codec_v7_" + RawV7Text);
+        AssertRoundTrip(codec, CodecSnowflakeId.From(new(61)), "codec_snow_z");
+        AssertRoundTrip(codec, new HandwrittenGuid(guid), "legacy_guid_" + RawV4Text);
+        AssertRoundTrip(codec, new HandwrittenSnowflake(new(61)), "legacy_snow_z");
+    }
+
+    private static void AssertRoundTrip<TId>(IdCodec codec, TId input, string expected)
+        where TId : struct, ITypedIdentifier<TId> {
+        Assert.Equal(expected, codec.Encode(input));
+        Assert.True(codec.TryDecode(expected.AsSpan(), out TId characters));
+        Assert.True(codec.TryDecode(Encoding.UTF8.GetBytes(expected), out TId utf8));
+        Assert.Equal(input, characters);
+        Assert.Equal(input, utf8);
+    }
+
+    // These contracts are implemented as on the old API; no new static dispatch members are needed.
+    private readonly record struct HandwrittenGuid(Guid Value) : IGuidIdentifier<HandwrittenGuid> {
+        public static string Prefix => "legacy_guid";
+        public static HandwrittenGuid New() => new(Guid.CreateVersion7());
+        public static HandwrittenGuid FromGuid(Guid value) => new(value);
+        public Guid ToGuid() => this.Value;
+    }
+
+    private readonly record struct HandwrittenSnowflake(SnowflakeId Value) : ISnowflakeIdentifier<HandwrittenSnowflake> {
+        public static string Prefix => "legacy_snow";
+        public static HandwrittenSnowflake From(SnowflakeId value) => new(value);
+    }
+
+    [Fact]
     public void Raw_guid_factories_validate_the_kind_and_return_default_on_rejection() {
         Guid v4 = Guid.ParseExact(RawV4Text, "N");
         Guid v7 = Guid.ParseExact(RawV7Text, "N");
@@ -69,12 +104,12 @@ public sealed class ExplicitIdCodecTests {
             var plain = CodecGuidId.FromGuid(Guid.ParseExact(RawV4Text, "N"));
             var versioned = CodecV7Id.FromGuid(Guid.ParseExact(RawV7Text, "N"));
 
-            Assert.Equal("codec_guid_" + RawV4Text, codec.EncodeGuid(plain));
-            Assert.Equal("codec_v7_" + RawV7Text, codec.EncodeGuid(versioned));
-            Assert.True(codec.TryDecodeGuid("codec_guid_" + RawV4Text, out CodecGuidId charGuid));
-            Assert.True(codec.TryDecodeGuid("codec_guid_01890abc12344def8fed123456789abc"u8, out CodecGuidId utf8Guid));
-            Assert.True(codec.TryDecodeGuid("codec_v7_" + RawV7Text, out CodecV7Id charV7));
-            Assert.True(codec.TryDecodeGuid("codec_v7_01890abc12347def8fed123456789abc"u8, out CodecV7Id utf8V7));
+            Assert.Equal("codec_guid_" + RawV4Text, codec.Encode(plain));
+            Assert.Equal("codec_v7_" + RawV7Text, codec.Encode(versioned));
+            Assert.True(codec.TryDecode("codec_guid_" + RawV4Text, out CodecGuidId charGuid));
+            Assert.True(codec.TryDecode("codec_guid_01890abc12344def8fed123456789abc"u8, out CodecGuidId utf8Guid));
+            Assert.True(codec.TryDecode("codec_v7_" + RawV7Text, out CodecV7Id charV7));
+            Assert.True(codec.TryDecode("codec_v7_01890abc12347def8fed123456789abc"u8, out CodecV7Id utf8V7));
             Assert.Equal(plain, charGuid);
             Assert.Equal(plain, utf8Guid);
             Assert.Equal(versioned, charV7);
@@ -96,8 +131,8 @@ public sealed class ExplicitIdCodecTests {
     public void Strict_guid_decode_rejects_invalid_form_without_exposing_an_ID(string text) {
         IdCodec codec = PlainIdCodec.Instance;
 
-        Assert.False(codec.TryDecodeGuid(text, out CodecV7Id fromChars));
-        Assert.False(codec.TryDecodeGuid(Encoding.UTF8.GetBytes(text), out CodecV7Id fromBytes));
+        Assert.False(codec.TryDecode(text, out CodecV7Id fromChars));
+        Assert.False(codec.TryDecode(Encoding.UTF8.GetBytes(text), out CodecV7Id fromBytes));
         Assert.Equal(default, fromChars);
         Assert.Equal(default, fromBytes);
     }
@@ -109,8 +144,8 @@ public sealed class ExplicitIdCodecTests {
         using var overridden = IdCodec.Override(codec);
 
         Assert.True(CodecV7Id.TryParse(text, out CodecV7Id generated));
-        Assert.True(codec.TryDecodeGuid(text, out CodecV7Id fromChars));
-        Assert.True(codec.TryDecodeGuid("codec_v7_01890abc12347def4fed123456789abc"u8, out CodecV7Id fromBytes));
+        Assert.True(codec.TryDecode(text, out CodecV7Id fromChars));
+        Assert.True(codec.TryDecode("codec_v7_01890abc12347def4fed123456789abc"u8, out CodecV7Id fromBytes));
         Assert.Equal(generated, fromChars);
         Assert.Equal(generated, fromBytes);
     }
@@ -121,9 +156,9 @@ public sealed class ExplicitIdCodecTests {
         IdCodec encrypted = CreateEncryptedCodec();
         var id = CodecV7Id.FromGuid(Guid.ParseExact(RawV7Text, "N"));
 
-        Assert.Throws<NotSupportedException>(() => encrypted.EncodeGuid(id));
-        Assert.False(encrypted.TryDecodeGuid("codec_v7_" + RawV7Text, out CodecV7Id charId));
-        Assert.False(encrypted.TryDecodeGuid("codec_v7_01890abc12347def8fed123456789abc"u8, out CodecV7Id utf8Id));
+        Assert.Throws<NotSupportedException>(() => encrypted.Encode(id));
+        Assert.False(encrypted.TryDecode("codec_v7_" + RawV7Text, out CodecV7Id charId));
+        Assert.False(encrypted.TryDecode("codec_v7_01890abc12347def8fed123456789abc"u8, out CodecV7Id utf8Id));
         Assert.Equal(default, charId);
         Assert.Equal(default, utf8Id);
     }

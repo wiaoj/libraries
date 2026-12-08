@@ -27,6 +27,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Check out the PR base for binary compatibility
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: .identifier-abi-base
+          persist-credentials: false
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
           global-json-file: global.json
@@ -46,3 +53,6 @@ jobs:
           done
       - name: Publish and run a clean package-only consumer
         run: bash .github/package-smoke/identifiers/run.sh "$RUNNER_TEMP/id-feed" "$SMOKE_VERSION"
+      - name: Run a consumer compiled against the base package without rebuilding it
+        if: github.event_name == 'pull_request'
+        run: bash .github/package-smoke/identifiers/run-abi.sh .identifier-abi-base "$RUNNER_TEMP/id-feed" "$SMOKE_VERSION"

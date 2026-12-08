@@ -70,8 +70,8 @@ public sealed class GeneratorDiagnosticsTests {
                 public static bool Check() {
                     var codec = PlainIdCodec.Instance;
                     return CustomGuidId.TryFromGuid(new RawGuid("01890abc-1234-4def-8fed-123456789abc"), out _) &&
-                        !codec.TryDecodeGuid("custom_guid_01890abc12344def8fed123456789abc", out CustomGuidId _) &&
-                        codec.TryDecodeGuid("custom_guid_01890abc12347def8fed123456789abc"u8, out CustomGuidId good) &&
+                        !codec.TryDecode("custom_guid_01890abc12344def8fed123456789abc", out CustomGuidId _) &&
+                        codec.TryDecode("custom_guid_01890abc12347def8fed123456789abc"u8, out CustomGuidId good) &&
                         good.ToGuid().Version == 7 &&
                         !CustomSnowflakeId.TryFromSnowflake(new RawSnow(61), out _) &&
                         codec.TryDecode("custom_snow_z"u8, out CustomSnowflakeId snow) && snow.Value.Value == 61;

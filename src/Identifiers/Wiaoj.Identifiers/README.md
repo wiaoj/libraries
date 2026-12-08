@@ -154,17 +154,18 @@ public readonly partial record struct OrderId;
 ```csharp
 IdCodec codec = PlainIdCodec.Instance;
 OrderId id = OrderId.New();
-string text = codec.EncodeGuid(id);
-bool parsed = codec.TryDecodeGuid(text.AsSpan(), out OrderId fromText);
-bool parsedUtf8 = codec.TryDecodeGuid(Encoding.UTF8.GetBytes(text), out OrderId fromUtf8);
+string text = codec.Encode(id);
+bool parsed = codec.TryDecode(text.AsSpan(), out OrderId fromText);
+bool parsedUtf8 = codec.TryDecode(Encoding.UTF8.GetBytes(text), out OrderId fromUtf8);
 ```
 
-`EncodeGuid` / `TryDecodeGuid` work for both Guid kinds. The typed decoder
-checks the prefix and validates GuidV7 just like the generated parser. Explicit
-methods never fall back to the ambient or plain codec when the passed codec
-does not support GUIDs. For Snowflake, use `Encode` / `TryDecode`, with either
-`char` or UTF-8 input. Identifier text is canonical; it does not vary with culture
-or custom numeric format providers.
+The same typed `Encode` and `TryDecode` methods work for Guid, GuidV7 and
+Snowflake IDs through `ITypedIdentifier<TId>`. The typed decoder checks the
+prefix and validates GuidV7 just like the generated parser. Explicit methods
+never fall back to the ambient or plain codec when the passed codec does not
+support GUIDs. The existing raw `EncodeGuid(prefix, Guid)` and
+`TryDecodeGuid(prefix, text, out Guid)` APIs remain available. Identifier text
+is canonical; it does not vary with culture or custom numeric format providers.
 
 ## IDE Quick Fix
 
@@ -180,7 +181,10 @@ ships in the Abstractions package as an IDE asset, not a runtime dependency.
 Replace `IIdentifier<TSelf>` with `ISnowflakeIdentifier<TSelf>` in generic constraints
 and hand-written implementations. This is a breaking API rename, not a change to
 `[Identifier]`, the default Snowflake kind, existing serialized text, or stored values.
-There is no common base interface; the two contracts expose different underlying values.
+The backing-kind contracts still expose different underlying values. Use
+`ITypedIdentifier<TSelf>` for generic code that only calls the codec. Hand-written
+implementations of `ISnowflakeIdentifier<TSelf>` or `IGuidIdentifier<TSelf>` do
+not need to add codec dispatch methods.
 
 ## Declaring identifiers
 
