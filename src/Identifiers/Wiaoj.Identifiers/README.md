@@ -129,6 +129,17 @@ For GUID/GUID v7 types declared with `Codec = IdentifierCodec.Plain`, use
 `GetAlternateLookup<ReadOnlySpan<char>>()`. Text lookup accepts only the same
 canonical spelling as normal parsing. The comparer never uses the host's current codec.
 
+## Creating an identifier from a raw value
+
+Use the generated `TryFromGuid(Guid, out TId)` to create a Guid or GuidV7
+identifier without exceptions on invalid input. Both reject `Guid.Empty`;
+GuidV7 also rejects GUIDs whose version is not 7. Use
+`TryFromSnowflake(SnowflakeId, out TId)` for a nonzero raw Snowflake ID.
+These factories assign `default` to their output on rejection. Snowflake's old
+`From` and wire decoders still support the zero/empty sentinel for compatibility.
+If a partial type already declares a conflicting factory, the generator leaves
+that member alone; typed codec validation still follows the identifier kind.
+
 ## Passing a codec explicitly
 
 Generated `Parse` and `ToString` follow the identifier's configured policy.

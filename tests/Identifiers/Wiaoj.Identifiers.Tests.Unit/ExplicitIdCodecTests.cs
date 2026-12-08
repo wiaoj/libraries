@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Wiaoj.Primitives.Snowflake;
 
 namespace Wiaoj.Identifiers.Tests.Unit;
 
@@ -8,6 +9,53 @@ namespace Wiaoj.Identifiers.Tests.Unit;
 public sealed class ExplicitIdCodecTests {
     private const string RawV7Text = "01890abc12347def8fed123456789abc";
     private const string RawV4Text = "01890abc12344def8fed123456789abc";
+
+    [Fact]
+    public void Raw_guid_factories_validate_the_kind_and_return_default_on_rejection() {
+        Guid v4 = Guid.ParseExact(RawV4Text, "N");
+        Guid v7 = Guid.ParseExact(RawV7Text, "N");
+
+        Assert.True(CodecGuidId.TryFromGuid(v4, out CodecGuidId ordinary));
+        Assert.Equal(v4, ordinary.ToGuid());
+        Assert.True(CodecV7Id.TryFromGuid(v7, out CodecV7Id strict));
+        Assert.Equal(v7, strict.ToGuid());
+
+        Assert.False(CodecGuidId.TryFromGuid(Guid.Empty, out ordinary));
+        Assert.Equal(default, ordinary);
+        Assert.False(CodecV7Id.TryFromGuid(Guid.Empty, out strict));
+        Assert.Equal(default, strict);
+        Assert.False(CodecV7Id.TryFromGuid(v4, out strict));
+        Assert.Equal(default, strict);
+    }
+
+    [Theory]
+    [InlineData(1L)]
+    [InlineData(-1L)]
+    [InlineData(long.MinValue)]
+    [InlineData(long.MaxValue)]
+    public void Raw_snowflake_factory_preserves_nonzero_64_bit_values(long value) {
+        SnowflakeId raw = new(value);
+        Assert.True(CodecSnowflakeId.TryFromSnowflake(raw, out CodecSnowflakeId id));
+        Assert.Equal(CodecSnowflakeId.From(raw), id);
+        Assert.Equal(raw, id.Value);
+    }
+
+    [Fact]
+    public void Raw_factory_rejects_the_snowflake_empty_sentinel_but_existing_wire_remains_readable() {
+        IdCodec codec = PlainIdCodec.Instance;
+        using var overridden = IdCodec.Override(codec);
+
+        Assert.False(CodecSnowflakeId.TryFromSnowflake(SnowflakeId.Empty, out CodecSnowflakeId rejected));
+        Assert.Equal(CodecSnowflakeId.Empty, rejected);
+        Assert.Equal(CodecSnowflakeId.Empty, CodecSnowflakeId.From(SnowflakeId.Empty));
+        Assert.Equal("codec_snow_0", codec.Encode(CodecSnowflakeId.Empty));
+        Assert.True(codec.TryDecode("codec_snow_0", out CodecSnowflakeId chars));
+        Assert.True(codec.TryDecode("codec_snow_0"u8, out CodecSnowflakeId utf8));
+        Assert.True(CodecSnowflakeId.TryParse("codec_snow_0"u8, out CodecSnowflakeId parsed));
+        Assert.Equal(CodecSnowflakeId.Empty, chars);
+        Assert.Equal(CodecSnowflakeId.Empty, utf8);
+        Assert.Equal(CodecSnowflakeId.Empty, parsed);
+    }
 
     [Theory]
     [InlineData("tr-TR")]

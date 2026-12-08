@@ -70,12 +70,35 @@ public sealed class IdentifierGenerator : IIncrementalGenerator {
 
         bool wrongShape = !IsReadonlyPartialRecordStruct(symbol, cancellationToken);
 
+        bool hasRawTryFromCollision = HasRawTryFromCollision(symbol, context.SemanticModel.Compilation, kind);
         string ns = symbol.ContainingNamespace.IsGlobalNamespace ? "" : symbol.ContainingNamespace.ToDisplayString();
         string accessibility = symbol.DeclaredAccessibility == Accessibility.Public ? "public" : "internal";
 
-        return (new IdentifierTarget(ns, symbol.Name, accessibility, prefix ?? "", kind, codec, location, wrongShape,
+        return (new IdentifierTarget(ns, symbol.Name, accessibility, prefix ?? "", kind, codec, location, wrongShape, hasRawTryFromCollision,
             new EquatableArray<DiagnosticInfo>([.. diagnostics])),
             wrongShape ? ((TypeDeclarationSyntax)context.TargetNode).Identifier.GetLocation() : null);
+    }
+
+    // Check the merged type symbol, so aliases and members in other partial declarations are included.
+    private static bool HasRawTryFromCollision(INamedTypeSymbol symbol, Compilation compilation, IdentifierValueKind kind) {
+        bool snowflake = kind == IdentifierValueKind.Snowflake;
+        string name = snowflake ? "TryFromSnowflake" : "TryFromGuid";
+        INamedTypeSymbol? raw = compilation.GetTypeByMetadataName(
+            snowflake ? "Wiaoj.Primitives.Snowflake.SnowflakeId" : "System.Guid");
+
+        foreach(ISymbol member in symbol.GetMembers(name)) {
+            if(member is not IMethodSymbol method ||
+               (method.Arity == 0 && method.Parameters.Length == 2 &&
+                method.Parameters[0].RefKind == RefKind.None &&
+                // C# does not allow overloads that differ only by ref/out/in.
+                method.Parameters[1].RefKind != RefKind.None &&
+                SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, raw) &&
+                SymbolEqualityComparer.Default.Equals(method.Parameters[1].Type, symbol))) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Every declaration must be a <c>readonly partial record struct</c> with no parameter list of its own.</summary>

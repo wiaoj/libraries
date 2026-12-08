@@ -18,18 +18,23 @@ string text = id.ToString();
 // No ambient codec is installed. Resolve every explicit operation from the selected codec
 // across the real NuGet package and the independently compiled contracts assembly.
 IdCodec codec = PlainIdCodec.Instance;
+Check(OrderId.TryFromGuid(id.ToGuid(), out OrderId createdOrder) && createdOrder == id,
+    "The public GuidV7 raw factory failed.");
+Check(!OrderId.TryFromGuid(Guid.Empty, out _), "The GuidV7 raw factory accepted an empty value.");
 Check(codec.EncodeGuid(id) == text, "Typed explicit GUIDv7 encoding changed the wire representation.");
 Check(codec.TryDecodeGuid(text, out OrderId charOrder) && charOrder == id, "Typed explicit GUIDv7 char decoding failed.");
 Check(codec.TryDecodeGuid(Encoding.UTF8.GetBytes(text), out OrderId utf8Order) && utf8Order == id,
     "Typed explicit GUIDv7 UTF-8 decoding failed.");
-ExternalId external = ExternalId.FromGuid(new Guid("01890abc-1234-4def-8fed-123456789abc"));
+Check(ExternalId.TryFromGuid(new Guid("01890abc-1234-4def-8fed-123456789abc"), out ExternalId external),
+    "The public GUID raw factory failed.");
 const string externalText = "external_01890abc12344def8fed123456789abc";
 Check(codec.EncodeGuid(external) == externalText, "Typed GUID encoding changed the canonical wire representation.");
 Check(codec.TryDecodeGuid(Encoding.UTF8.GetBytes(externalText), out ExternalId decodedExternal) && decodedExternal == external,
     "Typed GUID UTF-8 decoding failed.");
 Check(!codec.TryDecodeGuid("order_01890abc12344def8fed123456789abc"u8, out OrderId _),
     "Typed decoding accepted an invalid GUID version for the same prefix.");
-TicketId ticket = TicketId.From(new(61));
+Check(TicketId.TryFromSnowflake(new(61), out TicketId ticket), "The public Snowflake raw factory failed.");
+Check(!TicketId.TryFromSnowflake(default, out _), "The Snowflake raw factory accepted the empty sentinel.");
 Check(codec.Encode(ticket) == "ticket_z", "Typed Snowflake encoding changed the canonical wire representation.");
 Check(codec.TryDecode("ticket_z"u8, out TicketId decodedTicket) && decodedTicket == ticket,
     "Typed Snowflake UTF-8 decoding failed.");
