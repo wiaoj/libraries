@@ -210,14 +210,6 @@ The generator reports these as compile errors:
 
 For Snowflake identifiers the database stores the underlying numeric value, never the codec text. For Entity Framework Core, [Wiaoj.Identifiers.EntityFrameworkCore](../Wiaoj.Identifiers.EntityFrameworkCore/README.md) maps identifiers to `bigint` columns and generates keys.
 
-## Replacing `OpaqueId`
-
-`Wiaoj.Primitives.OpaqueId` and its obfuscators were removed: they looked like encryption but weren't. To migrate:
-
-1. **Declare a type:** create an `[Identifier("…")]` type for each kind of identifier.
-2. **Register a codec:** call `AddIdentifiers().UseAesCodec()` with a new random key.
-3. **Plan for the text change:** existing public identifier strings change, because the construction and the key are different. Store and compare `Value`, never the text.
-
 ## GUID-backed identifiers
 
 Snowflake remains the default. Opt in per identifier type:
