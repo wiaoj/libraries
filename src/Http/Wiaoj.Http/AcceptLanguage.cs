@@ -12,6 +12,13 @@ public readonly struct AcceptLanguagePreference {
     public HttpQuality Quality { get; }
     public bool IsEmpty => _range is null;
     public bool IsWildcard => _range == HttpSyntax.Wildcard;
+    public AcceptLanguagePreference(string range) : this(range, HttpQuality.One) { }
+    /// <summary>Validates a language tag or the wildcard "*". Quality uses exact thousandths.</summary>
+    public AcceptLanguagePreference(string range, HttpQuality quality) {
+        ArgumentNullException.ThrowIfNull(range);
+        _range = range == HttpSyntax.Wildcard ? range : LanguageTag.Parse(range).Value;
+        Quality = quality;
+    }
     public AcceptLanguagePreference(LanguageTag language) : this(language, HttpQuality.One) { }
     public AcceptLanguagePreference(LanguageTag language, HttpQuality quality) {
         if(language.IsEmpty) throw new ArgumentException("A language tag is required.", nameof(language));

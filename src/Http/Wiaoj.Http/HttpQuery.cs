@@ -147,19 +147,29 @@ public sealed class HttpQuery : IReadOnlyList<QueryParameter> {
         }
     }
     public static HttpQuery FromPairs(IEnumerable<KeyValuePair<string, string?>> pairs) => FromPairs(pairs, HttpInputLimits.Unlimited, QueryKeyComparison.Ordinal);
-    public static HttpQuery FromPairs(IEnumerable<KeyValuePair<string, string?>> pairs, HttpInputLimits limits, QueryKeyComparison comparison) {
+    public static HttpQuery FromPairs(IEnumerable<KeyValuePair<string, string?>> pairs, HttpInputLimits limits, QueryKeyComparison comparison) =>
+        ReadPairs(pairs, limits, comparison).GetValueOrThrow();
+
+    /// <summary>Reads already decoded pairs without form decoding. Malformed UTF-16 is invalid; output limits survive edits.</summary>
+    public static HttpReadResult<HttpQuery> ReadPairs(IEnumerable<KeyValuePair<string, string?>> pairs, HttpInputLimits? limits = null,
+        QueryKeyComparison comparison = QueryKeyComparison.Ordinal) {
+        limits ??= HttpInputLimits.Unlimited;
         Preca.ThrowIfNull(pairs, static () => new ArgumentNullException(nameof(pairs))); Preca.ThrowIfNull(limits, static () => new ArgumentNullException(nameof(limits))); ValidateComparison(comparison);
         InlineBuffer<QueryParameter> storage = default;
         var values = new ValueList<QueryParameter>(storage);
         long length = 0;
         try {
             foreach(var pair in pairs) {
-                var parameter = new QueryParameter(pair.Key, pair.Value);
+                QueryParameter parameter;
+                // Catch only component validation, never exceptions thrown by the caller's enumerable.
+                try { parameter = new QueryParameter(pair.Key, pair.Value); }
+                catch(ArgumentException) { return HttpReadResult<HttpQuery>.Failure(HttpReadStatus.Invalid); }
+                catch(OverflowException) { return HttpReadResult<HttpQuery>.Failure(HttpReadStatus.LimitExceeded); }
                 length += (values.Count > 0 ? 1L : 0L) + parameter.EncodedLength;
-                if(length > int.MaxValue || !limits.Allows(length, values.Count + 1L)) throw new ArgumentException("Query output exceeds configured limits.", nameof(pairs));
+                if(length > int.MaxValue || !limits.Allows(length, values.Count + 1L)) return HttpReadResult<HttpQuery>.Failure(HttpReadStatus.LimitExceeded);
                 values.Add(parameter);
             }
-            return Create(limits, comparison, values.AsSpan());
+            return HttpReadResult<HttpQuery>.Success(Create(limits, comparison, values.AsSpan()));
         } finally { values.Dispose(); }
     }
     private bool KeyEquals(string a, string b) => string.Equals(a, b, Comparison == QueryKeyComparison.Ordinal ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);

@@ -68,7 +68,7 @@ public sealed class TypedLanguageTests {
         Assert.Throws<ArgumentOutOfRangeException>(() => HttpQuality.FromDouble(.1 + .2));
         Assert.Throws<ArgumentOutOfRangeException>(() => HttpQuality.FromDouble(double.Epsilon));
         Assert.Equal(HttpQuality.Zero, HttpQuality.FromDouble(-0d));
-        Assert.Throws<ArgumentException>(() => new AcceptLanguagePreference(default));
+        Assert.Throws<ArgumentException>(() => new AcceptLanguagePreference(default(LanguageTag)));
         Assert.Throws<InvalidOperationException>(() => default(AcceptLanguagePreference).ToString());
         Assert.False(default(AcceptLanguagePreference).TryFormat([], out int written)); Assert.Equal(0, written);
         Assert.Throws<ArgumentException>(() => AcceptLanguage.Create());

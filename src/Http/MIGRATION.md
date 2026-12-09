@@ -13,6 +13,7 @@ This revision intentionally breaks source compatibility. There are no obsolete p
 | LanguageMatcher and LanguageCatalog | LanguageCatalog | Prepared lookup, prefix fallback, syntactic matching, exclusions and explicit fallback |
 | QueryCanonical | HttpQuery.ToCanonicalString / ReadCanonicalString | Case policy, sorted keys, optional value sorting, null policy and limits |
 | HttpQueryReadResult | HttpQuery.ReadEncoded | Strict UTF-8, literal plus, repeated and key-only pairs, ordered edits and retained limits |
+| Direct ReadDecodedQuery conversions | request/collection.ReadDecodedQuery or ToHttpQuery | Diagnostic results or explicit throwing conversion, case-insensitive edits, repeated decoded values and retained limits |
 | HttpUriReference | HttpUriReference plus ReadEncoded/TryParseEncoded | Wire spelling, empty query/fragment presence, path segments, resolution, direct query replacement |
 | RequestPreconditionSet | HttpPreconditions | Typed conditional field writing and immutable edits |
 | RequestPreconditions, PreconditionFacts, RepresentationValidators, PreconditionEvaluator | HttpPreconditions.FromHeaders / Evaluate, HttpRepresentation | Existence, independent ETag/date metadata, all-method evaluation and RFC precedence |
@@ -33,6 +34,7 @@ This revision intentionally breaks source compatibility. There are no obsolete p
 - LinkHeader.Create accepts an empty collection, matching a present-empty read. HttpLink supports an empty relative target. Null link entries are rejected.
 - Strict Accept-Language reading rejects malformed items and nonstandard weight syntax. Explicit tolerant reading preserves the prior reader policy and reports skipped items. Negotiation uses that tolerant reader.
 - Canonicalizing a decoded ASP.NET collection retains key-only entries rather than dropping them; NullValues controls their output.
+- ReadDecodedQuery returns HttpReadResult<HttpQuery>, matching ReadRawQuery. Use TryGetValue/Value for diagnostic reading, or ToHttpQuery for a direct throwing conversion. HttpQuery.ReadPairs provides diagnostic reading for other decoded pair sources.
 - Conditional success metadata is consistently stamped on final 200 GET/HEAD, including date-only validators. There is no separate stamp-success flag.
 
 ## Validation scope

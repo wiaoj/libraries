@@ -103,18 +103,54 @@ var bounded = query.ReadCanonicalString(limits: new(4096, 32));
 ```csharp
 var languages = LanguageCatalog.Create("tr", "en", "zh-Hant");
 var selected = languages.Negotiate("tr-TR, en;q=0", fallback: "en");
-// Selected, NotAcceptable, or LimitExceeded; selected.Language is present only on selection.
+if (selected.IsSelected)
+    Console.WriteLine(selected.Language.ToUpperInvariant()); // narrowed to non-null
+
+// Typed outgoing header: strings validate tags (or "*"), weights use exact thousandths.
+var preferences = AcceptLanguage.Create(
+    new AcceptLanguagePreference("tr-TR"),
+    new AcceptLanguagePreference("en", new HttpQuality(500)),
+    new AcceptLanguagePreference("*", HttpQuality.Zero));
+using var request = new HttpRequestMessage(HttpMethod.Get, "https://example.com/greeting");
+request.Headers.SetAcceptLanguage(preferences); // tr-TR, en;q=0.5, *;q=0
 ```
 
 Language matching retains q=0 exclusions, most-specific range precedence, duplicate-zero ties, and parent fallback. Fallback cannot override exclusions. Lookup uses the supported LanguageTag subset, without CLDR/likely-subtag data. Typed outgoing preferences use exact `HttpQuality` thousandths; tolerant reading retains the established numeric tolerance. `LanguageCatalog.TryLookup` remains the prepared allocation-free lookup path.
 
 `LinkHeader.Read` produces the same immutable collection used for writing. `HttpLink` retains ordinary parameters, repeated hreflang, multiple relations, and context-changing anchor values. `Resolve` returns both target and context; target and anchor resolve independently against the representation URI. Extended RFC 8187 parameters remain unsupported. No link is followed automatically.
 
+```csharp
+var read = LinkHeader.Read("</items?page=2>; rel=\"next\"; anchor=\"/catalog\"", new(4096, 32));
+if (read.TryGetValue(out var links)) {
+    foreach (var link in links) {
+        if (!link.ContainsRelation("next")) continue;
+        var resolved = link.Resolve(new Uri("https://example.com/items?page=1"));
+        Console.WriteLine(resolved.Target);  // https://example.com/items?page=2
+        Console.WriteLine(resolved.Context); // https://example.com/catalog
+    }
+}
+```
+
 ## Retry and authentication
 
 `RetryAfter.GetDelay(headers)` uses the system clock; its clock overload supports deterministic tests. Delta zero is a usable hint. `Capture` returns a process-local monotonic countdown. `ToDeltaSeconds` rounds up and clamps to the platform header range. These helpers do not schedule, sleep, or choose retry eligibility.
 
-`AuthenticationChallenges.Parse`/`TryParse`/`Read` preserve scheme boundaries, token68 credentials, ordered named parameters, and quoted escapes. `Read` also accepts explicit limits. `TryAddParameter` retains its exact-name, duplicate, raw-text, and token68 editing rules; it does not interpret credentials or choose schemes.
+`AuthenticationChallenges.Parse`/`TryParse`/`Read` accept a single string or physical field lines, with optional limits. They preserve scheme boundaries, token68 credentials, ordered named parameters, and quoted escapes. Typed null inputs mean absence; an empty string is a present empty list. When passing a null literal, cast to `string?` or `IEnumerable<string>?` to select the intended overload. `TryAddParameter` retains its exact-name, duplicate, raw-text, and token68 editing rules; it does not interpret credentials or choose schemes.
+
+```csharp
+AuthenticationChallenges.TryParse("Bearer realm=\"api\"", out var challenges, new(4096, 32));
+
+// Keep the original physical fields for raw-preserving edits, including token68 and spacing.
+if (response.Headers.NonValidated.TryGetValues("WWW-Authenticate", out var raw)) {
+    string[] fields = raw.ToArray();
+    var read = AuthenticationChallenges.Read(fields, new(4096, 32));
+    if (read.HasValue && AuthenticationChallenges.TryAddParameter(
+            fields, "Bearer", "hint", "use a fresh token", out var edited)) {
+        response.Headers.Remove("WWW-Authenticate");
+        response.Headers.TryAddWithoutValidation("WWW-Authenticate", edited);
+    }
+}
+```
 
 ## Performance and verification
 

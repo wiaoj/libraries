@@ -2,6 +2,46 @@ namespace Wiaoj.Http.Tests.Unit;
 
 public sealed class AuthenticationChallengesTests {
     [Fact]
+    public void Single_string_and_multiline_readers_share_limits_and_failure_without_partial_values() {
+        const string field = "Bearer realm=\"one,two\", Negotiate AZ-_/+==";
+        var limits = new HttpInputLimits(field.Length, 2);
+        Assert.True(AuthenticationChallenges.TryParse(field, out var parsed, limits));
+        Assert.Equal(2, parsed.Count);
+        Assert.Equal("AZ-_/+==", parsed[1].Token68);
+        Assert.Equal(parsed.Select(c => c.Scheme), AuthenticationChallenges.Parse(field, limits).Select(c => c.Scheme));
+        Assert.True(AuthenticationChallenges.TryParse(new[] { field }, out var lines, limits));
+        Assert.Equal(parsed.Select(c => c.Scheme), lines.Select(c => c.Scheme));
+        foreach(var bounded in new[] { new HttpInputLimits(field.Length - 1, 2), new HttpInputLimits(field.Length, 1) }) {
+            Assert.Equal(HttpReadStatus.LimitExceeded, AuthenticationChallenges.Read(field, bounded).Status);
+            Assert.False(AuthenticationChallenges.TryParse(field, out var partial, bounded));
+            Assert.Null(partial);
+            Assert.False(AuthenticationChallenges.TryParse(new[] { field }, out partial, bounded));
+            Assert.Null(partial);
+        }
+        Assert.False(AuthenticationChallenges.TryParse("Basic realm=\"open", out var malformed, limits));
+        Assert.Null(malformed);
+        Assert.False(AuthenticationChallenges.TryParse(new[] { "Basic realm=\"open", "close\"" }, out malformed, new(100, 10)));
+        Assert.Null(malformed);
+    }
+
+    [Fact]
+    public void Typed_null_means_absence_and_empty_is_present_for_each_overload() {
+        string? absent = null;
+        IEnumerable<string>? absentLines = null;
+        Assert.Equal(HttpReadStatus.Absent, AuthenticationChallenges.Read(absent).Status);
+        Assert.Equal(HttpReadStatus.Absent, AuthenticationChallenges.Read(absentLines).Status);
+        Assert.False(AuthenticationChallenges.TryParse(absent, out var value));
+        Assert.Null(value);
+        Assert.False(AuthenticationChallenges.TryParse(absentLines, out value));
+        Assert.Null(value);
+        Assert.Empty(AuthenticationChallenges.Read("").Value);
+        Assert.Empty(AuthenticationChallenges.Read(Array.Empty<string>()).Value);
+        Assert.Empty(AuthenticationChallenges.Parse(""));
+        Assert.Throws<FormatException>(() => AuthenticationChallenges.Parse(absent!));
+        Assert.Throws<FormatException>(() => AuthenticationChallenges.Parse(absentLines!));
+    }
+
+    [Fact]
     public void Reads_mixed_and_repeated_schemes_without_moving_parameters() {
         Assert.True(AuthenticationChallenges.TryParse([
             "Basic realm=\"staff, tools\", Bearer realm=\"one\\\"two\\\\three\"",

@@ -1,7 +1,11 @@
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
 using Wiaoj.Http;
 using Wiaoj.Http.AspNetCore;
+using Wiaoj.Samples.Http.AspNetCore;
 
-var app = WebApplication.CreateBuilder(args).Build();
+bool verify = args.Contains("--verify", StringComparer.Ordinal);
+var app = WebApplication.CreateBuilder(args.Where(a => a != "--verify").ToArray()).Build();
 var languages = LanguageCatalog.Create("en", "tr");
 var cache = new ResponseCachePolicy {
     CacheControl = CacheControl.Public(TimeSpan.FromMinutes(1)),
@@ -20,11 +24,24 @@ app.MapMethods("/greeting", [HttpMethods.Get, HttpMethods.Head], (HttpContext co
         context.Response.Headers.SetCacheControl(CacheControl.NeverStore);
         return Results.StatusCode(selection.Status == LanguageSelectionStatus.LimitExceeded ? 431 : 406);
     }
-    var greeting = greetings[selection.Language!];
+    var greeting = greetings[selection.Language];
     if(context.HandlePreconditions(greeting.Representation, cache, options).IsHandled) return Results.Empty;
     context.Response.Headers.ContentLanguage = selection.Language;
     return Results.Text(greeting.Text);
 });
-app.Run();
+app.MapDocuments(new DemoDocumentStore(), options);
+
+if(verify) {
+    app.Urls.Clear();
+    app.Urls.Add("http://127.0.0.1:0");
+    await app.StartAsync();
+    try {
+        var addresses = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!;
+        using var client = new HttpClient { BaseAddress = new Uri(addresses.Addresses.Single()) };
+        await DocumentClient.VerifyAsync(client);
+    } finally { await app.StopAsync(); }
+} else {
+    await app.RunAsync();
+}
 
 internal sealed record Greeting(string Text, HttpRepresentation Representation);

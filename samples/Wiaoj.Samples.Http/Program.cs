@@ -14,6 +14,11 @@ Console.WriteLine($"Links: {read.Value.Count}; skipped: {read.Diagnostics.Invali
 
 var languages = LanguageCatalog.Create("en", "tr");
 Console.WriteLine($"Language: {languages.Negotiate("tr-TR, en;q=0", "en", limits).Language}");
+using var outgoing = new HttpRequestMessage(HttpMethod.Get, "https://example.com/greeting");
+outgoing.Headers.SetAcceptLanguage(AcceptLanguage.Create(
+    new AcceptLanguagePreference("tr-TR"), new AcceptLanguagePreference("en", new HttpQuality(500)),
+    new AcceptLanguagePreference("*", HttpQuality.Zero)));
+Console.WriteLine($"Outgoing Accept-Language: {outgoing.Headers.AcceptLanguage}");
 
 var query = HttpQuery.ParseEncoded("z=2&flag&a=hello+world&empty=", limits);
 Console.WriteLine($"Ordered query: {query}");

@@ -27,6 +27,8 @@ app.MapGet("/catalog", (HttpContext context) => {
 
 Representation metadata and cache policy are independent. `HttpRepresentation.Existing(lastModified: date)` works without an ETag or cache policy. `Missing` preserves wildcard existence semantics. All methods use the same evaluator; QUERY is not classified as GET/HEAD. Write preconditions must run before mutation, and persistence must still enforce the revision atomically.
 
+The [runnable PUT sample](../../../samples/Wiaoj.Samples.Http.AspNetCore/README.md) selects an existing snapshot or `Missing`, checks conditions before reading a body, then compares and writes the selected revision under a lock. A failed comparison returns 412. Successful PUT responses explicitly write the **new** persisted ETag; `HandlePreconditions` never stamps the pre-write validator onto write success. Run it with `--verify` to exercise the typed client through loopback Kestrel.
+
 On a continued GET/HEAD, the adapter stamps validators and supplied cache metadata only if the final response is 200. It preserves subsequent ordinary error responses. On 304 it writes selected metadata immediately. On 412 it writes no-store and retains relevant validators/Vary. Existing Vary fields are merged. No cache visibility is inferred when cache metadata is absent. Calls after the response has started fail before mutation.
 
 Supply limits or a test clock using `HttpPreconditionOptions`. Default parser limits are unlimited; transport byte/header limits are configured separately. Authorization, representation selection, cache lifetimes, and encoding-specific validators remain application decisions.
@@ -37,6 +39,8 @@ Supply limits or a test clock using `HttpPreconditionOptions`. Default parser li
 var languages = LanguageCatalog.Create("en", "tr");
 var selection = context.Request.NegotiateLanguage(
     languages, fallback: "en", limits: new(4096, 32));
+if (selection.IsSelected)
+    Console.WriteLine(selection.Language.ToUpperInvariant());
 ```
 
 Selection distinguishes `Selected`, `NotAcceptable`, and `LimitExceeded`. It does not change culture, status, Content-Language, or Vary. Fallback cannot override q=0 exclusions. Include Accept-Language in your cache policy when it selects a representation.
@@ -55,11 +59,24 @@ Selection distinguishes `Selected`, `NotAcceptable`, and `LimitExceeded`. It doe
 | --- | --- |
 | Encoded request query, with URI literal-plus semantics | `request.ReadRawQuery()` |
 | Values already decoded by ASP.NET Core | `request.ReadDecodedQuery()` or `request.Query.ReadDecodedQuery()` |
+| Direct conversion of decoded values, throwing on failure | `request.ToHttpQuery()` or `request.Query.ToHttpQuery()` |
 | Canonical output under an explicit policy | `request.Query.ToCanonicalQuery(options)` |
 | Canonical output with diagnostics | `request.Query.ReadCanonicalQuery(options, limits)` |
 | Relative request URI without trusting Host | `request.GetRelativeUriReference()` |
 
-Raw query reading returns `HttpReadResult<HttpQuery>`. Decoded query adapters retain repeated values and use case-insensitive name lookup. An empty StringValues is key-only. Canonicalization does not recover spelling or order discarded by framework parsing; it is not an application cache-key policy.
+Both raw and decoded readers return `HttpReadResult<HttpQuery>`. `ToHttpQuery` is the explicit throwing conversion for decoded values. Decoded query adapters retain repeated values and use case-insensitive name lookup. An empty StringValues is key-only; empty strings retain `=`. ASP.NET parsing may already merge or normalize those distinctions. Raw reading keeps literal `+`; decoded reading treats ASP.NET's existing spaces and plus signs as data without decoding a second time. Invalid UTF-16 reports `Invalid`, exceeded limits report `LimitExceeded`, and neither exposes partial pairs. Request reading checks the raw query length before decoding; both decoded overloads enforce encoded output limits and retain them through edits.
+
+```csharp
+var read = request.ReadDecodedQuery(new(4096, 32));
+if (read.TryGetValue(out var query))
+    Console.WriteLine(query.Set("page", "2"));
+else
+    Console.WriteLine(read.Status);
+// Or, for trusted data where exceptions are desired:
+var converted = request.Query.ToHttpQuery();
+```
+
+Canonicalization does not recover spelling or order discarded by framework parsing; it is not an application cache-key policy.
 
 See the [runnable sample](../../../samples/Wiaoj.Samples.Http.AspNetCore/Program.cs), [core guide](../Wiaoj.Http/README.md), and [migration map](../MIGRATION.md).
 

@@ -137,6 +137,8 @@ public readonly struct EntityTag : IEquatable<EntityTag> {
     public bool WeaklyMatches(in EntityTag other) => !IsEmpty && !other.IsEmpty && OpaqueTag == other.OpaqueTag;
     public bool StronglyMatches(in EntityTag other) => !IsWeak && !other.IsWeak && WeaklyMatches(other);
     public bool Equals(EntityTag other) => IsWeak == other.IsWeak && _opaqueTag == other._opaqueTag;
+    public static bool operator ==(EntityTag left, EntityTag right) => left.Equals(right);
+    public static bool operator !=(EntityTag left, EntityTag right) => !left.Equals(right);
     public override bool Equals(object? obj) => obj is EntityTag other && Equals(other);
     public override int GetHashCode() => HashCode.Combine(_opaqueTag, IsWeak);
     public override string ToString() => IsEmpty ? throw new InvalidOperationException("A default entity-tag has no wire representation.") : string.Concat(GetPrefix(IsWeak), OpaqueTag, QuoteText);
