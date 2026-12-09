@@ -31,15 +31,15 @@ public sealed class ApiOverloadContractTests {
 
         Assert.Equal(QueryCanonical.Build(pairs,options,HttpInputLimits.Unlimited),QueryCanonical.Build(pairs,options));
 
-        Assert.Equal(HttpReadStatus.Success,QueryCanonical.TryBuild(pairs,out var plain));
+        Assert.Equal(HttpParseStatus.Success,QueryCanonical.TryBuild(pairs,out var plain));
 
         Assert.Equal(QueryCanonical.Build(pairs),plain);
 
-        Assert.Equal(HttpReadStatus.Success,QueryCanonical.TryBuild(pairs,out var bounded,limits));
+        Assert.Equal(HttpParseStatus.Success,QueryCanonical.TryBuild(pairs,out var bounded,limits));
 
         Assert.Equal(plain,bounded);
 
-        Assert.Equal(HttpReadStatus.Success,QueryCanonical.TryBuild(pairs,out var canonical,options));
+        Assert.Equal(HttpParseStatus.Success,QueryCanonical.TryBuild(pairs,out var canonical,options));
 
         Assert.Equal("a=%C3%BC&z=1&z=2",canonical);
 
@@ -69,7 +69,7 @@ public sealed class ApiOverloadContractTests {
 
         Assert.Equal(expected,AcceptLanguageParser.Parse(language.AsSpan(),limits).ToArray());
 
-        Assert.Equal(HttpReadStatus.Success,AcceptLanguageParser.TryParse(language,out var ranges));
+        Assert.Equal(HttpParseStatus.Success,AcceptLanguageParser.TryParse(language,out var ranges));
 
         Assert.Equal(expected,ranges.ToArray());
 
@@ -83,13 +83,13 @@ public sealed class ApiOverloadContractTests {
 
         Assert.Equal(parsed,EntityTag.ParseList(tags,limits,HttpParseMode.Strict).ToArray());
 
-        Assert.Equal(HttpReadStatus.Success,EntityTag.TryParseList(tags,out var a));Assert.Equal(parsed,a.ToArray());
+        Assert.Equal(HttpParseStatus.Success,EntityTag.TryParseList(tags,out var a));Assert.Equal(parsed,a.ToArray());
 
-        Assert.Equal(HttpReadStatus.Success,EntityTag.TryParseList(tags,out var b,HttpParseMode.Strict));Assert.Equal(parsed,b.ToArray());
+        Assert.Equal(HttpParseStatus.Success,EntityTag.TryParseList(tags,out var b,HttpParseMode.Strict));Assert.Equal(parsed,b.ToArray());
 
-        Assert.Equal(HttpReadStatus.Success,EntityTag.TryParseList(tags,out var c,limits));Assert.Equal(parsed,c.ToArray());
+        Assert.Equal(HttpParseStatus.Success,EntityTag.TryParseList(tags,out var c,limits));Assert.Equal(parsed,c.ToArray());
 
-        Assert.Equal(HttpReadStatus.Success,EntityTag.TryParseList(tags,out var d,limits,HttpParseMode.Strict));Assert.Equal(parsed,d.ToArray());
+        Assert.Equal(HttpParseStatus.Success,EntityTag.TryParseList(tags,out var d,limits,HttpParseMode.Strict));Assert.Equal(parsed,d.ToArray());
 
         Assert.True(EntityTag.TryParse("\"v1\"".AsSpan(),out var strict,HttpParseMode.Strict));
 
@@ -113,15 +113,15 @@ public sealed class ApiOverloadContractTests {
 
         var existing = new PreconditionFacts(PreconditionMethod.GetOrHead, true, default);
 
-        Assert.Equal(HttpReadStatus.Success, PreconditionEvaluator.TryEvaluate(headers, existing, HttpPreconditionOptions.Default, out var result));
+        Assert.Equal(HttpParseStatus.Success, PreconditionEvaluator.TryEvaluate(headers, existing, HttpPreconditionOptions.Default, out var result));
 
-        Assert.Equal(HttpPreconditionOutcome.NotModified, result);
+        Assert.Equal(PreconditionDecision.NotModified, result);
 
-        Assert.Equal(HttpReadStatus.Success, PreconditionEvaluator.TryEvaluate(new HeaderView(headers),
+        Assert.Equal(HttpParseStatus.Success, PreconditionEvaluator.TryEvaluate(new HeaderView(headers),
 
             new PreconditionFacts(PreconditionMethod.Query, true, default), HttpPreconditionOptions.Default, out result));
 
-        Assert.Equal(HttpPreconditionOutcome.PreconditionFailed, result);
+        Assert.Equal(PreconditionDecision.PreconditionFailed, result);
 
         Assert.Throws<ArgumentOutOfRangeException>("method", () => new PreconditionFacts((PreconditionMethod)99, true, default));
 

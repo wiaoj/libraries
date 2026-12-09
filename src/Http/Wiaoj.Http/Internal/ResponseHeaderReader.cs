@@ -7,14 +7,14 @@ namespace Wiaoj.Http;
 
 /// <summary>Raw-line response readers. Null source means absence; non-null empty source means a present-empty field.</summary>
 internal static class ResponseHeaderReader {
-    public static HttpReadResult<EntityTag> ReadEntityTag(IEnumerable<string?>? lines, HttpInputLimits limits, HttpParseMode mode) {
+    public static HttpResult<EntityTag> ReadEntityTag(IEnumerable<string?>? lines, HttpInputLimits limits, HttpParseMode mode) {
         ArgumentNullException.ThrowIfNull(limits); if(!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
-        if(lines is null) return default;
+        if(lines is null) return new HttpAbsent();
         long length = 0, count = 0; string? candidate = null;
-        foreach(string? line in lines) { length += line?.Length ?? 0; count++; candidate = line; if(!limits.Allows(length, count)) return new(HttpReadStatus.LimitExceeded, default); }
-        if(count != 1) return new(HttpReadStatus.Invalid, default);
-        if(!EntityTag.TryParse(candidate, out var tag, mode)) return new(HasTagGrammar(candidate, mode) ? HttpReadStatus.Unsupported : HttpReadStatus.Invalid, default);
-        return new(HttpReadStatus.Success, tag);
+        foreach(string? line in lines) { length += line?.Length ?? 0; count++; candidate = line; if(!limits.Allows(length, count)) return new(HttpParseStatus.LimitExceeded, default); }
+        if(count != 1) return new(HttpParseStatus.Invalid, default);
+        if(!EntityTag.TryParse(candidate, out var tag, mode)) return new(HasTagGrammar(candidate, mode) ? HttpParseStatus.Unsupported : HttpParseStatus.Invalid, default);
+        return new(HttpParseStatus.Success, tag);
     }
     private static bool HasTagGrammar(string? text, HttpParseMode mode) {
         var value = text.AsSpan().Trim(HttpSyntax.OptionalWhitespace);
@@ -23,29 +23,29 @@ internal static class ResponseHeaderReader {
         foreach(char c in value[1..^1]) if(c is < '\x21' or '"' or '\x7f' or > '\xff') return false;
         return true;
     }
-    public static HttpReadResult<CacheControl> ReadCacheControl(IEnumerable<string?>? lines, HttpInputLimits limits) {
-        ArgumentNullException.ThrowIfNull(limits); if(lines is null) return default;
+    public static HttpResult<CacheControl> ReadCacheControl(IEnumerable<string?>? lines, HttpInputLimits limits) {
+        ArgumentNullException.ThrowIfNull(limits); if(lines is null) return new HttpAbsent();
         return CacheControl.ReadLines(lines, limits);
     }
-    public static HttpReadResult<LinkHeader> ReadLinks(IEnumerable<string?>? lines, HttpInputLimits limits, HttpParseMode mode) {
-        ArgumentNullException.ThrowIfNull(limits); if(!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode)); if(lines is null) return default;
+    public static HttpResult<LinkHeader> ReadLinks(IEnumerable<string?>? lines, HttpInputLimits limits, HttpParseMode mode) {
+        ArgumentNullException.ThrowIfNull(limits); if(!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode)); if(lines is null) return new HttpAbsent();
         return LinkHeader.ReadLines(lines, limits, mode);
     }
-    public static HttpReadResult<VaryList> ReadVary(IEnumerable<string?>? lines, HttpInputLimits limits) {
-        ArgumentNullException.ThrowIfNull(limits); if(lines is null) return default;
+    public static HttpResult<VaryList> ReadVary(IEnumerable<string?>? lines, HttpInputLimits limits) {
+        ArgumentNullException.ThrowIfNull(limits); if(lines is null) return new HttpAbsent();
         long length = 0, count = 0; bool invalid = false;
         InlineBuffer<string> storage = default; var fields = new ValueList<string>(storage);
         try {
             foreach(string? line in lines) {
                 length += line?.Length ?? 0;
-                if(!limits.Allows(length, count)) return new(HttpReadStatus.LimitExceeded, VaryList.Empty);
+                if(!limits.Allows(length, count)) return new(HttpParseStatus.LimitExceeded, VaryList.Empty);
                 foreach(var range in line.AsSpan().Split(',')) {
-                    if(!limits.Allows(length, ++count)) return new(HttpReadStatus.LimitExceeded, VaryList.Empty);
+                    if(!limits.Allows(length, ++count)) return new(HttpParseStatus.LimitExceeded, VaryList.Empty);
                     var field = line.AsSpan()[range].Trim(HttpSyntax.OptionalWhitespace); if(field.IsEmpty) continue;
                     if(!VaryList.IsValidFieldName(field)) invalid = true; else fields.Add(field.ToString());
                 }
             }
-            return invalid ? new(HttpReadStatus.Invalid, VaryList.Empty) : new(HttpReadStatus.Success, VaryList.Of(fields.AsSpan()));
+            return invalid ? new(HttpParseStatus.Invalid, VaryList.Empty) : new(HttpParseStatus.Success, VaryList.Of(fields.AsSpan()));
         } finally { fields.Dispose(); }
     }
 }

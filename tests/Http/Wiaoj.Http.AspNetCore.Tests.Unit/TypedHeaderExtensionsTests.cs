@@ -37,14 +37,14 @@ public sealed class TypedHeaderExtensionsTests {
         var empty = headers.ReadPreconditions();
         Assert.Equal(1, empty.GetCount(PreconditionHeader.IfMatch)); Assert.Equal("", empty.GetValue(PreconditionHeader.IfMatch, 0));
         Assert.Equal(0, empty.GetCount(PreconditionHeader.IfNoneMatch));
-        Assert.Equal(HttpPreconditionOutcome.PreconditionFailed, TestEvaluation.Evaluate(empty, new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(EntityTag.Strong("x"))), HttpPreconditionOptions.Default));
+        Assert.Equal(PreconditionDecision.PreconditionFailed, TestEvaluation.Evaluate(empty, new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(EntityTag.Strong("x"))), HttpPreconditionOptions.Default));
         headers.IfMatch = new StringValues(["\"a,b\"", "*"]);
         headers.IfModifiedSince = new StringValues(["Thu, 01 Jan 1970 00:00:00 GMT", "Thu, 01 Jan 1970 00:00:00 GMT"]);
         var snapshot = headers.ReadPreconditions();
         headers.Remove("If-Match");
         Assert.Equal(2, snapshot.GetCount(PreconditionHeader.IfMatch));
         Assert.Equal("\"a,b\"", snapshot.GetValue(PreconditionHeader.IfMatch, 0));
-        Assert.Equal(HttpPreconditionOutcome.Continue, TestEvaluation.Evaluate(snapshot, new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(EntityTag.Strong("x"), DateTimeOffset.UnixEpoch)), HttpPreconditionOptions.Default));
+        Assert.Equal(PreconditionDecision.Continue, TestEvaluation.Evaluate(snapshot, new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(EntityTag.Strong("x"), DateTimeOffset.UnixEpoch)), HttpPreconditionOptions.Default));
         Assert.Throws<ArgumentOutOfRangeException>(() => snapshot.GetValue(PreconditionHeader.IfMatch, 2));
         Assert.Throws<ArgumentOutOfRangeException>(() => empty.GetValue(PreconditionHeader.IfNoneMatch, 0));
         Assert.Throws<ArgumentOutOfRangeException>(() => empty.GetCount((PreconditionHeader)99));

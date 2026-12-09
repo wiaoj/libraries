@@ -6,7 +6,18 @@ namespace Wiaoj.Http.AspNetCore.Tests.Unit;
 public sealed class QuickStartExtensionsTests {
     [Fact]
     public void Default_handling_result_cannot_be_mistaken_for_continuation() {
-        Assert.Throws<InvalidOperationException>(() => default(ConditionalHandling).IsHandled);
+        Assert.Throws<InvalidOperationException>(() => default(HttpResult<PreconditionDecision>).IsHandled);
+    }
+
+    [Fact]
+    public void IsHandled_only_accepts_real_adapter_results() {
+        HttpResult<PreconditionDecision>[] unexpected = [new HttpAbsent(), new HttpInvalid(), new HttpUnsupported(), new HttpNotAcceptable(),
+            new HttpSuccess<PreconditionDecision>((PreconditionDecision)123)];
+        foreach(var result in unexpected) Assert.Throws<InvalidOperationException>(() => result.IsHandled);
+        HttpResult<PreconditionDecision> limit = new HttpLimitExceeded();
+        Assert.True(limit.IsHandled);
+        HttpResult<PreconditionDecision> proceed = new HttpSuccess<PreconditionDecision>(PreconditionDecision.Continue);
+        Assert.False(proceed.IsHandled);
     }
 
     [Fact]
@@ -27,13 +38,13 @@ public sealed class QuickStartExtensionsTests {
         var context = new DefaultHttpContext();
         var supported = LanguageCatalog.Create("en", "tr");
 
-        Assert.Equal("en", context.Request.NegotiateLanguage(supported, "en").Language);
+        Assert.Equal("en", context.Request.NegotiateLanguage(supported, "en").Value);
 
         context.Request.Headers.AcceptLanguage = new StringValues(["en;q=0", "tr-TR"]);
-        Assert.Equal("tr", context.Request.NegotiateLanguage(supported, "en").Language);
+        Assert.Equal("tr", context.Request.NegotiateLanguage(supported, "en").Value);
 
         context.Request.Headers.AcceptLanguage = "en;q=0, *;q=0";
-        Assert.Equal(LanguageSelectionStatus.NotAcceptable, context.Request.NegotiateLanguage(supported, "en").Status);
+        Assert.True(context.Request.NegotiateLanguage(supported, "en") is HttpNotAcceptable);
 
         Assert.Empty(context.Response.Headers);
         Assert.Equal(StatusCodes.Status200OK, context.Response.StatusCode);
@@ -46,11 +57,13 @@ public sealed class QuickStartExtensionsTests {
         var supported = LanguageCatalog.Create("en", "tr");
 
         var limited = request.NegotiateLanguage(supported, "en", new HttpInputLimits(64, 1));
-        Assert.Equal(LanguageSelectionStatus.LimitExceeded, limited.Status);
-        Assert.Null(limited.Language);
+        Assert.True(limited is HttpLimitExceeded);
+        Assert.False(limited.TryGetValue(out var limitedLanguage));
+        Assert.Null(limitedLanguage);
         request.Headers.AcceptLanguage = "en;q=0";
         var unmatched = request.NegotiateLanguage(supported, "en", new HttpInputLimits(64, 1));
-        Assert.Equal(LanguageSelectionStatus.NotAcceptable, unmatched.Status);
-        Assert.Null(unmatched.Language);
+        Assert.True(unmatched is HttpNotAcceptable);
+        Assert.False(unmatched.TryGetValue(out var unmatchedLanguage));
+        Assert.Null(unmatchedLanguage);
     }
 }

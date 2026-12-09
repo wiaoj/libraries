@@ -109,13 +109,13 @@ public sealed class AcceptLanguage : IReadOnlyList<AcceptLanguageRange> {
     public static AcceptLanguage Parse(string text, HttpInputLimits? limits = null, HttpParseMode mode = HttpParseMode.Strict) => Read(text, limits, mode).GetValueOrThrow();
     public static bool TryParse(string text, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out AcceptLanguage? value,
         HttpInputLimits? limits = null, HttpParseMode mode = HttpParseMode.Strict) => Read(text, limits, mode).TryGetValue(out value);
-    public static HttpReadResult<AcceptLanguage> Read(string? text, HttpInputLimits? limits = null, HttpParseMode mode = HttpParseMode.Strict) {
+    public static HttpResult<AcceptLanguage> Read(string? text, HttpInputLimits? limits = null, HttpParseMode mode = HttpParseMode.Strict) {
         if(!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
-        if(text is null) return default;
+        if(text is null) return new HttpAbsent();
         var status = AcceptLanguageParser.ReadCore(text, out var ranges, limits ?? HttpInputLimits.Unlimited, mode, out int invalid);
-        if(status != HttpReadStatus.Success) return HttpReadResult<AcceptLanguage>.Failure(status);
+        if(status != HttpParseStatus.Success) return HttpResult<AcceptLanguage>.Failure(status);
         var value = ranges.Count == 0 ? Empty : new AcceptLanguage(ranges.ToArray());
-        return HttpReadResult<AcceptLanguage>.Success(value, new(invalid, 0, 0));
+        return HttpResult<AcceptLanguage>.Success(value, new(invalid, 0, 0));
     }
     public int Count => _ranges.Length;
     public AcceptLanguageRange this[int index] => _ranges[index];

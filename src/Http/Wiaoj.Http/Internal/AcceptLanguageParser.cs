@@ -22,57 +22,57 @@ internal static class AcceptLanguageParser {
     public static IReadOnlyList<AcceptLanguageRange> Parse(string? headerValue, HttpInputLimits limits) => Parse(headerValue.AsSpan(),limits);
     public static IReadOnlyList<AcceptLanguageRange> Parse(ReadOnlySpan<char> headerValue) => Parse(headerValue,HttpInputLimits.Unlimited);
     public static IReadOnlyList<AcceptLanguageRange> Parse(ReadOnlySpan<char> headerValue, HttpInputLimits limits) {
-        if(TryParse(headerValue,out var result,limits)==HttpReadStatus.LimitExceeded) throw new ArgumentException("HTTP input exceeds configured limits.",nameof(headerValue));
+        if(TryParse(headerValue,out var result,limits)==HttpParseStatus.LimitExceeded) throw new ArgumentException("HTTP input exceeds configured limits.",nameof(headerValue));
         return result;
     }
-    public static HttpReadStatus TryParse(ReadOnlySpan<char> headerValue, out IReadOnlyList<AcceptLanguageRange> result) => TryParse(headerValue,out result,HttpInputLimits.Unlimited);
-    public static HttpReadStatus TryParse(ReadOnlySpan<char> headerValue, out IReadOnlyList<AcceptLanguageRange> result, HttpInputLimits limits) =>
+    public static HttpParseStatus TryParse(ReadOnlySpan<char> headerValue, out IReadOnlyList<AcceptLanguageRange> result) => TryParse(headerValue,out result,HttpInputLimits.Unlimited);
+    public static HttpParseStatus TryParse(ReadOnlySpan<char> headerValue, out IReadOnlyList<AcceptLanguageRange> result, HttpInputLimits limits) =>
         ReadCore(headerValue, out result, limits, HttpParseMode.Tolerant, out _);
-    internal static HttpReadStatus ReadCore(ReadOnlySpan<char> headerValue, out IReadOnlyList<AcceptLanguageRange> result,
+    internal static HttpParseStatus ReadCore(ReadOnlySpan<char> headerValue, out IReadOnlyList<AcceptLanguageRange> result,
         HttpInputLimits limits, HttpParseMode mode, out int invalidItems) {
         invalidItems = 0;
         ArgumentNullException.ThrowIfNull(limits);
         result = Array.Empty<AcceptLanguageRange>();
-        if(!limits.Allows(headerValue.Length, 0)) return HttpReadStatus.LimitExceeded;
+        if(!limits.Allows(headerValue.Length, 0)) return HttpParseStatus.LimitExceeded;
         if(mode == HttpParseMode.Strict) foreach(char character in headerValue)
-            if(character != '\t' && (character < ' ' || character > '~')) return HttpReadStatus.Invalid;
-        if(headerValue.IsWhiteSpace()) return HttpReadStatus.Success;
+            if(character != '\t' && (character < ' ' || character > '~')) return HttpParseStatus.Invalid;
+        if(headerValue.IsWhiteSpace()) return HttpParseStatus.Success;
         int items = 0;
         InlineBuffer<Scored> storage = default;
         var scored = new ValueList<Scored>(storage);
         try {
             foreach(var entry in headerValue.Split(HttpSyntax.ListSeparator)) {
-                if(!limits.Allows(headerValue.Length, ++items)) return HttpReadStatus.LimitExceeded;
+                if(!limits.Allows(headerValue.Length, ++items)) return HttpParseStatus.LimitExceeded;
                 var text = mode == HttpParseMode.Strict ? headerValue[entry].Trim(HttpSyntax.OptionalWhitespace) : headerValue[entry].Trim();
                 int separator = text.IndexOf(HttpSyntax.ParameterSeparator);
                 var range = separator < 0 ? text : mode == HttpParseMode.Strict ? text[..separator].Trim(HttpSyntax.OptionalWhitespace) : text[..separator].Trim();
                 double quality = 1d;
                 if(range.IsEmpty) {
                     if(text.IsEmpty) continue;
-                    if(mode == HttpParseMode.Strict) return HttpReadStatus.Invalid;
+                    if(mode == HttpParseMode.Strict) return HttpParseStatus.Invalid;
                     invalidItems++; continue;
                 }
                 if(separator >= 0 && !TryReadQuality(text[(separator + 1)..], out quality, mode)) {
-                    if(mode == HttpParseMode.Strict) return HttpReadStatus.Invalid;
+                    if(mode == HttpParseMode.Strict) return HttpParseStatus.Invalid;
                     invalidItems++; continue;
                 }
                 string normalized;
                 if(range.SequenceEqual(HttpSyntax.Wildcard)) normalized = HttpSyntax.Wildcard;
                 else {
                     if(!LanguageTag.TryParse(range, out var tag)) {
-                        if(mode == HttpParseMode.Strict) return HttpReadStatus.Invalid;
+                        if(mode == HttpParseMode.Strict) return HttpParseStatus.Invalid;
                         invalidItems++; continue;
                     }
                     normalized = tag.Value;
                 }
                 scored.Add(new(new(normalized, quality), scored.Count));
             }
-            if(scored.Count == 0) return HttpReadStatus.Success;
+            if(scored.Count == 0) return HttpParseStatus.Success;
             scored.AsSpan().Sort(new QualityComparer());
             var ranges = new AcceptLanguageRange[scored.Count];
             for(int i = 0; i < ranges.Length; i++) ranges[i] = scored[i].Range;
             result = ranges;
-            return HttpReadStatus.Success;
+            return HttpParseStatus.Success;
         } finally { scored.Dispose(); }
     }
     private static bool TryReadQuality(ReadOnlySpan<char> parameters, out double quality, HttpParseMode mode) {

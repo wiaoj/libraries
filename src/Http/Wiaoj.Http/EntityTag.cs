@@ -38,7 +38,7 @@ public readonly struct EntityTag : IEquatable<EntityTag> {
     public static EntityTag Parse(string value, HttpParseMode mode = HttpParseMode.Strict) =>
         Read(value, mode: mode).GetValueOrThrow();
 
-    public static HttpReadResult<EntityTag> Read(string? value, HttpInputLimits? limits = null, HttpParseMode mode = HttpParseMode.Strict) =>
+    public static HttpResult<EntityTag> Read(string? value, HttpInputLimits? limits = null, HttpParseMode mode = HttpParseMode.Strict) =>
         ResponseHeaderReader.ReadEntityTag(value is null ? null : new[] { value }, limits ?? HttpInputLimits.Unlimited, mode);
 
     private static bool TryRead(ReadOnlySpan<char> value, out ReadOnlySpan<char> opaque, out bool weak, HttpParseMode mode) {
@@ -66,25 +66,25 @@ public readonly struct EntityTag : IEquatable<EntityTag> {
     internal static IReadOnlyList<EntityTag> ParseList(string? condition, HttpParseMode mode) => ParseList(condition,HttpInputLimits.Unlimited,mode);
     internal static IReadOnlyList<EntityTag> ParseList(string? condition, HttpInputLimits limits) => ParseList(condition,limits,HttpParseMode.Strict);
     internal static IReadOnlyList<EntityTag> ParseList(string? condition, HttpInputLimits limits, HttpParseMode mode) {
-        if(TryParseList(condition,out var result,limits,mode)==HttpReadStatus.LimitExceeded) throw new ArgumentException("HTTP input exceeds configured limits.",nameof(condition));
+        if(TryParseList(condition,out var result,limits,mode)==HttpParseStatus.LimitExceeded) throw new ArgumentException("HTTP input exceeds configured limits.",nameof(condition));
         return result;
     }
-    internal static HttpReadStatus TryParseList(string? condition, out IReadOnlyList<EntityTag> result) => TryParseList(condition,out result,HttpInputLimits.Unlimited,HttpParseMode.Strict);
-    internal static HttpReadStatus TryParseList(string? condition, out IReadOnlyList<EntityTag> result, HttpParseMode mode) => TryParseList(condition,out result,HttpInputLimits.Unlimited,mode);
-    internal static HttpReadStatus TryParseList(string? condition, out IReadOnlyList<EntityTag> result, HttpInputLimits limits) => TryParseList(condition,out result,limits,HttpParseMode.Strict);
-    internal static HttpReadStatus TryParseList(string? condition, out IReadOnlyList<EntityTag> result, HttpInputLimits limits, HttpParseMode mode) {
+    internal static HttpParseStatus TryParseList(string? condition, out IReadOnlyList<EntityTag> result) => TryParseList(condition,out result,HttpInputLimits.Unlimited,HttpParseMode.Strict);
+    internal static HttpParseStatus TryParseList(string? condition, out IReadOnlyList<EntityTag> result, HttpParseMode mode) => TryParseList(condition,out result,HttpInputLimits.Unlimited,mode);
+    internal static HttpParseStatus TryParseList(string? condition, out IReadOnlyList<EntityTag> result, HttpInputLimits limits) => TryParseList(condition,out result,limits,HttpParseMode.Strict);
+    internal static HttpParseStatus TryParseList(string? condition, out IReadOnlyList<EntityTag> result, HttpInputLimits limits, HttpParseMode mode) {
         ArgumentNullException.ThrowIfNull(limits);
         result = Array.Empty<EntityTag>();
         if(!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
-        if(!ReferenceEquals(limits,HttpInputLimits.Unlimited) && (!limits.Allows(condition?.Length ?? 0, 0) || !limits.Allows(condition?.Length ?? 0, CountConditions(condition,limits.MaxItems)))) return HttpReadStatus.LimitExceeded;
-        if(string.IsNullOrWhiteSpace(condition) || IsAny(condition)) return HttpReadStatus.Success;
+        if(!ReferenceEquals(limits,HttpInputLimits.Unlimited) && (!limits.Allows(condition?.Length ?? 0, 0) || !limits.Allows(condition?.Length ?? 0, CountConditions(condition,limits.MaxItems)))) return HttpParseStatus.LimitExceeded;
+        if(string.IsNullOrWhiteSpace(condition) || IsAny(condition)) return HttpParseStatus.Success;
         InlineBuffer<EntityTag> storage = default;
         var tags = new ValueList<EntityTag>(storage);
         try {
             var enumerator = new ConditionEnumerator(condition);
             while(enumerator.MoveNext()) if(TryParse(enumerator.Current, out var tag, mode)) tags.Add(tag);
             result = tags.AsSpan().ToArray();
-            return HttpReadStatus.Success;
+            return HttpParseStatus.Success;
         } finally { tags.Dispose(); }
     }
     internal static bool IsValidCondition(ReadOnlySpan<char> condition) {

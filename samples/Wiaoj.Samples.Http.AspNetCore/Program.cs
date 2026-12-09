@@ -19,14 +19,14 @@ var options = new HttpPreconditionOptions { Limits = new(4096,32) };
 
 app.MapMethods("/greeting", [HttpMethods.Get, HttpMethods.Head], (HttpContext context) => {
     var selection = context.Request.NegotiateLanguage(languages, fallback:"en", limits:options.Limits);
-    if(!selection.IsSelected) {
+    if(selection is not HttpSuccess<string>(var language)) {
         context.Response.Headers.SetVary(cache.Vary);
         context.Response.Headers.SetCacheControl(CacheControl.NeverStore);
-        return Results.StatusCode(selection.Status == LanguageSelectionStatus.LimitExceeded ? 431 : 406);
+        return Results.StatusCode(selection is HttpLimitExceeded ? 431 : 406);
     }
-    var greeting = greetings[selection.Language];
+    var greeting = greetings[language];
     if(context.HandlePreconditions(greeting.Representation, cache, options).IsHandled) return Results.Empty;
-    context.Response.Headers.ContentLanguage = selection.Language;
+    context.Response.Headers.ContentLanguage = language;
     return Results.Text(greeting.Text);
 });
 app.MapDocuments(new DemoDocumentStore(), options);

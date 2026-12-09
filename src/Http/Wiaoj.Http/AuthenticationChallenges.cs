@@ -38,28 +38,28 @@ public static class AuthenticationChallenges {
     public static IReadOnlyList<AuthenticationChallenge> Parse(IEnumerable<string> fieldValues, HttpInputLimits? limits = null) =>
         Read(fieldValues, limits).GetValueOrThrow();
 
-    public static HttpReadResult<IReadOnlyList<AuthenticationChallenge>> Read(string? fieldValue, HttpInputLimits? limits = null) =>
-        fieldValue is null ? default : Read(new[] { fieldValue }, limits);
+    public static HttpResult<IReadOnlyList<AuthenticationChallenge>> Read(string? fieldValue, HttpInputLimits? limits = null) =>
+        fieldValue is null ? new HttpAbsent() : Read(new[] { fieldValue }, limits);
 
-    public static HttpReadResult<IReadOnlyList<AuthenticationChallenge>> Read(IEnumerable<string>? fieldValues, HttpInputLimits? limits = null) {
-        if(fieldValues is null) return default;
+    public static HttpResult<IReadOnlyList<AuthenticationChallenge>> Read(IEnumerable<string>? fieldValues, HttpInputLimits? limits = null) {
+        if(fieldValues is null) return new HttpAbsent();
         limits ??= HttpInputLimits.Unlimited;
         if(ReferenceEquals(limits, HttpInputLimits.Unlimited)) return ReadCore(fieldValues);
         var lines = new List<string>();
         long characters = 0, items = 0;
         foreach(var line in fieldValues) {
             characters += line?.Length ?? 0;
-            if(!limits.Allows(characters, items)) return HttpReadResult<IReadOnlyList<AuthenticationChallenge>>.Failure(HttpReadStatus.LimitExceeded);
+            if(!limits.Allows(characters, items)) return HttpResult<IReadOnlyList<AuthenticationChallenge>>.Failure(HttpParseStatus.LimitExceeded);
             var scanner = new Wiaoj.Http.Internal.HeaderListScanner(line, Wiaoj.Http.Internal.HeaderListSyntax.Quoted);
-            while(scanner.MoveNext()) if(!limits.Allows(characters, ++items)) return HttpReadResult<IReadOnlyList<AuthenticationChallenge>>.Failure(HttpReadStatus.LimitExceeded);
+            while(scanner.MoveNext()) if(!limits.Allows(characters, ++items)) return HttpResult<IReadOnlyList<AuthenticationChallenge>>.Failure(HttpParseStatus.LimitExceeded);
             lines.Add(line!);
         }
         return ReadCore(lines);
     }
 
-    private static HttpReadResult<IReadOnlyList<AuthenticationChallenge>> ReadCore(IEnumerable<string> fieldValues) =>
-        TryRead(fieldValues, out var value) ? HttpReadResult<IReadOnlyList<AuthenticationChallenge>>.Success(value.AsReadOnly())
-            : HttpReadResult<IReadOnlyList<AuthenticationChallenge>>.Failure(HttpReadStatus.Invalid);
+    private static HttpResult<IReadOnlyList<AuthenticationChallenge>> ReadCore(IEnumerable<string> fieldValues) =>
+        TryRead(fieldValues, out var value) ? HttpResult<IReadOnlyList<AuthenticationChallenge>>.Success(value.AsReadOnly())
+            : HttpResult<IReadOnlyList<AuthenticationChallenge>>.Failure(HttpParseStatus.Invalid);
 
     // Do not manufacture a quoted value from an unterminated quote on a previous physical field.
     private const char FieldBoundary = '\n';

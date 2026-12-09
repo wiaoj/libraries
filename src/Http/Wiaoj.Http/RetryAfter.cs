@@ -1,4 +1,5 @@
 using System.Net.Http.Headers;
+using Wiaoj.Http.Internal;
 
 namespace Wiaoj.Http;
 
@@ -14,17 +15,42 @@ public static class RetryAfter {
     public static TimeSpan? GetDelay(HttpResponseHeaders headers, TimeProvider clock) {
         ArgumentNullException.ThrowIfNull(headers);
         ArgumentNullException.ThrowIfNull(clock);
+        // Read the cached typed value directly: formatting and reparsing would allocate and lose subsecond precision.
         RetryConditionHeaderValue? value = headers.RetryAfter;
-        if(value?.Delta is { } delta) {
-            return delta;
-        }
-
+        if(value?.Delta is { } delta) return delta;
         if(value?.Date is { } date) {
             TimeSpan delay = date - clock.GetUtcNow();
             return delay > TimeSpan.Zero ? delay : null;
         }
-
         return null;
+    }
+
+    /// <summary>Reads an explicit delay, clamping an elapsed HTTP date to zero. Missing and unusable input remain distinct cases.</summary>
+    public static HttpResult<TimeSpan> Read(HttpResponseHeaders headers, TimeProvider? clock = null, HttpInputLimits? limits = null) {
+        ArgumentNullException.ThrowIfNull(headers);
+        if(!headers.NonValidated.TryGetValues("Retry-After", out var fields)) return new HttpAbsent();
+        limits ??= HttpInputLimits.Unlimited;
+        long length = 0;
+        foreach(string field in fields) {
+            length += field.Length;
+            if(!limits.Allows(length, fields.Count)) return new HttpLimitExceeded();
+        }
+        return fields.Count == 1 ? Read(fields.ToString(), clock, limits) : new HttpInvalid();
+    }
+
+    /// <summary>Reads one raw Retry-After field using the platform grammar and clock.</summary>
+    public static HttpResult<TimeSpan> Read(string? fieldValue, TimeProvider? clock = null, HttpInputLimits? limits = null) {
+        if(fieldValue is null) return new HttpAbsent();
+        if(!(limits ?? HttpInputLimits.Unlimited).Allows(fieldValue.Length, 1)) return new HttpLimitExceeded();
+        if(!RetryConditionHeaderValue.TryParse(fieldValue, out var value)) {
+            var raw = fieldValue.AsSpan().Trim(HttpSyntax.OptionalWhitespace);
+            bool numeric = !raw.IsEmpty;
+            foreach(char c in raw) if(!char.IsAsciiDigit(c)) { numeric = false; break; }
+            return numeric ? new HttpUnsupported() : new HttpInvalid();
+        }
+        if(value.Delta is { } delta) return new HttpSuccess<TimeSpan>(delta);
+        var delay = value.Date!.Value - (clock ?? TimeProvider.System).GetUtcNow();
+        return new HttpSuccess<TimeSpan>(delay > TimeSpan.Zero ? delay : TimeSpan.Zero);
     }
 
     /// <summary>

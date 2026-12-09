@@ -27,9 +27,9 @@ internal readonly record struct RequestPreconditions : IPreconditionHeaders {
 /// <summary>RFC 9110 section 13.2.2, after ordinary routing/authorization checks. Range/If-Range is outside this evaluator.</summary>
 internal static class PreconditionEvaluator {
     /// <summary>Evaluate raw header lines against the selected representation without partial results on limit failures.</summary>
-    public static HttpReadStatus TryEvaluate<THeaders>(
+    public static HttpParseStatus TryEvaluate<THeaders>(
         in THeaders conditions, in PreconditionFacts facts, HttpPreconditionOptions options,
-        out HttpPreconditionOutcome result) where THeaders : IPreconditionHeaders {
+        out PreconditionDecision result) where THeaders : IPreconditionHeaders {
         Preca.ThrowIfNull(options, static () => new ArgumentNullException(nameof(options)));
         bool isGetOrHead = facts.Method == PreconditionMethod.GetOrHead;
         bool resourceExists = facts.ResourceExists;
@@ -37,7 +37,7 @@ internal static class PreconditionEvaluator {
         var limits=options.Limits;
         var current=validators.EntityTag;
         var lastModified=validators.LastModified;
-        result = HttpPreconditionOutcome.Continue;
+        result = PreconditionDecision.Continue;
         if(!ReferenceEquals(limits,HttpInputLimits.Unlimited)) {
             long characters = 0, items = 0;
             for(int h = 0; h < 4; h++) {
@@ -46,24 +46,24 @@ internal static class PreconditionEvaluator {
                 for(int i = 0; i < count; i++) {
                     var value = conditions.GetValue(header, i).AsSpan();
                     characters += value.Length;
-                    if(!limits.Allows(characters, items)) return HttpReadStatus.LimitExceeded;
+                    if(!limits.Allows(characters, items)) return HttpParseStatus.LimitExceeded;
                     items += h < 2 ? EntityTag.CountConditions(value,limits.MaxItems) : 1;
-                    if(!limits.Allows(characters, items)) return HttpReadStatus.LimitExceeded;
+                    if(!limits.Allows(characters, items)) return HttpParseStatus.LimitExceeded;
                 }
             }
         }
         long? modified = resourceExists ? lastModified?.ToUnixTimeSeconds() : null;
         if(conditions.GetCount(PreconditionHeader.IfMatch) > 0) {
-            if(!Matches(conditions, PreconditionHeader.IfMatch, resourceExists, current, true)) { result = HttpPreconditionOutcome.PreconditionFailed; return HttpReadStatus.Success; }
+            if(!Matches(conditions, PreconditionHeader.IfMatch, resourceExists, current, true)) { result = PreconditionDecision.PreconditionFailed; return HttpParseStatus.Success; }
         } else if(modified is { } m && TryDate(conditions, PreconditionHeader.IfUnmodifiedSince, options.TimeProvider, out long unmodified) && m > unmodified) {
-            result = HttpPreconditionOutcome.PreconditionFailed; return HttpReadStatus.Success;
+            result = PreconditionDecision.PreconditionFailed; return HttpParseStatus.Success;
         }
         if(conditions.GetCount(PreconditionHeader.IfNoneMatch) > 0) {
             if(Matches(conditions, PreconditionHeader.IfNoneMatch, resourceExists, current, false))
-                result = isGetOrHead ? HttpPreconditionOutcome.NotModified : HttpPreconditionOutcome.PreconditionFailed;
+                result = isGetOrHead ? PreconditionDecision.NotModified : PreconditionDecision.PreconditionFailed;
         } else if(isGetOrHead && modified is { } m && TryDate(conditions, PreconditionHeader.IfModifiedSince, options.TimeProvider, out long since) && m <= since)
-            result = HttpPreconditionOutcome.NotModified;
-        return HttpReadStatus.Success;
+            result = PreconditionDecision.NotModified;
+        return HttpParseStatus.Success;
     }
     private static bool Matches<T>(in T conditions, PreconditionHeader header, bool exists, EntityTag current, bool strong) where T : IPreconditionHeaders {
         if(!exists) return false;

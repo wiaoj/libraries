@@ -36,12 +36,12 @@ public sealed class LinkHeader : IReadOnlyList<HttpLink> {
     public static LinkHeader Parse(string text, HttpInputLimits? limits = null, HttpParseMode mode = HttpParseMode.Strict) => Read(text, limits, mode).GetValueOrThrow();
     public static bool TryParse(string text, [NotNullWhen(true)] out LinkHeader? value, HttpInputLimits? limits = null, HttpParseMode mode = HttpParseMode.Strict) =>
         Read(text, limits, mode).TryGetValue(out value);
-    public static HttpReadResult<LinkHeader> Read(string? text, HttpInputLimits? limits = null, HttpParseMode mode = HttpParseMode.Strict) =>
+    public static HttpResult<LinkHeader> Read(string? text, HttpInputLimits? limits = null, HttpParseMode mode = HttpParseMode.Strict) =>
         ReadLines(text is null ? null : new[] { text }, limits, mode);
-    internal static HttpReadResult<LinkHeader> ReadLines(IEnumerable<string?>? lines, HttpInputLimits? limits = null, HttpParseMode mode = HttpParseMode.Strict) {
-        if(lines is null) return default;
+    internal static HttpResult<LinkHeader> ReadLines(IEnumerable<string?>? lines, HttpInputLimits? limits = null, HttpParseMode mode = HttpParseMode.Strict) {
+        if(lines is null) return new HttpAbsent();
         var status = LinkParser.TryParseLines(lines, out var value, limits ?? HttpInputLimits.Unlimited, mode);
-        return new(status, value, status == HttpReadStatus.Success ? new(value.InvalidItems, value.UnsupportedItems, value.IgnoredParameters) : default);
+        return new(status, value, status == HttpParseStatus.Success ? new(value.InvalidItems, value.UnsupportedItems, value.IgnoredParameters) : default);
     }
     public int Count => _links.Length;
     public HttpLink this[int index] => _links[index];

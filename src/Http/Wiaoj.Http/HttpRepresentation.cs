@@ -17,7 +17,5 @@ public readonly struct HttpRepresentation {
     public static HttpRepresentation Existing(EntityTag? entityTag = null, DateTimeOffset? lastModified = null) => new(entityTag, lastModified);
 }
 
-public enum HttpPreconditionOutcome { Uninitialized, Continue, NotModified, PreconditionFailed, LimitExceeded }
-
-/// <summary>The HTTP decision, with limit failure represented in the same outcome.</summary>
-public readonly record struct HttpPreconditionEvaluation(HttpPreconditionOutcome Outcome);
+/// <summary>The protocol decision after successful conditional evaluation. Work limits are a separate HttpResult case.</summary>
+public enum PreconditionDecision { Continue, NotModified, PreconditionFailed }

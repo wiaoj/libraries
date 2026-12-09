@@ -1,6 +1,6 @@
 # Wiaoj.Http
 
-HTTP values and protocol decisions for .NET 11, independent of ASP.NET Core. The core does not send requests, select resources, authorize access, or choose cache visibility.
+HTTP values and protocol decisions for .NET 11 / C# 15, independent of ASP.NET Core. The core does not send requests, select resources, authorize access, or choose cache visibility.
 
 ## Start with the value you need
 
@@ -26,19 +26,31 @@ var links = LinkHeader.Create(HttpLink.Create("/items?page=2", "next"));
 | Retry hints and monotonic countdowns | `RetryAfter` |
 | Authentication challenge reading and editing | `AuthenticationChallenges` |
 
-## One reading contract
+## One result union
 
-`Parse` returns a value or throws. `TryParse` returns `bool`. `Read` returns `HttpReadResult<T>` when diagnostics matter. Query/URI methods use the explicit `ParseEncoded`, `TryParseEncoded`, and `ReadEncoded` names.
+`Read`, language negotiation and conditional evaluation return the same compiler-recognized `HttpResult<T>` union. Its cases are `HttpSuccess<T>`, `HttpAbsent`, `HttpInvalid`, `HttpUnsupported`, `HttpLimitExceeded`, and `HttpNotAcceptable`. Type patterns select cases; C# 15 checks that switches cover them all:
 
 ```csharp
 var read = EntityTag.Read(rawHeader);
-if (read.TryGetValue(out var tag))
-    Console.WriteLine(tag.OpaqueTag);
-else
-    Console.WriteLine(read.Status);
+var message = read switch {
+    HttpSuccess<EntityTag>(var tag) => tag.OpaqueTag,
+    HttpAbsent => "No field was supplied",
+    HttpInvalid => "Malformed field",
+    HttpUnsupported => "Unsupported value",
+    HttpLimitExceeded => "Configured limits exceeded",
+    HttpNotAcceptable => "No acceptable representation",
+    null => "Uninitialized result"
+};
+Console.WriteLine(message);
 ```
 
-Statuses are `Success`, `Absent`, `Invalid`, `Unsupported`, and `LimitExceeded`. Default results mean absence. Failed results never expose a partial value; `Value` throws unless `HasValue` is true. `GetValueOrThrow` throws `ArgumentException` for limits and `FormatException` for other unsuccessful reads. Nullable header input means absence; an empty string remains present and is evaluated according to that field's grammar.
+`default(HttpResult<T>)` has null union contents: it is **uninitialized**, distinct from the explicit `HttpAbsent` returned for missing input. Include a `null` arm when defaults can reach your switch. Avoid a discard arm so adding a new case remains a compiler warning. An empty input remains present and is evaluated according to the field's grammar.
+
+`HttpSuccess<T>` owns a non-null payload and optional `HttpReadDiagnostics`. Use `result is HttpSuccess<T>(var value)` or two-output deconstruction `(var value, var diagnostics)` for recovery counts. Null payload construction and conversion of a default/uninitialized success case are rejected. `result.IsSuccess`, typed `Value` and `TryGetValue(out T)` remain conveniences; failed or default results never expose a partial value. `GetValueOrThrow` throws `ArgumentException` for limits, `FormatException` for other explicit failures, and `InvalidOperationException` for an uninitialized result.
+
+The custom `[Union]` struct uses inline storage and the compiler's non-boxing access pattern, including value-type payloads. Its nested `IUnionMembers` provider keeps union object access separate from typed access: provider `HasValue` means **any non-null case**, including a failure. Use `IsSuccess` to test success. Explicitly accessing the provider as an interface/object can box; ordinary case/null patterns and typed extraction avoid that cost.
+
+`Parse` returns a value or throws, and `TryParse` returns `bool`, using the same union-backed readers. Query/URI methods use the explicit `ParseEncoded`, `TryParseEncoded`, and `ReadEncoded` names.
 
 Typed `HttpResponseHeaders` readers expose the same result: `ReadEntityTag`, `ReadCacheControl`, `ReadVary`, and `ReadLinks`. They use raw nonvalidated field lines, retaining absence, empty fields, repeated lines, and aggregate limits.
 
@@ -70,7 +82,8 @@ var representation = HttpRepresentation.Existing(
     lastModified: modifiedAt);
 var conditions = HttpPreconditions.FromHeaders(ifNoneMatch: rawIfNoneMatch);
 var evaluation = conditions.Evaluate(HttpMethod.Get, representation);
-// evaluation.Outcome: Continue, NotModified, PreconditionFailed, LimitExceeded
+// HttpSuccess<PreconditionDecision>: Continue, NotModified or PreconditionFailed.
+// A configured work limit produces the common HttpLimitExceeded case.
 ```
 
 `HttpRepresentation.Missing` expresses absence independently of missing validators. Existing representations may have an entity tag, a last-modified timestamp, both, or neither. A supplied default-invalid entity tag is rejected. Prepare and reuse stable representations to reuse their formatted metadata.
@@ -103,8 +116,8 @@ var bounded = query.ReadCanonicalString(limits: new(4096, 32));
 ```csharp
 var languages = LanguageCatalog.Create("tr", "en", "zh-Hant");
 var selected = languages.Negotiate("tr-TR, en;q=0", fallback: "en");
-if (selected.IsSelected)
-    Console.WriteLine(selected.Language.ToUpperInvariant()); // narrowed to non-null
+if (selected is HttpSuccess<string>(var language))
+    Console.WriteLine(language.ToUpperInvariant()); // non-null success payload
 
 // Typed outgoing header: strings validate tags (or "*"), weights use exact thousandths.
 var preferences = AcceptLanguage.Create(
@@ -115,7 +128,7 @@ using var request = new HttpRequestMessage(HttpMethod.Get, "https://example.com/
 request.Headers.SetAcceptLanguage(preferences); // tr-TR, en;q=0.5, *;q=0
 ```
 
-Language matching retains q=0 exclusions, most-specific range precedence, duplicate-zero ties, and parent fallback. Fallback cannot override exclusions. Lookup uses the supported LanguageTag subset, without CLDR/likely-subtag data. Typed outgoing preferences use exact `HttpQuality` thousandths; tolerant reading retains the established numeric tolerance. `LanguageCatalog.TryLookup` remains the prepared allocation-free lookup path.
+Language negotiation returns `HttpResult<string>`: a selected language is `HttpSuccess<string>`, exclusions can produce `HttpNotAcceptable`, and bounded work can produce `HttpLimitExceeded`. Tolerant recovery diagnostics accompany a successful selection. Matching retains q=0 exclusions, most-specific range precedence, duplicate-zero ties, and parent fallback. Fallback cannot override exclusions. Lookup uses the supported LanguageTag subset, without CLDR/likely-subtag data. Typed outgoing preferences use exact `HttpQuality` thousandths; tolerant reading retains the established numeric tolerance. `LanguageCatalog.TryLookup` remains the prepared allocation-free lookup path.
 
 `LinkHeader.Read` produces the same immutable collection used for writing. `HttpLink` retains ordinary parameters, repeated hreflang, multiple relations, and context-changing anchor values. `Resolve` returns both target and context; target and anchor resolve independently against the representation URI. Extended RFC 8187 parameters remain unsupported. No link is followed automatically.
 
@@ -135,6 +148,8 @@ if (read.TryGetValue(out var links)) {
 
 `RetryAfter.GetDelay(headers)` uses the system clock; its clock overload supports deterministic tests. Delta zero is a usable hint. `Capture` returns a process-local monotonic countdown. `ToDeltaSeconds` rounds up and clamps to the platform header range. These helpers do not schedule, sleep, or choose retry eligibility.
 
+`RetryAfter.Read(headers, clock, limits)` and its raw-string overload return `HttpResult<TimeSpan>`, distinguishing absent, malformed, unsupported numeric range and exceeded limits. The diagnostic reader clamps elapsed HTTP dates to a successful zero delay. The nullable `GetDelay` convenience retains its existing null result for elapsed dates.
+
 `AuthenticationChallenges.Parse`/`TryParse`/`Read` accept a single string or physical field lines, with optional limits. They preserve scheme boundaries, token68 credentials, ordered named parameters, and quoted escapes. Typed null inputs mean absence; an empty string is a present empty list. When passing a null literal, cast to `string?` or `IEnumerable<string>?` to select the intended overload. `TryAddParameter` retains its exact-name, duplicate, raw-text, and token68 editing rules; it does not interpret credentials or choose schemes.
 
 ```csharp
@@ -144,7 +159,7 @@ AuthenticationChallenges.TryParse("Bearer realm=\"api\"", out var challenges, ne
 if (response.Headers.NonValidated.TryGetValues("WWW-Authenticate", out var raw)) {
     string[] fields = raw.ToArray();
     var read = AuthenticationChallenges.Read(fields, new(4096, 32));
-    if (read.HasValue && AuthenticationChallenges.TryAddParameter(
+    if (read.IsSuccess && AuthenticationChallenges.TryAddParameter(
             fields, "Bearer", "hint", "use a fresh token", out var edited)) {
         response.Headers.Remove("WWW-Authenticate");
         response.Headers.TryAddWithoutValidation("WWW-Authenticate", edited);

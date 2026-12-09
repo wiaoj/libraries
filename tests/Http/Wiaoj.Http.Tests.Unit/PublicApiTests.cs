@@ -5,15 +5,16 @@ namespace Wiaoj.Http.Tests.Unit;
 public sealed class PublicApiTests {
     [Fact]
     public void Default_and_failed_reads_never_expose_a_value() {
-        var absent = default(HttpReadResult<EntityTag>);
-        Assert.Equal(HttpReadStatus.Absent, absent.Status);
-        Assert.False(absent.IsPresent);
+        var uninitialized = default(HttpResult<EntityTag>);
+        Assert.True(uninitialized is null);
+        Assert.Throws<InvalidOperationException>(() => uninitialized.GetValueOrThrow());
+        var absent = EntityTag.Read(null);
+        Assert.True(absent is HttpAbsent);
         Assert.False(absent.TryGetValue(out _));
         Assert.Throws<InvalidOperationException>(() => absent.Value);
         var invalid = EntityTag.Read("bad");
-        Assert.True(invalid.IsPresent);
-        Assert.Equal(HttpReadStatus.Invalid, invalid.Status);
-        Assert.False(invalid.HasValue);
+        Assert.True(invalid is HttpInvalid);
+        Assert.False(invalid.IsSuccess);
         Assert.Throws<FormatException>(() => invalid.GetValueOrThrow());
     }
     [Fact]
@@ -25,7 +26,7 @@ public sealed class PublicApiTests {
         Assert.Equal(3, value.Directives.Count);
         Assert.Equal("Set-Cookie", value.Directives[0].Value);
         Assert.Contains("custom=\"a,b\"", value.ToString());
-        Assert.Equal(HttpReadStatus.Absent, value.ReadDuration("s-maxage").Status);
+        Assert.True(value.ReadDuration("s-maxage") is HttpAbsent);
     }
     [Fact]
     public void Cache_edits_preserve_other_directives_and_replace_only_the_selected_field() {
@@ -49,7 +50,7 @@ public sealed class PublicApiTests {
         Assert.Equal(TimeSpan.FromSeconds(2147483648L), value.ReadDuration("max-age").Value);
         Assert.Contains("2147483648", value.ToString());
         var huge = CacheControl.Parse("max-age=999999999999999999999999999999");
-        Assert.Equal(HttpReadStatus.Unsupported, huge.ReadDuration("max-age").Status);
+        Assert.True(huge.ReadDuration("max-age") is HttpUnsupported);
         Assert.Contains("999999999999999999999999999999", huge.ToString());
         Assert.Equal("private, max-age=60", CacheControl.Private(TimeSpan.FromMinutes(1)).ToString());
     }
@@ -58,7 +59,7 @@ public sealed class PublicApiTests {
         var header = LinkHeader.Create(HttpLink.Create("/next", "next"));
         var parsed = LinkHeader.Parse(header.ToString());
         Assert.Equal("/next", parsed[0].Target);
-        Assert.Equal(HttpReadStatus.Invalid, LinkHeader.Read(header + ", broken").Status);
+        Assert.True(LinkHeader.Read(header + ", broken") is HttpInvalid);
         var recovered = LinkHeader.Read(header + ", broken", mode: HttpParseMode.Tolerant);
         Assert.Single(recovered.Value);
         Assert.True(recovered.Diagnostics.HasRecovery);
@@ -70,41 +71,41 @@ public sealed class PublicApiTests {
     public void Language_catalog_owns_negotiation_and_preserves_exclusions() {
         var catalog = LanguageCatalog.Create("en", "tr", "zh-Hant");
         var language = AcceptLanguage.Parse("tr-TR, en;q=0");
-        Assert.Equal("tr", catalog.Negotiate(language, "en").Language);
-        Assert.Equal(LanguageSelectionStatus.NotAcceptable, catalog.Negotiate(AcceptLanguage.Parse("*;q=0"), "en").Status);
-        Assert.Equal(LanguageSelectionStatus.LimitExceeded, catalog.Negotiate("tr,en", "en", new(100,1)).Status);
-        Assert.Equal(HttpReadStatus.Invalid, AcceptLanguage.Read("tr, broken!@#").Status);
+        Assert.Equal("tr", catalog.Negotiate(language, "en").Value);
+        Assert.True(catalog.Negotiate(AcceptLanguage.Parse("*;q=0"), "en") is HttpNotAcceptable);
+        Assert.True(catalog.Negotiate("tr,en", "en", new(100,1)) is HttpLimitExceeded);
+        Assert.True(AcceptLanguage.Read("tr, broken!@#") is HttpInvalid);
         Assert.Equal(1, AcceptLanguage.Read("tr, broken!@#", mode:HttpParseMode.Tolerant).Diagnostics.InvalidItems);
     }
     [Theory]
-    [InlineData("GET", HttpPreconditionOutcome.NotModified)]
-    [InlineData("HEAD", HttpPreconditionOutcome.NotModified)]
-    [InlineData("QUERY", HttpPreconditionOutcome.PreconditionFailed)]
-    [InlineData("PUT", HttpPreconditionOutcome.PreconditionFailed)]
-    public void Conditional_evaluation_has_one_outcome_and_no_separate_parse_result(string method, HttpPreconditionOutcome expected) {
+    [InlineData("GET", PreconditionDecision.NotModified)]
+    [InlineData("HEAD", PreconditionDecision.NotModified)]
+    [InlineData("QUERY", PreconditionDecision.PreconditionFailed)]
+    [InlineData("PUT", PreconditionDecision.PreconditionFailed)]
+    public void Conditional_evaluation_has_one_outcome_and_no_separate_parse_result(string method, PreconditionDecision expected) {
         var conditions = HttpPreconditions.FromHeaders(ifNoneMatch: "W/\"v1\"");
         var representation = HttpRepresentation.Existing(EntityTag.Strong("v1"));
-        Assert.Equal(expected, conditions.Evaluate(new HttpMethod(method), representation).Outcome);
-        Assert.Equal(HttpPreconditionOutcome.Continue, conditions.Evaluate(new HttpMethod(method), HttpRepresentation.Missing).Outcome);
+        Assert.Equal(expected, conditions.Evaluate(new HttpMethod(method), representation).Value);
+        Assert.Equal(PreconditionDecision.Continue, conditions.Evaluate(new HttpMethod(method), HttpRepresentation.Missing).Value);
     }
     [Fact]
     public void Existence_date_only_validators_and_aggregate_limits_are_preserved() {
         var date = new DateTimeOffset(2026,12,1,0,0,0,TimeSpan.Zero);
         var conditions = HttpPreconditions.FromHeaders(ifModifiedSince: date.ToString("r"));
-        Assert.Equal(HttpPreconditionOutcome.NotModified, conditions.Evaluate(HttpMethod.Get, HttpRepresentation.Existing(lastModified:date)).Outcome);
+        Assert.Equal(PreconditionDecision.NotModified, conditions.Evaluate(HttpMethod.Get, HttpRepresentation.Existing(lastModified:date)).Value);
         var options = new HttpPreconditionOptions { Limits = new(1,1) };
         var wildcard = HttpPreconditions.FromHeaders(ifNoneMatch:"*", ifModifiedSince:date.ToString("r"));
-        Assert.Equal(HttpPreconditionOutcome.LimitExceeded, wildcard.Evaluate(HttpMethod.Get, HttpRepresentation.Existing(), options).Outcome);
+        Assert.True(wildcard.Evaluate(HttpMethod.Get, HttpRepresentation.Existing(), options) is HttpLimitExceeded);
         Assert.Throws<ArgumentException>(() => HttpRepresentation.Existing(default(EntityTag)));
     }
     [Fact]
     public void Query_and_uri_reads_report_encoding_and_limits_without_partial_values() {
         var query = HttpQuery.Empty.Append("tag", "b").Append("tag", "a").Append("flag");
         Assert.Equal("flag&tag=b&tag=a", query.ToCanonicalString(new() { NullValues = QueryNullValueHandling.KeyOnly }));
-        Assert.Equal(HttpReadStatus.Invalid, HttpQuery.ReadEncoded("q=%FF").Status);
+        Assert.True(HttpQuery.ReadEncoded("q=%FF") is HttpInvalid);
         Assert.Equal("q=a%2Bb", HttpQuery.ParseEncoded("q=a+b").ToString());
-        Assert.Equal(HttpReadStatus.LimitExceeded, HttpUriReference.ReadEncoded("/items?a=1&b=2", new(100,1)).Status);
-        Assert.Equal(HttpReadStatus.Invalid, HttpUriReference.ReadEncoded("/items?q=%FF").Status);
+        Assert.True(HttpUriReference.ReadEncoded("/items?a=1&b=2", new(100,1)) is HttpLimitExceeded);
+        Assert.True(HttpUriReference.ReadEncoded("/items?q=%FF") is HttpInvalid);
         Assert.False(HttpQuery.TryParseEncoded("%", out _));
     }
     [Fact]
@@ -123,7 +124,7 @@ public sealed class PublicApiTests {
     [InlineData("en;q=0.1234")]
     [InlineData("en;q=1.001")]
     public void Strict_language_weights_reject_nonstandard_syntax(string text) {
-        Assert.Equal(HttpReadStatus.Invalid, AcceptLanguage.Read(text).Status);
+        Assert.True(AcceptLanguage.Read(text) is HttpInvalid);
         Assert.False(AcceptLanguage.TryParse(text, out _));
     }
     [Fact]
@@ -131,9 +132,9 @@ public sealed class PublicApiTests {
         var valid = AuthenticationChallenges.Read(new[] { "Bearer realm=\"one\", Basic realm=\"two\"" });
         Assert.Equal(2, valid.Value.Count);
         var limited = AuthenticationChallenges.Read(new[] { "Bearer realm=\"one\", Basic realm=\"two\"" }, new(100,1));
-        Assert.Equal(HttpReadStatus.LimitExceeded, limited.Status);
+        Assert.True(limited is HttpLimitExceeded);
         Assert.False(limited.TryGetValue(out _));
-        Assert.Equal(HttpReadStatus.Invalid, AuthenticationChallenges.Read(new[] { "Bearer realm=\"open" }).Status);
+        Assert.True(AuthenticationChallenges.Read(new[] { "Bearer realm=\"open" }) is HttpInvalid);
     }
 
     [Theory]
@@ -174,7 +175,7 @@ public sealed class PublicApiTests {
     [InlineData("en\u00A0")]
     [InlineData("\u00A0")]
     public void Strict_language_grammar_rejects_malformed_parameters_and_non_http_whitespace(string text) {
-        Assert.Equal(HttpReadStatus.Invalid,AcceptLanguage.Read(text).Status);
+        Assert.True(AcceptLanguage.Read(text) is HttpInvalid);
         Assert.False(AcceptLanguage.TryParse(text,out _));
         Assert.Throws<FormatException>(() => AcceptLanguage.Parse(text));
     }
@@ -187,7 +188,7 @@ public sealed class PublicApiTests {
         var again = AcceptLanguage.Read(first.ToString(),mode:HttpParseMode.Tolerant).Value;
         Assert.True(first[0].Quality > 0);
         Assert.Equal(first[0].Quality,again[0].Quality);
-        Assert.Equal("en",LanguageCatalog.Create("en").Negotiate(again).Language);
+        Assert.Equal("en",LanguageCatalog.Create("en").Negotiate(again).Value);
     }
     [Fact]
     public void Smallest_positive_tolerant_weight_does_not_become_an_exclusion() {
@@ -203,7 +204,7 @@ public sealed class PublicApiTests {
     [InlineData("Accept-Encoding, bad field")]
     public void Vary_parse_try_and_read_share_the_same_failure_contract(string? text) {
         var read = VaryList.Read(text);
-        Assert.False(read.HasValue);
+        Assert.False(read.IsSuccess);
         Assert.False(VaryList.TryParse(text!,out _));
         Assert.Throws<FormatException>(() => VaryList.Parse(text));
     }

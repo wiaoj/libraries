@@ -17,14 +17,16 @@ public sealed class LanguageCatalog {
         _languages = index.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
     }
     public static LanguageCatalog Create(params ReadOnlySpan<string> languages) => new(languages.ToArray());
-    public LanguageSelection Negotiate(AcceptLanguage preferences, string? fallback = null) {
+    public HttpResult<string> Negotiate(AcceptLanguage preferences, string? fallback = null) {
         ArgumentNullException.ThrowIfNull(preferences);
         return LanguageMatcher.TryNegotiate(preferences, _available, fallback, out var language)
-            ? new(LanguageSelectionStatus.Selected, language) : new(LanguageSelectionStatus.NotAcceptable, null);
+            ? new HttpSuccess<string>(language) : new HttpNotAcceptable();
     }
-    public LanguageSelection Negotiate(string? acceptLanguage, string? fallback = null, HttpInputLimits? limits = null) {
+    public HttpResult<string> Negotiate(string? acceptLanguage, string? fallback = null, HttpInputLimits? limits = null) {
         var read = AcceptLanguage.Read(acceptLanguage ?? "", limits, HttpParseMode.Tolerant);
-        return read.Status == HttpReadStatus.LimitExceeded ? new(LanguageSelectionStatus.LimitExceeded, null) : Negotiate(read.Value, fallback);
+        if(read is HttpLimitExceeded) return new HttpLimitExceeded();
+        var selected = Negotiate(read.Value, fallback);
+        return selected.TryGetValue(out var language) ? new HttpSuccess<string>(language, read.Diagnostics) : selected;
     }
     public int Count => _languages.Count;
     public bool TryLookup(LanguageTag requested, out string match) {

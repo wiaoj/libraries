@@ -55,7 +55,7 @@ public sealed class Net11AdapterTests {
         var query = new QueryCollection(new Dictionary<string,StringValues> { ["q"]="ü",["a"]="1" });
         Assert.True(query.TryToCanonicalQuery(out var canonical));
         Assert.Equal("a=1&q=%C3%BC",canonical);
-        Assert.Equal(HttpReadStatus.LimitExceeded,query.ReadCanonicalQuery(limits:new(100,1)).Status);
+        Assert.True(query.ReadCanonicalQuery(limits:new(100,1)) is HttpLimitExceeded);
         Assert.False(query.TryToCanonicalQuery(out canonical, limits:new(100,1)));
         Assert.Null(canonical);
         Assert.Throws<ArgumentNullException>(() => QueryCollectionExtensions.TryToCanonicalQuery(null!,out _));

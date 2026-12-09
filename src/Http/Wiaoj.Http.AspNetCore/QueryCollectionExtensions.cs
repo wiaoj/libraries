@@ -9,9 +9,9 @@ public static class QueryCollectionExtensions {
     }
     public static bool TryToCanonicalQuery(this IQueryCollection query, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out string result, QueryCanonicalOptions? options = null, HttpInputLimits? limits = null) =>
         ReadCanonicalQuery(query, options, limits).TryGetValue(out result!);
-    public static HttpReadResult<string> ReadCanonicalQuery(this IQueryCollection query, QueryCanonicalOptions? options = null, HttpInputLimits? limits = null) {
+    public static HttpResult<string> ReadCanonicalQuery(this IQueryCollection query, QueryCanonicalOptions? options = null, HttpInputLimits? limits = null) {
         ArgumentNullException.ThrowIfNull(query);
-        if(query.Count == 0) return HttpReadResult<string>.Success(string.Empty);
+        if(query.Count == 0) return HttpResult<string>.Success(string.Empty);
         var status = QueryCanonical.TryBuild(Flatten(query), out var result, options ?? QueryCanonicalOptions.Default, limits ?? HttpInputLimits.Unlimited);
         return new(status, result);
     }

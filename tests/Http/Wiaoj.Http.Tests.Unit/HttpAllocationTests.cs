@@ -62,11 +62,12 @@ public sealed class HttpAllocationTests {
 
     [Fact]
     public void Result_does_not_allocate_for_empty_query_or_immediate_failures() {
-        static int Observe(HttpReadResult<HttpQuery> result) => result.Status switch {
-            HttpReadStatus.Success => result.Value.Count,
-            HttpReadStatus.Invalid => 1,
-            HttpReadStatus.LimitExceeded => 2,
-            _ => -1
+        static int Observe(HttpResult<HttpQuery> result) => result switch {
+            HttpSuccess<HttpQuery> success => success.Value.Count,
+            HttpInvalid => 1,
+            HttpLimitExceeded => 2,
+            HttpAbsent or HttpUnsupported or HttpNotAcceptable => -1,
+            null => -2
         };
         var limits = new HttpInputLimits(0, 0);
         static int Exercise(HttpInputLimits limits) => Observe(HttpQuery.ReadEncoded(""))

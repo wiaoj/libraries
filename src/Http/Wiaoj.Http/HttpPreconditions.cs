@@ -12,10 +12,10 @@ public readonly struct HttpPreconditions : IPreconditionHeaders {
         string? ifUnmodifiedSince = null, string? ifModifiedSince = null) =>
         new(new RequestPreconditions(ifMatch, ifNoneMatch, ifUnmodifiedSince, ifModifiedSince), requiresValidation: true);
 
-    public HttpPreconditionEvaluation Evaluate(System.Net.Http.HttpMethod method, HttpRepresentation representation,
+    public HttpResult<PreconditionDecision> Evaluate(System.Net.Http.HttpMethod method, HttpRepresentation representation,
         HttpPreconditionOptions? options = null) => Evaluate(this, method, representation, options);
 
-    public static HttpPreconditionEvaluation Evaluate<THeaders>(in THeaders headers, System.Net.Http.HttpMethod method,
+    public static HttpResult<PreconditionDecision> Evaluate<THeaders>(in THeaders headers, System.Net.Http.HttpMethod method,
         HttpRepresentation representation, HttpPreconditionOptions? options = null) where THeaders : IPreconditionHeaders {
         ArgumentNullException.ThrowIfNull(method);
         var classification = method == System.Net.Http.HttpMethod.Get || method == System.Net.Http.HttpMethod.Head
@@ -24,7 +24,7 @@ public readonly struct HttpPreconditions : IPreconditionHeaders {
         var facts = new PreconditionFacts(classification, representation.Exists,
             new RepresentationValidators { EntityTag = representation.EntityTag ?? default, LastModified = representation.LastModified });
         var status = PreconditionEvaluator.TryEvaluate(headers, facts, options ?? HttpPreconditionOptions.Default, out var result);
-        return new(status == HttpReadStatus.LimitExceeded ? HttpPreconditionOutcome.LimitExceeded : result);
+        return new(status, result);
     }
 
     public static HttpPreconditions Empty => default;

@@ -23,7 +23,7 @@ app.MapGet("/catalog", (HttpContext context) => {
 });
 ```
 
-`IsHandled` means stop the normal operation/body path. `Outcome` distinguishes `NotModified`, `PreconditionFailed`, and `LimitExceeded`; the adapter writes 304, 412, and 431 respectively. `Continue` leaves the operation to the caller. A default/uninitialized handling result is not a continuation.
+`HandlePreconditions` returns `HttpResult<PreconditionDecision>`. Successful decisions are `Continue`, `NotModified`, or `PreconditionFailed`; a configured work limit is the common `HttpLimitExceeded` case. The adapter writes 304, 412, and 431 respectively. The `IsHandled` extension property means stop the normal operation/body path. It is false only for a successful `Continue`; default/uninitialized results, unexpected shared failure cases and unknown decision values throw a contract error.
 
 Representation metadata and cache policy are independent. `HttpRepresentation.Existing(lastModified: date)` works without an ETag or cache policy. `Missing` preserves wildcard existence semantics. All methods use the same evaluator; QUERY is not classified as GET/HEAD. Write preconditions must run before mutation, and persistence must still enforce the revision atomically.
 
@@ -39,17 +39,17 @@ Supply limits or a test clock using `HttpPreconditionOptions`. Default parser li
 var languages = LanguageCatalog.Create("en", "tr");
 var selection = context.Request.NegotiateLanguage(
     languages, fallback: "en", limits: new(4096, 32));
-if (selection.IsSelected)
-    Console.WriteLine(selection.Language.ToUpperInvariant());
+if (selection is HttpSuccess<string>(var language))
+    Console.WriteLine(language.ToUpperInvariant());
 ```
 
-Selection distinguishes `Selected`, `NotAcceptable`, and `LimitExceeded`. It does not change culture, status, Content-Language, or Vary. Fallback cannot override q=0 exclusions. Include Accept-Language in your cache policy when it selects a representation.
+Negotiation returns `HttpResult<string>`, using `HttpSuccess<string>`, `HttpNotAcceptable`, or `HttpLimitExceeded`. It does not change culture, status, Content-Language, or Vary. Fallback cannot override q=0 exclusions. Include Accept-Language in your cache policy when it selects a representation.
 
 ## Headers
 
 `SetEntityTag`, `SetCacheControl`, `SetVary`, `SetLink`, `SetAcceptLanguage`, and `SetPreconditions` write validated core values. Set replaces; AppendVary merges; AppendLink appends. SetPreconditions replaces all four conditional fields, removing absent ones. Other per-field methods change only the named field.
 
-`ReadEntityTag`, `ReadCacheControl`, `ReadVary`, and `ReadLinks` return `HttpReadResult<T>`, preserving missing/empty/repeated fields and parser limits. Link recovery requires explicit tolerant mode and reports diagnostics. Cache-Control readers return the full CacheControl model directly.
+`ReadEntityTag`, `ReadCacheControl`, `ReadVary`, and `ReadLinks` return `HttpResult<T>`, preserving missing/empty/repeated fields and parser limits. Link recovery requires explicit tolerant mode and reports diagnostics. Cache-Control readers return the full CacheControl model directly.
 
 `ReadPreconditions` returns a raw struct view for `HttpPreconditions.Evaluate`. It preserves repeated lines and present-empty fields without joining them. Do not mutate backing header values during evaluation.
 
@@ -64,14 +64,16 @@ Selection distinguishes `Selected`, `NotAcceptable`, and `LimitExceeded`. It doe
 | Canonical output with diagnostics | `request.Query.ReadCanonicalQuery(options, limits)` |
 | Relative request URI without trusting Host | `request.GetRelativeUriReference()` |
 
-Both raw and decoded readers return `HttpReadResult<HttpQuery>`. `ToHttpQuery` is the explicit throwing conversion for decoded values. Decoded query adapters retain repeated values and use case-insensitive name lookup. An empty StringValues is key-only; empty strings retain `=`. ASP.NET parsing may already merge or normalize those distinctions. Raw reading keeps literal `+`; decoded reading treats ASP.NET's existing spaces and plus signs as data without decoding a second time. Invalid UTF-16 reports `Invalid`, exceeded limits report `LimitExceeded`, and neither exposes partial pairs. Request reading checks the raw query length before decoding; both decoded overloads enforce encoded output limits and retain them through edits.
+Both raw and decoded readers return `HttpResult<HttpQuery>`. `ToHttpQuery` is the explicit throwing conversion for decoded values. Decoded query adapters retain repeated values and use case-insensitive name lookup. An empty StringValues is key-only; empty strings retain `=`. ASP.NET parsing may already merge or normalize those distinctions. Raw reading keeps literal `+`; decoded reading treats ASP.NET's existing spaces and plus signs as data without decoding a second time. Invalid UTF-16 produces `HttpInvalid`, exceeded limits produce `HttpLimitExceeded`, and neither exposes partial pairs. Request reading checks the raw query length before decoding; both decoded overloads enforce encoded output limits and retain them through edits.
 
 ```csharp
 var read = request.ReadDecodedQuery(new(4096, 32));
-if (read.TryGetValue(out var query))
+if (read is HttpSuccess<HttpQuery>(var query))
     Console.WriteLine(query.Set("page", "2"));
-else
-    Console.WriteLine(read.Status);
+else if (read is HttpLimitExceeded)
+    Console.WriteLine("Query limits exceeded");
+else if (read is HttpInvalid)
+    Console.WriteLine("Invalid decoded query data");
 // Or, for trusted data where exceptions are desired:
 var converted = request.Query.ToHttpQuery();
 ```

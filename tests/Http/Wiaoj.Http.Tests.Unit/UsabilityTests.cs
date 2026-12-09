@@ -4,14 +4,14 @@ namespace Wiaoj.Http.Tests.Unit;
 
 public sealed class UsabilityTests {
     [Fact]
-    public void Selection_narrows_nullable_language_and_default_or_null_is_never_selected() {
+    public void Selection_success_pattern_narrows_language_and_default_or_null_is_never_successful() {
         var selection = LanguageCatalog.Create("en", "tr").Negotiate("tr");
-        if(selection.IsSelected) Assert.Equal("TR", selection.Language.ToUpperInvariant());
+        if(selection is HttpSuccess<string>(var language)) Assert.Equal("TR", language.ToUpperInvariant());
         else Assert.Fail("Expected a selected language.");
 
-        Assert.False(default(LanguageSelection).IsSelected);
-        Assert.False(new LanguageSelection(LanguageSelectionStatus.Selected, null).IsSelected);
-        Assert.False(new LanguageSelection(LanguageSelectionStatus.NotAcceptable, "en").IsSelected);
+        Assert.False(default(HttpResult<string>).IsSuccess);
+        Assert.Throws<ArgumentNullException>(() => new HttpSuccess<string>(null!));
+        Assert.True(LanguageCatalog.Create("en").Negotiate("*;q=0") is HttpNotAcceptable);
     }
 
     [Fact]

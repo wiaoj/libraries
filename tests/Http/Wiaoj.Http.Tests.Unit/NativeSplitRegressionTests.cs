@@ -9,8 +9,8 @@ public sealed class NativeSplitRegressionTests {
     [InlineData("bad_tag,,en,", 4)]
     [InlineData("en; ;q=.5,,tr;q=0", 3)]
     public void Empty_and_invalid_entries_consume_input_budget(string input, int items) {
-        Assert.Equal(HttpReadStatus.Success, AcceptLanguageParser.TryParse(input, out _, new(input.Length, items)));
-        Assert.Equal(HttpReadStatus.LimitExceeded, AcceptLanguageParser.TryParse(input, out var rejected, new(input.Length, items - 1)));
+        Assert.Equal(HttpParseStatus.Success, AcceptLanguageParser.TryParse(input, out _, new(input.Length, items)));
+        Assert.Equal(HttpParseStatus.LimitExceeded, AcceptLanguageParser.TryParse(input, out var rejected, new(input.Length, items - 1)));
         Assert.Empty(rejected);
     }
 
@@ -18,7 +18,7 @@ public sealed class NativeSplitRegressionTests {
     [InlineData("")]
     [InlineData(" \t")]
     public void Empty_or_whitespace_language_input_needs_no_items(string input) {
-        Assert.Equal(HttpReadStatus.Success, AcceptLanguageParser.TryParse(input, out var result, new(input.Length, 0)));
+        Assert.Equal(HttpParseStatus.Success, AcceptLanguageParser.TryParse(input, out var result, new(input.Length, 0)));
         Assert.Empty(result);
     }
 

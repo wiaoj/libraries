@@ -12,7 +12,7 @@ public sealed class AuthenticationChallengesTests {
         Assert.True(AuthenticationChallenges.TryParse(new[] { field }, out var lines, limits));
         Assert.Equal(parsed.Select(c => c.Scheme), lines.Select(c => c.Scheme));
         foreach(var bounded in new[] { new HttpInputLimits(field.Length - 1, 2), new HttpInputLimits(field.Length, 1) }) {
-            Assert.Equal(HttpReadStatus.LimitExceeded, AuthenticationChallenges.Read(field, bounded).Status);
+            Assert.True(AuthenticationChallenges.Read(field, bounded) is HttpLimitExceeded);
             Assert.False(AuthenticationChallenges.TryParse(field, out var partial, bounded));
             Assert.Null(partial);
             Assert.False(AuthenticationChallenges.TryParse(new[] { field }, out partial, bounded));
@@ -28,8 +28,8 @@ public sealed class AuthenticationChallengesTests {
     public void Typed_null_means_absence_and_empty_is_present_for_each_overload() {
         string? absent = null;
         IEnumerable<string>? absentLines = null;
-        Assert.Equal(HttpReadStatus.Absent, AuthenticationChallenges.Read(absent).Status);
-        Assert.Equal(HttpReadStatus.Absent, AuthenticationChallenges.Read(absentLines).Status);
+        Assert.True(AuthenticationChallenges.Read(absent) is HttpAbsent);
+        Assert.True(AuthenticationChallenges.Read(absentLines) is HttpAbsent);
         Assert.False(AuthenticationChallenges.TryParse(absent, out var value));
         Assert.Null(value);
         Assert.False(AuthenticationChallenges.TryParse(absentLines, out value));

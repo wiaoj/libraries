@@ -55,29 +55,29 @@ public readonly record struct CacheControl {
     }
     public static CacheControl Parse(string text, HttpInputLimits? limits = null) => Read(text, limits).GetValueOrThrow();
     public static bool TryParse(string text, out CacheControl value, HttpInputLimits? limits = null) => Read(text, limits).TryGetValue(out value);
-    public static HttpReadResult<CacheControl> Read(string? text, HttpInputLimits? limits = null) =>
+    public static HttpResult<CacheControl> Read(string? text, HttpInputLimits? limits = null) =>
         ReadLines(text is null ? null : new[] { text }, limits);
-    internal static HttpReadResult<CacheControl> ReadLines(IEnumerable<string?>? lines, HttpInputLimits? limits = null) {
-        if(lines is null) return default;
+    internal static HttpResult<CacheControl> ReadLines(IEnumerable<string?>? lines, HttpInputLimits? limits = null) {
+        if(lines is null) return new HttpAbsent();
         var status = CacheControlParser.TryParseLines(lines, out var value, limits ?? HttpInputLimits.Unlimited);
-        return status == HttpReadStatus.Success ? HttpReadResult<CacheControl>.Success(new CacheControl(value)) : HttpReadResult<CacheControl>.Failure(status);
+        return status == HttpParseStatus.Success ? HttpResult<CacheControl>.Success(new CacheControl(value)) : HttpResult<CacheControl>.Failure(status);
     }
     /// <summary>Reads a directive duration without confusing an unrepresentable value with absence.</summary>
-    public HttpReadResult<TimeSpan> ReadDuration(string directiveName) {
+    public HttpResult<TimeSpan> ReadDuration(string directiveName) {
         ArgumentException.ThrowIfNullOrWhiteSpace(directiveName);
         foreach(var directive in Directives) if(directive.Name.Equals(directiveName, StringComparison.OrdinalIgnoreCase)) {
             if(!long.TryParse(directive.Value, NumberStyles.None, CultureInfo.InvariantCulture, out long seconds) || seconds > TimeSpan.MaxValue.Ticks / TimeSpan.TicksPerSecond)
-                return HttpReadResult<TimeSpan>.Failure(HttpReadStatus.Unsupported);
-            return HttpReadResult<TimeSpan>.Success(TimeSpan.FromTicks(seconds * TimeSpan.TicksPerSecond));
+                return HttpResult<TimeSpan>.Failure(HttpParseStatus.Unsupported);
+            return HttpResult<TimeSpan>.Success(TimeSpan.FromTicks(seconds * TimeSpan.TicksPerSecond));
         }
-        return default;
+        return new HttpAbsent();
     }
-    internal HttpReadStatus TryGetPolicy(out CacheControl policy) {
-        if(_source is null) { policy = this; return HttpReadStatus.Success; }
-        return CacheControlParser.TryParse(ToString(), out var source) == HttpReadStatus.Success
+    internal HttpParseStatus TryGetPolicy(out CacheControl policy) {
+        if(_source is null) { policy = this; return HttpParseStatus.Success; }
+        return CacheControlParser.TryParse(ToString(), out var source) == HttpParseStatus.Success
             ? source.TryGetPolicy(out policy) : FailPolicy(out policy);
     }
-    private static HttpReadStatus FailPolicy(out CacheControl policy) { policy = default; return HttpReadStatus.Invalid; }
+    private static HttpParseStatus FailPolicy(out CacheControl policy) { policy = default; return HttpParseStatus.Invalid; }
 
     private const int FormattingCapacity = 256; // Bounded directive set, including four Int32 durations.
     private readonly CacheVisibility _visibility;

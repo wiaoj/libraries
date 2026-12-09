@@ -74,7 +74,7 @@ public sealed class KestrelRegressionTests(ITestOutputHelper output) {
             Assert.Equal(EntityTag.Weak("typed"), response.Headers.ReadEntityTag().Value);
             Assert.Equal(2, response.Headers.ReadLinks().Value.Count);
             Assert.Equal("X-Existing, Accept-Language, Accept-Encoding", response.Headers.ReadVary().Value.ToString());
-            Assert.Equal(HttpReadStatus.Success, response.Headers.ReadCacheControl().Value.TryGetPolicy(out var parsedCache));
+            Assert.Equal(HttpParseStatus.Success, response.Headers.ReadCacheControl().Value.TryGetPolicy(out var parsedCache));
             Assert.Equal(status == 412, parsedCache.NoStore);
             Assert.Equal(new[] { "X-Existing", "Accept-Language", "Accept-Encoding" }, response.Headers.Vary);
             Assert.Equal("</items?page=2>; rel=\"next\", </items?page=1>; rel=\"prev\"", string.Join(", ", response.Headers.GetValues("Link")));
@@ -300,7 +300,7 @@ public sealed class KestrelRegressionTests(ITestOutputHelper output) {
                     var modified = new DateTimeOffset(2026, 12, 2, 12, 0, 0, TimeSpan.Zero);
                     var facts = new PreconditionFacts(kind, true, new RepresentationValidators(typedPolicy.EntityTag, modified));
                     if(PreconditionEvaluator.TryEvaluate(raw, facts, HttpPreconditionOptions.Default, out var decision)
-                        != HttpReadStatus.Success) throw new InvalidOperationException("Unexpected parse limit.");
+                        != HttpParseStatus.Success) throw new InvalidOperationException("Unexpected parse limit.");
                     context.Response.Headers["X-Languages"] = string.Join('|', languages.Select(l => l.Range));
                     context.Response.Headers.SetVary(VaryList.Of("X-Existing"));
                     context.Response.Headers.AppendVary(typedVary);
@@ -309,7 +309,7 @@ public sealed class KestrelRegressionTests(ITestOutputHelper output) {
                     context.Response.Headers.SetEntityTag(typedPolicy.EntityTag);
                     context.Response.Headers.SetCacheControl(CacheControl.Public(60));
                     bool handled = ConditionalScenario.Handle(context, new ScenarioResponse(true) { Policy = typedPolicy, LastModified = modified }, HttpPreconditionOptions.Default);
-                    if(handled != (decision != HttpPreconditionOutcome.Continue)) throw new InvalidOperationException("Typed/raw evaluator disagreement.");
+                    if(handled != (decision != PreconditionDecision.Continue)) throw new InvalidOperationException("Typed/raw evaluator disagreement.");
                     if(handled) return;
                     if(!HttpMethods.IsHead(context.Request.Method)) await context.Response.WriteAsync("typed", context.RequestAborted);
                     return;

@@ -3,30 +3,25 @@ using System.Net.Http;
 
 namespace Wiaoj.Http.AspNetCore;
 
-/// <summary>Applies an evaluated conditional outcome. IsHandled means the normal operation must stop.</summary>
-public readonly record struct ConditionalHandling(HttpPreconditionOutcome Outcome) {
-    public bool IsHandled => Outcome switch {
-        HttpPreconditionOutcome.Continue => false,
-        HttpPreconditionOutcome.Uninitialized => throw new InvalidOperationException("No conditional outcome has been evaluated."),
-        _ => true
-    };
-}
-
 public static class HttpContextExtensions {
     private static readonly string NoStore = CacheControl.NeverStore.ToString();
 
     /// <summary>Call after authorization and representation selection, before writing a response or mutating state.</summary>
     /// <remarks>On continuation, stamps selected metadata only on a final 200 GET/HEAD. Does not infer cache visibility.</remarks>
-    public static ConditionalHandling HandlePreconditions(this HttpContext context, HttpRepresentation representation,
+    public static HttpResult<PreconditionDecision> HandlePreconditions(this HttpContext context, HttpRepresentation representation,
         ResponseCachePolicy? cache = null, HttpPreconditionOptions? options = null) {
         ArgumentNullException.ThrowIfNull(context);
         if(context.Response.HasStarted) throw new InvalidOperationException("Conditional requests must be evaluated before the response starts.");
         var headers = new AspNetPreconditionHeaders(context.Request.Headers);
         var evaluation = HttpPreconditions.Evaluate(headers, HttpMethod.Parse(context.Request.Method), representation, options);
-        var outcome = evaluation.Outcome;
         var response = context.Response;
+        if(evaluation is HttpLimitExceeded) {
+            response.StatusCode = StatusCodes.Status431RequestHeaderFieldsTooLarge;
+            return evaluation;
+        }
+        var outcome = evaluation.Value;
         bool read = HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method);
-        if(outcome == HttpPreconditionOutcome.Continue) {
+        if(outcome == PreconditionDecision.Continue) {
             if(read && representation.Exists) {
                 response.OnStarting(static state => {
                     var stamp = (SuccessStamp)state;
@@ -35,15 +30,13 @@ public static class HttpContextExtensions {
                     return Task.CompletedTask;
                 }, new SuccessStamp(response, representation, cache));
             }
-        } else if(outcome == HttpPreconditionOutcome.LimitExceeded) {
-            response.StatusCode = StatusCodes.Status431RequestHeaderFieldsTooLarge;
         } else {
-            bool notModified = outcome == HttpPreconditionOutcome.NotModified;
+            bool notModified = outcome == PreconditionDecision.NotModified;
             response.StatusCode = notModified ? StatusCodes.Status304NotModified : StatusCodes.Status412PreconditionFailed;
             if(!notModified) response.Headers.CacheControl = NoStore;
             if(representation.Exists) ApplyMetadata(response, representation, cache, notModified);
         }
-        return new(outcome);
+        return evaluation;
     }
 
     private static void ApplyMetadata(HttpResponse response, HttpRepresentation representation, ResponseCachePolicy? cache, bool writeCache) {

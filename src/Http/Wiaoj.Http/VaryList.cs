@@ -19,7 +19,7 @@ public sealed class VaryList : IReadOnlyCollection<string> {
     public static VaryList Of(params ReadOnlySpan<string> fields) => Merge(null, fields);
     public static VaryList Parse(string? value, HttpInputLimits? limits = null) => Read(value, limits).GetValueOrThrow();
     public static bool TryParse(string text, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out VaryList? value, HttpInputLimits? limits = null) => Read(text, limits).TryGetValue(out value);
-    public static HttpReadResult<VaryList> Read(string? text, HttpInputLimits? limits = null) =>
+    public static HttpResult<VaryList> Read(string? text, HttpInputLimits? limits = null) =>
         ResponseHeaderReader.ReadVary(text is null ? null : new[] { text }, limits ?? HttpInputLimits.Unlimited);
 
     /// <summary>Combines an existing header and added fields in one pass, using pooled overflow storage.</summary>
