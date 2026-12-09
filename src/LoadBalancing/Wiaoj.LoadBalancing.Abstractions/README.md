@@ -8,6 +8,12 @@ policies, selectors, or leases without choosing a concrete pool.
   `EndpointId`, a positive weight, and an optional in-flight limit.
 - Acquire work through `ILoadBalancer<T>.TryAcquire`. A successful call
   returns a lease; its owner releases it after the physical work settles.
+- Use `TryAcquireExcluding(context, excludedIds, out lease)` to skip endpoint
+  IDs for one attempt without changing pool health or membership. Keep the set
+  unchanged during the call; each call uses current membership.
+- Call `lease.TryRecordObservation(EndpointObservation.Responded)` before
+  release to report a real outcome. This returns false when the optional
+  observation capability is unsupported or disabled, or the lease is late.
 - Use `ILoadBalancerDiagnostics<T>` when the selector offers same-attempt
   decision details and optional read-only preview. An ordinary custom
   `ILoadBalancer<T>` need not implement diagnostics.

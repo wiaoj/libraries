@@ -114,6 +114,11 @@ public sealed class HttpBaseAddressTests {
             SelectionCalls++;
             return _selector.TryAcquire(in context, out lease);
         }
+
+        public bool TryAcquireExcluding(in LoadBalancingContext context, IReadOnlySet<EndpointId> excluded, [NotNullWhen(true)] out ILoadBalancerLease<Uri>? lease) {
+            SelectionCalls++;
+            return _selector.TryAcquireExcluding(in context, excluded, out lease);
+        }
     }
 
     private sealed class RecordingHandler : HttpMessageHandler {

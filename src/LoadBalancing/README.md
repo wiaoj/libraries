@@ -7,7 +7,7 @@ An in-process backend selector for .NET 11. It ranks eligible backends, reserves
 | [`Wiaoj.LoadBalancing.Abstractions`](Wiaoj.LoadBalancing.Abstractions/README.md) | Endpoint definitions, IDs, and contracts for policies, selectors, leases, and observations. |
 | [`Wiaoj.LoadBalancing`](Wiaoj.LoadBalancing/README.md) | The pool, selectors, built-in policies, optional coalescing, and opt-in DI registration. |
 | [`Wiaoj.LoadBalancing.Http`](Wiaoj.LoadBalancing.Http/README.md) | An asynchronous HTTP adapter for configured application backends. |
-| [`Wiaoj.LoadBalancing.HealthChecks`](Wiaoj.LoadBalancing.HealthChecks/README.md) | An optional, explicitly started readiness monitor and a fixed-path HTTP probe. |
+| [`Wiaoj.LoadBalancing.HealthChecks`](Wiaoj.LoadBalancing.HealthChecks/README.md) | Optional manual or explicitly host-managed readiness and a fixed-path HTTP probe. |
 | [`Wiaoj.LoadBalancing.RateLimiting`](Wiaoj.LoadBalancing.RateLimiting/README.md) | Optional, per-registration, in-process token quotas. Independent of the HTTP adapter. |
 | [`Wiaoj.LoadBalancing.Testing`](Wiaoj.LoadBalancing.Testing/README.md) | Non-packable synthetic backend fixture for local tests and demos. |
 
@@ -33,7 +33,7 @@ flowchart LR
 | `EndpointPoolOptions` | No active readiness, passive cooldown, slow start, or latency collection; pool clock is `TimeProvider.System`. |
 | Opt in to `new PassiveHealthOptions()` | Threshold 3, failure window 30 seconds, cooldown 30 seconds. Latency tracking is separate; its default half-life when enabled is 10 seconds. |
 | `LoadBalancedHttpOptions` | No custom context factory; the lease ends at headers. This does not configure the primary handler, TLS, redirects, cookies, proxy, or an overall deadline. |
-| DI | No implicit HTTP transport, active monitor, quotas, coalescing, exporter, retries or cross-process coordination. |
+| DI | No implicit HTTP transport, active monitor, quotas, coalescing, exporter, retries or cross-process coordination; adapters require explicit registration. |
 
 This family is under development and explicitly excluded from the repository release filter. From this working tree use project references or the local candidate-package smoke below; the standard repository layout does not imply a NuGet release. Selectors and pool state are local to a process. Do not use this package as a load balancer for public inbound requests, a service registry, a global fair scheduler, or a network isolation boundary.
 
@@ -103,6 +103,30 @@ flowchart TD
 - `TryAcquire(in context, out lease)` returns `false` with no lease if nothing can be reserved. The concrete `LoadBalancer<T>` also offers an overload that returns `LoadBalancingDecision` with a reason, optional selected ID and eligibility counts. It does not report backend addresses or request keys.
 - Keep the lease for the work it represents. Dispose it, or call `Complete()` to release it and also read elapsed time since acquisition. Repeated completion/disposal does not release a second time. It does not report success or failure; when enabled, an adapter or caller can record one actual observation via `IEndpointObservation` before release.
 - The pool serializes selection and reservation. An observation can change eligibility while a policy runs, so reservation rechecks the selected backend. Preview never reserves work or promises what a later request will select.
+
+For an application-owned retry, carry a typed set of already attempted endpoint IDs
+and call `ILoadBalancer<T>.TryAcquireExcluding`. Exclusion applies to that call,
+alongside capacity, health and any selector filter. It does not disable endpoints,
+retry work, or fix membership across separate calls. Do not mutate the set while
+selection is running; an empty set behaves like ordinary acquisition.
+
+```csharp
+HashSet<EndpointId> attempted = [];
+if (roundRobin.TryAcquireExcluding(default, attempted, out var lease))
+{
+    using (lease)
+    {
+        attempted.Add(lease.EndpointId);
+        // Run the real operation before reporting its actual outcome.
+        // lease.TryRecordObservation(EndpointObservation.Responded);
+    }
+}
+```
+
+`TryRecordObservation` is an optional-capability helper on `ILoadBalancerLease<T>`;
+it returns false when observation is unsupported, disabled, already recorded, or
+the lease has been released. Record only a real backend result before release.
+The HTTP adapter already records its classified outcomes automatically.
 
 ### Capacity, refresh, and drain
 
@@ -244,7 +268,7 @@ flowchart LR
     E["Optional provider-owned coalescing executor"] --> D
 ```
 
-Inject `IEndpointPool<T>` for management and `ILoadBalancer<T>` for selection. The concrete pool is also available for explicit composition. Repeating a complete package registration is a no-op: the first configuration, operation, and singleton lifetimes win. Partial or competing unkeyed closed registrations throw before any descriptors are added. Keyed services and open-generic fallbacks can coexist; the package guarantees its single unkeyed closed resolution, not the contents of service enumerations. Do not append competing registrations afterwards. No registration starts readiness or adds an HTTP handler. For an executor, explicitly use `AddCoalescingExecutor` and inject `ICoalescingExecutor<TKey, TResult>`. Dispose the provider asynchronously when it owns an executor.
+Inject `IEndpointPool<T>` for management and `ILoadBalancer<T>` for selection. The concrete pool is also available for explicit composition. Repeating a complete package registration is a no-op: the first configuration, operation, and singleton lifetimes win. Partial or competing unkeyed closed registrations throw before any descriptors are added. Keyed services and open-generic fallbacks can coexist; the package guarantees its single unkeyed closed resolution, not the contents of service enumerations. Do not append competing registrations afterwards. Pool registration starts no readiness monitor and adds no HTTP handler. Add the HealthChecks monitor extension explicitly for host-managed readiness. For an executor, explicitly use `AddCoalescingExecutor` and inject `ICoalescingExecutor<TKey, TResult>`. Dispose the provider asynchronously when it owns an executor.
 
 When a caller needs the reason from the **same acquisition attempt**, inject the
 optional `ILoadBalancerDiagnostics<T>` interface. Both DI contracts resolve the
@@ -321,7 +345,7 @@ flowchart TD
 
 ## Require active readiness when needed
 
-Opt in with `EndpointPoolOptions.RequireActiveReadiness = true` and explicitly run `EndpointReadinessMonitor<T>.RunAsync` with the application shutdown token. The core pool has no probe I/O or timers. The monitor checks configured backends sequentially, applies an individual timeout to each probe, and waits the configured interval after each round. Only one monitor runs per pool. A custom probe must honor cancellation; cancel and await the monitor before disposing the probe. The timeout requests cancellation through a timer; it is not a hard wall-clock deadline. A probe that ignores cancellation still owns its turn until it exits, even if the host requests shutdown. The monitor cannot terminate or detach it, and a permanently hung delegate stalls that pool's readiness rounds. Transient or configuration exceptions affect that backend only; subsequent probes continue after it returns. An optional monitor logger reports only a bounded reason, not exception text or backend addresses.
+Opt in with `EndpointPoolOptions.RequireActiveReadiness = true`. Explicitly run `EndpointReadinessMonitor<T>.RunAsync` with the application shutdown token, or register a [host-managed monitor](Wiaoj.LoadBalancing.HealthChecks/README.md#host-managed-http-readiness) with `AddHttpEndpointReadinessMonitor` (URI pools) or `AddEndpointReadinessMonitor<T>` (application probes). Each has a keyed equivalent; registration alone does not start I/O. The host starts the loop without waiting for the first ready result and requests cancellation on shutdown. The core pool has no probe I/O or timers. The monitor checks configured backends sequentially, applies an individual timeout to each probe, and waits the configured interval after each round. Only one monitor runs per pool. A custom probe must honor cancellation; cancel and await the monitor before disposing the probe. The timeout requests cancellation through a timer; it is not a hard wall-clock deadline. A probe that ignores cancellation still owns its turn until it exits, even if the host requests shutdown. The monitor cannot terminate or detach it, and a permanently hung delegate stalls that pool's readiness rounds. Transient or configuration exceptions affect that backend only; subsequent probes continue after it returns. An optional monitor logger reports only a bounded reason, not exception text or backend addresses.
 
 ```mermaid
 flowchart TD

@@ -9,11 +9,7 @@ public sealed class HttpEndpointReadinessProbe : IDisposable {
     private readonly HttpClient _client;
 
     public HttpEndpointReadinessProbe(string path) {
-        Preca.ThrowIfNull(path, static () => new ArgumentNullException(nameof(path)));
-        if(path.Length == 0 || path[0] != '/' || path.StartsWith("//", StringComparison.Ordinal) ||
-            path.AsSpan().IndexOfAny('\\', '?', '#') >= 0 || path.Any(char.IsControl)) {
-            throw new ArgumentException("Use one origin-relative absolute readiness path without a query or fragment.", nameof(path));
-        }
+        ValidatePath(path);
         _path = path;
         _client = new HttpClient(new SocketsHttpHandler {
             AllowAutoRedirect = false,
@@ -22,6 +18,14 @@ public sealed class HttpEndpointReadinessProbe : IDisposable {
         }) {
             Timeout = System.Threading.Timeout.InfiniteTimeSpan
         };
+    }
+
+    internal static void ValidatePath(string path) {
+        Preca.ThrowIfNull(path, static () => new ArgumentNullException(nameof(path)));
+        if(path.Length == 0 || path[0] != '/' || path.StartsWith("//", StringComparison.Ordinal) ||
+            path.AsSpan().IndexOfAny('\\', '?', '#') >= 0 || path.Any(char.IsControl)) {
+            throw new ArgumentException("Use one origin-relative absolute readiness path without a query or fragment.", nameof(path));
+        }
     }
 
     public async ValueTask<bool> CheckAsync(Uri endpoint, CancellationToken cancellationToken) {

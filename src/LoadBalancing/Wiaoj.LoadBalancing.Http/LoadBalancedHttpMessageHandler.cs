@@ -116,8 +116,8 @@ public sealed class LoadBalancedHttpMessageHandler : DelegatingHandler {
     }
 
     private static void Observe(ILoadBalancerLease<Uri> lease, EndpointObservation outcome, CancellationToken cancellationToken) {
-        if(!cancellationToken.IsCancellationRequested && lease is IEndpointObservation observer)
-            observer.TryRecord(outcome);
+        if(!cancellationToken.IsCancellationRequested)
+            lease.TryRecordObservation(outcome);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

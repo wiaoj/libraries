@@ -123,6 +123,16 @@ public sealed class HttpObservationsTests {
             return true;
         }
 
+        public bool TryAcquireExcluding(in LoadBalancingContext context, IReadOnlySet<EndpointId> excluded, [NotNullWhen(true)] out ILoadBalancerLease<Uri>? lease) {
+            if(!_inner.TryAcquireExcluding(in context, excluded, out var owned)) {
+                lease = null;
+                return false;
+            }
+
+            lease = new ObservationLease(this, owned);
+            return true;
+        }
+
         private sealed class ObservationLease(ObservationBalancer owner, ILoadBalancerLease<Uri> inner)
             : ILoadBalancerLease<Uri>, IEndpointObservation {
             public EndpointId EndpointId => inner.EndpointId;

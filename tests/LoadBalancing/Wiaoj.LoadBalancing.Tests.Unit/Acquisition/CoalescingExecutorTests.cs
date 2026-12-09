@@ -313,6 +313,15 @@ public sealed class CoalescingExecutorTests {
             Interlocked.Increment(ref _acquired);
             return true;
         }
+
+        public bool TryAcquireExcluding(in LoadBalancingContext context, IReadOnlySet<EndpointId> excluded, [NotNullWhen(true)] out ILoadBalancerLease<string>? lease) {
+            LastSessionKey = context.SessionKey;
+            if(!_inner.TryAcquireExcluding(in context, excluded, out lease))
+                return false;
+
+            Interlocked.Increment(ref _acquired);
+            return true;
+        }
     }
 
     private sealed class ManualClock : TimeProvider {

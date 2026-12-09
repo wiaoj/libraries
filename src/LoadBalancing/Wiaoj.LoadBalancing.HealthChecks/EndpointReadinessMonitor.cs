@@ -38,7 +38,7 @@ public sealed class EndpointReadinessMonitor<T> {
         _logger = logger;
     }
 
-    private static void ValidatePeriod(TimeSpan period, string parameterName) {
+    internal static void ValidatePeriod(TimeSpan period, string parameterName) {
         if(period < TimeSpan.FromMilliseconds(1) || period > MaxTimerPeriod)
             throw new ArgumentOutOfRangeException(parameterName, "The period must fit a positive timer delay.");
     }

@@ -89,6 +89,16 @@ public sealed class ResponseOwnershipTests {
             lease = new ThrowingLease(acquired, error);
             return true;
         }
+
+        public bool TryAcquireExcluding(in LoadBalancingContext context, IReadOnlySet<EndpointId> excluded, [NotNullWhen(true)] out ILoadBalancerLease<Uri>? lease) {
+            if(!inner.TryAcquireExcluding(in context, excluded, out var acquired)) {
+                lease = null;
+                return false;
+            }
+
+            lease = new ThrowingLease(acquired, error);
+            return true;
+        }
     }
 
     private sealed class ThrowingLease(ILoadBalancerLease<Uri> inner, InvalidOperationException error) : ILoadBalancerLease<Uri> {

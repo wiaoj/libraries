@@ -63,6 +63,13 @@ public sealed class LoadBalancer<T> : ILoadBalancerDiagnostics<T> {
 
     internal IReadOnlyList<IEndpointState<T>> CaptureSelectionSnapshot() => _pool.Endpoints;
 
+    /// <inheritdoc />
+    public bool TryAcquireExcluding(in LoadBalancingContext context, IReadOnlySet<EndpointId> excluded,
+        [NotNullWhen(true)] out ILoadBalancerLease<T>? lease) {
+        Preca.ThrowIfNull(excluded, static () => new ArgumentNullException(nameof(excluded)));
+        return _pool.Decide(_policy, _options, in context, preview: false, out lease, out _, excluded: excluded);
+    }
+
     internal bool TryAcquireExcluding(in LoadBalancingContext context,
         IReadOnlyList<IEndpointState<T>> expectedSnapshot, IReadOnlySet<EndpointId>? excluded,
         [NotNullWhen(true)] out ILoadBalancerLease<T>? lease, out LoadBalancingDecision decision) =>
