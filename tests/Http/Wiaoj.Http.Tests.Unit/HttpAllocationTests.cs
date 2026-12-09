@@ -29,9 +29,9 @@ public sealed class HttpAllocationTests {
     public void Strong_and_weak_condition_scanners_do_not_allocate_after_warmup() {
         var tag = EntityTag.Strong("v1");
         var conditions = new RequestPreconditions { IfMatch = "\"other\", \"v1\"", IfNoneMatch = "W/\"v1\"" };
-        for(int i=0;i<1000;i++) _ = TestEvaluation.Evaluate(conditions, new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(tag)), PreconditionEvaluationOptions.Default);
+        for(int i=0;i<1000;i++) _ = TestEvaluation.Evaluate(conditions, new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(tag)), HttpPreconditionOptions.Default);
         long before = GC.GetAllocatedBytesForCurrentThread();
-        for(int i=0;i<1000;i++) _ = TestEvaluation.Evaluate(conditions, new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(tag)), PreconditionEvaluationOptions.Default);
+        for(int i=0;i<1000;i++) _ = TestEvaluation.Evaluate(conditions, new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(tag)), HttpPreconditionOptions.Default);
         Assert.Equal(0,GC.GetAllocatedBytesForCurrentThread()-before);
     }
 
@@ -40,11 +40,11 @@ public sealed class HttpAllocationTests {
         var date = new DateTimeOffset(2026, 12, 2, 12, 0, 0, TimeSpan.Zero);
         var tag = EntityTag.Strong("a,b");
         var condition = EntityTagCondition.Of(tag);
-        var set = RequestPreconditionSet.Empty.WithIfMatch(condition).WithIfModifiedSince(date);
+        var set = HttpPreconditions.Empty.WithIfMatch(condition).WithIfModifiedSince(date);
         Span<char> output = stackalloc char[64];
-        for(int i = 0; i < 1000; i++) { condition.TryFormat(output, out _); _ = TestEvaluation.Evaluate(set, new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(tag, date)), PreconditionEvaluationOptions.Default); }
+        for(int i = 0; i < 1000; i++) { condition.TryFormat(output, out _); _ = TestEvaluation.Evaluate(set, new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(tag, date)), HttpPreconditionOptions.Default); }
         long before = GC.GetAllocatedBytesForCurrentThread();
-        for(int i = 0; i < 1000; i++) { condition.TryFormat(output, out _); _ = TestEvaluation.Evaluate(set, new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(tag, date)), PreconditionEvaluationOptions.Default); }
+        for(int i = 0; i < 1000; i++) { condition.TryFormat(output, out _); _ = TestEvaluation.Evaluate(set, new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(tag, date)), HttpPreconditionOptions.Default); }
         Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
     }
 
@@ -53,7 +53,7 @@ public sealed class HttpAllocationTests {
         var input = new RequestPreconditions { IfNoneMatch = "\"v1\",\"second\"" };
         var limits = new HttpInputLimits(3,1);
         var tag = EntityTag.Strong("v1");
-        var options = new PreconditionEvaluationOptions { Limits = limits };
+        var options = new HttpPreconditionOptions { Limits = limits };
         for(int i=0;i<1000;i++) _ = PreconditionEvaluator.TryEvaluate(input, new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(tag)), options, out _);
         long before = GC.GetAllocatedBytesForCurrentThread();
         for(int i=0;i<1000;i++) _ = PreconditionEvaluator.TryEvaluate(input, new PreconditionFacts(PreconditionMethod.GetOrHead, true, new RepresentationValidators(tag)), options, out _);
@@ -62,10 +62,10 @@ public sealed class HttpAllocationTests {
 
     [Fact]
     public void Result_does_not_allocate_for_empty_query_or_immediate_failures() {
-        static int Observe(HttpQueryReadResult result) => result switch {
-            HttpQuery query => query.Count,
-            InvalidQueryEncoding => 1,
-            QueryLimitExceeded => 2,
+        static int Observe(HttpReadResult<HttpQuery> result) => result.Status switch {
+            HttpReadStatus.Success => result.Value.Count,
+            HttpReadStatus.Invalid => 1,
+            HttpReadStatus.LimitExceeded => 2,
             _ => -1
         };
         var limits = new HttpInputLimits(0, 0);

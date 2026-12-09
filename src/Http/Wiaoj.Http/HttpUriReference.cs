@@ -31,6 +31,16 @@ public sealed class HttpUriReference {
         _prefix = prefix; Query = query; _queryText = queryText; HasQuery = hasQuery; _fragment = fragment; _limits = limits;
         _formatted = formatted;
     }
+    public static bool TryParseEncoded(string text, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out HttpUriReference? value, HttpInputLimits? limits = null) => ReadEncoded(text, limits).TryGetValue(out value);
+    public static HttpReadResult<HttpUriReference> ReadEncoded(string? reference, HttpInputLimits? limits = null) {
+        if(reference is null) return default;
+        limits ??= HttpInputLimits.Unlimited;
+        if(!limits.Allows(reference.Length, 0)) return HttpReadResult<HttpUriReference>.Failure(HttpReadStatus.LimitExceeded);
+        try { return HttpReadResult<HttpUriReference>.Success(ParseEncoded(reference, limits)); }
+        catch(FormatException) { return HttpReadResult<HttpUriReference>.Failure(HttpReadStatus.Invalid); }
+        catch(ArgumentException) { return HttpReadResult<HttpUriReference>.Failure(HttpReadStatus.LimitExceeded); }
+        catch(OverflowException) { return HttpReadResult<HttpUriReference>.Failure(HttpReadStatus.LimitExceeded); }
+    }
     public static HttpUriReference ParseEncoded(string reference) => ParseEncoded(reference, HttpInputLimits.Unlimited);
     public static HttpUriReference ParseEncoded(string reference, HttpInputLimits limits) {
         ArgumentNullException.ThrowIfNull(reference); ArgumentNullException.ThrowIfNull(limits);

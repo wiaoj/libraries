@@ -2,7 +2,7 @@ namespace Wiaoj.Http.Tests.Unit;
 
 public sealed class RefactorRegressionTests {
     [Fact]
-    public void Non_finite_quality_is_rejected() => Assert.Empty(AcceptLanguageHeader.Parse("en;q=NaN"));
+    public void Non_finite_quality_is_rejected() => Assert.Empty(AcceptLanguageParser.Parse("en;q=NaN"));
 
     [Theory]
     [InlineData("X Bad")] [InlineData("X:Bad")] [InlineData("X\r\nBad")]

@@ -80,7 +80,7 @@ public static class HttpClientPaginationExtensions {
     }
 
     private static Uri? ReadNext(HttpResponseMessage response, Uri representation, Uri origin) {
-        HttpHeaderReadResult<LinkReadResult> links = response.Headers.ReadLinks(LinkLimits, HttpParseMode.Strict);
+        HttpReadResult<LinkHeader> links = response.Headers.ReadLinks(LinkLimits, HttpParseMode.Strict);
         if(!links.IsPresent) {
             return null;
         }

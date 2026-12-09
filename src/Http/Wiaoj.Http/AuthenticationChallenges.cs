@@ -32,6 +32,25 @@ public readonly record struct AuthenticationChallengeParameter(string Name, stri
 
 /// <summary>Reads and edits RFC 9110 authentication challenge field values without interpreting their schemes.</summary>
 public static class AuthenticationChallenges {
+    public static IReadOnlyList<AuthenticationChallenge> Parse(IEnumerable<string> fieldValues, HttpInputLimits? limits = null) =>
+        Read(fieldValues, limits).GetValueOrThrow();
+
+    public static HttpReadResult<IReadOnlyList<AuthenticationChallenge>> Read(IEnumerable<string>? fieldValues, HttpInputLimits? limits = null) {
+        if(fieldValues is null) return default;
+        limits ??= HttpInputLimits.Unlimited;
+        var lines = new List<string>();
+        long characters = 0, items = 0;
+        foreach(var line in fieldValues) {
+            characters += line?.Length ?? 0;
+            if(!limits.Allows(characters, items)) return HttpReadResult<IReadOnlyList<AuthenticationChallenge>>.Failure(HttpReadStatus.LimitExceeded);
+            var scanner = new Wiaoj.Http.Internal.HeaderListScanner(line, Wiaoj.Http.Internal.HeaderListSyntax.Quoted);
+            while(scanner.MoveNext()) if(!limits.Allows(characters, ++items)) return HttpReadResult<IReadOnlyList<AuthenticationChallenge>>.Failure(HttpReadStatus.LimitExceeded);
+            lines.Add(line!);
+        }
+        return TryParse(lines, out var value) ? HttpReadResult<IReadOnlyList<AuthenticationChallenge>>.Success(value)
+            : HttpReadResult<IReadOnlyList<AuthenticationChallenge>>.Failure(HttpReadStatus.Invalid);
+    }
+
     // Do not manufacture a quoted value from an unterminated quote on a previous physical field.
     private const char FieldBoundary = '\n';
 

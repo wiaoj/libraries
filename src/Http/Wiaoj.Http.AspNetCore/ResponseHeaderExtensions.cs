@@ -5,14 +5,14 @@ using Microsoft.Net.Http.Headers;
 namespace Wiaoj.Http.AspNetCore;
 
 public static class ResponseHeaderExtensions {
-    public static HttpHeaderReadResult<EntityTag> ReadEntityTag(this IHeaderDictionary headers) => ReadEntityTag(headers, HttpInputLimits.Unlimited, HttpParseMode.Strict);
-    public static HttpHeaderReadResult<EntityTag> ReadEntityTag(this IHeaderDictionary headers, HttpInputLimits limits, HttpParseMode mode) => ResponseHeaderReader.ReadEntityTag(Lines(headers, HeaderNames.ETag), limits, mode);
-    public static HttpHeaderReadResult<CacheControlReadResult> ReadCacheControl(this IHeaderDictionary headers) => ReadCacheControl(headers, HttpInputLimits.Unlimited);
-    public static HttpHeaderReadResult<CacheControlReadResult> ReadCacheControl(this IHeaderDictionary headers, HttpInputLimits limits) => ResponseHeaderReader.ReadCacheControl(Lines(headers, HeaderNames.CacheControl), limits);
-    public static HttpHeaderReadResult<VaryList> ReadVary(this IHeaderDictionary headers) => ReadVary(headers, HttpInputLimits.Unlimited);
-    public static HttpHeaderReadResult<VaryList> ReadVary(this IHeaderDictionary headers, HttpInputLimits limits) => ResponseHeaderReader.ReadVary(Lines(headers, HeaderNames.Vary), limits);
-    public static HttpHeaderReadResult<LinkReadResult> ReadLinks(this IHeaderDictionary headers) => ReadLinks(headers, HttpInputLimits.Unlimited, HttpParseMode.Strict);
-    public static HttpHeaderReadResult<LinkReadResult> ReadLinks(this IHeaderDictionary headers, HttpInputLimits limits, HttpParseMode mode) => ResponseHeaderReader.ReadLinks(Lines(headers, HeaderNames.Link), limits, mode);
+    public static HttpReadResult<EntityTag> ReadEntityTag(this IHeaderDictionary headers, HttpInputLimits? limits = null, HttpParseMode mode = HttpParseMode.Strict) =>
+        ResponseHeaderReader.ReadEntityTag(Lines(headers, HeaderNames.ETag), limits ?? HttpInputLimits.Unlimited, mode);
+    public static HttpReadResult<CacheControl> ReadCacheControl(this IHeaderDictionary headers, HttpInputLimits? limits = null) =>
+        ResponseHeaderReader.ReadCacheControl(Lines(headers, HeaderNames.CacheControl), limits ?? HttpInputLimits.Unlimited);
+    public static HttpReadResult<VaryList> ReadVary(this IHeaderDictionary headers, HttpInputLimits? limits = null) =>
+        ResponseHeaderReader.ReadVary(Lines(headers, HeaderNames.Vary), limits ?? HttpInputLimits.Unlimited);
+    public static HttpReadResult<LinkHeader> ReadLinks(this IHeaderDictionary headers, HttpInputLimits? limits = null, HttpParseMode mode = HttpParseMode.Strict) =>
+        ResponseHeaderReader.ReadLinks(Lines(headers, HeaderNames.Link), limits ?? HttpInputLimits.Unlimited, mode);
     private static IEnumerable<string?>? Lines(IHeaderDictionary headers, string name) {
         ArgumentNullException.ThrowIfNull(headers);
         return headers.TryGetValue(name, out var values) ? Enumerate(values) : null;

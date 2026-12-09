@@ -7,14 +7,14 @@ using Microsoft.Extensions.Hosting;
 
 namespace Wiaoj.Http.AspNetCore.Tests.Integration;
 
-public sealed class ConditionalGetPolicyTests {
+public sealed class ConditionalScenarioTests {
     [Theory]
     [InlineData(false)] [InlineData(true)]
     public async Task Shared_policy_is_request_independent_across_50_parallel_batches(bool revalidate) {
-        var policy = new ConditionalGetPolicy(EntityTag.Strong("revision"), "public, max-age=60", "Accept-Language");
+        var policy = new ConditionalScenario(EntityTag.Strong("revision"), "public, max-age=60", "Accept-Language");
         using var host = new HostBuilder().ConfigureWebHost(web => web.UseTestServer().Configure(app => app.Run(async context => {
             context.Response.Headers.Vary = "Accept-Encoding";
-            if(ConditionalRequest.TryHandle(context, new ConditionalResponse(true) { Policy = policy, StampSuccessfulRead = true }, PreconditionEvaluationOptions.Default)) return;
+            if(ConditionalScenario.Handle(context, new ScenarioResponse(true) { Policy = policy}, HttpPreconditionOptions.Default)) return;
             context.Response.Headers.AppendVary("Accept-Language");
             await context.Response.WriteAsync("body", context.RequestAborted);
         }))).Build();

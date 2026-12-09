@@ -25,11 +25,11 @@ public static class TypedHeaderExtensions {
         ArgumentNullException.ThrowIfNull(headers); ArgumentNullException.ThrowIfNull(value);
         headers.AppendVary(value.AsSpan());
     }
-    public static void SetLink(this IHeaderDictionary headers, LinkHeaderValue value) {
+    public static void SetLink(this IHeaderDictionary headers, LinkHeader value) {
         ArgumentNullException.ThrowIfNull(headers); ArgumentNullException.ThrowIfNull(value);
         headers.Link = value.ToString();
     }
-    public static void AppendLink(this IHeaderDictionary headers, LinkHeaderValue value) {
+    public static void AppendLink(this IHeaderDictionary headers, LinkHeader value) {
         ArgumentNullException.ThrowIfNull(headers); ArgumentNullException.ThrowIfNull(value);
         headers.Append(HeaderNames.Link, value.ToString());
     }
@@ -41,7 +41,7 @@ public static class TypedHeaderExtensions {
         ArgumentNullException.ThrowIfNull(headers); ArgumentNullException.ThrowIfNull(value);
         headers.Append(HeaderNames.Link, value.ToString());
     }
-    public static void SetAcceptLanguage(this IHeaderDictionary headers, AcceptLanguageValue value) {
+    public static void SetAcceptLanguage(this IHeaderDictionary headers, AcceptLanguage value) {
         ArgumentNullException.ThrowIfNull(headers); ArgumentNullException.ThrowIfNull(value);
         headers.AcceptLanguage = value.ToString();
     }
@@ -54,7 +54,7 @@ public static class TypedHeaderExtensions {
         headers.IfNoneMatch = value.ToString();
     }
     /// <summary>Replaces all four fields, including removal of fields absent from the supplied set.</summary>
-    public static void SetPreconditions(this IHeaderDictionary headers, RequestPreconditionSet value) {
+    public static void SetPreconditions(this IHeaderDictionary headers, HttpPreconditions value) {
         ArgumentNullException.ThrowIfNull(headers);
         var raw = value.ToRaw();
         Replace(headers, HeaderNames.IfMatch, raw.IfMatch);

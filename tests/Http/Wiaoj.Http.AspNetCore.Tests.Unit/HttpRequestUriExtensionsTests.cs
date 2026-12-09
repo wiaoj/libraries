@@ -27,9 +27,9 @@ public sealed class HttpRequestUriExtensionsTests {
         request.QueryString = new("?tag=a&tag=b&q=a+b&flag&empty=");
         var limits = new HttpInputLimits(128, 10);
         var raw = request.ReadRawQuery(limits);
-        Assert.Equal("tag=a&tag=b&q=a%2Bb&flag&empty=", raw switch { HttpQuery query => query.ToString(), _ => null });
+        Assert.Equal("tag=a&tag=b&q=a%2Bb&flag&empty=", raw.Value.ToString());
         Assert.Equal("tag=a&tag=b&q=a%20b&flag=&empty=", request.ReadDecodedQuery(limits).ToString());
-        Assert.True(request.ReadRawQuery(new(8, 10)) is QueryLimitExceeded);
+        Assert.True(request.ReadRawQuery(new(8, 10)).Status == HttpReadStatus.LimitExceeded);
         Assert.Throws<ArgumentException>(() => request.ReadDecodedQuery(new(8, 10)));
     }
 }

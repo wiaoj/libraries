@@ -9,6 +9,8 @@ public static class RetryAfter {
     /// Explicit delta-seconds of zero remains a usable zero delay.
     /// </summary>
     /// <remarks>Uses the platform's typed parser. A malformed field or a delta outside its supported range is unusable.</remarks>
+    public static TimeSpan? GetDelay(HttpResponseHeaders headers) => GetDelay(headers, TimeProvider.System);
+
     public static TimeSpan? GetDelay(HttpResponseHeaders headers, TimeProvider clock) {
         ArgumentNullException.ThrowIfNull(headers);
         ArgumentNullException.ThrowIfNull(clock);
@@ -29,6 +31,8 @@ public static class RetryAfter {
     /// Captures the hint for deferred use. An HTTP date is interpreted once using UTC; subsequent time
     /// spent waiting is measured using the provider's monotonic timestamp, not the wall clock.
     /// </summary>
+    public static RetryAfterCountdown? Capture(HttpResponseHeaders headers) => Capture(headers, TimeProvider.System);
+
     public static RetryAfterCountdown? Capture(HttpResponseHeaders headers, TimeProvider clock) =>
         GetDelay(headers, clock) is { } delay ? new(delay, clock) : null;
 

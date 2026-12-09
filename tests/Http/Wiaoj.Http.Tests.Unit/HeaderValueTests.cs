@@ -66,8 +66,8 @@ public sealed class HeaderValueTests {
         Assert.Equal("no-store", (cache with { NoStore = true }).ToString());
         Assert.Equal("no-store", CacheControl.NeverStore.ToString());
         Assert.Equal("", default(CacheControl).ToString());
-        Assert.Equal("private, must-revalidate", CacheControl.Private().ToString());
-        Assert.Equal("private, max-age=0, must-revalidate", CacheControl.Private(0).ToString());
+        Assert.Equal("private", CacheControl.Private().ToString());
+        Assert.Equal("private, max-age=0", CacheControl.Private(0).ToString());
         Assert.Equal("public, max-age=60, stale-while-revalidate=30, stale-if-error=300", CacheControl.Public(60, 30, 300).ToString());
         Assert.Equal("public, max-age=1, stale-if-error=0", (CacheControl.Public(1) with { StaleIfError=0 }).ToString());
         Assert.Equal(CacheControl.Public(60), CacheControl.Public(60));

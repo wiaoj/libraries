@@ -1,16 +1,16 @@
 namespace Wiaoj.Http.Tests.Unit;
 
-public sealed class LinkHeaderReaderTests {
+public sealed class LinkParserTests {
     [Fact]
     public void Quoted_commas_semicolons_targets_and_extensions_round_trip() {
         const string input = "</items?q=a,b>; rel=\"next alternate\"; title=\"a,b; \\\"quoted\\\" \\\\ value\"; x-flag; x-extra=token; hreflang=en; hreflang=tr, </prev>; rel=prev";
-        Assert.Equal(HttpValueParseStatus.Success, LinkHeaderReader.TryParse(input, out var result));
+        Assert.Equal(HttpReadStatus.Success, LinkParser.TryParse(input, out var result));
         Assert.Equal(2, result.Count); Assert.Equal("/items?q=a,b", result[0].Target);
         Assert.True(result[0].ContainsRelation("NEXT")); Assert.True(result[0].ContainsRelation("alternate")); Assert.False(result[0].ContainsRelation(""));
         Assert.Equal("a,b; \"quoted\" \\ value", result[0].Title);
         Assert.Equal(2, result[0].Count(p => p.Name == "hreflang"));
         Assert.Contains(result[0], p => p.Name == "x-flag" && p.Value is null);
-        Assert.Equal(HttpValueParseStatus.Success, LinkHeaderReader.TryParse(string.Join(", ", result.Select(l => l.ToString())), out var again));
+        Assert.Equal(HttpReadStatus.Success, LinkParser.TryParse(string.Join(", ", result.Select(l => l.ToString())), out var again));
         Assert.Equal(result.Select(l => l.ToString()), again.Select(l => l.ToString()));
         Assert.Equal(2, ((System.Collections.IEnumerable)result).Cast<object>().Count());
     }
@@ -33,7 +33,7 @@ public sealed class LinkHeaderReaderTests {
     }
     [Fact]
     public void Duplicate_singletons_use_first_value_per_rfc_and_report_ignored_parameters() {
-        Assert.Equal(HttpValueParseStatus.Success, LinkHeaderReader.TryParse("</>; rel=next; REL=prev; title=one; title=two", out var result));
+        Assert.Equal(HttpReadStatus.Success, LinkParser.TryParse("</>; rel=next; REL=prev; title=one; title=two", out var result));
         Assert.Equal("next", result[0].Relation); Assert.Equal("one", result[0].Title); Assert.Equal(2, result.IgnoredParameters);
         Assert.Throws<ArgumentException>(() => HttpLink.Create("/", LinkParameter.Relation("next"), LinkParameter.Relation("prev")));
     }
@@ -48,27 +48,27 @@ public sealed class LinkHeaderReaderTests {
     [InlineData("</>; rel=next; title=\"a\r\nb\"")]
     [InlineData("</bad uri>; rel=next")]
     public void Invalid_input_does_not_return_partial_links(string value) {
-        Assert.Equal(HttpValueParseStatus.Invalid, LinkHeaderReader.TryParse("</ok>; rel=next," + value, out var result)); Assert.Empty(result);
+        Assert.Equal(HttpReadStatus.Invalid, LinkParser.TryParse("</ok>; rel=next," + value, out var result)); Assert.Empty(result);
     }
     [Fact]
     public void Unsupported_attributes_are_observable_and_tolerance_skips_whole_links() {
         const string input = "</a>; rel=next, </b>; rel=next; title*=UTF-8'en'title, invalid, </c>; rel=prev";
-        Assert.Equal(HttpValueParseStatus.Unsupported, LinkHeaderReader.TryParse(input, out var strict)); Assert.Empty(strict);
-        Assert.Equal(HttpValueParseStatus.Success, LinkHeaderReader.TryParse(input, out var tolerant, new(1000, 10), HttpParseMode.Tolerant));
+        Assert.Equal(HttpReadStatus.Unsupported, LinkParser.TryParse(input, out var strict)); Assert.Empty(strict);
+        Assert.Equal(HttpReadStatus.Success, LinkParser.TryParse(input, out var tolerant, new(1000, 10), HttpParseMode.Tolerant));
         Assert.Equal(new[] { "/a", "/c" }, tolerant.Select(l => l.Target)); Assert.Equal(1, tolerant.UnsupportedItems); Assert.Equal(1, tolerant.InvalidItems);
         Assert.Throws<NotSupportedException>(() => new LinkParameter("title*", "UTF-8'en'value"));
     }
     [Fact]
     public void Aggregate_limits_include_empty_elements_all_lines_and_later_invalid_input() {
-        Assert.Equal(HttpValueParseStatus.LimitExceeded, LinkHeaderReader.TryParseLines(Lines(), out var result, new(100, 2), HttpParseMode.Tolerant)); Assert.Empty(result);
-        Assert.Equal(HttpValueParseStatus.LimitExceeded, LinkHeaderReader.TryParse(",,", out _, new(100, 2), HttpParseMode.Strict));
-        Assert.Equal(HttpValueParseStatus.LimitExceeded, LinkHeaderReader.TryParse("</>; rel=next", out _, new(5, 100), HttpParseMode.Strict));
-        Assert.Equal(HttpValueParseStatus.Success, LinkHeaderReader.TryParseLines(["</>; rel=next", "</p>; rel=prev"], out var two, new(100, 2), HttpParseMode.Strict)); Assert.Equal(2, two.Count);
+        Assert.Equal(HttpReadStatus.LimitExceeded, LinkParser.TryParseLines(Lines(), out var result, new(100, 2), HttpParseMode.Tolerant)); Assert.Empty(result);
+        Assert.Equal(HttpReadStatus.LimitExceeded, LinkParser.TryParse(",,", out _, new(100, 2), HttpParseMode.Strict));
+        Assert.Equal(HttpReadStatus.LimitExceeded, LinkParser.TryParse("</>; rel=next", out _, new(5, 100), HttpParseMode.Strict));
+        Assert.Equal(HttpReadStatus.Success, LinkParser.TryParseLines(["</>; rel=next", "</p>; rel=prev"], out var two, new(100, 2), HttpParseMode.Strict)); Assert.Equal(2, two.Count);
         static IEnumerable<string> Lines() { yield return "</>; rel=next"; yield return ","; throw new InvalidOperationException("Stop at limit."); }
     }
     [Fact]
     public void Default_empty_boundary_attributes_and_extended_relations_are_explicit() {
-        Assert.Equal(HttpValueParseStatus.Invalid, LinkHeaderReader.TryParse("< >; rel=next", out _));
+        Assert.Equal(HttpReadStatus.Invalid, LinkParser.TryParse("< >; rel=next", out _));
         Assert.Equal("<>; rel=\"next\"", HttpLink.Create("", LinkParameter.Relation("next")).ToString());
         var link = HttpLink.Create("/", LinkParameter.Relation("https://example.com/Relation"));
         Assert.True(link.ContainsRelation("https://example.com/Relation")); Assert.False(link.ContainsRelation("https://example.com/relation"));

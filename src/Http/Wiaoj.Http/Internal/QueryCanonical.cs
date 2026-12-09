@@ -6,7 +6,7 @@ using Wiaoj.Primitives.Buffers;
 namespace Wiaoj.Http;
 
 /// <summary>Escaped query pairs sorted according to explicit application semantics.</summary>
-public static class QueryCanonical {
+internal static class QueryCanonical {
     private const int SmallInputThreshold = 8;
     private const int PairStackCapacity = 16;
     private const int OutputStackCapacity = 512;
@@ -59,14 +59,14 @@ public static class QueryCanonical {
         ArgumentNullException.ThrowIfNull(limits);
         ArgumentNullException.ThrowIfNull(pairs);
         if(ReferenceEquals(limits,HttpInputLimits.Unlimited) && pairs.TryGetNonEnumeratedCount(out int count) && count <= SmallInputThreshold) return BuildSmall(pairs,options);
-        if(TryBuild(pairs, out string result, options, limits) == HttpParseStatus.LimitExceeded)
+        if(TryBuild(pairs, out string result, options, limits) == HttpReadStatus.LimitExceeded)
             throw new ArgumentException("HTTP input exceeds configured limits.", nameof(pairs));
         return result;
     }
-    public static HttpParseStatus TryBuild(IEnumerable<KeyValuePair<string,string?>> pairs, out string result) => TryBuild(pairs,out result,QueryCanonicalOptions.Default,HttpInputLimits.Unlimited);
-    public static HttpParseStatus TryBuild(IEnumerable<KeyValuePair<string,string?>> pairs, out string result, QueryCanonicalOptions options) => TryBuild(pairs,out result,options,HttpInputLimits.Unlimited);
-    public static HttpParseStatus TryBuild(IEnumerable<KeyValuePair<string,string?>> pairs, out string result, HttpInputLimits limits) => TryBuild(pairs,out result,QueryCanonicalOptions.Default,limits);
-    public static HttpParseStatus TryBuild(IEnumerable<KeyValuePair<string, string?>> pairs, out string result,
+    public static HttpReadStatus TryBuild(IEnumerable<KeyValuePair<string,string?>> pairs, out string result) => TryBuild(pairs,out result,QueryCanonicalOptions.Default,HttpInputLimits.Unlimited);
+    public static HttpReadStatus TryBuild(IEnumerable<KeyValuePair<string,string?>> pairs, out string result, QueryCanonicalOptions options) => TryBuild(pairs,out result,options,HttpInputLimits.Unlimited);
+    public static HttpReadStatus TryBuild(IEnumerable<KeyValuePair<string,string?>> pairs, out string result, HttpInputLimits limits) => TryBuild(pairs,out result,QueryCanonicalOptions.Default,limits);
+    public static HttpReadStatus TryBuild(IEnumerable<KeyValuePair<string, string?>> pairs, out string result,
         QueryCanonicalOptions options, HttpInputLimits limits) {
         ArgumentNullException.ThrowIfNull(pairs);
         ArgumentNullException.ThrowIfNull(options);
@@ -84,12 +84,12 @@ public static class QueryCanonical {
             foreach(var pair in pairs) {
                 ArgumentNullException.ThrowIfNull(pair.Key);
                 inputLength += pair.Key.Length + (long)(pair.Value?.Length ?? 0);
-                if(!ReferenceEquals(limits,HttpInputLimits.Unlimited) && !limits.Allows(inputLength, ++count)) return HttpParseStatus.LimitExceeded;
+                if(!ReferenceEquals(limits,HttpInputLimits.Unlimited) && !limits.Allows(inputLength, ++count)) return HttpReadStatus.LimitExceeded;
                 if(pair.Value is null && options.NullValues == QueryNullValueHandling.Omit) continue;
                 string key = options.LowercaseKeys ? pair.Key.ToLowerInvariant() : pair.Key;
                 raw.Add(new(key, pair.Value, 0, 0, raw.Count));
             }
-            if(raw.Count == 0) return HttpParseStatus.Success;
+            if(raw.Count == 0) return HttpReadStatus.Success;
             if(raw.Count <= 8) {
                 // Small requests favor BCL escaping; the pooled arena pays off for larger collections.
                 var small = raw.AsSpan();
@@ -101,7 +101,7 @@ public static class QueryCanonical {
                     encodedLength = checked(encodedLength + key.Length + (value?.Length ?? 0) + (value is not null || options.NullValues != QueryNullValueHandling.KeyOnly ? 1 : 0));
                 }
                 result = FormatPrepared(small,checked(encodedLength+small.Length-1),options);
-                return HttpParseStatus.Success;
+                return HttpReadStatus.Success;
             }
             var prepared = raw.AsSpan();
             for(int i=0;i<prepared.Length;i++) {
@@ -114,7 +114,7 @@ public static class QueryCanonical {
             int outputLength = checked(encodedLength + raw.Count - 1);
             if(allUnescaped) {
                 result = FormatPrepared(prepared,outputLength,options);
-                return HttpParseStatus.Success;
+                return HttpReadStatus.Success;
             }
             arena = ArrayPool<char>.Shared.Rent(Math.Max(1, encodedLength));
             int offset = 0;
@@ -142,7 +142,7 @@ public static class QueryCanonical {
                     position += pair.Length;
                 }
             });
-            return HttpParseStatus.Success;
+            return HttpReadStatus.Success;
         } finally {
             raw.Dispose(); encoded.Dispose();
             if(arena is not null) ArrayPool<char>.Shared.Return(arena, clearArray: true);

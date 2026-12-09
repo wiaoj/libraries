@@ -31,8 +31,8 @@ public sealed class TypedLanguageTests {
             Assert.Equal(quality, HttpQuality.FromPercentage(quality.ToPercentage()));
             Assert.Equal(i / 1000d, double.Parse(quality.ToString(), CultureInfo.InvariantCulture));
             var preference = new AcceptLanguagePreference(tag, quality);
-            var header = AcceptLanguageValue.Create(preference);
-            var parsed = Assert.Single(AcceptLanguageHeader.Parse(header.ToString()));
+            var header = AcceptLanguage.Create(preference);
+            var parsed = Assert.Single(AcceptLanguageParser.Parse(header.ToString()));
             Assert.Equal("tr-TR", parsed.Range); Assert.Equal(i / 1000d, parsed.Quality);
             for(int size = 0; size < header.GetFormattedLength(); size++) {
                 char[] shortBuffer = Enumerable.Repeat('!', size).ToArray();
@@ -71,23 +71,23 @@ public sealed class TypedLanguageTests {
         Assert.Throws<ArgumentException>(() => new AcceptLanguagePreference(default));
         Assert.Throws<InvalidOperationException>(() => default(AcceptLanguagePreference).ToString());
         Assert.False(default(AcceptLanguagePreference).TryFormat([], out int written)); Assert.Equal(0, written);
-        Assert.Throws<ArgumentException>(() => AcceptLanguageValue.Create());
-        Assert.Throws<ArgumentException>(() => AcceptLanguageValue.Create(default(AcceptLanguagePreference)));
+        Assert.Throws<ArgumentException>(() => AcceptLanguage.Create());
+        Assert.Throws<ArgumentException>(() => AcceptLanguage.Create(default(AcceptLanguagePreference)));
         var en = new AcceptLanguagePreference(LanguageTag.Parse("en"));
-        Assert.Equal("en", AcceptLanguageValue.Create(new HttpInputLimits(2, 1), en).ToString());
-        Assert.Throws<ArgumentException>(() => AcceptLanguageValue.Create(new HttpInputLimits(1, 1), en));
-        Assert.Throws<ArgumentException>(() => AcceptLanguageValue.Create(new HttpInputLimits(2, 0), en));
-        Assert.Throws<ArgumentNullException>(() => AcceptLanguageValue.Create(null!, en));
+        Assert.Equal("en", AcceptLanguage.Create(new HttpInputLimits(2, 1), en).ToString());
+        Assert.Throws<ArgumentException>(() => AcceptLanguage.Create(new HttpInputLimits(1, 1), en));
+        Assert.Throws<ArgumentException>(() => AcceptLanguage.Create(new HttpInputLimits(2, 0), en));
+        Assert.Throws<ArgumentNullException>(() => AcceptLanguage.Create(null!, en));
         Assert.False(LanguageTag.TryParse("en\r\nInjected: yes", out _));
     }
     [Fact]
     public void Sorting_is_stable_copies_input_and_preserves_duplicates_exclusions_and_wildcard() {
         AcceptLanguagePreference[] preferences = [new(LanguageTag.Parse("en"), new(500)), new(LanguageTag.Parse("tr")), new(LanguageTag.Parse("de"), new(500)), AcceptLanguagePreference.Wildcard(new(0)), new(LanguageTag.Parse("en"), new(500))];
-        var header = AcceptLanguageValue.Create(preferences);
+        var header = AcceptLanguage.Create(preferences);
         preferences[0] = default;
         Assert.Equal("tr, en;q=0.5, de;q=0.5, en;q=0.5, *;q=0", header.ToString());
         Assert.Equal(5, header.Count); Assert.True(header[^1].IsWildcard); Assert.False(header[0].IsWildcard);
-        Assert.Equal(header.Select(p => p.Range), AcceptLanguageHeader.Parse(header.ToString()).Select(p => p.Range));
+        Assert.Equal(header.Select(p => p.Range), AcceptLanguageParser.Parse(header.ToString()).Select(p => p.Range));
         Assert.True(AcceptLanguagePreference.Wildcard().IsWildcard);
         Assert.Equal("*", AcceptLanguagePreference.Wildcard().ToString());
         Assert.Equal(5, ((System.Collections.IEnumerable)header).Cast<object>().Count());
@@ -95,17 +95,17 @@ public sealed class TypedLanguageTests {
     [Fact]
     public void Large_lists_sort_with_stable_ties_through_pooled_storage() {
         AcceptLanguagePreference[] preferences = Enumerable.Range(0, 200).Select(i => new AcceptLanguagePreference(LanguageTag.Parse(i % 2 == 0 ? "tr" : "en"), new(i % 11 * 100))).ToArray();
-        var header = AcceptLanguageValue.Create(preferences);
+        var header = AcceptLanguage.Create(preferences);
         var expected = preferences.OrderByDescending(p => p.Quality.Thousandths).ToArray();
-        Assert.Equal(expected.Select(p => p.ToString()), header.Select(p => p.ToString()));
-        Assert.Equal(expected.Select(p => p.Range), AcceptLanguageHeader.Parse(header.ToString()).Select(p => p.Range));
+        Assert.Equal(expected.Select(p => (p.Range, p.Quality.Thousandths / 1000d)), header.Select(p => (p.Range, p.Quality)));
+        Assert.Equal(expected.Select(p => p.Range), AcceptLanguageParser.Parse(header.ToString()).Select(p => p.Range));
     }
     [Fact]
     public void Supported_long_tag_and_q_zero_negotiation_round_trip() {
         var language = LanguageTag.Parse("en-Latn-US-variant1-u-ca-gregory-ab");
         Assert.Equal(35, language.Value.Length);
-        var header = AcceptLanguageValue.Create(new AcceptLanguagePreference(language), new AcceptLanguagePreference(LanguageTag.Parse("tr"), HttpQuality.Zero), AcceptLanguagePreference.Wildcard(new(100)));
-        var ranges = AcceptLanguageHeader.Parse(header.ToString());
+        var header = AcceptLanguage.Create(new AcceptLanguagePreference(language), new AcceptLanguagePreference(LanguageTag.Parse("tr"), HttpQuality.Zero), AcceptLanguagePreference.Wildcard(new(100)));
+        var ranges = AcceptLanguageParser.Parse(header.ToString());
         Assert.Equal(language.Value, ranges[0].Range);
         Assert.Equal(0, ranges[^1].Quality);
     }
@@ -114,7 +114,7 @@ public sealed class TypedLanguageTests {
         var old = CultureInfo.CurrentCulture;
         try {
             CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("tr-TR");
-            var header = AcceptLanguageValue.Create(new AcceptLanguagePreference(LanguageTag.Parse("en"), new(123)));
+            var header = AcceptLanguage.Create(new AcceptLanguagePreference(LanguageTag.Parse("en"), new(123)));
             Assert.Equal("en;q=0.123", header.ToString());
             Span<char> buffer = stackalloc char[32];
             for(int i = 0; i < 1000; i++) header.TryFormat(buffer, out _);

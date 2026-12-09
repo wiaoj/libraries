@@ -5,4 +5,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <Deterministic>true</Deterministic>
   </PropertyGroup>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'Wiaoj.Http.AspNetCore.Tests.Unit' Or '$(MSBuildProjectName)' == 'Wiaoj.Http.AspNetCore.Tests.Integration'">
+    <Compile Include="$(MSBuildThisFileDirectory)Support/ConditionalScenario.cs" Link="Support/ConditionalScenario.cs" />
+  </ItemGroup>
 </Project>

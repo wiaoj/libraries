@@ -13,7 +13,7 @@ public static class HttpRequestUriExtensions {
         return HttpUriReference.ParseEncoded(request.PathBase.Add(request.Path).ToUriComponent() + request.QueryString.ToUriComponent(), limits);
     }
     /// <summary>Reads the original URI query as encoded pairs without interpreting '+' as a space.</summary>
-    public static HttpQueryReadResult ReadRawQuery(this HttpRequest request, HttpInputLimits limits) {
+    public static HttpReadResult<HttpQuery> ReadRawQuery(this HttpRequest request, HttpInputLimits? limits = null) {
         ArgumentNullException.ThrowIfNull(request);
         ReadOnlySpan<char> query = request.QueryString.Value.AsSpan();
         return HttpQuery.ReadEncoded((query.Length > 0 && query[0] == '?') ? query[1..] : query, limits);

@@ -11,8 +11,8 @@ public sealed class KnownLimitationsTests {
     }
     [Fact]
     public void Header_parser_currently_ignores_unknown_parameters_and_last_duplicate_quality_wins() {
-        Assert.Equal(1, Assert.Single(AcceptLanguageHeader.Parse("en;unknown=yes")).Quality);
-        Assert.Equal(.5, Assert.Single(AcceptLanguageHeader.Parse("en;q=0;q=.5")).Quality);
-        Assert.Equal(.1234, Assert.Single(AcceptLanguageHeader.Parse("en;q=.1234")).Quality);
+        Assert.Equal(1, Assert.Single(AcceptLanguageParser.Parse("en;unknown=yes")).Quality);
+        Assert.Equal(.5, Assert.Single(AcceptLanguageParser.Parse("en;q=0;q=.5")).Quality);
+        Assert.Equal(.1234, Assert.Single(AcceptLanguageParser.Parse("en;q=.1234")).Quality);
     }
 }

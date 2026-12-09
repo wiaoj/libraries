@@ -42,7 +42,7 @@ public sealed class HeaderFormattingTests {
         var old = CultureInfo.CurrentCulture;
         try {
             CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("ar-SA");
-            var language = AcceptLanguageValue.Create(new AcceptLanguagePreference(LanguageTag.Parse("tr"), new(5)), AcceptLanguagePreference.Wildcard(HttpQuality.Zero));
+            var language = AcceptLanguage.Create(new AcceptLanguagePreference(LanguageTag.Parse("tr"), new(5)), AcceptLanguagePreference.Wildcard(HttpQuality.Zero));
             Verify("tr;q=0.005, *;q=0", language.GetFormattedLength(), language.TryFormat);
             var condition = EntityTagCondition.Of(EntityTag.Strong(""), EntityTag.Weak("a,b"), EntityTag.Strong("*"));
             Verify("\"\", W/\"a,b\", \"*\"", condition.GetFormattedLength(), condition.TryFormat);
@@ -52,9 +52,9 @@ public sealed class HeaderFormattingTests {
             Verify("", VaryList.Empty.GetFormattedLength(), VaryList.Empty.TryFormat);
             Verify("*", VaryList.Any.GetFormattedLength(), VaryList.Any.TryFormat);
             Assert.Equal("Accept-Encoding", vary.AsSpan()[0]);
-            var link = new LinkValue("/items?tag=a&tag=b", "next");
+            var link = HttpLink.Create("/items?tag=a&tag=b", "next");
             Verify("</items?tag=a&tag=b>; rel=\"next\"", link.GetFormattedLength(), link.TryFormat);
-            var links = LinkHeaderValue.Create(link, new LinkValue("/items?page=1", "first"));
+            var links = LinkHeader.Create(link, HttpLink.Create("/items?page=1", "first"));
             Verify("</items?tag=a&tag=b>; rel=\"next\", </items?page=1>; rel=\"first\"", links.GetFormattedLength(), links.TryFormat);
             Assert.Equal(links.ToString(), string.Join(", ", links.Select(l => l.ToString())));
             Assert.Equal(2, ((System.Collections.IEnumerable)links).Cast<object>().Count());
@@ -69,23 +69,21 @@ public sealed class HeaderFormattingTests {
     }
     [Fact]
     public void Link_construction_is_validated_copied_and_limited() {
-        foreach(string uri in new[] { "", "/x y", "/x\r\nY:z", "/x<y", "/x>y", "/x\"y", "/x\\y", "/ü" })
-            Assert.Throws<ArgumentException>(() => new LinkValue(uri, "next"));
+        foreach(string uri in new[] { "/x y", "/x\r\nY:z", "/x<y", "/x>y", "/x\"y", "/x\\y", "/ü" })
+            Assert.Throws<ArgumentException>(() => HttpLink.Create(uri, "next"));
         foreach(string relation in new[] { "", " ", "next\r\nX:y", "\"next", "next\\", "ü" })
-            Assert.Throws<ArgumentException>(() => new LinkValue("/", relation));
-        Assert.Throws<ArgumentNullException>(() => new LinkValue(null!, "next"));
-        Assert.Throws<ArgumentNullException>(() => new LinkValue("/", null!));
-        Assert.Throws<InvalidOperationException>(() => default(LinkValue).ToString());
-        Assert.False(default(LinkValue).TryFormat([], out int written)); Assert.Equal(0, written);
-        Assert.Throws<ArgumentException>(() => LinkHeaderValue.Create());
-        Assert.Throws<ArgumentException>(() => LinkHeaderValue.Create(default(LinkValue)));
-        LinkValue[] input = [new("/", "next")];
-        var header = LinkHeaderValue.Create(input); input[0] = default;
+            Assert.Throws<ArgumentException>(() => HttpLink.Create("/", relation));
+        Assert.Throws<ArgumentNullException>(() => HttpLink.Create(null!, "next"));
+        Assert.Throws<ArgumentNullException>(() => HttpLink.Create("/", (string)null!));
+        Assert.Empty(LinkHeader.Create());
+        Assert.Throws<ArgumentNullException>(() => LinkHeader.Create((HttpLink)null!));
+        HttpLink[] input = [HttpLink.Create("/", "next")];
+        var header = LinkHeader.Create(input); input[0] = null!;
         Assert.Equal("</>; rel=\"next\"", header.ToString());
-        Assert.Equal(header.ToString(), LinkHeaderValue.Create(new HttpInputLimits(header.GetFormattedLength(), 1), header[0]).ToString());
-        Assert.Throws<ArgumentException>(() => LinkHeaderValue.Create(new HttpInputLimits(header.GetFormattedLength() - 1, 1), header[0]));
-        Assert.Throws<ArgumentException>(() => LinkHeaderValue.Create(new HttpInputLimits(100, 0), header[0]));
-        Assert.Throws<ArgumentNullException>(() => LinkHeaderValue.Create(null!, header[0]));
+        Assert.Equal(header.ToString(), LinkHeader.Create(new HttpInputLimits(header.GetFormattedLength(), 1), header[0]).ToString());
+        Assert.Throws<ArgumentException>(() => LinkHeader.Create(new HttpInputLimits(header.GetFormattedLength() - 1, 1), header[0]));
+        Assert.Throws<ArgumentException>(() => LinkHeader.Create(new HttpInputLimits(100, 0), header[0]));
+        Assert.Throws<ArgumentNullException>(() => LinkHeader.Create((HttpInputLimits)null!, header[0]));
     }
     [Fact]
     public void Link_validation_preserves_every_single_byte_character_boundary() {
@@ -112,7 +110,7 @@ public sealed class HeaderFormattingTests {
     }
     [Fact]
     public void Caller_buffer_paths_allocate_no_managed_memory_after_warmup() {
-        var links = LinkHeaderValue.Create(new LinkValue("/", "next"));
+        var links = LinkHeader.Create(HttpLink.Create("/", "next"));
         var cache = CacheControl.Public(60, 30, 10);
         var vary = VaryList.Of("Accept-Encoding");
         var tag = EntityTag.Weak("abc");

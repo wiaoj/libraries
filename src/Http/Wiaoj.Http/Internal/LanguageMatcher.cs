@@ -19,7 +19,7 @@ namespace Wiaoj.Http;
 /// Pass a prebuilt set to the <see cref="IReadOnlySet{T}"/> overloads on a hot path: collection overloads scan without building a temporary set.
 /// </para>
 /// </remarks>
-public static class LanguageMatcher {
+internal static class LanguageMatcher {
     public static bool TryLookup(LanguageTag requested, IReadOnlyCollection<string> availableTags, out string match) => TryLookup(requested, availableTags, null, out match);
     private static bool TryLookup(LanguageTag requested, IReadOnlyCollection<string> availableTags, IReadOnlyList<AcceptLanguageRange>? ranges, out string match) {
         ArgumentNullException.ThrowIfNull(availableTags);

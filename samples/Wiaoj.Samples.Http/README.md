@@ -1,13 +1,9 @@
-# Wiaoj.Http parser examples
+# Wiaoj.Http examples
 
-Open `Wiaoj.Libs.slnx` in Visual Studio. In **Solution Explorer**, right-click **samples → Wiaoj.Samples.Http** and choose **Set as Startup Project**. Open `Program.cs`, place a breakpoint on a `Show…` call with **F9**, then **F5** to start debugging and **F11** to step inside. Edit the input literals near the top to explore other cases.
+Run with the .NET 11 SDK:
 
-From the repository root (.NET 11 SDK):
-
-```powershell
+```sh
 dotnet run --project samples/Wiaoj.Samples.Http
 ```
 
-The default Debug run prints an unquoted stale cache duration, strict Link rejection with tolerant recovery, `tr-TR` negotiation, deduplicated Vary fields, a weak ETag, ordered and canonical query strings, and different matching `If-None-Match` outcomes: `NotModified` for GET/HEAD and `PreconditionFailed` for QUERY.
-
-Each example uses real public APIs with input limits. The query input is the component without the leading `?`; canonical sorting is a distinct policy, not a shared-cache key. The conditional example covers only the decision for an already selected representation. No example sends requests or saves input.
+The public API sample demonstrates full Cache-Control reading/editing, tolerant Link recovery diagnostics, language negotiation, ordered and canonical queries, and GET versus QUERY preconditions. Encoded query input excludes `?`; literal `+` is preserved as data. No network requests are sent.
