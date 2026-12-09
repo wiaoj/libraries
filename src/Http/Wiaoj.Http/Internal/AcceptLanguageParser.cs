@@ -47,7 +47,11 @@ internal static class AcceptLanguageParser {
                 int separator = text.IndexOf(HttpSyntax.ParameterSeparator);
                 var range = separator < 0 ? text : mode == HttpParseMode.Strict ? text[..separator].Trim(HttpSyntax.OptionalWhitespace) : text[..separator].Trim();
                 double quality = 1d;
-                if(range.IsEmpty) continue;
+                if(range.IsEmpty) {
+                    if(text.IsEmpty) continue;
+                    if(mode == HttpParseMode.Strict) return HttpReadStatus.Invalid;
+                    invalidItems++; continue;
+                }
                 if(separator >= 0 && !TryReadQuality(text[(separator + 1)..], out quality, mode)) {
                     if(mode == HttpParseMode.Strict) return HttpReadStatus.Invalid;
                     invalidItems++; continue;

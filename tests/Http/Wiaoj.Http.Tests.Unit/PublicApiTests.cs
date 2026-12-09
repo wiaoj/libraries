@@ -160,6 +160,10 @@ public sealed class PublicApiTests {
     }
 
     [Theory]
+    [InlineData(";q=0")]
+    [InlineData(";garbage")]
+    [InlineData("en, ;q=0")]
+    [InlineData("en, ;")]
     [InlineData("en;q")]
     [InlineData("en;garbage")]
     [InlineData("en;q=0;q=1")]
@@ -202,6 +206,14 @@ public sealed class PublicApiTests {
         Assert.False(read.HasValue);
         Assert.False(VaryList.TryParse(text!,out _));
         Assert.Throws<FormatException>(() => VaryList.Parse(text));
+    }
+
+    [Fact]
+    public void Missing_language_ranges_are_reported_while_empty_comma_members_remain_valid() {
+        var recovered = AcceptLanguage.Read("en, ;q=0",mode:HttpParseMode.Tolerant);
+        Assert.Single(recovered.Value);
+        Assert.Equal(1,recovered.Diagnostics.InvalidItems);
+        Assert.Empty(AcceptLanguage.Parse(" , , "));
     }
 
 }
