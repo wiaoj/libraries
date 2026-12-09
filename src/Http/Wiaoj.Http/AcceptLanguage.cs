@@ -82,7 +82,21 @@ public sealed class AcceptLanguage : IReadOnlyList<AcceptLanguageRange> {
     }
     private AcceptLanguage(AcceptLanguageRange[] ranges) {
         _ranges = ranges;
-        _formatted = string.Join(", ", ranges.Select(p => p.Range + (p.Quality == 1 ? "" : ";q=" + p.Quality.ToString("0.#################", System.Globalization.CultureInfo.InvariantCulture))));
+        _formatted = string.Join(", ", ranges.Select(p => p.Range + (p.Quality == 1 ? "" : ";q=" + FormatQuality(p.Quality))));
+    }
+    private static string FormatQuality(double quality) {
+        // Preserve every positive tolerant weight. Fixed decimal precision can turn it into a q=0 exclusion.
+        string text = quality.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+        int exponentAt = text.IndexOf('E');
+        if(exponentAt < 0) return text;
+        int exponent = int.Parse(text.AsSpan(exponentAt + 1), System.Globalization.CultureInfo.InvariantCulture);
+        string mantissa = text[..exponentAt];
+        int point = mantissa.IndexOf('.');
+        int decimalPosition = (point < 0 ? mantissa.Length : point) + exponent;
+        string digits = mantissa.Replace(".", "", StringComparison.Ordinal);
+        return decimalPosition <= 0 ? "0." + new string('0', -decimalPosition) + digits
+            : decimalPosition >= digits.Length ? digits + new string('0', decimalPosition - digits.Length)
+            : digits.Insert(decimalPosition, ".");
     }
     public static AcceptLanguage Empty { get; } = new(Array.Empty<AcceptLanguageRange>());
     public static AcceptLanguage Parse(string text, HttpInputLimits? limits = null, HttpParseMode mode = HttpParseMode.Strict) => Read(text, limits, mode).GetValueOrThrow();

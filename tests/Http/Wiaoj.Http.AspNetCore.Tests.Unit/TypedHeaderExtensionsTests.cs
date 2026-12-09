@@ -92,4 +92,16 @@ public sealed class TypedHeaderExtensionsTests {
         Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
     }
     private static string Snapshot(IHeaderDictionary headers) => string.Join('|', headers.OrderBy(p => p.Key).Select(p => p.Key + ":" + p.Value.ToString()));
+    [Fact]
+    public void Captured_raw_conditions_cannot_bypass_validation_or_partially_change_server_headers() {
+        var headers = new Microsoft.AspNetCore.Http.HeaderDictionary();
+        headers.SetIfMatch(EntityTagCondition.Any);
+        var captured = HttpPreconditions.FromHeaders(ifNoneMatch:"\"v1\"\r\nX-Injected: yes")
+            .WithIfModifiedSince(DateTimeOffset.UtcNow);
+        Assert.Throws<ArgumentException>(() => headers.SetPreconditions(captured));
+        Assert.Equal("*",headers["If-Match"].ToString());
+        Assert.False(headers.ContainsKey("If-None-Match"));
+        Assert.False(headers.ContainsKey("If-Modified-Since"));
+    }
+
 }

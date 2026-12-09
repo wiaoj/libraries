@@ -13,7 +13,7 @@ public static class HttpRequestHeadersExtensions {
     /// <summary>Replaces all four precondition fields; absent fields remove existing values.</summary>
     public static void SetPreconditions(this HttpRequestHeaders headers, HttpPreconditions value) {
         ArgumentNullException.ThrowIfNull(headers);
-        var raw = value.ToRaw();
+        var raw = value.ToValidatedRaw();
         Replace(headers, RequestHeaderNames.IfMatch, raw.IfMatch);
         Replace(headers, RequestHeaderNames.IfNoneMatch, raw.IfNoneMatch);
         Replace(headers, RequestHeaderNames.IfUnmodifiedSince, raw.IfUnmodifiedSince);

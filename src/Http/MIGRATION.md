@@ -25,6 +25,7 @@ This revision intentionally breaks source compatibility. There are no obsolete p
 
 ## Intentional contract changes
 
+- Vary Parse uses the same strict read contract as TryParse/Read; absent or malformed input throws. Use Empty or Merge for explicit construction/merging.
 - Public Try methods return bool; diagnostic reads return HttpReadResult<T>. Default results mean Absent, never Success.
 - Optional configuration is allowed. Null optional configuration selects documented defaults; nullable HTTP metadata still represents missing data.
 - Public primitive construction uses concise factories/init properties instead of the nine-argument cache constructor.

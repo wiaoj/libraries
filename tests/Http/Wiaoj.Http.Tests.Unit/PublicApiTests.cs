@@ -136,4 +136,72 @@ public sealed class PublicApiTests {
         Assert.Equal(HttpReadStatus.Invalid, AuthenticationChallenges.Read(new[] { "Bearer realm=\"open" }).Status);
     }
 
+    [Theory]
+    [InlineData("\"v1\"\r\nX-Injected: yes", null)]
+    [InlineData("broken", null)]
+    [InlineData("*", "broken date")]
+    public void Captured_conditions_are_validated_before_client_header_mutation(string none, string? date) {
+        using var request = new HttpRequestMessage(HttpMethod.Get,"https://example.com");
+        request.Headers.SetIfMatch(EntityTagCondition.Any);
+        var captured = HttpPreconditions.FromHeaders(ifNoneMatch:none,ifModifiedSince:date)
+            .WithIfUnmodifiedSince(DateTimeOffset.UtcNow);
+        Assert.Throws<ArgumentException>(() => request.Headers.SetPreconditions(captured));
+        Assert.Equal("*", request.Headers.GetValues("If-Match").Single());
+        Assert.False(request.Headers.Contains("If-None-Match"));
+    }
+    [Fact]
+    public void Valid_captured_conditions_can_be_written_after_edits() {
+        using var request = new HttpRequestMessage(HttpMethod.Get,"https://example.com");
+        var captured = HttpPreconditions.FromHeaders(ifNoneMatch:"W/\"v1\"")
+            .WithIfMatch(EntityTagCondition.Any);
+        request.Headers.SetPreconditions(captured);
+        Assert.Equal("W/\"v1\"",request.Headers.GetValues("If-None-Match").Single());
+        Assert.Equal("*",request.Headers.GetValues("If-Match").Single());
+    }
+
+    [Theory]
+    [InlineData("en;q")]
+    [InlineData("en;garbage")]
+    [InlineData("en;q=0;q=1")]
+    [InlineData("en;q= 0.5")]
+    [InlineData("en;q=0.5;garbage")]
+    [InlineData("en\r\n")]
+    [InlineData("en;\r\nq=0.5")]
+    [InlineData("en\u00A0")]
+    [InlineData("\u00A0")]
+    public void Strict_language_grammar_rejects_malformed_parameters_and_non_http_whitespace(string text) {
+        Assert.Equal(HttpReadStatus.Invalid,AcceptLanguage.Read(text).Status);
+        Assert.False(AcceptLanguage.TryParse(text,out _));
+        Assert.Throws<FormatException>(() => AcceptLanguage.Parse(text));
+    }
+    [Theory]
+    [InlineData("0.000000000000000001")]
+    [InlineData("0.0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001")]
+    [InlineData("0.9999999999999999")]
+    public void Tolerant_language_weights_preserve_value_and_exclusion_semantics_on_round_trip(string quality) {
+        var first = AcceptLanguage.Read("en;q="+quality,mode:HttpParseMode.Tolerant).Value;
+        var again = AcceptLanguage.Read(first.ToString(),mode:HttpParseMode.Tolerant).Value;
+        Assert.True(first[0].Quality > 0);
+        Assert.Equal(first[0].Quality,again[0].Quality);
+        Assert.Equal("en",LanguageCatalog.Create("en").Negotiate(again).Language);
+    }
+    [Fact]
+    public void Smallest_positive_tolerant_weight_does_not_become_an_exclusion() {
+        string weight = "0." + new string('0',323) + "5";
+        var first = AcceptLanguage.Read("en;q="+weight,mode:HttpParseMode.Tolerant).Value;
+        var again = AcceptLanguage.Read(first.ToString(),mode:HttpParseMode.Tolerant).Value;
+        Assert.Equal(double.Epsilon, first[0].Quality);
+        Assert.Equal(double.Epsilon, again[0].Quality);
+    }
+    [Theory]
+    [InlineData(null)]
+    [InlineData("Accept-Encoding\r\n")]
+    [InlineData("Accept-Encoding, bad field")]
+    public void Vary_parse_try_and_read_share_the_same_failure_contract(string? text) {
+        var read = VaryList.Read(text);
+        Assert.False(read.HasValue);
+        Assert.False(VaryList.TryParse(text!,out _));
+        Assert.Throws<FormatException>(() => VaryList.Parse(text));
+    }
+
 }

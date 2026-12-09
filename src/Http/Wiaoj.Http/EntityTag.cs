@@ -87,6 +87,18 @@ public readonly struct EntityTag : IEquatable<EntityTag> {
             return HttpReadStatus.Success;
         } finally { tags.Dispose(); }
     }
+    internal static bool IsValidCondition(ReadOnlySpan<char> condition) {
+        if(IsWildcard(condition)) return true;
+        bool found = false;
+        var enumerator = new ConditionEnumerator(condition);
+        while(enumerator.MoveNext()) {
+            var item = enumerator.Current.Trim(HttpSyntax.OptionalWhitespace);
+            if(item.IsEmpty) continue;
+            if(!TryRead(item, out _, out _, HttpParseMode.Strict)) return false;
+            found = true;
+        }
+        return found;
+    }
     internal static int CountConditions(ReadOnlySpan<char> condition, int maxItems) {
         if(condition.IsWhiteSpace()) return 0;
         int count = 0;

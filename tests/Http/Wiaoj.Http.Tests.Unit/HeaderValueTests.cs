@@ -11,6 +11,7 @@ public sealed class HeaderValueTests {
     [InlineData("*, Accept-Language", "*")]
     [InlineData("Accept-Encoding, *", "*")]
     public void Vary_parse_merges_case_insensitively_preserving_first_spelling(string? input, string expected) {
+        if(input is null) { Assert.Throws<FormatException>(() => VaryList.Parse(input)); return; }
         var vary = VaryList.Parse(input);
         Assert.Equal(expected, vary.ToString());
         Assert.Equal(expected == "*", vary.IsAny);

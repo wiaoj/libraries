@@ -34,6 +34,8 @@ internal static class AcceptLanguageParser {
         ArgumentNullException.ThrowIfNull(limits);
         result = Array.Empty<AcceptLanguageRange>();
         if(!limits.Allows(headerValue.Length, 0)) return HttpReadStatus.LimitExceeded;
+        if(mode == HttpParseMode.Strict) foreach(char character in headerValue)
+            if(character != '\t' && (character < ' ' || character > '~')) return HttpReadStatus.Invalid;
         if(headerValue.IsWhiteSpace()) return HttpReadStatus.Success;
         int items = 0;
         InlineBuffer<Scored> storage = default;
@@ -41,9 +43,9 @@ internal static class AcceptLanguageParser {
         try {
             foreach(var entry in headerValue.Split(HttpSyntax.ListSeparator)) {
                 if(!limits.Allows(headerValue.Length, ++items)) return HttpReadStatus.LimitExceeded;
-                var text = headerValue[entry].Trim();
+                var text = mode == HttpParseMode.Strict ? headerValue[entry].Trim(HttpSyntax.OptionalWhitespace) : headerValue[entry].Trim();
                 int separator = text.IndexOf(HttpSyntax.ParameterSeparator);
-                var range = (separator < 0 ? text : text[..separator]).Trim();
+                var range = separator < 0 ? text : mode == HttpParseMode.Strict ? text[..separator].Trim(HttpSyntax.OptionalWhitespace) : text[..separator].Trim();
                 double quality = 1d;
                 if(range.IsEmpty) continue;
                 if(separator >= 0 && !TryReadQuality(text[(separator + 1)..], out quality, mode)) {
@@ -71,13 +73,20 @@ internal static class AcceptLanguageParser {
     }
     private static bool TryReadQuality(ReadOnlySpan<char> parameters, out double quality, HttpParseMode mode) {
         quality = 1d;
+        bool seenQuality = false;
         foreach(var parameter in parameters.Split(HttpSyntax.ParameterSeparator)) {
-            var text = parameters[parameter].Trim();
-            if(!text.StartsWith(QualityPrefix, StringComparison.OrdinalIgnoreCase)) continue;
+            var text = mode == HttpParseMode.Strict ? parameters[parameter].Trim(HttpSyntax.OptionalWhitespace) : parameters[parameter].Trim();
+            if(!text.StartsWith(QualityPrefix, StringComparison.OrdinalIgnoreCase)) {
+                if(mode == HttpParseMode.Strict) return false;
+                continue;
+            }
+            if(mode == HttpParseMode.Strict && seenQuality) return false;
+            seenQuality = true;
             if(!double.TryParse(text[QualityPrefix.Length..].Trim(), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out double parsed)
                 || !double.IsFinite(parsed) || parsed is < 0d or > 1d) return false;
             if(mode == HttpParseMode.Strict) {
-                var digits = text[QualityPrefix.Length..].Trim();
+                var digits = text[QualityPrefix.Length..];
+                if(!digits.SequenceEqual(digits.Trim())) return false;
                 if(digits.IsEmpty || digits[0] is not ('0' or '1') || digits.Length > 5
                     || (digits.Length > 1 && digits[1] != '.')) return false;
                 for(int i=2;i<digits.Length;i++) if(!char.IsAsciiDigit(digits[i]) || (digits[0] == '1' && digits[i] != '0')) return false;

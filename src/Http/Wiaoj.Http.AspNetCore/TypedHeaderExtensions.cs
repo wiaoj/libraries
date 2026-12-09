@@ -56,7 +56,7 @@ public static class TypedHeaderExtensions {
     /// <summary>Replaces all four fields, including removal of fields absent from the supplied set.</summary>
     public static void SetPreconditions(this IHeaderDictionary headers, HttpPreconditions value) {
         ArgumentNullException.ThrowIfNull(headers);
-        var raw = value.ToRaw();
+        var raw = value.ToValidatedRaw();
         Replace(headers, HeaderNames.IfMatch, raw.IfMatch);
         Replace(headers, HeaderNames.IfNoneMatch, raw.IfNoneMatch);
         Replace(headers, HeaderNames.IfUnmodifiedSince, raw.IfUnmodifiedSince);

@@ -75,7 +75,7 @@ var evaluation = conditions.Evaluate(HttpMethod.Get, representation);
 
 `HttpRepresentation.Missing` expresses absence independently of missing validators. Existing representations may have an entity tag, a last-modified timestamp, both, or neither. A supplied default-invalid entity tag is rejected. Prepare and reuse stable representations to reuse their formatted metadata.
 
-Use `HttpPreconditions.Empty.WithIfMatch(...)` / `WithIfNoneMatch(...)` / date methods to construct validated outgoing fields. `FromHeaders` captures single raw conditional fields, preserving malformed-but-present input for evaluation. For repeated lines, use an adapter or implement `IPreconditionHeaders`; the generic evaluator accepts struct views without boxing.
+Use `HttpPreconditions.Empty.WithIfMatch(...)` / `WithIfNoneMatch(...)` / date methods to construct validated outgoing fields. `FromHeaders` captures single raw conditional fields, preserving malformed-but-present input for evaluation. Writers revalidate captured fields before any header mutation; malformed captures can be evaluated but cannot be emitted. For repeated lines, use an adapter or implement `IPreconditionHeaders`; the generic evaluator accepts struct views without boxing.
 
 Evaluation retains RFC 9110 precondition ordering, strong If-Match, weak If-None-Match, second precision, obsolete HTTP dates, explicit existence, and aggregate limits before matching. GET/HEAD can produce 304; QUERY and other methods produce 412 for matching If-None-Match. `HttpPreconditionOptions` supplies limits and a deterministic `TimeProvider`.
 

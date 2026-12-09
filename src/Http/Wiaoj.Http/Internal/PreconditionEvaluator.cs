@@ -84,7 +84,7 @@ internal static class PreconditionEvaluator {
     private const string ExpandedDateFormat = "dd-MMM-yyyy HH:mm:ss 'GMT'";
     private static readonly string[] DateFormats = ["r", "ddd MMM d HH:mm:ss yyyy", "ddd MMM  d HH:mm:ss yyyy"];
     private static readonly string[] DayNames = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-    private static bool TryDate<T>(in T conditions, PreconditionHeader header, TimeProvider clock, out long seconds) where T : IPreconditionHeaders {
+    internal static bool TryDate<T>(in T conditions, PreconditionHeader header, TimeProvider clock, out long seconds) where T : IPreconditionHeaders {
         seconds = 0;
         if(conditions.GetCount(header) != 1) return false;
         var value = conditions.GetValue(header, 0).AsSpan().Trim(HttpSyntax.OptionalWhitespace);
