@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using Wiaoj.Preconditions;
 
 namespace Wiaoj.LoadBalancing.Internal;
 
@@ -54,8 +55,8 @@ internal sealed class LoadBalancerLease<T>(
     }
 
     public bool TryRecord(EndpointObservation outcome) {
-        if(outcome is not (EndpointObservation.Responded or EndpointObservation.BackendFailure))
-            throw new ArgumentOutOfRangeException(nameof(outcome));
+        Preca.ThrowIf(outcome is not (EndpointObservation.Responded or EndpointObservation.BackendFailure),
+            static () => new ArgumentOutOfRangeException(nameof(outcome)));
 
         if(_observationGate is not { } gate || runtime.Accounting.Signals is not { } signals)
             return false;

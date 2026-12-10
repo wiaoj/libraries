@@ -4,6 +4,8 @@ using Wiaoj.LoadBalancing.Internal;
 namespace Wiaoj.LoadBalancing;
 
 public sealed partial class EndpointPool<T> {
+    internal bool RequiresActiveReadiness => _options.RequireActiveReadiness;
+
     internal ReadinessSession StartReadinessMonitor() {
         ThrowIfReentrant();
         using(_gate.EnterScope()) {

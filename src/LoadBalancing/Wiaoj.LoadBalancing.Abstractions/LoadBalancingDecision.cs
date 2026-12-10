@@ -23,4 +23,8 @@ public readonly record struct LoadBalancingDecision(
     int Filtered) {
     /// <summary>Backends excluded because the opt-in readiness check has not succeeded.</summary>
     public int Unready { get; init; }
+
+    /// <summary>Current pool registrations excluded by <see cref="LoadBalancingContext.Excluded"/>.</summary>
+    /// <remarks>Counted before other eligibility checks. Unknown IDs and internal quota exclusions are not included.</remarks>
+    public int Excluded { get; init; }
 }

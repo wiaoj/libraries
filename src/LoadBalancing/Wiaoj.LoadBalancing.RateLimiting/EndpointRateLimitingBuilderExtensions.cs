@@ -1,4 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Wiaoj.LoadBalancing.Internal;
 using Wiaoj.Preconditions;
 
 namespace Wiaoj.LoadBalancing.RateLimiting;
@@ -14,8 +16,8 @@ public static class EndpointRateLimitingBuilderExtensions {
     public static ILoadBalancingBuilder AddKeyedEndpointRateLimiting<T>(this ILoadBalancingBuilder builder,
         object serviceKey, int capacity, TimeSpan refillWindow) {
         Preca.ThrowIfNull(serviceKey);
-        if(ReferenceEquals(serviceKey, KeyedService.AnyKey))
-            throw new ArgumentException("Use a specific DI service key, not KeyedService.AnyKey.", nameof(serviceKey));
+        Preca.ThrowIf(ReferenceEquals(serviceKey, KeyedService.AnyKey),
+            static () => new ArgumentException("Use a specific DI service key, not KeyedService.AnyKey.", nameof(serviceKey)));
 
         return Register<T>(builder, serviceKey, capacity, refillWindow);
     }
@@ -56,7 +58,8 @@ public static class EndpointRateLimitingBuilderExtensions {
             if(service is not LoadBalancer<T> selector)
                 throw new InvalidOperationException("Endpoint quotas require the built-in LoadBalancer<T> selector.");
             return new EndpointRateLimitedLoadBalancer<T>(selector, capacity, refillWindow,
-                provider.GetService<TimeProvider>() ?? TimeProvider.System);
+                provider.GetService<TimeProvider>() ?? TimeProvider.System,
+                LoadBalancingInstrumentation.Logger(provider.GetService<ILoggerFactory>()));
         }
     }
 

@@ -205,6 +205,8 @@ public sealed class ActiveReadinessTests {
                 Assert.Equal(round, seenHealthy);
                 Assert.Equal(round, log.Messages.Count);
                 Assert.All(log.Messages, message => Assert.Contains(reason, message, StringComparison.Ordinal));
+                Assert.Equal(reason is "Configuration" or "Unexpected" ? 1 : 0,
+                    log.Entries.Count(entry => entry.Level == LogLevel.Warning));
                 if(round == 1) clock.Advance(Interval);
             }
         } finally {
@@ -268,7 +270,7 @@ public sealed class ActiveReadinessTests {
             await endOfRound;
             using var lease = Acquire(selector);
             Assert.Equal(healthy, lease.EndpointId);
-            Assert.Equal(1, logger.Attempts);
+            Assert.Equal(3, logger.Attempts);
         } finally {
             await StopAsync(stop, run);
         }
@@ -299,6 +301,7 @@ public sealed class ActiveReadinessTests {
 
     private sealed class ProbeLogger : ILogger {
         public List<string> Messages { get; } = [];
+        public List<(EventId Event, LogLevel Level, string Message, KeyValuePair<string, object?>[] Fields)> Entries { get; } = [];
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
         public bool IsEnabled(LogLevel logLevel) => true;
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
@@ -306,7 +309,73 @@ public sealed class ActiveReadinessTests {
             Assert.Null(exception);
             string message = formatter(state, exception);
             Assert.DoesNotContain("sensitive", message, StringComparison.Ordinal);
-            Messages.Add(message);
+            Entries.Add((eventId, logLevel, message,
+                state is IEnumerable<KeyValuePair<string, object?>> fields ? fields.ToArray() : []));
+            if(eventId.Id is 1 or 2110)
+                Messages.Add(message);
+        }
+    }
+
+    [Fact]
+    public async Task SourceGeneratedReadinessSummariesCountFalseAndFailuresAndBoundWarningsPerRun() {
+        var clock = new ManualClock();
+        var pool = new EndpointPool<string>([new(Backend, "false"), new(EndpointId.From("healthy"), "healthy"),
+            new(EndpointId.From("configuration"), "configuration"), new(EndpointId.From("unexpected"), "unexpected")],
+            new EndpointPoolOptions { RequireActiveReadiness = true, TimeProvider = clock });
+        var log = new ProbeLogger();
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestCancellation);
+        var monitor = new EndpointReadinessMonitor<string>(pool, (endpoint, _) => endpoint switch {
+            "healthy" => ValueTask.FromResult(true),
+            "false" => ValueTask.FromResult(false),
+            "configuration" => ValueTask.FromException<bool>(new ArgumentException("sensitive detail")),
+            _ => ValueTask.FromException<bool>(new FormatException("sensitive detail"))
+        }, Interval, Timeout, log);
+        Task run = monitor.RunAsync(stop.Token);
+        try {
+            for(int round = 1; round <= 2; round++) {
+                await clock.ScheduledAsync(Interval);
+                var summaries = log.Entries.Where(entry => entry.Event.Id == 2113).ToArray();
+                Assert.Equal(round, summaries.Length);
+                var fields = summaries[^1].Fields.ToDictionary(field => field.Key, field => field.Value);
+                Assert.Equal(4, fields["Probed"]);
+                Assert.Equal(1, fields["Ready"]);
+                Assert.Equal(3, fields["NotReady"]);
+                Assert.Equal(1, fields["Configuration"]);
+                Assert.Equal(1, fields["Unexpected"]);
+                Assert.Equal(0, fields["Discarded"]);
+                Assert.Equal(2, log.Entries.Count(entry => entry.Level == LogLevel.Warning));
+                if(round == 1) clock.Advance(Interval);
+            }
+        } finally {
+            await StopAsync(stop, run);
+        }
+        Assert.Single(log.Entries, entry => entry.Event.Id == 2111 && entry.Level == LogLevel.Information);
+        var stopped = Assert.Single(log.Entries, entry => entry.Event.Id == 2112 && entry.Level == LogLevel.Information);
+        Assert.Contains("Canceled", stopped.Message);
+        Assert.False(new LoadBalancer<string>(pool, new RoundRobinPolicy<string>()).TryAcquire(default, out _));
+    }
+
+    [Fact]
+    public async Task AStaleReadinessReplyIsCountedAsDiscardedRatherThanReady() {
+        var clock = new ManualClock();
+        var pool = NewPool(clock);
+        var probes = new ProbeQueue();
+        var log = new ProbeLogger();
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestCancellation);
+        Task run = new EndpointReadinessMonitor<string>(pool, probes.ProbeAsync, Interval, Timeout, log).RunAsync(stop.Token);
+        try {
+            ProbeCall old = await probes.NextAsync();
+            pool.UpdateEndpoints([new(Backend, "replacement")]);
+            old.Reply.SetResult(true);
+            await clock.ScheduledAsync(Interval);
+            var summary = Assert.Single(log.Entries, entry => entry.Event.Id == 2113);
+            var fields = summary.Fields.ToDictionary(field => field.Key, field => field.Value);
+            Assert.Equal(1, fields["Probed"]);
+            Assert.Equal(0, fields["Ready"]);
+            Assert.Equal(0, fields["NotReady"]);
+            Assert.Equal(1, fields["Discarded"]);
+        } finally {
+            await StopAsync(stop, run);
         }
     }
 

@@ -9,11 +9,8 @@ namespace Wiaoj.LoadBalancing.HealthChecks;
 /// Call RunAsync explicitly and cancel its token to stop. The probe must honor cancellation;
 /// the monitor never detaches a probe or starts the next one before the current operation returns.
 /// </remarks>
-public sealed class EndpointReadinessMonitor<T> {
+public sealed partial class EndpointReadinessMonitor<T> {
     private static readonly TimeSpan MaxTimerPeriod = TimeSpan.FromMilliseconds(uint.MaxValue - 1);
-    private static readonly Action<ILogger, string, Exception?> LogProbeFailure =
-        LoggerMessage.Define<string>(LogLevel.Warning, new EventId(1, "ReadinessProbeFailure"),
-            "Readiness probe failed: {Reason}.");
     private readonly EndpointPool<T> _pool;
     private readonly Func<T, CancellationToken, ValueTask<bool>> _probe;
     private readonly TimeSpan _interval;
@@ -38,56 +35,139 @@ public sealed class EndpointReadinessMonitor<T> {
         _logger = logger;
     }
 
-    private static void ValidatePeriod(TimeSpan period, string parameterName) {
-        if(period < TimeSpan.FromMilliseconds(1) || period > MaxTimerPeriod)
-            throw new ArgumentOutOfRangeException(parameterName, "The period must fit a positive timer delay.");
+    internal static void ValidatePeriod(TimeSpan period, string parameterName) {
+        Preca.ThrowIf(period < TimeSpan.FromMilliseconds(1) || period > MaxTimerPeriod, parameterName,
+            static name => new ArgumentOutOfRangeException(name, "The period must fit a positive timer delay."));
     }
 
     /// <summary>Runs one probe at a time. Cancellation stops the loop and resets readiness.</summary>
     public async Task RunAsync(CancellationToken cancellationToken) {
         cancellationToken.ThrowIfCancellationRequested();
-        using var session = _pool.StartReadinessMonitor();
-        TimeProvider clock = session.Clock;
-        while(true) {
-            cancellationToken.ThrowIfCancellationRequested();
-            session.BeginRound();
-            while(session.TryBeginProbe(out var ticket)) {
-                cancellationToken.ThrowIfCancellationRequested();
-                bool ready = await ProbeAsync(ticket.Endpoint, clock, cancellationToken).ConfigureAwait(false);
-                cancellationToken.ThrowIfCancellationRequested();
-                session.CompleteProbe(ticket, ready);
+        var session = _pool.StartReadinessMonitor();
+        string stopReason = "Faulted";
+        bool reportStop = true;
+        int warnedReasons = 0;
+        try {
+            using(session) {
+                ReportStarted();
+                TimeProvider clock = session.Clock;
+                while(true) {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    session.BeginRound();
+                    RoundCounts counts = default;
+                    while(session.TryBeginProbe(out var ticket)) {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        ProbeResult result = await ProbeAsync(ticket.Endpoint, clock, cancellationToken).ConfigureAwait(false);
+                        cancellationToken.ThrowIfCancellationRequested();
+                        counts.Probed++;
+                        if(!session.CompleteProbe(ticket, result.Ready))
+                            counts.Discarded++;
+                        else if(result.Ready)
+                            counts.Ready++;
+                        else
+                            counts.NotReady++;
+                        switch(result.Failure) {
+                            case ProbeFailure.Timeout: counts.TimedOut++; break;
+                            case ProbeFailure.Transient: counts.Transient++; break;
+                            case ProbeFailure.Configuration: counts.Configuration++; break;
+                            case ProbeFailure.Unexpected: counts.Unexpected++; break;
+                        }
+                        if(result.Failure != ProbeFailure.None) {
+                            int flag = 1 << (int)result.Failure;
+                            bool firstWarning = (result.Failure is ProbeFailure.Configuration or ProbeFailure.Unexpected) &&
+                                (warnedReasons & flag) == 0;
+                            warnedReasons |= flag;
+                            ReportFailure(result.Failure, firstWarning);
+                        }
+                    }
+                    ReportRound(in counts);
+                    await Task.Delay(_interval, clock, cancellationToken).ConfigureAwait(false);
+                }
             }
-            await Task.Delay(_interval, clock, cancellationToken).ConfigureAwait(false);
+        } catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested) {
+            stopReason = "Canceled";
+            throw;
+        } catch(Exception error) when(IsFatal(error)) {
+            // A catastrophic provider failure must escape without a second logging attempt.
+            reportStop = false;
+            throw;
+        } finally {
+            // The using scope has reset readiness before this lifecycle record is emitted.
+            if(reportStop)
+                ReportStopped(stopReason);
         }
     }
 
-    private async ValueTask<bool> ProbeAsync(T endpoint, TimeProvider clock, CancellationToken cancellationToken) {
+    private async ValueTask<ProbeResult> ProbeAsync(T endpoint, TimeProvider clock, CancellationToken cancellationToken) {
         using CancellationTokenSource deadline = new(_timeout, clock);
         using CancellationTokenSource probeCancellation =
             CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
         bool ready;
         try {
             ready = await _probe(endpoint, probeCancellation.Token).ConfigureAwait(false);
-        } catch(Exception error) when(error is not (OutOfMemoryException or StackOverflowException or AccessViolationException)) {
+        } catch(Exception error) when(!IsFatal(error)) {
             cancellationToken.ThrowIfCancellationRequested();
-            return Failed(error switch {
-                OperationCanceledException when deadline.IsCancellationRequested => "Timeout",
-                OperationCanceledException or HttpRequestException or IOException or TimeoutException => "Transient",
-                ArgumentException or InvalidOperationException or NotSupportedException => "Configuration",
-                _ => "Unexpected"
+            return new(false, error switch {
+                OperationCanceledException when deadline.IsCancellationRequested => ProbeFailure.Timeout,
+                OperationCanceledException or HttpRequestException or IOException or TimeoutException => ProbeFailure.Transient,
+                ArgumentException or InvalidOperationException or NotSupportedException => ProbeFailure.Configuration,
+                _ => ProbeFailure.Unexpected
             });
         }
         cancellationToken.ThrowIfCancellationRequested();
-        return deadline.IsCancellationRequested ? Failed("Timeout") : ready;
+        return deadline.IsCancellationRequested ? new(false, ProbeFailure.Timeout) : new(ready, ProbeFailure.None);
     }
 
-    // Probe exceptions may have endpoint addresses, credentials or user-provided payloads.
-    private bool Failed(string reason) {
+    private static bool IsFatal(Exception error) => error is OutOfMemoryException or StackOverflowException or AccessViolationException;
+
+    // Only bounded classifications are logged; callbacks may contain private addresses or payloads.
+    private void ReportFailure(ProbeFailure failure, bool firstWarning) {
+        if(_logger == NullLogger.Instance)
+            return;
         try {
-            LogProbeFailure(_logger, reason, null);
-        } catch(Exception error) when(error is not (OutOfMemoryException or StackOverflowException or AccessViolationException)) {
-            // An optional diagnostic sink must not stop probing healthy siblings.
-        }
-        return false;
+            if(firstWarning)
+                ReadinessProbeWarning(_logger, failure);
+            else
+                ReadinessProbeDetail(_logger, failure);
+        } catch(Exception error) when(!IsFatal(error)) { }
+    }
+
+    private void ReportStarted() {
+        try { ReadinessStarted(_logger); }
+        catch(Exception error) when(!IsFatal(error)) { }
+    }
+
+    private void ReportStopped(string reason) {
+        try { ReadinessStopped(_logger, reason); }
+        catch(Exception error) when(!IsFatal(error)) { }
+    }
+
+    private void ReportRound(in RoundCounts counts) {
+        try {
+            ReadinessRound(_logger, counts.Probed, counts.Ready, counts.NotReady, counts.TimedOut,
+                counts.Transient, counts.Configuration, counts.Unexpected, counts.Discarded);
+        } catch(Exception error) when(!IsFatal(error)) { }
+    }
+
+    [LoggerMessage(1, LogLevel.Warning, "Readiness probe failed: {Reason}.")]
+    private static partial void ReadinessProbeWarning(ILogger logger, ProbeFailure reason);
+
+    [LoggerMessage(2110, LogLevel.Debug, "Readiness probe failed: {Reason}.")]
+    private static partial void ReadinessProbeDetail(ILogger logger, ProbeFailure reason);
+
+    [LoggerMessage(2111, LogLevel.Information, "Readiness monitor started.")]
+    private static partial void ReadinessStarted(ILogger logger);
+
+    [LoggerMessage(2112, LogLevel.Information, "Readiness monitor stopped: {Reason}.")]
+    private static partial void ReadinessStopped(ILogger logger, string reason);
+
+    [LoggerMessage(2113, LogLevel.Debug, "Readiness round completed: {Probed} probed, {Ready} ready, {NotReady} not ready, {TimedOut} timed out, {Transient} transient, {Configuration} configuration, {Unexpected} unexpected, {Discarded} discarded.")]
+    private static partial void ReadinessRound(ILogger logger, int probed, int ready, int notReady, int timedOut,
+        int transient, int configuration, int unexpected, int discarded);
+
+    private enum ProbeFailure { None, Timeout, Transient, Configuration, Unexpected }
+    private readonly record struct ProbeResult(bool Ready, ProbeFailure Failure);
+    private struct RoundCounts {
+        internal int Probed, Ready, NotReady, TimedOut, Transient, Configuration, Unexpected, Discarded;
     }
 }

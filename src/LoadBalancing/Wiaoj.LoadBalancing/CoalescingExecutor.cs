@@ -53,8 +53,8 @@ public sealed class CoalescingExecutor<TKey, TEndpoint, TResult> : ICoalescingEx
         Preca.ThrowIfNull(timeProvider);
         Preca.ThrowIfNull(contextFactory);
         Preca.ThrowIfLessThan(maxConcurrentKeys, 1);
-        if(timeout < TimeSpan.FromMilliseconds(1) || timeout > MaxTimerPeriod)
-            throw new ArgumentOutOfRangeException(nameof(timeout), "The timeout must fit a positive timer delay.");
+        Preca.ThrowIf(timeout < TimeSpan.FromMilliseconds(1) || timeout > MaxTimerPeriod,
+            static () => new ArgumentOutOfRangeException(nameof(timeout), "The timeout must fit a positive timer delay."));
 
         _loadBalancer = loadBalancer;
         _operation = operation;
@@ -119,12 +119,14 @@ public sealed class CoalescingExecutor<TKey, TEndpoint, TResult> : ICoalescingEx
         Exception? failure = null;
         var activity = LoadBalancingInstrumentation.StartCoalescedWork();
         CoalescingTelemetryEvent outcome;
+        CancellationToken shutdownToken = default;
+        string? cancellationReason = null;
         try {
             LoadBalancingInstrumentation.CoalescingEvent(_logger, CoalescingTelemetryEvent.OwnerStarted);
-            CancellationToken shutdownToken = _shutdown.Token;
+            shutdownToken = _shutdown.Token;
             using CancellationTokenSource deadline = new(_timeout, _clock);
             try {
-                result = await InvokeAsync(key, shutdownToken, deadline.Token).ConfigureAwait(false);
+                result = await InvokeAsync(key, shutdownToken, deadline.Token, activity).ConfigureAwait(false);
                 outcome = result.Status == CoalescingStatus.Succeeded ? CoalescingTelemetryEvent.Succeeded :
                     CoalescingTelemetryEvent.NoEligibleEndpoint;
             } catch(Exception) when(shutdownToken.IsCancellationRequested) {
@@ -132,10 +134,17 @@ public sealed class CoalescingExecutor<TKey, TEndpoint, TResult> : ICoalescingEx
             } catch(Exception error) when(deadline.IsCancellationRequested) {
                 failure = new TimeoutException("The coalesced operation exceeded its execution timeout.", error);
                 outcome = CoalescingTelemetryEvent.TimedOut;
+                cancellationReason = "deadline";
             }
         } catch(Exception error) {
             failure = error;
-            outcome = error is OperationCanceledException ? CoalescingTelemetryEvent.Stopped : CoalescingTelemetryEvent.Failed;
+            if(error is OperationCanceledException) {
+                bool shutdown = shutdownToken.IsCancellationRequested;
+                outcome = shutdown ? CoalescingTelemetryEvent.Stopped : CoalescingTelemetryEvent.OperationCanceled;
+                cancellationReason = shutdown ? "shutdown" : "operation";
+            } else {
+                outcome = CoalescingTelemetryEvent.Failed;
+            }
         }
 
         bool drained;
@@ -156,7 +165,7 @@ public sealed class CoalescingExecutor<TKey, TEndpoint, TResult> : ICoalescingEx
             drained = _stopping && _active.Count == 0;
         }
 
-        LoadBalancingInstrumentation.CoalescingEvent(_logger, outcome, activity);
+        LoadBalancingInstrumentation.CoalescingEvent(_logger, outcome, activity, cancellationReason);
         LoadBalancingInstrumentation.Stop(activity);
 
         if(drained)
@@ -164,13 +173,15 @@ public sealed class CoalescingExecutor<TKey, TEndpoint, TResult> : ICoalescingEx
     }
 
     private async Task<CoalescingResult<TResult>> InvokeAsync(TKey key, CancellationToken shutdownToken,
-        CancellationToken deadlineToken) {
+        CancellationToken deadlineToken, System.Diagnostics.Activity? activity) {
         using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(shutdownToken, deadlineToken);
         CancellationToken ownerToken = linked.Token;
         ownerToken.ThrowIfCancellationRequested();
+        LoadBalancingInstrumentation.WorkPhase(activity, "context_factory");
         LoadBalancingContext context = _contextFactory(key);
         ownerToken.ThrowIfCancellationRequested();
 
+        LoadBalancingInstrumentation.WorkPhase(activity, "acquire");
         if(!_loadBalancer.TryAcquire(in context, out ILoadBalancerLease<TEndpoint>? lease)) {
             ownerToken.ThrowIfCancellationRequested();
             return CoalescingResult<TResult>.NoEligibleEndpoint;
@@ -179,6 +190,7 @@ public sealed class CoalescingExecutor<TKey, TEndpoint, TResult> : ICoalescingEx
         TResult value;
         using(lease) {
             ownerToken.ThrowIfCancellationRequested();
+            LoadBalancingInstrumentation.WorkPhase(activity, "operation");
             value = await _operation(lease.Endpoint, key, ownerToken).ConfigureAwait(false);
         }
         ownerToken.ThrowIfCancellationRequested();

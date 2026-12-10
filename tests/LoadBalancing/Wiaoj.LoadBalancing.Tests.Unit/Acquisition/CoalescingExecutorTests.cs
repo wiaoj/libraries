@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using Wiaoj.LoadBalancing.Policies;
@@ -9,6 +10,45 @@ namespace Wiaoj.LoadBalancing.Tests.Unit.Acquisition;
 public sealed class CoalescingExecutorTests {
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
     private static readonly TimeSpan LongTimeout = TimeSpan.FromMinutes(1);
+
+    [Fact]
+    public async Task ContextFactoryExclusionsApplyOncePerSharedOperationKey() {
+        EndpointId first = EndpointId.From("first"), second = EndpointId.From("second");
+        EndpointPool<string> pool = new([new(first, "first-worker"), new(second, "second-worker")]);
+        ILoadBalancer<string> selector = new LoadBalancer<string>(pool, new RoundRobinPolicy<string>());
+        ImmutableHashSet<EndpointId> skipFirst = ImmutableHashSet.Create(first), skipSecond = ImmutableHashSet.Create(second);
+        var entered = NewSignal();
+        var release = NewSignal();
+        int factories = 0;
+        await using var executor = new CoalescingExecutor<int, string, string>(selector, async (endpoint, key, token) => {
+            if(key == 1) {
+                entered.TrySetResult();
+                await release.Task.WaitAsync(token);
+            }
+            return endpoint;
+        }, 2, LongTimeout, key => {
+            Interlocked.Increment(ref factories);
+            return new() { Excluded = key == 1 ? skipFirst : skipSecond };
+        });
+        var firstCall = executor.ExecuteAsync(1, Cancellation);
+        try {
+            await entered.Task.WaitAsync(Cancellation);
+            var joined = executor.ExecuteAsync(1, Cancellation);
+            var distinct = await executor.ExecuteAsync(2, Cancellation).WaitAsync(Cancellation);
+            Assert.Equal("first-worker", distinct.Value);
+            Assert.Equal(2, factories);
+            Assert.Equal(1, pool.Endpoints[1].InFlight);
+            release.TrySetResult();
+            Assert.Equal("second-worker", (await firstCall.WaitAsync(Cancellation)).Value);
+            Assert.Equal("second-worker", (await joined.WaitAsync(Cancellation)).Value);
+            Assert.Equal(2, factories);
+            Assert.Equal(first, Assert.Single(skipFirst));
+            Assert.Equal(second, Assert.Single(skipSecond));
+            Assert.All(pool.Endpoints, endpoint => Assert.Equal(0, endpoint.InFlight));
+        } finally {
+            release.TrySetResult();
+        }
+    }
 
     [Fact]
     public async Task SuccessfulDefaultValueAndNullDoNotBecomeMissingResults() {
@@ -200,6 +240,7 @@ public sealed class CoalescingExecutorTests {
         try {
             clock.Fire();
             await expired.Task.WaitAsync(Cancellation);
+            Assert.False(stopped.Task.IsCompleted);
             Assert.False(first.IsCompleted);
             Assert.False(joined.IsCompleted);
             Assert.Equal(1, load.InFlight);
@@ -211,6 +252,8 @@ public sealed class CoalescingExecutorTests {
             Assert.Equal(0, load.InFlight);
             var work = await stopped.Task.WaitAsync(Cancellation);
             Assert.Equal("TimedOut", work.GetTagItem("load_balancing.outcome"));
+            Assert.Equal("deadline", work.GetTagItem("load_balancing.cancellation_reason"));
+            Assert.Equal("operation", work.GetTagItem("load_balancing.failure_phase"));
         } finally {
             release.TrySetResult();
         }

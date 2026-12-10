@@ -1,3 +1,5 @@
+using Wiaoj.Preconditions;
+
 namespace Wiaoj.LoadBalancing.RateLimiting;
 
 /// <summary>Selects a backend and spends one permit from its in-process quota.</summary>
@@ -23,7 +25,7 @@ public readonly struct EndpointQuotaResult<T> {
 
     /// <summary>Creates a successful result that transfers the non-null lease to the caller.</summary>
     public static EndpointQuotaResult<T> Acquired(ILoadBalancerLease<T> lease) {
-        ArgumentNullException.ThrowIfNull(lease);
+        Preca.ThrowIfNull(lease, static () => new ArgumentNullException(nameof(lease)));
         return new(EndpointQuotaOutcome.Acquired, lease, retryAfter: null);
     }
 
@@ -36,8 +38,8 @@ public readonly struct EndpointQuotaResult<T> {
 
     /// <summary>Creates a quota rejection with strictly positive advisory delay.</summary>
     public static EndpointQuotaResult<T> QuotaDenied(TimeSpan retryAfter) {
-        if(retryAfter <= TimeSpan.Zero)
-            throw new ArgumentOutOfRangeException(nameof(retryAfter), "Retry advice must be positive.");
+        Preca.ThrowIfNegativeOrZero(retryAfter,
+            static () => new ArgumentOutOfRangeException(nameof(retryAfter), "Retry advice must be positive."));
         return new(EndpointQuotaOutcome.QuotaDenied, lease: null, retryAfter: retryAfter);
     }
 

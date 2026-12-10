@@ -1,4 +1,7 @@
+using System.Collections.Immutable;
+using System.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using System.Net;
 using Wiaoj.LoadBalancing;
 using Wiaoj.LoadBalancing.HealthChecks;
@@ -10,6 +13,14 @@ EndpointId id = EndpointId.From("package-consumer");
 const string poolKey = "package-consumer";
 const string clientName = "candidate-package";
 var services = new ServiceCollection();
+var clock = new RoundClock();
+services.AddLoadBalancing(builder => {
+    builder.AddPool<string>([new(id, "fake-worker")], _ => new RoundRobinPolicy<string>(),
+        options => options.Pool = new() { RequireActiveReadiness = true, TrackLatency = true, TimeProvider = clock });
+    builder.AddEndpointReadinessMonitor<string>(_ => (_, _) => ValueTask.FromResult(true),
+        TimeSpan.FromHours(1), TimeSpan.FromSeconds(1));
+    builder.AddEndpointRateLimiting<string>(1, TimeSpan.FromHours(1));
+});
 services.AddLoadBalancing(builder =>
     builder.AddKeyedPool<Uri>(poolKey, [new(id, new Uri("http://127.0.0.1/owned/"))],
         _ => new RoundRobinPolicy<Uri>()));
@@ -17,6 +28,47 @@ services.AddHttpClient(clientName)
     .ConfigurePrimaryHttpMessageHandler(() => new InProcessTransport())
     .AddLoadBalancedHandler(poolKey);
 using var provider = services.BuildServiceProvider();
+var monitor = provider.GetRequiredService<IHostedService>();
+await monitor.StartAsync(CancellationToken.None);
+try {
+    await clock.RoundCompleted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    var selector = provider.GetRequiredService<ILoadBalancer<string>>();
+    var diagnostics = provider.GetRequiredService<ILoadBalancerDiagnostics<string>>();
+    if(diagnostics.TryAcquire(new() { Excluded = ImmutableHashSet.Create(id) }, out _, out var excluded) ||
+        excluded.Reason != LoadBalancingDecisionReason.NoEligibleBackends || excluded.Excluded != 1 ||
+        !selector.TryAcquire(new() { Excluded = ImmutableHashSet<EndpointId>.Empty }, out var lease))
+        throw new InvalidOperationException("Public exclusion contract failed.");
+    using(lease) {
+        if(!lease.TryRecordObservation(EndpointObservation.Responded))
+            throw new InvalidOperationException("Optional observation helper failed.");
+    }
+    Activity? quotaSpan = null;
+    using var activities = new ActivityListener {
+        ShouldListenTo = static source => source.Name == "Wiaoj.LoadBalancing",
+        Sample = static (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+        ActivityStopped = activity => {
+            if(activity.OperationName == "load_balancing.quota.acquire")
+                quotaSpan = activity;
+        }
+    };
+    ActivitySource.AddActivityListener(activities);
+    using var quotaLease = (await provider.GetRequiredService<IEndpointRateLimitedLoadBalancer<string>>()
+        .AcquireAsync(default, CancellationToken.None)).Lease;
+    if(quotaLease is null || quotaSpan?.GetTagItem("load_balancing.outcome") is not "Acquired")
+        throw new InvalidOperationException("Quota activity consumption failed.");
+} finally {
+    await monitor.StopAsync(CancellationToken.None);
+}
+
+// Verify HTTP convenience registration without starting network I/O.
+var httpReadiness = new ServiceCollection();
+httpReadiness.AddLoadBalancing(builder => {
+    builder.AddKeyedPool<Uri>(poolKey, [new(id, new Uri("http://127.0.0.1/"))], _ => new RoundRobinPolicy<Uri>(),
+        options => options.Pool = new() { RequireActiveReadiness = true });
+    builder.AddKeyedHttpEndpointReadinessMonitor(poolKey, "/health/ready", TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(1));
+});
+using var httpReadinessProvider = httpReadiness.BuildServiceProvider();
+_ = httpReadinessProvider.GetRequiredService<IHostedService>();
 using var readiness = new HttpEndpointReadinessProbe("/ready");
 using var client = provider.GetRequiredService<IHttpClientFactory>().CreateClient(clientName);
 var pool = provider.GetRequiredKeyedService<IEndpointPool<Uri>>(poolKey);
@@ -26,7 +78,16 @@ if(response.StatusCode != HttpStatusCode.NoContent || pool.Endpoints.Single().In
     typeof(IEndpointRateLimitedLoadBalancer<Uri>).Assembly.GetName().Name?.EndsWith(".RateLimiting", StringComparison.Ordinal) != true)
     throw new InvalidOperationException("Candidate package consumption failed.");
 
-Console.WriteLine("External package consumer routed the request and released the lease without network traffic.");
+Console.WriteLine("External package consumer verified hosted readiness, exclusion, observation, quota activity and HTTP routing without network traffic.");
+
+sealed class RoundClock : TimeProvider {
+    public TaskCompletionSource RoundCompleted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) {
+        if(dueTime == TimeSpan.FromHours(1))
+            RoundCompleted.TrySetResult();
+        return base.CreateTimer(callback, state, dueTime, period);
+    }
+}
 
 sealed class InProcessTransport : HttpMessageHandler {
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) {
