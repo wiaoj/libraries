@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 
 namespace Wiaoj.Http.Tests.Unit;
 
+[Collection(nameof(HttpAllocationCollection))]
 public sealed class HttpResultTests {
     // No discard arm: adding a public case must make this switch fail the warnings-as-errors build.
     private static string Describe<T>(HttpResult<T> result) where T : notnull => result switch {
@@ -97,21 +98,26 @@ public sealed class HttpResultTests {
         var representation = HttpRepresentation.Existing(tag);
         var conditions = HttpPreconditions.Empty.WithIfNoneMatch(EntityTagCondition.Of(tag));
         var options = new HttpPreconditionOptions { Limits = new(0, 0) };
-        int Exercise() {
-            int count = Observe(Create(42)) + Observe(Create("existing reference")) + Observe(Create(tag));
-            count += Observe(conditions.Evaluate(HttpMethod.Get, representation));
-            count += Observe(conditions.Evaluate(HttpMethod.Get, representation, options));
-            count += Observe(CreateFailure<int>(0)) + Observe(CreateFailure<EntityTag>(1)) + Observe(CreateFailure<string>(2));
-            count += Observe(CreateFailure<int>(3)) + Observe(CreateFailure<int>(4)) + Observe(default(HttpResult<int>));
-            return count;
-        }
-        for(int i = 0; i < 2048; i++) Exercise();
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        int sink = 0;
-        for(int i = 0; i < 4096; i++) sink += Exercise();
-        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        // Warm the exact measurement block, including its loop and counter calls, before asserting.
+        for(int i = 0; i < 10; i++) MeasureInlineResults(tag, representation, conditions, options, out _);
+        long allocated = MeasureInlineResults(tag, representation, conditions, options, out int sink);
         Assert.NotEqual(0, sink);
         Assert.Equal(0, allocated);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static long MeasureInlineResults(EntityTag tag, HttpRepresentation representation,
+        HttpPreconditions conditions, HttpPreconditionOptions options, out int sink) {
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        sink = 0;
+        for(int i = 0; i < 4096; i++) {
+            sink += Observe(Create(42)) + Observe(Create("existing reference")) + Observe(Create(tag));
+            sink += Observe(conditions.Evaluate(HttpMethod.Get, representation));
+            sink += Observe(conditions.Evaluate(HttpMethod.Get, representation, options));
+            sink += Observe(CreateFailure<int>(0)) + Observe(CreateFailure<EntityTag>(1)) + Observe(CreateFailure<string>(2));
+            sink += Observe(CreateFailure<int>(3)) + Observe(CreateFailure<int>(4)) + Observe(default(HttpResult<int>));
+        }
+        return GC.GetAllocatedBytesForCurrentThread() - before;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
