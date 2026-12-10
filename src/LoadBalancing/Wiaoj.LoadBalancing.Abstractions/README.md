@@ -18,6 +18,8 @@ policies, selectors, or leases without choosing a concrete pool.
 - Call `lease.TryRecordObservation(EndpointObservation.Responded)` before
   release to report a real outcome. This returns false when the optional
   observation capability is unsupported or disabled, or the lease is late.
+  Undefined observation values throw before capability detection, including for
+  custom leases without observation support.
 - Use `ILoadBalancerDiagnostics<T>` when the selector offers same-attempt
   decision details and optional read-only preview. An ordinary custom
   `ILoadBalancer<T>` need not implement diagnostics.

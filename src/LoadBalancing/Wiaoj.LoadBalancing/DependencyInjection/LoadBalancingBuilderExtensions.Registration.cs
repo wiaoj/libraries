@@ -64,8 +64,8 @@ public static partial class LoadBalancingBuilderExtensions {
 
     private static void ValidateServiceKey(object serviceKey) {
         Preca.ThrowIfNull(serviceKey);
-        if(ReferenceEquals(serviceKey, KeyedService.AnyKey))
-            throw new ArgumentException("Use a specific DI service key, not KeyedService.AnyKey.", nameof(serviceKey));
+        Preca.ThrowIf(ReferenceEquals(serviceKey, KeyedService.AnyKey),
+            static () => new ArgumentException("Use a specific DI service key, not KeyedService.AnyKey.", nameof(serviceKey)));
     }
 
     private static InvalidOperationException ConflictingRegistration(Type contractType, object? serviceKey) =>

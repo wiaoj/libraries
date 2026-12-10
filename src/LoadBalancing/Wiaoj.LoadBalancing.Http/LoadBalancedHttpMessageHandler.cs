@@ -149,11 +149,9 @@ public sealed class LoadBalancedHttpMessageHandler : DelegatingHandler {
         HasNoEmbeddedCredentials(resolved);
 
     private static Uri ResolveTargetUri(Uri baseEndpoint, Uri? requestUri) {
-        if(!IsValidBackendBaseUri(baseEndpoint)) {
-            throw new ArgumentException(
-                "The configured backend must be an absolute HTTP or HTTPS base URI without credentials, a query, or a fragment.",
-                nameof(baseEndpoint));
-        }
+        Preca.ThrowIf(!IsValidBackendBaseUri(baseEndpoint), static () => new ArgumentException(
+            "The configured backend must be an absolute HTTP or HTTPS base URI without credentials, a query, or a fragment.",
+            nameof(baseEndpoint)));
 
         if(requestUri is null)
             return baseEndpoint;
@@ -167,10 +165,8 @@ public sealed class LoadBalancedHttpMessageHandler : DelegatingHandler {
             // A reference without a path keeps the exact configured backend path.
             Uri resolutionBase = keepsBasePath ? baseEndpoint : new Uri(baseEndpoint, "/");
             logicalUri = new Uri(resolutionBase, requestUri);
-            if(!KeepsConfiguredOrigin(logicalUri, baseEndpoint)) {
-                throw new ArgumentException(
-                    "A relative request URI cannot change the configured backend authority.", nameof(requestUri));
-            }
+            Preca.ThrowIf(!KeepsConfiguredOrigin(logicalUri, baseEndpoint), static () => new ArgumentException(
+                "A relative request URI cannot change the configured backend authority.", nameof(requestUri)));
             if(keepsBasePath)
                 return logicalUri;
         }

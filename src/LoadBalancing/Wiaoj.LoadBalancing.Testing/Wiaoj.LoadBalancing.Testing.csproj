@@ -2,4 +2,7 @@
   <PropertyGroup>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../Preconditions/Wiaoj.Preconditions/Wiaoj.Preconditions.csproj" />
+  </ItemGroup>
 </Project>

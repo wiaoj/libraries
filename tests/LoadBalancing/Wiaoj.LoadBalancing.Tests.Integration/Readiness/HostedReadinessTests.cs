@@ -1,7 +1,9 @@
+using System.Collections.Concurrent;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Wiaoj.LoadBalancing.HealthChecks;
 using Wiaoj.LoadBalancing.Policies;
 using Wiaoj.LoadBalancing.Tests.Integration.Fixtures;
@@ -51,6 +53,69 @@ public sealed class HostedReadinessTests {
         Assert.False(probe.Disposed);
         host.Dispose();
         Assert.True(probe.Disposed);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task HostedMonitorPreservesItsTypedLoggerCategoryAndSurvivesNonfatalFactoryFailure(bool throwOnCreate) {
+        var clock = new RoundClock();
+        var builder = NewHost();
+        var factory = new ReadinessLoggerFactory(throwOnCreate ? new InvalidOperationException("Provider unavailable") : null);
+        builder.Services.AddSingleton<ILoggerFactory>(factory);
+        builder.Services.AddSingleton<OwnedProbe>();
+        builder.Services.AddLoadBalancing(lb => {
+            AddPool(lb, clock);
+            lb.AddEndpointReadinessMonitor<string>(sp => sp.GetRequiredService<OwnedProbe>().CheckAsync, Interval, Timeout);
+        });
+        using var host = builder.Build();
+        var probe = host.Services.GetRequiredService<OwnedProbe>();
+        var selector = host.Services.GetRequiredService<ILoadBalancer<string>>();
+        Assert.False(selector.TryAcquire(default, out _));
+        try {
+            await host.StartAsync(TestCancellation);
+            await probe.Started.Task.WaitAsync(TestCancellation);
+            Assert.False(selector.TryAcquire(default, out _));
+            probe.Reply.SetResult(true);
+            await clock.RoundCompleted.Task.WaitAsync(TestCancellation);
+            Assert.True(selector.TryAcquire(default, out var lease));
+            using(lease)
+                Assert.Equal(Backend, lease.EndpointId);
+            Assert.Equal(ReadinessLoggerFactory.Category, Assert.Single(factory.Categories,
+                category => category.StartsWith("Wiaoj.LoadBalancing.HealthChecks.", StringComparison.Ordinal)));
+        } finally {
+            await host.StopAsync(TestCancellation);
+        }
+        Assert.False(selector.TryAcquire(default, out _));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task FatalReadinessLoggerFactoryFailureEscapesHostActivation(int failure) {
+        Exception error = failure switch {
+            0 => new OutOfMemoryException("Provider failure"),
+            1 => new StackOverflowException("Provider failure"),
+            _ => new AccessViolationException("Provider failure")
+        };
+        var builder = NewHost();
+        var factory = new ReadinessLoggerFactory(error);
+        builder.Services.AddSingleton<ILoggerFactory>(factory);
+        int probes = 0;
+        builder.Services.AddLoadBalancing(lb => {
+            AddPool(lb, new RoundClock());
+            lb.AddEndpointReadinessMonitor<string>(_ => (_, _) => {
+                Interlocked.Increment(ref probes);
+                return ValueTask.FromResult(true);
+            }, Interval, Timeout);
+        });
+        using var host = builder.Build();
+        Assert.Same(error, await Record.ExceptionAsync(() => host.StartAsync(TestCancellation)));
+        Assert.Equal(0, probes);
+        Assert.Equal(ReadinessLoggerFactory.Category, Assert.Single(factory.Categories,
+            category => category.StartsWith("Wiaoj.LoadBalancing.HealthChecks.", StringComparison.Ordinal)));
+        Assert.False(host.Services.GetRequiredService<ILoadBalancer<string>>().TryAcquire(default, out _));
     }
 
     [Fact]
@@ -210,6 +275,19 @@ public sealed class HostedReadinessTests {
                 RoundCompleted.TrySetResult();
             return base.CreateTimer(callback, state, dueTime, period);
         }
+    }
+
+    private sealed class ReadinessLoggerFactory(Exception? error) : ILoggerFactory {
+        internal const string Category = "Wiaoj.LoadBalancing.HealthChecks.EndpointReadinessMonitor";
+        public ConcurrentQueue<string> Categories { get; } = new();
+        public ILogger CreateLogger(string categoryName) {
+            Categories.Enqueue(categoryName);
+            if(categoryName == Category && error is not null)
+                throw error;
+            return NullLogger.Instance;
+        }
+        public void AddProvider(ILoggerProvider provider) { }
+        public void Dispose() { }
     }
 
     private sealed class OwnedProbe : IDisposable {

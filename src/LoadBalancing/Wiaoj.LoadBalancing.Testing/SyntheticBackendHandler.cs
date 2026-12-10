@@ -1,4 +1,5 @@
 using System.Net;
+using Wiaoj.Preconditions;
 
 namespace Wiaoj.LoadBalancing.Testing;
 
@@ -17,25 +18,32 @@ public sealed class SyntheticBackendHandler : HttpMessageHandler {
     /// <param name="timeProvider">Optional time provider for the bounded holds.</param>
     public SyntheticBackendHandler(
         IEnumerable<KeyValuePair<string, string>> hostsByLabel, int observationLimit = 128, TimeProvider? timeProvider = null) {
-        ArgumentNullException.ThrowIfNull(hostsByLabel);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(observationLimit);
+        Preca.ThrowIfNull(hostsByLabel, static () => new ArgumentNullException(nameof(hostsByLabel)));
+        Preca.ThrowIfNegativeOrZero(observationLimit, observationLimit, static value => new ArgumentOutOfRangeException(
+            nameof(observationLimit), value, $"observationLimit ('{value}') must be a non-negative and non-zero value."));
         _observationLimit = observationLimit;
         _timeProvider = timeProvider ?? TimeProvider.System;
         foreach ((string label, string host) in hostsByLabel) {
-            ArgumentException.ThrowIfNullOrWhiteSpace(label);
-            ArgumentException.ThrowIfNullOrWhiteSpace(host);
+            Preca.ThrowIfNull(label, static () => new ArgumentNullException(nameof(label)));
+            Preca.ThrowIfNullOrWhiteSpace(label, static () => new ArgumentException(
+                "The value cannot be an empty string or composed entirely of whitespace.", nameof(label)));
+            Preca.ThrowIfNull(host, static () => new ArgumentNullException(nameof(host)));
+            Preca.ThrowIfNullOrWhiteSpace(host, static () => new ArgumentException(
+                "The value cannot be an empty string or composed entirely of whitespace.", nameof(host)));
             var backend = new Backend(label);
             _byLabel.Add(label, backend);
             _byHost.Add(host, backend);
         }
-        if (_byLabel.Count == 0)
-            throw new ArgumentException("At least one backend is required.", nameof(hostsByLabel));
+        Preca.ThrowIf(_byLabel.Count == 0,
+            static () => new ArgumentException("At least one backend is required.", nameof(hostsByLabel)));
     }
 
     /// <summary>Sets the HTTP status emitted by future attempts admitted at the specified backend.</summary>
     public void SetStatus(string label, HttpStatusCode status) {
-        ArgumentOutOfRangeException.ThrowIfLessThan((int)status, 200);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan((int)status, 599);
+        Preca.ThrowIfLessThan((int)status, 200, (int)status, static value => new ArgumentOutOfRangeException(
+            "(int)status", value, $"(int)status ('{value}') must be greater than or equal to '200'."));
+        Preca.ThrowIfGreaterThan((int)status, 599, (int)status, static value => new ArgumentOutOfRangeException(
+            "(int)status", value, $"(int)status ('{value}') must be less than or equal to '599'."));
         lock (_sync) {
             ObjectDisposedException.ThrowIf(_disposed, this);
             _byLabel[label].Status = status;
@@ -44,8 +52,8 @@ public sealed class SyntheticBackendHandler : HttpMessageHandler {
 
     /// <summary>Holds newly admitted attempts at the specified backend until released, canceled or timed out.</summary>
     public BackendHold Hold(string label, TimeSpan timeout) {
-        if (timeout <= TimeSpan.Zero || timeout.TotalMilliseconds > uint.MaxValue - 1)
-            throw new ArgumentOutOfRangeException(nameof(timeout));
+        Preca.ThrowIf(timeout <= TimeSpan.Zero || timeout.TotalMilliseconds > uint.MaxValue - 1,
+            static () => new ArgumentOutOfRangeException(nameof(timeout)));
 
         lock (_sync) {
             ObjectDisposedException.ThrowIf(_disposed, this);

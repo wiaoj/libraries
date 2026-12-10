@@ -22,10 +22,9 @@ public sealed class HttpEndpointReadinessProbe : IDisposable {
 
     internal static void ValidatePath(string path) {
         Preca.ThrowIfNull(path, static () => new ArgumentNullException(nameof(path)));
-        if(path.Length == 0 || path[0] != '/' || path.StartsWith("//", StringComparison.Ordinal) ||
-            path.AsSpan().IndexOfAny('\\', '?', '#') >= 0 || path.Any(char.IsControl)) {
-            throw new ArgumentException("Use one origin-relative absolute readiness path without a query or fragment.", nameof(path));
-        }
+        Preca.ThrowIf(path.Length == 0 || path[0] != '/' || path.StartsWith("//", StringComparison.Ordinal) ||
+            path.AsSpan().IndexOfAny('\\', '?', '#') >= 0 || path.Any(char.IsControl),
+            static () => new ArgumentException("Use one origin-relative absolute readiness path without a query or fragment.", nameof(path)));
     }
 
     public async ValueTask<bool> CheckAsync(Uri endpoint, CancellationToken cancellationToken) {

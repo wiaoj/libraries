@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Wiaoj.Preconditions;
 
 namespace Wiaoj.LoadBalancing.HealthChecks;
 
@@ -44,7 +45,7 @@ public static class EndpointReadinessBuilderExtensions {
     private static ILoadBalancingBuilder AddGeneric<T>(ILoadBalancingBuilder builder, object? key,
         Func<IServiceProvider, Func<T, CancellationToken, ValueTask<bool>>> createProbe,
         TimeSpan interval, TimeSpan timeout) {
-        ArgumentNullException.ThrowIfNull(createProbe);
+        Preca.ThrowIfNull(createProbe, static () => new ArgumentNullException(nameof(createProbe)));
         return Register<T>(builder, key, interval, timeout, (provider, pool, logger) => {
             var probe = createProbe(provider);
             if(probe is null)
@@ -66,7 +67,7 @@ public static class EndpointReadinessBuilderExtensions {
     private static ILoadBalancingBuilder Register<T>(ILoadBalancingBuilder builder, object? key,
         TimeSpan interval, TimeSpan timeout,
         Func<IServiceProvider, EndpointPool<T>, ILogger, ReadinessHostedService<T>> createRunner) {
-        ArgumentNullException.ThrowIfNull(builder);
+        Preca.ThrowIfNull(builder, static () => new ArgumentNullException(nameof(builder)));
         EndpointReadinessMonitor<T>.ValidatePeriod(interval, nameof(interval));
         EndpointReadinessMonitor<T>.ValidatePeriod(timeout, nameof(timeout));
         IServiceCollection services = builder.Services;
@@ -90,7 +91,7 @@ public static class EndpointReadinessBuilderExtensions {
                 provider.GetRequiredKeyedService<EndpointPool<T>>(key);
             if(!pool.RequiresActiveReadiness)
                 throw new InvalidOperationException("Enable EndpointPoolOptions.RequireActiveReadiness before registering a readiness monitor.");
-            ILogger logger = provider.GetService<ILoggerFactory>()?.CreateLogger<EndpointReadinessMonitor<T>>() ?? NullLogger<EndpointReadinessMonitor<T>>.Instance;
+            ILogger logger = CreateLogger<T>(provider.GetService<ILoggerFactory>());
             return createRunner(provider, pool, logger);
         });
         var marker = new MonitorRegistration<T>(pools[0], runner);
@@ -99,14 +100,22 @@ public static class EndpointReadinessBuilderExtensions {
         return builder;
     }
 
+    private static ILogger CreateLogger<T>(ILoggerFactory? factory) {
+        try {
+            return factory?.CreateLogger<EndpointReadinessMonitor<T>>() ?? NullLogger<EndpointReadinessMonitor<T>>.Instance;
+        } catch(Exception error) when(error is not (OutOfMemoryException or StackOverflowException or AccessViolationException)) {
+            return NullLogger<EndpointReadinessMonitor<T>>.Instance;
+        }
+    }
+
     private static bool MatchesKey(ServiceDescriptor descriptor, object? key) =>
         key is null ? !descriptor.IsKeyedService :
             descriptor.IsKeyedService && !ReferenceEquals(descriptor.ServiceKey, KeyedService.AnyKey) && Equals(descriptor.ServiceKey, key);
 
     private static void ValidateKey(object serviceKey) {
-        ArgumentNullException.ThrowIfNull(serviceKey);
-        if(ReferenceEquals(serviceKey, KeyedService.AnyKey))
-            throw new ArgumentException("Use a specific DI service key, not KeyedService.AnyKey.", nameof(serviceKey));
+        Preca.ThrowIfNull(serviceKey, static () => new ArgumentNullException(nameof(serviceKey)));
+        Preca.ThrowIf(ReferenceEquals(serviceKey, KeyedService.AnyKey),
+            static () => new ArgumentException("Use a specific DI service key, not KeyedService.AnyKey.", nameof(serviceKey)));
     }
 
     private sealed record MonitorRegistration<T>(ServiceDescriptor Pool, ServiceDescriptor Runner);

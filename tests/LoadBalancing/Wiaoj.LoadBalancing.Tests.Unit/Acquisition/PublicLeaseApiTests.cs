@@ -107,6 +107,68 @@ public sealed class PublicLeaseApiTests {
         Assert.Throws<ArgumentNullException>(() => ((ILoadBalancerLease<string>)null!).TryRecordObservation(EndpointObservation.Responded));
     }
 
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(99)]
+    public void ObservationHelperRejectsInvalidValuesBeforeCallingCustomObservers(int value) {
+        EndpointObservation invalid = (EndpointObservation)value;
+        using var unsupported = new PlainLease();
+        Assert.Equal("observation", Assert.Throws<ArgumentOutOfRangeException>(() =>
+            unsupported.TryRecordObservation(invalid)).ParamName);
+        using var observer = new ObservingLease();
+        Assert.Equal("observation", Assert.Throws<ArgumentOutOfRangeException>(() =>
+            observer.TryRecordObservation(invalid)).ParamName);
+        Assert.Equal(0, observer.Calls);
+
+        Assert.True(observer.TryRecordObservation(EndpointObservation.Responded));
+        Assert.True(observer.TryRecordObservation(EndpointObservation.BackendFailure));
+        Assert.Equal(2, observer.Calls);
+        Assert.Equal(EndpointObservation.BackendFailure, observer.Last);
+    }
+
+    [Theory]
+    [InlineData(-1, false)]
+    [InlineData(99, false)]
+    [InlineData(-1, true)]
+    [InlineData(99, true)]
+    public void ObservationHelperRejectsInvalidValuesBeforeBuiltInLeaseState(int value, bool tracksObservations) {
+        EndpointPool<string> pool = new([new(A, "first")], new EndpointPoolOptions { TrackLatency = tracksObservations });
+        ILoadBalancer<string> selector = new LoadBalancer<string>(pool, new RoundRobinPolicy<string>());
+        Assert.True(selector.TryAcquire(default, out var lease));
+        using(lease) {
+            Assert.Equal("observation", Assert.Throws<ArgumentOutOfRangeException>(() =>
+                lease.TryRecordObservation((EndpointObservation)value)).ParamName);
+            Assert.Equal("outcome", Assert.Throws<ArgumentOutOfRangeException>(() =>
+                ((IEndpointObservation)lease).TryRecord((EndpointObservation)value)).ParamName);
+            Assert.Equal(1, Assert.Single(pool.Endpoints).InFlight);
+            Assert.Equal(tracksObservations, lease.TryRecordObservation(EndpointObservation.Responded));
+        }
+        Assert.Equal("observation", Assert.Throws<ArgumentOutOfRangeException>(() =>
+            lease.TryRecordObservation((EndpointObservation)value)).ParamName);
+        Assert.Equal(0, Assert.Single(pool.Endpoints).InFlight);
+    }
+
+    [Theory]
+    [InlineData(EndpointObservation.Responded)]
+    [InlineData(EndpointObservation.BackendFailure)]
+    public void ObservationHelperAcceptsBothDefinedValuesForBuiltInLeases(EndpointObservation observation) {
+        EndpointPool<string> pool = new([new(A, "first")], new EndpointPoolOptions { TrackLatency = true });
+        ILoadBalancer<string> selector = new LoadBalancer<string>(pool, new RoundRobinPolicy<string>());
+        Assert.True(selector.TryAcquire(default, out var lease));
+        using(lease)
+            Assert.True(lease.TryRecordObservation(observation));
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(99)]
+    [InlineData((int)EndpointObservation.Responded)]
+    [InlineData((int)EndpointObservation.BackendFailure)]
+    public void ObservationHelperValidatesNullLeaseBeforeObservation(int value) {
+        Assert.Equal("lease", Assert.Throws<ArgumentNullException>(() =>
+            ((ILoadBalancerLease<string>)null!).TryRecordObservation((EndpointObservation)value)).ParamName);
+    }
+
     private class PlainLease : ILoadBalancerLease<string> {
         public EndpointId EndpointId => A;
         public string Endpoint => "custom";
