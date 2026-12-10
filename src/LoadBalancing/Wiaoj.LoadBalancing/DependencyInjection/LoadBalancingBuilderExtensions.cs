@@ -66,15 +66,26 @@ public static partial class LoadBalancingBuilderExtensions {
         object? serviceKey,
         IEnumerable<EndpointDefinition<TEndpoint>> definitions,
         Func<IServiceProvider, ILoadBalancingPolicy<TEndpoint>> createPolicy,
+        Action<LoadBalancingRegistrationOptions<TEndpoint>>? configure) =>
+        RegisterPool(builder, serviceKey, () => {
+            Preca.ThrowIfNull(definitions);
+            Preca.ThrowIfNull(createPolicy);
+            EndpointDefinition<TEndpoint>[] snapshot = [.. definitions];
+            return _ => snapshot;
+        }, createPolicy, configure);
+
+    private static ILoadBalancingBuilder RegisterPool<TEndpoint>(
+        ILoadBalancingBuilder builder,
+        object? serviceKey,
+        Func<Func<IServiceProvider, EndpointDefinition<TEndpoint>[]>> prepareDefinitions,
+        Func<IServiceProvider, ILoadBalancingPolicy<TEndpoint>> createPolicy,
         Action<LoadBalancingRegistrationOptions<TEndpoint>>? configure) {
         Preca.ThrowIfNull(builder);
         IServiceCollection services = builder.Services;
         if(IsAlreadyRegistered())
             return builder;
 
-        Preca.ThrowIfNull(definitions);
-        Preca.ThrowIfNull(createPolicy);
-        EndpointDefinition<TEndpoint>[] snapshot = [.. definitions];
+        var createSnapshot = prepareDefinitions();
         EndpointPoolOptions poolOptions = EndpointPoolOptions.Default;
         LoadBalancerOptions<TEndpoint> selectorOptions = LoadBalancerOptions<TEndpoint>.Default;
         if(configure is not null) {
@@ -87,7 +98,7 @@ public static partial class LoadBalancingBuilderExtensions {
             selectorOptions = registration.Selector;
         }
         AddRegistration<IEndpointPool<TEndpoint>>(services, serviceKey, typeof(TEndpoint),
-            Singleton<EndpointPool<TEndpoint>>(serviceKey, provider => new(snapshot, poolOptions,
+            Singleton<EndpointPool<TEndpoint>>(serviceKey, provider => new(createSnapshot(provider), poolOptions,
                 LoadBalancingInstrumentation.Logger(provider.GetService<ILoggerFactory>()))),
             Singleton<IEndpointPool<TEndpoint>>(serviceKey, provider => GetRequired<EndpointPool<TEndpoint>>(provider, serviceKey)),
             Singleton<ILoadBalancerDiagnostics<TEndpoint>>(serviceKey, provider => new LoadBalancer<TEndpoint>(

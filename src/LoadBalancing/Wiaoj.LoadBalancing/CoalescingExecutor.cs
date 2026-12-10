@@ -20,7 +20,7 @@ public sealed class CoalescingExecutor<TKey, TEndpoint, TResult> : ICoalescingEx
     private readonly TaskCompletionSource _drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource _closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly ILoadBalancer<TEndpoint> _loadBalancer;
-    private readonly Func<TEndpoint, TKey, CancellationToken, ValueTask<TResult>> _operation;
+    private readonly Func<ILoadBalancerLease<TEndpoint>, TKey, CancellationToken, ValueTask<TResult>> _operation;
     private readonly Func<TKey, LoadBalancingContext> _contextFactory;
     private readonly int _maxConcurrentKeys;
     private readonly TimeSpan _timeout;
@@ -47,6 +47,13 @@ public sealed class CoalescingExecutor<TKey, TEndpoint, TResult> : ICoalescingEx
 
     internal CoalescingExecutor(ILoadBalancer<TEndpoint> loadBalancer,
         Func<TEndpoint, TKey, CancellationToken, ValueTask<TResult>> operation, int maxConcurrentKeys, TimeSpan timeout,
+        TimeProvider timeProvider, Func<TKey, LoadBalancingContext> contextFactory, ILogger logger)
+        : this(loadBalancer, AsLeaseOperation(operation), maxConcurrentKeys, timeout, timeProvider, contextFactory, logger) {
+    }
+
+    private CoalescingExecutor(ILoadBalancer<TEndpoint> loadBalancer,
+        Func<ILoadBalancerLease<TEndpoint>, TKey, CancellationToken, ValueTask<TResult>> operation,
+        int maxConcurrentKeys, TimeSpan timeout,
         TimeProvider timeProvider, Func<TKey, LoadBalancingContext> contextFactory, ILogger logger) {
         Preca.ThrowIfNull(loadBalancer);
         Preca.ThrowIfNull(operation);
@@ -63,6 +70,19 @@ public sealed class CoalescingExecutor<TKey, TEndpoint, TResult> : ICoalescingEx
         _timeout = timeout;
         _clock = timeProvider;
         _logger = logger;
+    }
+
+    internal static CoalescingExecutor<TKey, TEndpoint, TResult> CreateWithLease(
+        ILoadBalancer<TEndpoint> loadBalancer,
+        Func<ILoadBalancerLease<TEndpoint>, TKey, CancellationToken, ValueTask<TResult>> operation,
+        int maxConcurrentKeys, TimeSpan timeout,
+        TimeProvider timeProvider, Func<TKey, LoadBalancingContext> contextFactory, ILogger logger) =>
+        new(loadBalancer, operation, maxConcurrentKeys, timeout, timeProvider, contextFactory, logger);
+
+    internal static Func<ILoadBalancerLease<TEndpoint>, TKey, CancellationToken, ValueTask<TResult>> AsLeaseOperation(
+        Func<TEndpoint, TKey, CancellationToken, ValueTask<TResult>> operation) {
+        Preca.ThrowIfNull(operation);
+        return (lease, key, token) => operation(lease.Endpoint, key, token);
     }
 
     /// <summary>
@@ -191,7 +211,7 @@ public sealed class CoalescingExecutor<TKey, TEndpoint, TResult> : ICoalescingEx
         using(lease) {
             ownerToken.ThrowIfCancellationRequested();
             LoadBalancingInstrumentation.WorkPhase(activity, "operation");
-            value = await _operation(lease.Endpoint, key, ownerToken).ConfigureAwait(false);
+            value = await _operation(lease, key, ownerToken).ConfigureAwait(false);
         }
         ownerToken.ThrowIfCancellationRequested();
         return CoalescingResult<TResult>.Succeeded(value);
