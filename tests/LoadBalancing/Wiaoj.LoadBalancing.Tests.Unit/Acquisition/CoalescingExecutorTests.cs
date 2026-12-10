@@ -11,6 +11,45 @@ public sealed class CoalescingExecutorTests {
     private static readonly TimeSpan LongTimeout = TimeSpan.FromMinutes(1);
 
     [Fact]
+    public async Task ContextFactoryExclusionsApplyOncePerSharedOperationKey() {
+        EndpointId first = EndpointId.From("first"), second = EndpointId.From("second");
+        EndpointPool<string> pool = new([new(first, "first-worker"), new(second, "second-worker")]);
+        ILoadBalancer<string> selector = new LoadBalancer<string>(pool, new RoundRobinPolicy<string>());
+        HashSet<EndpointId> skipFirst = [first], skipSecond = [second];
+        var entered = NewSignal();
+        var release = NewSignal();
+        int factories = 0;
+        await using var executor = new CoalescingExecutor<int, string, string>(selector, async (endpoint, key, token) => {
+            if(key == 1) {
+                entered.TrySetResult();
+                await release.Task.WaitAsync(token);
+            }
+            return endpoint;
+        }, 2, LongTimeout, key => {
+            Interlocked.Increment(ref factories);
+            return new() { Excluded = key == 1 ? skipFirst : skipSecond };
+        });
+        var firstCall = executor.ExecuteAsync(1, Cancellation);
+        try {
+            await entered.Task.WaitAsync(Cancellation);
+            var joined = executor.ExecuteAsync(1, Cancellation);
+            var distinct = await executor.ExecuteAsync(2, Cancellation).WaitAsync(Cancellation);
+            Assert.Equal("first-worker", distinct.Value);
+            Assert.Equal(2, factories);
+            Assert.Equal(1, pool.Endpoints[1].InFlight);
+            release.TrySetResult();
+            Assert.Equal("second-worker", (await firstCall.WaitAsync(Cancellation)).Value);
+            Assert.Equal("second-worker", (await joined.WaitAsync(Cancellation)).Value);
+            Assert.Equal(2, factories);
+            Assert.Equal(first, Assert.Single(skipFirst));
+            Assert.Equal(second, Assert.Single(skipSecond));
+            Assert.All(pool.Endpoints, endpoint => Assert.Equal(0, endpoint.InFlight));
+        } finally {
+            release.TrySetResult();
+        }
+    }
+
+    [Fact]
     public async Task SuccessfulDefaultValueAndNullDoNotBecomeMissingResults() {
         var load = new CountingBalancer();
         await using var numbers = new CoalescingExecutor<string, string, int>(load,
@@ -308,15 +347,6 @@ public sealed class CoalescingExecutorTests {
         public bool TryAcquire(in LoadBalancingContext context, [NotNullWhen(true)] out ILoadBalancerLease<string>? lease) {
             LastSessionKey = context.SessionKey;
             if(!_inner.TryAcquire(in context, out lease))
-                return false;
-
-            Interlocked.Increment(ref _acquired);
-            return true;
-        }
-
-        public bool TryAcquireExcluding(in LoadBalancingContext context, IReadOnlySet<EndpointId> excluded, [NotNullWhen(true)] out ILoadBalancerLease<string>? lease) {
-            LastSessionKey = context.SessionKey;
-            if(!_inner.TryAcquireExcluding(in context, excluded, out lease))
                 return false;
 
             Interlocked.Increment(ref _acquired);

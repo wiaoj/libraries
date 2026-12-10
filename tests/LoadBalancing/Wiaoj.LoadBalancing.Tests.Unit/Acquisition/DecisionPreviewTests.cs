@@ -7,6 +7,43 @@ namespace Wiaoj.LoadBalancing.Tests.Unit.Acquisition;
 [Trait("Category", "Acquisition")]
 public sealed class DecisionPreviewTests {
     [Fact]
+    public void ContextExclusionsApplyToDiagnosticsAndSupportedPreviewWithoutChangingTheSet() {
+        EndpointId first = Id("a"), second = Id("b");
+        EndpointPool<string> pool = new([new(first, "first"), new(second, "second") { MaxInFlight = 1 }]);
+        ILoadBalancerDiagnostics<string> selector = new LoadBalancer<string>(pool, new RendezvousHashPolicy<string>());
+        HashSet<EndpointId> excluded = [first];
+        LoadBalancingContext context = new() { SessionKey = "session", Excluded = excluded };
+
+        var preview = selector.Preview(context);
+        Assert.Equal(LoadBalancingDecisionReason.Selected, preview.Reason);
+        Assert.Equal(second, preview.SelectedEndpointId);
+        Assert.Equal(1, preview.Eligible);
+        Assert.Equal(preview, selector.Preview(context));
+        Assert.All(pool.Endpoints, endpoint => Assert.Equal(0, endpoint.InFlight));
+        Assert.True(selector.TryAcquire(context, out var lease, out var actual));
+        using(lease) {
+            Assert.Equal(preview, actual);
+            Assert.Equal(second, lease.EndpointId);
+            Assert.Equal(LoadBalancingDecisionReason.NoEligibleBackends, selector.Preview(context).Reason);
+            Assert.False(selector.TryAcquire(context, out _, out var saturated));
+            Assert.Equal(0, saturated.Eligible);
+        }
+        Assert.Equal(first, Assert.Single(excluded));
+        Assert.Equal(2, selector.Preview(new() { SessionKey = "session" }).Eligible);
+        excluded.Add(second);
+        Assert.Equal(LoadBalancingDecisionReason.NoEligibleBackends, selector.Preview(context).Reason);
+        Assert.False(selector.TryAcquire(context, out var none, out var unavailable));
+        Assert.Null(none);
+        Assert.Equal(LoadBalancingDecisionReason.NoEligibleBackends, unavailable.Reason);
+
+        var filtered = new LoadBalancer<string>(pool, new RendezvousHashPolicy<string>(),
+            new() { Filter = static (IEndpointState<string> _, in LoadBalancingContext _) => true });
+        Assert.Equal(LoadBalancingDecisionReason.PreviewUnsupported, filtered.Preview(context).Reason);
+        Assert.Equal(LoadBalancingDecisionReason.PreviewUnsupported,
+            new LoadBalancer<string>(pool, new RoundRobinPolicy<string>()).Preview(context).Reason);
+    }
+
+    [Fact]
     public async Task Preview_IsReadOnlyAndSeparatesCandidateRejectionReasons() {
         var pool = new EndpointPool<string>([
             new(Id("a"), "first") { MaxInFlight = 1 },

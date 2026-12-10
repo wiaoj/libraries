@@ -88,11 +88,6 @@ public sealed class DiagnosticsContractTests {
             lease = null;
             return false;
         }
-
-        public bool TryAcquireExcluding(in LoadBalancingContext context, IReadOnlySet<EndpointId> excluded, [NotNullWhen(true)] out ILoadBalancerLease<string>? lease) {
-            lease = null;
-            return false;
-        }
     }
 
     private sealed class CountingPolicy : ILoadBalancingPolicy<string>, IPreviewableLoadBalancingPolicy<string> {

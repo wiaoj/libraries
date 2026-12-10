@@ -40,7 +40,7 @@ public sealed class HostedReadinessTests {
             Assert.False(selector.TryAcquire(default, out _));
             probe.Reply.SetResult(true);
             await clock.RoundCompleted.Task.WaitAsync(TestCancellation);
-            Assert.True(selector.TryAcquireExcluding(default, new HashSet<EndpointId>(), out var lease));
+            Assert.True(selector.TryAcquire(default, out var lease));
             using(lease)
                 Assert.Equal(Backend, lease.EndpointId);
         } finally {

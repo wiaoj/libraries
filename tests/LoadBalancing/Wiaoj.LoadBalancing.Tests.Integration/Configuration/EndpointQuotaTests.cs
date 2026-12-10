@@ -14,6 +14,47 @@ public sealed class EndpointQuotaTests {
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
 
     [Fact]
+    public async Task ContextExclusionsCombineWithQuotaDenialsWithoutSpendingOnExcludedEndpoints() {
+        var picks = new FirstPolicy();
+        var services = new ServiceCollection();
+        services.AddSingleton<TimeProvider>(new ManualTime());
+        services.AddLoadBalancing(lb => {
+            lb.AddPool<string>([new(A, "caller-excluded"), new(B, "quota-denied"), new(C, "fallback")], _ => picks);
+            lb.AddEndpointRateLimiting<string>(1, Window);
+        });
+        using var provider = services.BuildServiceProvider();
+        var quota = provider.GetRequiredService<IEndpointRateLimitedLoadBalancer<string>>();
+        var pool = provider.GetRequiredService<IEndpointPool<string>>();
+        using(var initial = (await quota.AcquireAsync(new() { Excluded = new HashSet<EndpointId> { A, C } }, Cancellation)).Lease)
+            Assert.Equal(B, initial?.EndpointId);
+
+        HashSet<EndpointId> excluded = [A];
+        LoadBalancingContext context = new() { Excluded = excluded };
+        var fallback = await quota.AcquireAsync(context, Cancellation);
+        using(fallback.Lease) {
+            Assert.Equal(EndpointQuotaOutcome.Acquired, fallback.Outcome);
+            Assert.Equal(C, fallback.Lease?.EndpointId);
+            Assert.Equal(0, pool.Endpoints[1].InFlight);
+        }
+        Assert.Equal(A, Assert.Single(excluded));
+        Assert.Equal(new[] { B, B, C }, picks.Picks);
+
+        var denied = await quota.AcquireAsync(context, Cancellation);
+        Assert.Equal(EndpointQuotaOutcome.QuotaDenied, denied.Outcome);
+        Assert.Equal(Window, denied.RetryAfter);
+        excluded.UnionWith([B, C]);
+        var allExcluded = await quota.AcquireAsync(context, Cancellation);
+        Assert.Equal(EndpointQuotaOutcome.NoEligibleEndpoint, allExcluded.Outcome);
+        Assert.Null(allExcluded.Lease);
+        Assert.Null(allExcluded.RetryAfter);
+        Assert.Equal(new[] { B, B, C, B, C }, picks.Picks);
+
+        // Caller exclusion never spent A's token, despite both other buckets being exhausted.
+        using var untouched = (await quota.AcquireAsync(new() { Excluded = new HashSet<EndpointId> { B, C } }, Cancellation)).Lease;
+        Assert.Equal(A, untouched?.EndpointId);
+    }
+
+    [Fact]
     public async Task ConcurrentCallsSpendExactlyTheAvailablePermitsWithoutWaitingForRefill() {
         var clock = new ManualTime();
         var services = new ServiceCollection();

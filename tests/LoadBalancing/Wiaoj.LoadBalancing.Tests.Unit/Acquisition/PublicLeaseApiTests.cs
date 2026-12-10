@@ -13,10 +13,11 @@ public sealed class PublicLeaseApiTests {
         EndpointPool<string> pool = new([new(A, "first") { MaxInFlight = 1 }, new(B, "second") { MaxInFlight = 1 }]);
         ILoadBalancer<string> selector = new LoadBalancer<string>(pool, new RoundRobinPolicy<string>());
         HashSet<EndpointId> excluded = [A];
-        Assert.True(selector.TryAcquireExcluding(default, excluded, out var selected));
+        LoadBalancingContext context = new() { Excluded = excluded };
+        Assert.True(selector.TryAcquire(context, out var selected));
         using(selected) {
             Assert.Equal(B, selected.EndpointId);
-            Assert.False(selector.TryAcquireExcluding(default, excluded, out var saturated));
+            Assert.False(selector.TryAcquire(context, out var saturated));
             Assert.Null(saturated);
             Assert.True(selector.TryAcquire(default, out var ordinary));
             using(ordinary)
@@ -25,7 +26,7 @@ public sealed class PublicLeaseApiTests {
 
         pool.UpdateEndpoints([new(A, "first"), new(C, "replacement")]);
         excluded.Add(B);
-        Assert.True(selector.TryAcquireExcluding(default, excluded, out var replacement));
+        Assert.True(selector.TryAcquire(context, out var replacement));
         using(replacement)
             Assert.Equal(C, replacement.EndpointId);
         Assert.All(pool.Endpoints, endpoint => Assert.Equal(0, endpoint.InFlight));
@@ -37,12 +38,22 @@ public sealed class PublicLeaseApiTests {
         EndpointPool<string> pool = new([new(A, "first"), new(B, "second"), new(C, "disabled", isEnabled: false)]);
         ILoadBalancer<string> selector = new LoadBalancer<string>(pool, new RoundRobinPolicy<string>(),
             new() { Filter = static (IEndpointState<string> candidate, in LoadBalancingContext _) => candidate.Id != B });
-        Assert.False(selector.TryAcquireExcluding(default, new HashSet<EndpointId> { A }, out var none));
+        Assert.False(selector.TryAcquire(new() { Excluded = new HashSet<EndpointId> { A } }, out var none));
         Assert.Null(none);
-        Assert.True(selector.TryAcquireExcluding(default, new HashSet<EndpointId>(), out var allowed));
+        Assert.True(selector.TryAcquire(new() { Excluded = new HashSet<EndpointId>() }, out var allowed));
         using(allowed)
             Assert.Equal(A, allowed.EndpointId);
-        Assert.Throws<ArgumentNullException>(() => selector.TryAcquireExcluding(default, null!, out _));
+    }
+
+    [Fact]
+    public void NullEmptyAndUnknownExclusionsLeaveOrdinarySelectionUnchanged() {
+        ILoadBalancer<string> selector = new LoadBalancer<string>([new(A, "first")], new RoundRobinPolicy<string>());
+        IReadOnlySet<EndpointId>?[] sets = [null, new HashSet<EndpointId>(), new HashSet<EndpointId> { B }];
+        foreach(var set in sets) {
+            Assert.True(selector.TryAcquire(new() { Excluded = set }, out var lease));
+            using(lease)
+                Assert.Equal(A, lease.EndpointId);
+        }
     }
 
     [Fact]

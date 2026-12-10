@@ -219,7 +219,7 @@ public sealed partial class EndpointPool<T> : IEndpointPool<T> {
                 int disabled = 0, draining = 0, saturated = 0, cooling = 0, unready = 0, filtered = 0;
                 foreach(EndpointRuntime<T> entry in snapshot) {
                     int inFlight = entry.InFlight;
-                    if(excluded?.Contains(entry.Id) is true)
+                    if(context.Excluded?.Contains(entry.Id) is true || excluded?.Contains(entry.Id) is true)
                         continue;
 
                     if(entry.Accounting.IsDraining)

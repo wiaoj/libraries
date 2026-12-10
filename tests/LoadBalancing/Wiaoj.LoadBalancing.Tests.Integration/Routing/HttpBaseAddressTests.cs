@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using Wiaoj.LoadBalancing.Http;
+using Wiaoj.LoadBalancing.Policies;
 using Wiaoj.LoadBalancing.Tests.Integration.Fixtures;
 using Xunit;
 
@@ -14,6 +15,41 @@ public sealed class HttpBaseAddressTests {
     private static readonly Uri BackendMount = new("https://backend.example.test/v1");
     private static readonly Uri ExpectedTarget = new("https://backend.example.test/v1/orders?limit=10");
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task RequestContextFactoryExclusionsReachOrdinarySelectionWithoutReachingTheTransport() {
+        EndpointId first = EndpointId.From("first"), second = EndpointId.From("second");
+        var pool = new EndpointPool<Uri>([new(first, new Uri("https://first.example.test/")), new(second, new Uri("https://second.example.test/"))]);
+        var selector = new LoadBalancer<Uri>(pool, new RoundRobinPolicy<Uri>());
+        var exclusionKey = new HttpRequestOptionsKey<IReadOnlySet<EndpointId>>("test-exclusions");
+        var transport = new RecordingHandler();
+        int contexts = 0;
+        using var invoker = new HttpMessageInvoker(new LoadBalancedHttpMessageHandler(selector, new() {
+            ContextFactory = request => {
+                contexts++;
+                request.Options.TryGetValue(exclusionKey, out var excluded);
+                return new() { Excluded = excluded };
+            }
+        }) { InnerHandler = transport });
+        HashSet<EndpointId> skipFirst = [first], skipSecond = [second];
+        foreach(var (excluded, expectedId, expectedHost) in new[] {
+            (skipFirst, second, "second.example.test"), (skipSecond, first, "first.example.test") }) {
+            using var request = new HttpRequestMessage(HttpMethod.Get, LogicalRequest);
+            request.Options.Set(exclusionKey, excluded);
+            using var response = await invoker.SendAsync(request, Cancellation);
+            Assert.Equal(expectedHost, transport.RoutedUri?.Host);
+            Assert.True(request.TryGetSelectedEndpointId(out var actual));
+            Assert.Equal(expectedId, actual);
+        }
+        using var unavailable = new HttpRequestMessage(HttpMethod.Get, LogicalRequest);
+        unavailable.Options.Set(exclusionKey, new HashSet<EndpointId> { first, second });
+        await Assert.ThrowsAsync<HttpRequestException>(() => invoker.SendAsync(unavailable, Cancellation));
+        Assert.Equal(3, contexts);
+        Assert.Equal(2, transport.Calls);
+        Assert.All(pool.Endpoints, endpoint => Assert.Equal(0, endpoint.InFlight));
+        Assert.Equal(first, Assert.Single(skipFirst));
+        Assert.Equal(second, Assert.Single(skipSecond));
+    }
 
     [Fact]
     public async Task HttpClientWithBaseAddressNormalizesTheRelativeRequestBeforeTheAdapter() {
@@ -113,11 +149,6 @@ public sealed class HttpBaseAddressTests {
         public bool TryAcquire(in LoadBalancingContext context, [NotNullWhen(true)] out ILoadBalancerLease<Uri>? lease) {
             SelectionCalls++;
             return _selector.TryAcquire(in context, out lease);
-        }
-
-        public bool TryAcquireExcluding(in LoadBalancingContext context, IReadOnlySet<EndpointId> excluded, [NotNullWhen(true)] out ILoadBalancerLease<Uri>? lease) {
-            SelectionCalls++;
-            return _selector.TryAcquireExcluding(in context, excluded, out lease);
         }
     }
 

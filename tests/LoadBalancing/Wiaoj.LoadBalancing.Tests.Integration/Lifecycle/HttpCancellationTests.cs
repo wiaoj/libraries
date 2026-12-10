@@ -107,13 +107,6 @@ public sealed class HttpCancellationTests {
             AfterAcquire?.Invoke();
             return acquired;
         }
-
-        public bool TryAcquireExcluding(in LoadBalancingContext context, IReadOnlySet<EndpointId> excluded, [NotNullWhen(true)] out ILoadBalancerLease<Uri>? lease) {
-            Calls++;
-            bool acquired = _inner.TryAcquireExcluding(in context, excluded, out lease);
-            AfterAcquire?.Invoke();
-            return acquired;
-        }
     }
 
     private sealed class Transport : HttpMessageHandler {

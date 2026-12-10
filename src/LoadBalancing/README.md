@@ -105,21 +105,26 @@ flowchart TD
 - The pool serializes selection and reservation. An observation can change eligibility while a policy runs, so reservation rechecks the selected backend. Preview never reserves work or promises what a later request will select.
 
 For an application-owned retry, carry a typed set of already attempted endpoint IDs
-and call `ILoadBalancer<T>.TryAcquireExcluding`. Exclusion applies to that call,
-alongside capacity, health and any selector filter. It does not disable endpoints,
-retry work, or fix membership across separate calls. Do not mutate the set while
-selection is running; an empty set behaves like ordinary acquisition.
+in `LoadBalancingContext.Excluded` and call ordinary `ILoadBalancer<T>.TryAcquire`.
+The same context also works with diagnostics and supported preview. Exclusion
+combines with capacity, health and any selector filter. It does not disable
+endpoints, retry work, or fix membership across separate calls. Null or an empty
+set leaves ordinary selection unchanged; no `State` cast or boxing is needed.
+The context retains the set by reference: do not mutate it throughout an operation
+using that context, including asynchronous quota acquisition or shared coalesced
+work. Update an attempt set only between completed attempts.
 
 ```csharp
 HashSet<EndpointId> attempted = [];
-if (roundRobin.TryAcquireExcluding(default, attempted, out var lease))
+if (roundRobin.TryAcquire(new() { Excluded = attempted }, out var lease))
 {
+    EndpointId attemptedId = lease.EndpointId;
     using (lease)
     {
-        attempted.Add(lease.EndpointId);
         // Run the real operation before reporting its actual outcome.
         // lease.TryRecordObservation(EndpointObservation.Responded);
     }
+    attempted.Add(attemptedId);
 }
 ```
 
@@ -127,6 +132,14 @@ if (roundRobin.TryAcquireExcluding(default, attempted, out var lease))
 it returns false when observation is unsupported, disabled, already recorded, or
 the lease has been released. Record only a real backend result before release.
 The HTTP adapter already records its classified outcomes automatically.
+
+HTTP `ContextFactory` forwards `Excluded` with the request's selection context.
+The quota adapter combines it with candidates denied by its own quota checks;
+caller-excluded endpoints alone produce `NoEligibleEndpoint`, not `QuotaDenied`.
+For coalescing, derive exclusions in the context factory from the shared work key.
+All waiters for that key join one physical operation and its selection; exclusions
+are not a separate per-waiter routing guarantee. Include routing requirements in
+key equality whenever they affect whether work can be shared.
 
 ### Capacity, refresh, and drain
 

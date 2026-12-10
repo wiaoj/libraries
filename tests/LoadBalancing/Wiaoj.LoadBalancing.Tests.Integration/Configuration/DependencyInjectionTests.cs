@@ -452,11 +452,6 @@ public sealed class DependencyInjectionTests {
             lease = null;
             return false;
         }
-
-        public bool TryAcquireExcluding(in LoadBalancingContext context, IReadOnlySet<EndpointId> excluded, [NotNullWhen(true)] out ILoadBalancerLease<T>? lease) {
-            lease = null;
-            return false;
-        }
     }
 
     private static ILoadBalancerLease<string> Acquire(ILoadBalancer<string> selector) {

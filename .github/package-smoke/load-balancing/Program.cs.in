@@ -30,8 +30,8 @@ await monitor.StartAsync(CancellationToken.None);
 try {
     await clock.RoundCompleted.Task.WaitAsync(TimeSpan.FromSeconds(5));
     var selector = provider.GetRequiredService<ILoadBalancer<string>>();
-    if(selector.TryAcquireExcluding(default, new HashSet<EndpointId> { id }, out _) ||
-        !selector.TryAcquireExcluding(default, new HashSet<EndpointId>(), out var lease))
+    if(selector.TryAcquire(new() { Excluded = new HashSet<EndpointId> { id } }, out _) ||
+        !selector.TryAcquire(new() { Excluded = new HashSet<EndpointId>() }, out var lease))
         throw new InvalidOperationException("Public exclusion contract failed.");
     using(lease) {
         if(!lease.TryRecordObservation(EndpointObservation.Responded))

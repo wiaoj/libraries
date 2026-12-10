@@ -40,7 +40,7 @@ internal sealed class EndpointRateLimitedLoadBalancer<T> : IEndpointRateLimitedL
         // Eligibility is checked afresh before reserving every distinct candidate.
         for(int attempt = 0; attempt < snapshot.Count; attempt++) {
             cancellationToken.ThrowIfCancellationRequested();
-            if(!_selector.TryAcquireExcluding(in context, snapshot, denied, out var lease, out var decision)) {
+            if(!_selector.TryAcquireFromSnapshot(in context, snapshot, denied, out var lease, out var decision)) {
                 if(decision.Reason is not LoadBalancingDecisionReason.NoEligibleBackends)
                     return EndpointQuotaResult<T>.NoEligibleEndpoint();
                 break;
