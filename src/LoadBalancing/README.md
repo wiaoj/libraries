@@ -291,6 +291,10 @@ flowchart LR
 
 Inject `IEndpointPool<T>` for management and `ILoadBalancer<T>` for selection. The concrete pool is also available for explicit composition. Repeating a complete package registration is a no-op: the first configuration, operation, and singleton lifetimes win. Partial or competing unkeyed closed registrations throw before any descriptors are added. Keyed services and open-generic fallbacks can coexist; the package guarantees its single unkeyed closed resolution, not the contents of service enumerations. Do not append competing registrations afterwards. Pool registration starts no readiness monitor and adds no HTTP handler. Add the HealthChecks monitor extension explicitly for host-managed readiness. For an executor, explicitly use `AddCoalescingExecutor` and inject `ICoalescingExecutor<TKey, TResult>`. Dispose the provider asynchronously when it owns an executor.
 
+The definition overloads of `AddPool` and `AddKeyedPool` snapshot an enumerable at registration. Use the `sp => ...` overload if initial definitions need DI services: it snapshots the returned sequence when the pool singleton is first resolved. Explicit pool and selector settings are still captured at registration. The policy factory already receives the provider.
+
+To report the backend outcome from coalesced work, use the `sp => (lease, key, token) => ...` overload of `AddCoalescingExecutor` or `AddKeyedCoalescingExecutor`. The provider-owned singleton resolves the operation factory once on activation. The operation borrows the lease for its duration; do not dispose or retain it. Complete and buffer any result that cannot safely be shared between callers. All DI executor registrations use a registered unkeyed `TimeProvider` for coalesced deadlines, or `TimeProvider.System` if none is registered; this does not change the pool or selector clock.
+
 When a caller needs the reason from the **same acquisition attempt**, inject the
 optional `ILoadBalancerDiagnostics<T>` interface. Both DI contracts resolve the
 same selector and use the same pool, including for keyed registrations. Existing
