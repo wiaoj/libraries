@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+using System.Reflection;
 using Wiaoj.LoadBalancing.Policies;
 using Xunit;
 
@@ -295,6 +296,87 @@ public sealed class CoalescingExecutorTests {
             release.TrySetResult();
             await executor.DisposeAsync().AsTask().WaitAsync(Cancellation);
         }
+    }
+
+    [Fact]
+    public async Task ShutdownWinsSettlementWhileLinkedCancellationCallbacksAreBlocked() {
+        using var parent = new Activity("shutdown-propagation-test").SetIdFormat(ActivityIdFormat.W3C).Start();
+        var stopped = new TaskCompletionSource<Activity>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var activities = new ActivityListener {
+            ShouldListenTo = static source => source.Name == "Wiaoj.LoadBalancing",
+            Sample = (ref ActivityCreationOptions<ActivityContext> options) => options.Parent.TraceId == parent.TraceId
+                ? ActivitySamplingResult.AllData : ActivitySamplingResult.None,
+            ActivityStopped = activity => {
+                if(activity.TraceId == parent.TraceId && activity.OperationName == "load_balancing.coalesced_work")
+                    stopped.TrySetResult(activity);
+            }
+        };
+        ActivitySource.AddActivityListener(activities);
+        var load = new CountingBalancer();
+        var entered = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource release = NewSignal();
+        TaskCompletionSource callbackEntered = NewSignal();
+        using var allowPropagation = new ManualResetEventSlim(false);
+        var executor = new CoalescingExecutor<int, string, int>(load, async (_, key, token) => {
+            entered.TrySetResult(token);
+            await release.Task;
+            return key;
+        }, 1, LongTimeout);
+        Task<CoalescingResult<int>> first = executor.ExecuteAsync(7, CancellationToken.None);
+        CancellationToken linkedOwner = await entered.Task.WaitAsync(Cancellation);
+        Task<CoalescingResult<int>> joined = executor.ExecuteAsync(7, CancellationToken.None);
+        Assert.Same(first, joined);
+
+        // Test-only access: register last so this callback blocks the pending linked-token
+        // callback in CancelAsync's LIFO dispatch, without delaying the root request flag.
+        var rootShutdown = (CancellationTokenSource)typeof(CoalescingExecutor<int, string, int>)
+            .GetField("_shutdown", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(executor)!;
+        using var blockPropagation = rootShutdown.Token.Register(() => {
+            callbackEntered.TrySetResult();
+            allowPropagation.Wait(Cancellation);
+        });
+        Task shutdown = executor.DisposeAsync().AsTask();
+        try {
+            await callbackEntered.Task.WaitAsync(Cancellation);
+            Assert.True(rootShutdown.IsCancellationRequested);
+            Assert.False(linkedOwner.IsCancellationRequested);
+            Assert.False(first.IsCompleted);
+            Assert.False(shutdown.IsCompleted);
+            Assert.False(stopped.Task.IsCompleted);
+            Assert.Equal(1, load.InFlight);
+            Assert.Same(shutdown, executor.DisposeAsync().AsTask());
+            Assert.Throws<ObjectDisposedException>(() => { _ = executor.ExecuteAsync(8, CancellationToken.None); });
+            release.TrySetResult();
+
+            var firstCanceled = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first.WaitAsync(Cancellation));
+            var joinedCanceled = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => joined.WaitAsync(Cancellation));
+            Assert.Equal(rootShutdown.Token, firstCanceled.CancellationToken);
+            Assert.Equal(firstCanceled.CancellationToken, joinedCanceled.CancellationToken);
+            Assert.True(firstCanceled.CancellationToken.IsCancellationRequested);
+            Assert.Equal(0, load.InFlight);
+            Assert.False(shutdown.IsCompleted);
+            var work = await stopped.Task.WaitAsync(Cancellation);
+            Assert.Equal("Stopped", work.GetTagItem("load_balancing.outcome"));
+            Assert.Equal("shutdown", work.GetTagItem("load_balancing.cancellation_reason"));
+        } finally {
+            release.TrySetResult();
+            allowPropagation.Set();
+            await executor.DisposeAsync().AsTask().WaitAsync(Cancellation);
+        }
+        Assert.Equal(0, load.InFlight);
+    }
+
+    [Fact]
+    public async Task ShutdownDoesNotRetroactivelyCancelAPublishedResult() {
+        var load = new CountingBalancer();
+        var executor = new CoalescingExecutor<int, string, int>(load,
+            (_, key, _) => ValueTask.FromResult(key), 1, LongTimeout);
+        Task<CoalescingResult<int>> published = executor.ExecuteAsync(7, Cancellation);
+        Assert.Equal(7, (await published.WaitAsync(Cancellation)).Value);
+        await executor.DisposeAsync().AsTask().WaitAsync(Cancellation);
+        Assert.True(published.IsCompletedSuccessfully);
+        Assert.Equal(7, (await published).Value);
+        Assert.Equal(0, load.InFlight);
     }
 
     [Fact]

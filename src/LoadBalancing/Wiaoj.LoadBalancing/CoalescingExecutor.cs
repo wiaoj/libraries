@@ -149,6 +149,13 @@ public sealed class CoalescingExecutor<TKey, TEndpoint, TResult> : ICoalescingEx
 
         bool drained;
         using(_gate.EnterScope()) {
+            // Closing admission and publishing a result share this gate. The root
+            // request is already marked even if CancelAsync's linked callbacks lag.
+            if(_stopping) {
+                failure = new OperationCanceledException(_shutdown.Token);
+                outcome = CoalescingTelemetryEvent.Stopped;
+                cancellationReason = "shutdown";
+            }
             _active.Remove(key);
             // The dictionary and published outcome transition together. Asynchronous
             // continuations ensure no waiter code runs under this gate.
@@ -200,24 +207,32 @@ public sealed class CoalescingExecutor<TKey, TEndpoint, TResult> : ICoalescingEx
     /// <summary>Stops admission, cancels owned operations, and waits for all leases to be released.</summary>
     public ValueTask DisposeAsync() {
         bool drained;
+        Task cancellation;
         using(_gate.EnterScope()) {
             if(_stopping)
                 return new ValueTask(_closed.Task);
 
             _stopping = true;
             drained = _active.Count == 0;
+            // CancelAsync marks the root request synchronously and schedules callbacks
+            // asynchronously. Start it before settlement can observe _stopping.
+            try {
+                cancellation = _shutdown.CancelAsync();
+            } catch(Exception error) {
+                cancellation = Task.FromException(error);
+            }
         }
 
         if(drained)
             _drained.TrySetResult();
-        _ = ShutdownAsync();
+        _ = ShutdownAsync(cancellation);
         return new ValueTask(_closed.Task);
     }
 
-    private async Task ShutdownAsync() {
+    private async Task ShutdownAsync(Task cancellation) {
         Exception? failure = null;
         try {
-            await _shutdown.CancelAsync().ConfigureAwait(false);
+            await cancellation.ConfigureAwait(false);
         } catch(Exception error) {
             failure = error;
         }
