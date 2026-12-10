@@ -113,7 +113,7 @@ public static partial class LoadBalancingBuilderExtensions {
         if(HasCompleteRegistration<ICoalescingExecutor<TKey, TResult>>(services, serviceKey, typeof(TEndpoint)))
             return builder;
 
-        if(operationFactory is null) throw new ArgumentNullException(operationParameter);
+        Preca.ThrowIfNull(operationFactory, operationParameter, static parameter => new ArgumentNullException(parameter));
         Preca.ThrowIfNull(contextFactory);
         AddRegistration<ICoalescingExecutor<TKey, TResult>>(services, serviceKey, typeof(TEndpoint),
             Singleton<ICoalescingExecutor<TKey, TResult>>(serviceKey, provider => {

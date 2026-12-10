@@ -48,7 +48,7 @@ public sealed class CoalescingExecutor<TKey, TEndpoint, TResult> : ICoalescingEx
     internal CoalescingExecutor(ILoadBalancer<TEndpoint> loadBalancer,
         Func<TEndpoint, TKey, CancellationToken, ValueTask<TResult>> operation, int maxConcurrentKeys, TimeSpan timeout,
         TimeProvider timeProvider, Func<TKey, LoadBalancingContext> contextFactory, ILogger logger)
-        : this(loadBalancer, AsLeaseOperation(operation), maxConcurrentKeys, timeout, timeProvider, contextFactory, logger) {
+        : this(ValidateLoadBalancer(loadBalancer), AsLeaseOperation(operation), maxConcurrentKeys, timeout, timeProvider, contextFactory, logger) {
     }
 
     private CoalescingExecutor(ILoadBalancer<TEndpoint> loadBalancer,
@@ -83,6 +83,11 @@ public sealed class CoalescingExecutor<TKey, TEndpoint, TResult> : ICoalescingEx
         Func<TEndpoint, TKey, CancellationToken, ValueTask<TResult>> operation) {
         Preca.ThrowIfNull(operation);
         return (lease, key, token) => operation(lease.Endpoint, key, token);
+    }
+
+    private static ILoadBalancer<TEndpoint> ValidateLoadBalancer(ILoadBalancer<TEndpoint> loadBalancer) {
+        Preca.ThrowIfNull(loadBalancer);
+        return loadBalancer;
     }
 
     /// <summary>

@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using Wiaoj.LoadBalancing.Policies;
+using Wiaoj.Preconditions.Exceptions;
 using Xunit;
 
 namespace Wiaoj.LoadBalancing.Tests.Unit.Acquisition;
@@ -11,6 +12,25 @@ namespace Wiaoj.LoadBalancing.Tests.Unit.Acquisition;
 public sealed class CoalescingExecutorTests {
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
     private static readonly TimeSpan LongTimeout = TimeSpan.FromMinutes(1);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ConstructorValidatesLoadBalancerBeforeNullOperation(bool explicitContext) {
+        var error = Assert.Throws<PrecaArgumentNullException>(() => {
+            _ = explicitContext
+                ? new CoalescingExecutor<int, string, string>(null!, null!, 0, TimeSpan.Zero, null!)
+                : new CoalescingExecutor<int, string, string>(null!, null!, 0, TimeSpan.Zero);
+        });
+        Assert.Equal("loadBalancer", error.ParamName);
+    }
+
+    [Fact]
+    public void ConstructorValidatesOperationBeforeContextCapacityAndTimeout() {
+        var error = Assert.Throws<PrecaArgumentNullException>(() =>
+            new CoalescingExecutor<int, string, string>(new CountingBalancer(), null!, 0, TimeSpan.Zero, null!));
+        Assert.Equal("operation", error.ParamName);
+    }
 
     [Fact]
     public async Task ContextFactoryExclusionsApplyOncePerSharedOperationKey() {

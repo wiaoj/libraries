@@ -27,7 +27,33 @@ services.AddLoadBalancing(builder =>
 services.AddHttpClient(clientName)
     .ConfigurePrimaryHttpMessageHandler(() => new InProcessTransport())
     .AddLoadBalancedHandler(poolKey);
-using var provider = services.BuildServiceProvider();
+// Compile and run provider-backed definitions and an explicitly typed nested lease operation.
+int definitionFactories = 0, operationFactories = 0;
+services.AddSingleton(new Uri("http://factory.test/"));
+services.AddLoadBalancing(builder => {
+    builder.AddPool<Uri>(sp => {
+        definitionFactories++;
+        return [new(id, sp.GetRequiredService<Uri>())];
+    }, _ => new RoundRobinPolicy<Uri>(), settings => settings.Pool = new() { TrackLatency = true });
+    builder.AddCoalescingExecutor<string, Uri, string>(sp => {
+        operationFactories++;
+        var expected = sp.GetRequiredService<Uri>();
+        return (lease, key, _) => {
+            if(lease.Endpoint != expected || lease.State.InFlight != 1 ||
+                !lease.TryRecordObservation(EndpointObservation.Responded))
+                throw new InvalidOperationException("Factory operation lost its borrowed lease.");
+            return ValueTask.FromResult(new Uri(lease.Endpoint, key).AbsoluteUri);
+        };
+    }, 1, TimeSpan.FromSeconds(1));
+});
+if(definitionFactories != 0 || operationFactories != 0)
+    throw new InvalidOperationException("Factories ran before provider activation.");
+await using var provider = services.BuildServiceProvider();
+var executor = provider.GetRequiredService<ICoalescingExecutor<string, string>>();
+if((await executor.ExecuteAsync("buffered")).Value != "http://factory.test/buffered" ||
+    definitionFactories != 1 || operationFactories != 1 ||
+    provider.GetRequiredService<IEndpointPool<Uri>>().Endpoints.Single().InFlight != 0)
+    throw new InvalidOperationException("Provider-backed factory consumption failed.");
 var monitor = provider.GetRequiredService<IHostedService>();
 await monitor.StartAsync(CancellationToken.None);
 try {
@@ -78,7 +104,7 @@ if(response.StatusCode != HttpStatusCode.NoContent || pool.Endpoints.Single().In
     typeof(IEndpointRateLimitedLoadBalancer<Uri>).Assembly.GetName().Name?.EndsWith(".RateLimiting", StringComparison.Ordinal) != true)
     throw new InvalidOperationException("Candidate package consumption failed.");
 
-Console.WriteLine("External package consumer verified hosted readiness, exclusion, observation, quota activity and HTTP routing without network traffic.");
+Console.WriteLine("External package consumer verified factories, coalescing, hosted readiness, exclusion, observation, quota activity and HTTP routing without network traffic.");
 
 sealed class RoundClock : TimeProvider {
     public TaskCompletionSource RoundCompleted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
