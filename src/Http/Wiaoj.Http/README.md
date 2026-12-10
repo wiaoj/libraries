@@ -25,6 +25,7 @@ var links = LinkHeader.Create(HttpLink.Create("/items?page=2", "next"));
 | Conditional headers and protocol evaluation | `HttpPreconditions`, `HttpRepresentation` |
 | Retry hints and monotonic countdowns | `RetryAfter` |
 | Authentication challenge reading and editing | `AuthenticationChallenges` |
+| Fetch Metadata request fields | `FetchMetadataHeaderReader` |
 
 ## One result union
 
@@ -71,6 +72,43 @@ var updated = cache with { MaxAge = 120 }; // keeps qualified private and custom
 `Directives` retains ordered extensions, quoted values, field-qualified directives, and durations exceeding Int32. The nullable integer convenience properties represent Int32 seconds; use `ReadDuration` to distinguish an absent duration from one outside a typed range. An unrepresentable duration reports `Unsupported` without discarding its text. `WithDirective` replaces a named directive; `WithoutDirective` removes it. Known init properties replace only their own directives, retaining other metadata. Setting visibility replaces either public/private form.
 
 Factories accept seconds or whole-second `TimeSpan` values. `Private()` selects private visibility without adding must-revalidate; request that directive explicitly. New typed policies use stable formatting and no-store precedence. Parsed values retain the full directive list; canonical output preserves semantics rather than original whitespace, quoting, or casing. Contradictory supported directives and malformed numeric values are rejected.
+
+## Fetch Metadata
+
+`FetchMetadataHeaderReader` reads raw HTTP field values after the transport has split header names
+from values. It does not parse an entire request. Pass `null` for a missing field and preserve
+each line for a present field; do not take the first value or split on commas.
+
+```csharp
+var limits = new HttpInputLimits(maxCharacters: 128, maxItems: 1);
+var site = FetchMetadataHeaderReader.ReadSite(["same-origin"], limits);
+var mode = FetchMetadataHeaderReader.ReadMode(["navigate"], limits);
+var destination = FetchMetadataHeaderReader.ReadDestination(["document"], limits);
+var user = FetchMetadataHeaderReader.ReadUser(["?1"], limits);
+
+if (site is HttpSuccess<FetchSite>(var relationship)) {
+    Console.WriteLine(relationship); // SameOrigin
+}
+```
+
+| Field | Typed result |
+| --- | --- |
+| `Sec-Fetch-Site` | `FetchSite` (including the explicit `none` token) |
+| `Sec-Fetch-Mode` | `FetchMode` |
+| `Sec-Fetch-Dest` | `FetchDestination` (the `empty` token is a value, not an empty field) |
+| `Sec-Fetch-User` | `bool`: `?1` is true, `?0` is false. The browser send algorithm emits only `?1` or omits the field. |
+
+All four readers return `HttpResult<T>`. A missing field returns `HttpAbsent`; present-empty, repeated, comma-joined, or malformed values
+return `HttpInvalid`. For the three token fields, a syntactically valid but unrecognized token
+returns `HttpUnsupported`. Known tokens are case-sensitive. HTTP OWS (space and tab) is accepted
+at the edges only. Limits apply to raw characters (before trimming) and raw field lines, per
+header; when exceeded, the result is `HttpLimitExceeded`. Omitted or null limits use `HttpInputLimits.Unlimited`. A missing `Sec-Fetch-User` is `HttpAbsent`,
+while `?0` is `HttpSuccess<bool>(false)`. These results describe wire values,
+not browser identity, trust, or an authorization decision.
+
+References: [Fetch Metadata §2](https://www.w3.org/TR/fetch-metadata/#headers),
+[Fetch request modes and destinations](https://fetch.spec.whatwg.org/#requests),
+and [RFC 9651](https://www.rfc-editor.org/rfc/rfc9651.html).
 
 ## Conditional requests
 

@@ -53,6 +53,29 @@ Negotiation returns `HttpResult<string>`, using `HttpSuccess<string>`, `HttpNotA
 
 `ReadPreconditions` returns a raw struct view for `HttpPreconditions.Evaluate`. It preserves repeated lines and present-empty fields without joining them. Do not mutate backing header values during evaluation.
 
+## Read Fetch Metadata request headers
+
+The adapter reads `HttpContext.Request.Headers` without combining repeated lines and delegates
+to the [core Fetch Metadata readers](../Wiaoj.Http/README.md#fetch-metadata). No DI registration
+or middleware is required.
+
+```csharp
+using Wiaoj.Http;
+using Wiaoj.Http.AspNetCore;
+
+var headers = context.Request.Headers;
+var limits = new HttpInputLimits(maxCharacters: 128, maxItems: 1);
+var site = headers.ReadFetchSite(limits);
+var mode = headers.ReadFetchMode(limits);
+var destination = headers.ReadFetchDestination(limits);
+var user = headers.ReadFetchUser(limits);
+```
+
+Omitted or null limits use `HttpInputLimits.Unlimited`. Each reader returns `HttpResult<T>`; match
+`HttpSuccess<T>` or use `TryGetValue` before reading `Value`. In particular, an absent `Sec-Fetch-User`
+is `HttpAbsent`, while `?0` is `HttpSuccess<bool>(false)`.
+The adapter does not authorize requests.
+
 ## Query and URI
 
 | Input/intent | API |

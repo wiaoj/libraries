@@ -25,12 +25,14 @@ This revision intentionally breaks source compatibility. There are no obsolete p
 | Header writers and readers | Existing adapters with new value/result types | Replace/append rules, validation before mutation, raw repeated-line reading |
 | RetryAfter | Union-backed Read plus existing conveniences | Delta/date hints, explicit read failures, zero delay, monotonic countdown, rounded/clamped output |
 | AuthenticationChallenges | Existing helpers plus Parse/Read | Scheme boundaries, token68, ordered parameters, raw-preserving edits and bounded reading |
+| Fetch Metadata HttpHeaderReadResult<T> readers | FetchMetadataHeaderReader / ReadFetchSite, ReadFetchMode, ReadFetchDestination, ReadFetchUser | HttpResult<T> cases, raw singleton fields, strict grammar, bounded work and successful false distinct from absence |
 
 ## Intentional contract changes
 
 - Vary Parse uses the same strict read contract as TryParse/Read; absent or malformed input throws. Use Empty or Merge for explicit construction/merging.
 - Structured reads, negotiation and conditional evaluation share HttpResult<T>. Public Try methods return bool. Default union contents are null/uninitialized; missing fields produce an explicit HttpAbsent. Use case patterns and include a null arm when defaults can reach a switch.
 - HttpSuccess<T> carries a non-null value and tolerant-read diagnostics. IsSuccess and typed Value/TryGetValue remain conveniences; compiler provider HasValue means any non-null union case, including failure.
+- Fetch Metadata reads return HttpSuccess<T> with a FetchSite, FetchMode, FetchDestination or bool payload, or explicit HttpAbsent/HttpInvalid/HttpUnsupported/HttpLimitExceeded cases. Sec-Fetch-User ?0 is a successful false; a missing field is HttpAbsent. Adapters preserve raw physical lines and make no access-policy decision.
 - Optional configuration is allowed. Null optional configuration selects documented defaults; nullable HTTP metadata still represents missing data.
 - Public primitive construction uses concise factories/init properties instead of the nine-argument cache constructor.
 - CacheControl.Private selects visibility without implicitly adding must-revalidate. Set MustRevalidate explicitly when desired.

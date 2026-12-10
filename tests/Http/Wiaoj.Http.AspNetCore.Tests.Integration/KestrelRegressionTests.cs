@@ -252,6 +252,38 @@ public sealed class KestrelRegressionTests(ITestOutputHelper output) {
         Assert.Empty(await response.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
         Assert.Null(response.Headers.ETag);
     }
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Fetch_metadata_reader_preserves_the_request_header_contract_over_real_http(bool http2) {
+        await using var server = await Server.Start(http2);
+
+        using var valid = server.Request("GET", "/fetch-metadata");
+        Assert.True(valid.Headers.TryAddWithoutValidation("Sec-Fetch-Site", "same-origin"));
+        Assert.True(valid.Headers.TryAddWithoutValidation("Sec-Fetch-Mode", "navigate"));
+        Assert.True(valid.Headers.TryAddWithoutValidation("Sec-Fetch-Dest", "document"));
+        Assert.True(valid.Headers.TryAddWithoutValidation("Sec-Fetch-User", "?1"));
+        await AssertResult(valid, "Success:SameOrigin|Success:Navigate|Success:Document|Success:True");
+
+        using var falseUser = server.Request("GET", "/fetch-metadata");
+        Assert.True(falseUser.Headers.TryAddWithoutValidation("Sec-Fetch-User", "?0"));
+        await AssertResult(falseUser, "Absent|Absent|Absent|Success:False");
+
+        using var mixed = server.Request("GET", "/fetch-metadata");
+        Assert.True(mixed.Headers.TryAddWithoutValidation("Sec-Fetch-Site", new[] { "none", "none" }));
+        Assert.True(mixed.Headers.TryAddWithoutValidation("Sec-Fetch-Mode", "future-mode"));
+        Assert.True(mixed.Headers.TryAddWithoutValidation("Sec-Fetch-Dest", ""));
+        await AssertResult(mixed, "Invalid|Unsupported|Invalid|Absent");
+
+        async Task AssertResult(HttpRequestMessage request, string expected) {
+            var ct = TestContext.Current.CancellationToken;
+            using var response = await server.Client.SendAsync(request, ct);
+            Assert.Equal(http2 ? 2 : 1, response.Version.Major);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal(expected, await response.Content.ReadAsStringAsync(ct));
+        }
+    }
+
     private sealed class Server(WebApplication app, HttpClient client, bool http2) : IAsyncDisposable {
         internal static readonly string Payload = new('x',8192);
         internal HttpClient Client => client;
@@ -289,6 +321,23 @@ public sealed class KestrelRegressionTests(ITestOutputHelper output) {
                     }
                     if(HttpMethods.IsGet(context.Request.Method)) await context.Response.WriteAsync(Payload, context.RequestAborted);
                     return;
+                }
+                if(context.Request.Path == "/fetch-metadata") {
+                    var headers = context.Request.Headers;
+                    string result = $"{Describe(headers.ReadFetchSite())}|{Describe(headers.ReadFetchMode())}|"
+                        + $"{Describe(headers.ReadFetchDestination())}|{Describe(headers.ReadFetchUser())}";
+                    await context.Response.WriteAsync(result, context.RequestAborted);
+                    return;
+
+                    static string Describe<T>(HttpResult<T> value) where T : notnull => value switch {
+                        HttpSuccess<T>(var parsed) => $"Success:{parsed}",
+                        HttpAbsent => "Absent",
+                        HttpInvalid => "Invalid",
+                        HttpUnsupported => "Unsupported",
+                        HttpLimitExceeded => "LimitExceeded",
+                        HttpNotAcceptable => "NotAcceptable",
+                        null => throw new InvalidOperationException("Uninitialized read result.")
+                    };
                 }
                 if(context.Request.Path == "/typed") {
                     var languages = AcceptLanguageParser.Parse(context.Request.Headers.AcceptLanguage.ToString());
