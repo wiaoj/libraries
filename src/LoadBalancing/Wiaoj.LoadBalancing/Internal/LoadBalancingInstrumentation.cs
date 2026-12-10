@@ -56,12 +56,13 @@ internal static partial class LoadBalancingInstrumentation {
         try {
             activity?.SetTag("load_balancing.outcome", reason);
             activity?.SetTag("load_balancing.eligible", decision.Eligible);
+            activity?.SetTag("load_balancing.excluded", decision.Excluded);
             if(internalInvariantFailure) {
                 activity?.SetStatus(ActivityStatusCode.Error);
                 if(logger != NullLogger.Instance)
                     SelectionInvariantFailed(logger);
             } else if(logger != NullLogger.Instance) {
-                SelectionDecision(logger, reason, decision.Eligible);
+                SelectionDecision(logger, reason, decision.Eligible, decision.Excluded);
             }
         } catch(Exception) {
             // Diagnostics have no effect on admission or on lease ownership.
@@ -74,6 +75,7 @@ internal static partial class LoadBalancingInstrumentation {
         Count(Exclusions, decision.Cooling, "reason", "cooling");
         Count(Exclusions, decision.Unready, "reason", "unready");
         Count(Exclusions, decision.Filtered, "reason", "filtered");
+        Count(Exclusions, decision.Excluded, "reason", "caller");
     }
 
     internal static void IncrementActive() => Interlocked.Increment(ref _activeLeaseCount);
@@ -132,8 +134,8 @@ internal static partial class LoadBalancingInstrumentation {
         } catch(Exception) { }
     }
 
-    [LoggerMessage(2100, LogLevel.Debug, "Load-balancing selection returned {Reason} with {Eligible} eligible endpoints.")]
-    private static partial void SelectionDecision(ILogger logger, string reason, int eligible);
+    [LoggerMessage(2100, LogLevel.Debug, "Load-balancing selection returned {Reason} with {Eligible} eligible endpoints and {Excluded} endpoints excluded by the caller.")]
+    private static partial void SelectionDecision(ILogger logger, string reason, int eligible, int excluded);
 
     [LoggerMessage(2101, LogLevel.Information, "Load-balancing endpoint state changed: {Transition}.")]
     private static partial void EndpointStateChanged(ILogger logger, string transition);

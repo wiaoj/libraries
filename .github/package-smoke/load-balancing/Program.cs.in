@@ -31,7 +31,9 @@ await monitor.StartAsync(CancellationToken.None);
 try {
     await clock.RoundCompleted.Task.WaitAsync(TimeSpan.FromSeconds(5));
     var selector = provider.GetRequiredService<ILoadBalancer<string>>();
-    if(selector.TryAcquire(new() { Excluded = ImmutableHashSet.Create(id) }, out _) ||
+    var diagnostics = provider.GetRequiredService<ILoadBalancerDiagnostics<string>>();
+    if(diagnostics.TryAcquire(new() { Excluded = ImmutableHashSet.Create(id) }, out _, out var excluded) ||
+        excluded.Reason != LoadBalancingDecisionReason.NoEligibleBackends || excluded.Excluded != 1 ||
         !selector.TryAcquire(new() { Excluded = ImmutableHashSet<EndpointId>.Empty }, out var lease))
         throw new InvalidOperationException("Public exclusion contract failed.");
     using(lease) {

@@ -313,6 +313,14 @@ using (lease)
 `diagnostics.Preview(default)` is a separate observation without a reservation.
 It is not a way to recover the reason from an earlier attempt.
 
+`NoBackends` means the pool is empty. `NoEligibleBackends` means registrations
+exist but none can be selected. `decision.Excluded` reports how many current
+registrations matched `context.Excluded`, so a caller can distinguish deliberate
+exclusion from capacity, health, administrative or filter rejections. It is also
+available in supported preview. Caller exclusions are counted first, once per
+registration; unknown IDs and the quota adapter's internal fallback exclusions
+are not included in this count.
+
 ### Separate pools with keyed DI
 
 Supply a DI service key when multiple pool/selector pairs use the same endpoint type. The key can be a string, an enum member such as `PoolKey.Orders`, or another non-null object with stable equality.
@@ -465,7 +473,7 @@ The library does not configure an exporter or open a network connection. Provide
 
 | Event ID | Category | Level | Bounded fields |
 | --- | --- | --- | --- |
-| 2100 | [`Wiaoj.LoadBalancing`](Wiaoj.LoadBalancing/README.md) | Debug | Selection reason and eligible count. Preview does not emit attempts. |
+| 2100 | [`Wiaoj.LoadBalancing`](Wiaoj.LoadBalancing/README.md) | Debug | Selection reason, eligible count and caller-excluded count. Preview does not emit attempts. |
 | 2101 | [`Wiaoj.LoadBalancing`](Wiaoj.LoadBalancing/README.md) | Information | Configuration applied, enable/disable, drain start, readiness established, cooldown recovery, or warm-up start. |
 | 2102 | [`Wiaoj.LoadBalancing`](Wiaoj.LoadBalancing/README.md) | Warning | Ready → unready or entry into cooldown. Initial unready and repeated rejections do not warn. |
 | 2103 | [`Wiaoj.LoadBalancing`](Wiaoj.LoadBalancing/README.md) | Debug | Owner start, join, capacity, waiter cancellation, success, no backend, owner timeout, stop, or operation failure. |
@@ -478,7 +486,7 @@ Expected absence of a backend, upstream failures, timeouts, and cancellation are
 | Instrument (prefix `wiaoj.load_balancing.`) | Type / unit | Attributes |
 | --- | --- | --- |
 | `selection.attempts` | Counter / attempts | `reason`: fixed selection outcome |
-| `selection.exclusions` | Counter / endpoints | `reason`: disabled, draining, saturated, cooling, unready, filtered |
+| `selection.exclusions` | Counter / endpoints | `reason`: disabled, draining, saturated, cooling, unready, filtered, caller |
 | `leases.active` | Gauge / leases | None; process-wide held library leases |
 | `leases.events` | Counter / leases | `event`: reserved or released, once per lease |
 | `leases.duration` | Histogram / seconds | None; lease acquisition to release (including body lifetime only when configured) |
@@ -487,6 +495,11 @@ Expected absence of a backend, upstream failures, timeouts, and cancellation are
 | `http.attempts` | Counter / attempts | `outcome`: the same fixed HTTP outcomes listed above |
 
 `load_balancing.select` is an internal decision span. Only the coalescing owner creates a `load_balancing.coalesced_work` span, and its selection is a child. Joining produces no additional backend attempt or span; a join log follows the caller's ambient context. The HTTP adapter does not duplicate the host's outbound HTTP span. Logs inherit trace and span identifiers when present. The library does not put endpoint IDs, URIs, query/body text, DI keys, work keys, tenant IDs, or credentials in its diagnostic events.
+
+Selection spans expose the numeric `load_balancing.eligible` and
+`load_balancing.excluded` counts; debug event 2100 includes both counts.
+The `caller` exclusion metric counts matching registrations per real selection
+attempt. Preview returns diagnostics without emitting selection telemetry.
 
 ### Verify local OTLP on Windows
 

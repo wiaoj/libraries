@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Net;
@@ -19,6 +20,46 @@ public sealed class TelemetryTests {
     private const string HttpName = "Wiaoj.LoadBalancing.Http";
     private const string PrivateText = "never-export-fixture-private";
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public void CallerExclusionCountsReachLogsTracesAndMetricsWithoutExportingIds() {
+        using var capture = new Capture();
+        var services = new ServiceCollection();
+        services.AddSingleton<ILoggerFactory>(capture);
+        EndpointId id = EndpointId.From(PrivateText);
+        services.AddLoadBalancing(builder => builder.AddPool<string>([new(id, PrivateText)],
+            _ => new RendezvousHashPolicy<string>()));
+        using var provider = services.BuildServiceProvider();
+        var selector = provider.GetRequiredService<ILoadBalancerDiagnostics<string>>();
+        LoadBalancingContext context = new() { SessionKey = PrivateText, Excluded = ImmutableHashSet.Create(id) };
+
+        Assert.Equal(1, selector.Preview(context).Excluded);
+        Assert.Empty(capture.Spans);
+        Assert.Empty(capture.Logs);
+        Assert.Empty(capture.Measurements);
+        Assert.False(selector.TryAcquire(context, out _, out var excluded));
+        Assert.Equal(1, excluded.Excluded);
+        Activity span = Assert.Single(capture.Spans);
+        Assert.Equal(1, span.GetTagItem("load_balancing.excluded"));
+        var log = Assert.Single(capture.Logs);
+        Assert.Equal(2100, log.Event.Id);
+        Assert.Contains("NoEligibleBackends", log.Message);
+        Assert.Contains("1 endpoints excluded by the caller", log.Message);
+        Assert.Equal(1, capture.Sum("selection.exclusions", "caller"));
+
+        provider.GetRequiredService<IEndpointPool<string>>().UpdateEndpoints([]);
+        Assert.False(selector.TryAcquire(context, out _, out var empty));
+        Assert.Equal(LoadBalancingDecisionReason.NoBackends, empty.Reason);
+        Assert.Equal(0, empty.Excluded);
+        var emptyLog = Assert.Single(capture.Logs, record => record.Event.Id == 2100 && record.Message.Contains("NoBackends"));
+        Assert.Contains("0 endpoints excluded by the caller", emptyLog.Message);
+        Assert.Equal(1, capture.Sum("selection.exclusions", "caller"));
+        Assert.Equal(1, capture.Sum("selection.attempts", "NoEligibleBackends"));
+        Assert.Equal(1, capture.Sum("selection.attempts", "NoBackends"));
+        Assert.DoesNotContain(PrivateText, string.Join('|', capture.Logs.Select(record => record.Message)));
+        Assert.DoesNotContain(PrivateText, string.Join('|', capture.Spans.SelectMany(activity => activity.TagObjects).Select(tag => tag.Value)));
+        Assert.DoesNotContain(PrivateText, string.Join('|', capture.Measurements.Select(sample => sample.Tag)));
+    }
 
     [Fact]
     public async Task DiagnosticsReflectRealLeaseCountsOutcomesTransitionsAndTraceCorrelationWithoutSensitiveData() {

@@ -21,6 +21,9 @@ policies, selectors, or leases without choosing a concrete pool.
 - Use `ILoadBalancerDiagnostics<T>` when the selector offers same-attempt
   decision details and optional read-only preview. An ordinary custom
   `ILoadBalancer<T>` need not implement diagnostics.
+- Read `decision.Excluded` for the number of current registrations excluded by
+  the caller's context. An empty pool reports `NoBackends`; a fully excluded pool
+  reports `NoEligibleBackends` with its caller-excluded count.
 - A policy ranks eligible candidates; eligibility, admission, and transport
   remain separate concerns. Use the Core project for the built-in pool.
 
