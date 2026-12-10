@@ -137,7 +137,9 @@ for (int attempt = 0; attempt < 2; attempt++)
 `TryRecordObservation` is an optional-capability helper on `ILoadBalancerLease<T>`;
 it returns false when observation is unsupported, disabled, already recorded, or
 the lease has been released. Record only a real backend result before release.
-The HTTP adapter already records its classified outcomes automatically.
+The HTTP adapter already records its classified outcomes automatically. Undefined
+observation values throw before optional-capability detection, consistently for
+built-in and custom leases.
 
 HTTP `ContextFactory` forwards `Excluded` with the request's selection context.
 The quota adapter combines it with candidates denied by its own quota checks;
@@ -474,18 +476,23 @@ The library does not configure an exporter or open a network connection. Provide
 | Event ID | Category | Level | Bounded fields |
 | --- | --- | --- | --- |
 | 2100 | [`Wiaoj.LoadBalancing`](Wiaoj.LoadBalancing/README.md) | Debug | Selection reason, eligible count and caller-excluded count. Preview does not emit attempts. |
-| 2101 | [`Wiaoj.LoadBalancing`](Wiaoj.LoadBalancing/README.md) | Information | Configuration applied, enable/disable, drain start, readiness established, cooldown recovery, or warm-up start. |
+| 2101 | [`Wiaoj.LoadBalancing`](Wiaoj.LoadBalancing/README.md) | Information | Effective configuration change, enable/disable, drain start, readiness established, cooldown recovery, or warm-up start. Equivalent refresh publishes its snapshot without a transition. |
 | 2102 | [`Wiaoj.LoadBalancing`](Wiaoj.LoadBalancing/README.md) | Warning | Ready → unready or entry into cooldown. Initial unready and repeated rejections do not warn. |
-| 2103 | [`Wiaoj.LoadBalancing`](Wiaoj.LoadBalancing/README.md) | Debug | Owner start, join, capacity, waiter cancellation, success, no backend, owner timeout, stop, or operation failure. |
+| 2103 | [`Wiaoj.LoadBalancing`](Wiaoj.LoadBalancing/README.md) | Debug | Owner start, join, capacity, caller cancellation, success, no backend, deadline, shutdown, operation cancellation or fault. |
 | 2104 | [`Wiaoj.LoadBalancing.Http`](Wiaoj.LoadBalancing.Http/README.md) | Debug | Response, 429, backend failure, unobserved response, cancellation, denial, or local failure. |
-| 1 | Optional readiness monitor logger | Warning | Timeout, transient, configuration, or unexpected probe failure; no original exception. |
+| 1 | Optional readiness monitor logger | Warning | First configuration/unexpected probe failure of each reason per monitor run; no original exception. |
 | 2105 | [`Wiaoj.LoadBalancing`](Wiaoj.LoadBalancing/README.md) | Error | Unexpected invalid index from an internally indexed built-in policy; no external details. |
+| 2106 | [`Wiaoj.LoadBalancing`](Wiaoj.LoadBalancing/README.md) | Debug | Selection fault phase: filter, policy or selection. |
+| 2107 | [`Wiaoj.LoadBalancing`](Wiaoj.LoadBalancing/README.md) | Debug | Final quota outcome, selection attempts, quota denials, presence of retry advice. |
+| 2110 | Optional readiness monitor logger | Debug | Timeout/transient probe failure, or repeated configuration/unexpected failure. |
+| 2111 / 2112 | Optional readiness monitor logger | Information | Monitor acquired its session / finished session cleanup; bounded stop reason. |
+| 2113 | Optional readiness monitor logger | Debug | One completed round: probed, ready, not ready, timeout, transient, configuration, unexpected and discarded counts. |
 
 Expected absence of a backend, upstream failures, timeouts, and cancellation are not library errors. Caller exceptions still reach the caller; library logs do not include the exception object or its raw message.
 
 | Instrument (prefix `wiaoj.load_balancing.`) | Type / unit | Attributes |
 | --- | --- | --- |
-| `selection.attempts` | Counter / attempts | `reason`: fixed selection outcome |
+| `selection.attempts` | Counter / attempts | `reason`: fixed selection outcome, or Faulted for an exception during selection |
 | `selection.exclusions` | Counter / endpoints | `reason`: disabled, draining, saturated, cooling, unready, filtered, caller |
 | `leases.active` | Gauge / leases | None; process-wide held library leases |
 | `leases.events` | Counter / leases | `event`: reserved or released, once per lease |
@@ -496,10 +503,27 @@ Expected absence of a backend, upstream failures, timeouts, and cancellation are
 
 `load_balancing.select` is an internal decision span. Only the coalescing owner creates a `load_balancing.coalesced_work` span, and its selection is a child. Joining produces no additional backend attempt or span; a join log follows the caller's ambient context. The HTTP adapter does not duplicate the host's outbound HTTP span. Logs inherit trace and span identifiers when present. The library does not put endpoint IDs, URIs, query/body text, DI keys, work keys, tenant IDs, or credentials in its diagnostic events.
 
-Selection spans expose the numeric `load_balancing.eligible` and
-`load_balancing.excluded` counts; debug event 2100 includes both counts.
+Selection spans expose numeric `eligible`, `excluded`, `disabled`, `draining`,
+`saturated`, `cooling`, `unready` and `filtered` counts under `load_balancing.*`;
+debug event 2100 includes eligible and caller-excluded counts. A thrown selection
+callback records `outcome=Faulted`, a fixed `failure_phase` and Error span status.
 The `caller` exclusion metric counts matching registrations per real selection
 attempt. Preview returns diagnostics without emitting selection telemetry.
+
+`load_balancing.quota.acquire` is one Internal span for the complete quota call;
+its individual selection spans are children. It reports fixed `outcome`, numeric
+`selection_attempts` / `quota_denials`, `has_retry_after` and optional
+`retry_after_seconds` fields under `load_balancing.*`. Quota rejection and normal
+cancellation leave status Unset; an unexpected thrown failure records Error.
+
+Coalesced owners record a fixed `failure_phase` (`context_factory`, `acquire` or
+`operation`) on faults or cancellation, plus `cancellation_reason` (`shutdown`,
+`deadline` or `operation`) when applicable. `OperationCanceled` differs from
+host `Stopped`; both preserve the caller's existing cancellation result. Actual
+faults have Error span status without an Error log. Shutdown and timeout spans
+end only after the physical work releases its lease, even if it ignores
+cancellation. All detail preparation is gated by `IsAllDataRequested`; log and
+metric emission remain independent of that sampling decision.
 
 ### Verify local OTLP on Windows
 

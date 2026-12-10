@@ -240,6 +240,7 @@ public sealed class CoalescingExecutorTests {
         try {
             clock.Fire();
             await expired.Task.WaitAsync(Cancellation);
+            Assert.False(stopped.Task.IsCompleted);
             Assert.False(first.IsCompleted);
             Assert.False(joined.IsCompleted);
             Assert.Equal(1, load.InFlight);
@@ -251,6 +252,8 @@ public sealed class CoalescingExecutorTests {
             Assert.Equal(0, load.InFlight);
             var work = await stopped.Task.WaitAsync(Cancellation);
             Assert.Equal("TimedOut", work.GetTagItem("load_balancing.outcome"));
+            Assert.Equal("deadline", work.GetTagItem("load_balancing.cancellation_reason"));
+            Assert.Equal("operation", work.GetTagItem("load_balancing.failure_phase"));
         } finally {
             release.TrySetResult();
         }

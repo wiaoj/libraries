@@ -55,3 +55,15 @@ independently:
 Register your implementation instead of the built-in quota adapter for the
 same DI key. It should preserve the distinction between admission, quota
 rejection, and missing routes and release any lease it does not transfer.
+
+## Admission diagnostics
+
+The DI-created adapter resolves the optional Core logger. Each `AcquireAsync`
+call emits one source-generated Debug event 2107 with its final outcome,
+selection-attempt and quota-denial counts, and whether retry advice is available.
+The Core `Wiaoj.LoadBalancing` activity source also emits one Internal
+`load_balancing.quota.acquire` span around the complete call, with individual
+selection spans as children. Expected quota rejection and cancellation are not
+Warning logs or Error spans. Unexpected faults set Error status without exporting
+raw exception data. Count fields are trace/log values, not metric dimensions;
+endpoint IDs, backend values, bucket keys and DI keys are never exported.

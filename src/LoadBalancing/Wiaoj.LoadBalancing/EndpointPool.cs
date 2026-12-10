@@ -48,16 +48,23 @@ public sealed partial class EndpointPool<T> : IEndpointPool<T> {
         ThrowIfReentrant();
         EndpointDefinition<T>[] validated = ValidateDefinitions(definitions);
         int warmups = 0;
+        bool configurationChanged;
 
         using(_gate.EnterScope()) {
             var byId = _entriesById;
+            var previousOrder = _entries;
+            configurationChanged = previousOrder.Count != validated.Length;
             var next = new EndpointRuntime<T>[validated.Length];
             var nextById = new Dictionary<EndpointId, EndpointRuntime<T>>(validated.Length);
             for(int i = 0; i < next.Length; i++) {
                 EndpointDefinition<T> definition = validated[i];
-                next[i] = byId.TryGetValue(definition.Id, out var existing) &&
-                    EqualityComparer<T>.Default.Equals(existing.Endpoint, definition.Endpoint)
-                    ? RefreshMatching(existing, definition)
+                bool matches = byId.TryGetValue(definition.Id, out var existing) &&
+                    EqualityComparer<T>.Default.Equals(existing.Endpoint, definition.Endpoint);
+                configurationChanged |= !matches || i >= previousOrder.Count || previousOrder[i].Id != definition.Id ||
+                    existing!.Weight != definition.Weight || existing.IsEnabled != definition.IsEnabled ||
+                    existing.MaxInFlight != (definition.MaxInFlight ?? int.MaxValue);
+                next[i] = matches
+                    ? RefreshMatching(existing!, definition)
                     : new EndpointRuntime<T>(definition, _options);
                 nextById.Add(definition.Id, next[i]);
             }
@@ -80,7 +87,8 @@ public sealed partial class EndpointPool<T> : IEndpointPool<T> {
             _entriesById = nextById;
             _entries = Array.AsReadOnly(next);
         }
-        LoadBalancingInstrumentation.EndpointChanged(_logger, EndpointTransition.ConfigurationUpdated);
+        if(configurationChanged)
+            LoadBalancingInstrumentation.EndpointChanged(_logger, EndpointTransition.ConfigurationUpdated);
         for(int i = 0; i < warmups; i++)
             LoadBalancingInstrumentation.EndpointChanged(_logger, EndpointTransition.WarmupStarted);
     }
@@ -167,18 +175,22 @@ public sealed partial class EndpointPool<T> : IEndpointPool<T> {
         out LoadBalancingDecision decision,
         IReadOnlyList<IEndpointState<T>>? expectedSnapshot = null, IReadOnlySet<EndpointId>? excluded = null) {
         ThrowIfReentrant();
+        string phase = "selection";
         if(preview)
-            return DecideCore(policy, options, in context, preview, out lease, out decision, expectedSnapshot, excluded);
+            return DecideCore(policy, options, in context, preview, out lease, out decision, expectedSnapshot, excluded, ref phase);
 
         var activity = LoadBalancingInstrumentation.StartSelection();
         try {
-            bool selected = DecideCore(policy, options, in context, preview, out lease, out decision, expectedSnapshot, excluded);
+            bool selected = DecideCore(policy, options, in context, preview, out lease, out decision, expectedSnapshot, excluded, ref phase);
             if(selected)
                 LoadBalancingInstrumentation.LeaseReserved();
             bool internalInvariantFailure = decision.Reason == LoadBalancingDecisionReason.InvalidPolicySelection &&
                 policy is RoundRobinPolicy<T> or PowerOfTwoChoicesPolicy<T>;
             LoadBalancingInstrumentation.ReportSelection(_logger, activity, in decision, internalInvariantFailure);
             return selected;
+        } catch {
+            LoadBalancingInstrumentation.SelectionFailed(_logger, activity, phase);
+            throw;
         } finally {
             LoadBalancingInstrumentation.Stop(activity);
         }
@@ -191,7 +203,7 @@ public sealed partial class EndpointPool<T> : IEndpointPool<T> {
         bool preview,
         [NotNullWhen(true)] out ILoadBalancerLease<T>? lease,
         out LoadBalancingDecision decision,
-        IReadOnlyList<IEndpointState<T>>? expectedSnapshot, IReadOnlySet<EndpointId>? excluded) {
+        IReadOnlyList<IEndpointState<T>>? expectedSnapshot, IReadOnlySet<EndpointId>? excluded, ref string phase) {
         lease = null;
         decision = default;
         if(preview && (options.Filter is not null || policy is not IPreviewableLoadBalancingPolicy<T>)) {
@@ -237,10 +249,18 @@ public sealed partial class EndpointPool<T> : IEndpointPool<T> {
                             cooling++;
                         else
                             unready++;
-                    } else if(filter is not null && !filter(entry, in context))
-                        filtered++;
-                    else
-                        buffer[eligibleCount++] = entry;
+                    } else {
+                        bool allowed = true;
+                        if(filter is not null) {
+                            phase = "filter";
+                            allowed = filter(entry, in context);
+                            phase = "selection";
+                        }
+                        if(allowed)
+                            buffer[eligibleCount++] = entry;
+                        else
+                            filtered++;
+                    }
                 }
 
                 decision = new(LoadBalancingDecisionReason.NoEligibleBackends, default, eligibleCount,
@@ -250,6 +270,7 @@ public sealed partial class EndpointPool<T> : IEndpointPool<T> {
 
                 ReadOnlySpan<IEndpointState<T>> eligible = buffer.AsSpan(0, eligibleCount);
                 int selectedIndex;
+                phase = "policy";
                 // These sealed policies compute an index into this exact eligible buffer.
                 // A reference from any other policy (including preview) still needs validation.
                 if(!preview && policy is RoundRobinPolicy<T> roundRobin) {
@@ -281,6 +302,7 @@ public sealed partial class EndpointPool<T> : IEndpointPool<T> {
                     selectedIndex = FindReference(eligible, selection);
                 }
 
+                phase = "selection";
                 if((uint)selectedIndex >= (uint)eligible.Length) {
                     decision = decision with { Reason = LoadBalancingDecisionReason.InvalidPolicySelection };
                     return false;
@@ -349,10 +371,9 @@ public sealed partial class EndpointPool<T> : IEndpointPool<T> {
         EndpointDefinition<T>[] entries = [.. definitions];
         var ids = new HashSet<EndpointId>();
         foreach(EndpointDefinition<T> definition in entries) {
-            if(definition is null)
-                throw new ArgumentException("Endpoint definitions cannot be null.", nameof(definitions));
-            if(!ids.Add(definition.Id))
-                throw new ArgumentException($"Endpoint ID '{definition.Id}' is duplicated.", nameof(definitions));
+            Preca.ThrowIfNull(definition, static () => new ArgumentException("Endpoint definitions cannot be null.", nameof(definitions)));
+            Preca.ThrowIf(!ids.Add(definition.Id), definition.Id,
+                static id => new ArgumentException($"Endpoint ID '{id}' is duplicated.", nameof(definitions)));
         }
 
         return entries;

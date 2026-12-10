@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using System.Net;
@@ -18,6 +19,7 @@ services.AddLoadBalancing(builder => {
         options => options.Pool = new() { RequireActiveReadiness = true, TrackLatency = true, TimeProvider = clock });
     builder.AddEndpointReadinessMonitor<string>(_ => (_, _) => ValueTask.FromResult(true),
         TimeSpan.FromHours(1), TimeSpan.FromSeconds(1));
+    builder.AddEndpointRateLimiting<string>(1, TimeSpan.FromHours(1));
 });
 services.AddLoadBalancing(builder =>
     builder.AddKeyedPool<Uri>(poolKey, [new(id, new Uri("http://127.0.0.1/owned/"))],
@@ -40,6 +42,20 @@ try {
         if(!lease.TryRecordObservation(EndpointObservation.Responded))
             throw new InvalidOperationException("Optional observation helper failed.");
     }
+    Activity? quotaSpan = null;
+    using var activities = new ActivityListener {
+        ShouldListenTo = static source => source.Name == "Wiaoj.LoadBalancing",
+        Sample = static (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+        ActivityStopped = activity => {
+            if(activity.OperationName == "load_balancing.quota.acquire")
+                quotaSpan = activity;
+        }
+    };
+    ActivitySource.AddActivityListener(activities);
+    using var quotaLease = (await provider.GetRequiredService<IEndpointRateLimitedLoadBalancer<string>>()
+        .AcquireAsync(default, CancellationToken.None)).Lease;
+    if(quotaLease is null || quotaSpan?.GetTagItem("load_balancing.outcome") is not "Acquired")
+        throw new InvalidOperationException("Quota activity consumption failed.");
 } finally {
     await monitor.StopAsync(CancellationToken.None);
 }
@@ -62,7 +78,7 @@ if(response.StatusCode != HttpStatusCode.NoContent || pool.Endpoints.Single().In
     typeof(IEndpointRateLimitedLoadBalancer<Uri>).Assembly.GetName().Name?.EndsWith(".RateLimiting", StringComparison.Ordinal) != true)
     throw new InvalidOperationException("Candidate package consumption failed.");
 
-Console.WriteLine("External package consumer verified hosted readiness, exclusion, observation and HTTP routing without network traffic.");
+Console.WriteLine("External package consumer verified hosted readiness, exclusion, observation, quota activity and HTTP routing without network traffic.");
 
 sealed class RoundClock : TimeProvider {
     public TaskCompletionSource RoundCompleted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);

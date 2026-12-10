@@ -66,6 +66,25 @@ or request credentials. It does not inherit an application's outbound client
 policy; supply your own probe if request and readiness traffic need common
 transport restrictions.
 
+## Monitor diagnostics
+
+The monitor uses source-generated structured logging through its supplied logger.
+A successfully acquired session emits Information event 2111; event 2112 follows
+session cleanup with a bounded Canceled/Faulted stop reason. Completed rounds emit
+Debug event 2113. `Probed = Ready + NotReady + Discarded`: ready/not-ready counts
+refer to accepted observations, while discarded results belong to a replaced or
+invalidated registration. Timeout, transient, configuration and unexpected counts
+classify all completed callbacks, including discarded callbacks; these are subsets
+of the probed count. A plain `false` result is not guessed to be a network or
+configuration failure. Caller shutdown does not become a failed probe or a
+completed partial-round summary.
+
+Timeout/transient details use Debug event 2110. Configuration/unexpected failures
+use Warning event 1 on their first occurrence per reason per run, then Debug on
+repetition. Core's actual ready-to-unready transition warning remains separate.
+No backend ID, URI, exception object or raw exception message is logged. These
+records do not create monitor-lifetime or per-probe tracing spans.
+
 See [readiness and passive health](../README.md#require-active-readiness-when-needed)
 and the [synthetic readiness measurement](../../../benchmarks/Wiaoj.Benchmarks.LoadBalancing.Readiness/README.md).
 This development adapter is outside the release train.
