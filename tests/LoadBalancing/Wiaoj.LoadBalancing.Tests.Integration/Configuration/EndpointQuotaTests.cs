@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Collections.Concurrent;
 using Microsoft.Extensions.DependencyInjection;
 using Wiaoj.LoadBalancing.Policies;
@@ -14,6 +15,38 @@ public sealed class EndpointQuotaTests {
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
 
     [Fact]
+    public async Task QuotaFallbackKeepsItsContextSnapshotWhenTheCallerAdvancesTheAttemptSet() {
+        var clock = new ManualTime();
+        var picks = new FirstPolicy();
+        var services = new ServiceCollection();
+        services.AddSingleton<TimeProvider>(clock);
+        services.AddLoadBalancing(lb => {
+            lb.AddPool<string>([new(A, "excluded"), new(B, "denied"), new(C, "fallback")], _ => picks);
+            lb.AddEndpointRateLimiting<string>(1, Window);
+        });
+        using var provider = services.BuildServiceProvider();
+        var quota = provider.GetRequiredService<IEndpointRateLimitedLoadBalancer<string>>();
+        using(var initial = (await quota.AcquireAsync(new() { Excluded = ImmutableHashSet.Create(A, C) }, Cancellation)).Lease)
+            Assert.Equal(B, initial?.EndpointId);
+
+        var attempted = ImmutableHashSet.Create(A);
+        LoadBalancingContext current = new() { Excluded = attempted };
+        // Advance the caller variable during B's quota check, before fallback selection.
+        clock.BeforeNextRead = () => attempted = attempted.Add(C);
+        var fallback = await quota.AcquireAsync(current, Cancellation);
+        using(fallback.Lease) {
+            Assert.Equal(EndpointQuotaOutcome.Acquired, fallback.Outcome);
+            Assert.Equal(C, fallback.Lease?.EndpointId);
+        }
+        Assert.Equal(A, Assert.Single(current.Excluded!));
+        Assert.Contains(C, attempted);
+        var next = await quota.AcquireAsync(new() { Excluded = attempted }, Cancellation);
+        Assert.Equal(EndpointQuotaOutcome.QuotaDenied, next.Outcome);
+        Assert.Equal(new[] { B, B, C, B }, picks.Picks);
+        Assert.All(provider.GetRequiredService<IEndpointPool<string>>().Endpoints, endpoint => Assert.Equal(0, endpoint.InFlight));
+    }
+
+    [Fact]
     public async Task ContextExclusionsCombineWithQuotaDenialsWithoutSpendingOnExcludedEndpoints() {
         var picks = new FirstPolicy();
         var services = new ServiceCollection();
@@ -25,10 +58,10 @@ public sealed class EndpointQuotaTests {
         using var provider = services.BuildServiceProvider();
         var quota = provider.GetRequiredService<IEndpointRateLimitedLoadBalancer<string>>();
         var pool = provider.GetRequiredService<IEndpointPool<string>>();
-        using(var initial = (await quota.AcquireAsync(new() { Excluded = new HashSet<EndpointId> { A, C } }, Cancellation)).Lease)
+        using(var initial = (await quota.AcquireAsync(new() { Excluded = ImmutableHashSet.Create(A, C) }, Cancellation)).Lease)
             Assert.Equal(B, initial?.EndpointId);
 
-        HashSet<EndpointId> excluded = [A];
+        ImmutableHashSet<EndpointId> excluded = ImmutableHashSet.Create(A);
         LoadBalancingContext context = new() { Excluded = excluded };
         var fallback = await quota.AcquireAsync(context, Cancellation);
         using(fallback.Lease) {
@@ -42,15 +75,15 @@ public sealed class EndpointQuotaTests {
         var denied = await quota.AcquireAsync(context, Cancellation);
         Assert.Equal(EndpointQuotaOutcome.QuotaDenied, denied.Outcome);
         Assert.Equal(Window, denied.RetryAfter);
-        excluded.UnionWith([B, C]);
-        var allExcluded = await quota.AcquireAsync(context, Cancellation);
+        excluded = excluded.Add(B).Add(C);
+        var allExcluded = await quota.AcquireAsync(new() { Excluded = excluded }, Cancellation);
         Assert.Equal(EndpointQuotaOutcome.NoEligibleEndpoint, allExcluded.Outcome);
         Assert.Null(allExcluded.Lease);
         Assert.Null(allExcluded.RetryAfter);
         Assert.Equal(new[] { B, B, C, B, C }, picks.Picks);
 
         // Caller exclusion never spent A's token, despite both other buckets being exhausted.
-        using var untouched = (await quota.AcquireAsync(new() { Excluded = new HashSet<EndpointId> { B, C } }, Cancellation)).Lease;
+        using var untouched = (await quota.AcquireAsync(new() { Excluded = ImmutableHashSet.Create(B, C) }, Cancellation)).Lease;
         Assert.Equal(A, untouched?.EndpointId);
     }
 

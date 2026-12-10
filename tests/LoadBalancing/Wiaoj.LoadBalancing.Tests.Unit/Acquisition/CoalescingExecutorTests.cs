@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using Wiaoj.LoadBalancing.Policies;
@@ -15,7 +16,7 @@ public sealed class CoalescingExecutorTests {
         EndpointId first = EndpointId.From("first"), second = EndpointId.From("second");
         EndpointPool<string> pool = new([new(first, "first-worker"), new(second, "second-worker")]);
         ILoadBalancer<string> selector = new LoadBalancer<string>(pool, new RoundRobinPolicy<string>());
-        HashSet<EndpointId> skipFirst = [first], skipSecond = [second];
+        ImmutableHashSet<EndpointId> skipFirst = ImmutableHashSet.Create(first), skipSecond = ImmutableHashSet.Create(second);
         var entered = NewSignal();
         var release = NewSignal();
         int factories = 0;

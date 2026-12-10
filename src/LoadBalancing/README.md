@@ -110,21 +110,27 @@ The same context also works with diagnostics and supported preview. Exclusion
 combines with capacity, health and any selector filter. It does not disable
 endpoints, retry work, or fix membership across separate calls. Null or an empty
 set leaves ordinary selection unchanged; no `State` cast or boxing is needed.
-The context retains the set by reference: do not mutate it throughout an operation
-using that context, including asynchronous quota acquisition or shared coalesced
-work. Update an attempt set only between completed attempts.
+`Excluded` is an `ImmutableHashSet<EndpointId>` snapshot. `Add` returns a new set;
+assigning that set to the caller's variable does not update an existing context,
+including one used by asynchronous quota acquisition or shared coalesced work.
+Create a new context to use the updated exclusions on the next attempt.
 
 ```csharp
-HashSet<EndpointId> attempted = [];
-if (roundRobin.TryAcquire(new() { Excluded = attempted }, out var lease))
+using System.Collections.Immutable;
+
+ImmutableHashSet<EndpointId> attempted = ImmutableHashSet<EndpointId>.Empty;
+for (int attempt = 0; attempt < 2; attempt++)
 {
+    // Each call receives a new context with this attempt's immutable snapshot.
+    if (!roundRobin.TryAcquire(new() { Excluded = attempted }, out var lease))
+        break;
     EndpointId attemptedId = lease.EndpointId;
     using (lease)
     {
         // Run the real operation before reporting its actual outcome.
         // lease.TryRecordObservation(EndpointObservation.Responded);
     }
-    attempted.Add(attemptedId);
+    attempted = attempted.Add(attemptedId);
 }
 ```
 

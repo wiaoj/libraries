@@ -11,9 +11,10 @@ policies, selectors, or leases without choosing a concrete pool.
 - Set `LoadBalancingContext.Excluded` to skip endpoint IDs for an operation
   without changing pool health or membership. Ordinary acquisition, diagnostics,
   and supported preview use the same exclusions. Null or an empty set keeps
-  ordinary selection unchanged; separate calls use current membership. The set
-  is retained by reference: keep it unchanged throughout the consuming operation,
-  including asynchronous quota acquisition or shared coalesced work.
+  ordinary selection unchanged; separate calls use current membership. Exclusions
+  are an `ImmutableHashSet<EndpointId>` snapshot: `attempted = attempted.Add(id)`
+  creates a new set and leaves existing contexts unchanged. Give the next attempt
+  a new context with the updated set.
 - Call `lease.TryRecordObservation(EndpointObservation.Responded)` before
   release to report a real outcome. This returns false when the optional
   observation capability is unsupported or disabled, or the lease is late.

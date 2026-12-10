@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using Wiaoj.LoadBalancing.Http;
@@ -21,7 +22,7 @@ public sealed class HttpBaseAddressTests {
         EndpointId first = EndpointId.From("first"), second = EndpointId.From("second");
         var pool = new EndpointPool<Uri>([new(first, new Uri("https://first.example.test/")), new(second, new Uri("https://second.example.test/"))]);
         var selector = new LoadBalancer<Uri>(pool, new RoundRobinPolicy<Uri>());
-        var exclusionKey = new HttpRequestOptionsKey<IReadOnlySet<EndpointId>>("test-exclusions");
+        var exclusionKey = new HttpRequestOptionsKey<ImmutableHashSet<EndpointId>>("test-exclusions");
         var transport = new RecordingHandler();
         int contexts = 0;
         using var invoker = new HttpMessageInvoker(new LoadBalancedHttpMessageHandler(selector, new() {
@@ -31,7 +32,7 @@ public sealed class HttpBaseAddressTests {
                 return new() { Excluded = excluded };
             }
         }) { InnerHandler = transport });
-        HashSet<EndpointId> skipFirst = [first], skipSecond = [second];
+        ImmutableHashSet<EndpointId> skipFirst = ImmutableHashSet.Create(first), skipSecond = ImmutableHashSet.Create(second);
         foreach(var (excluded, expectedId, expectedHost) in new[] {
             (skipFirst, second, "second.example.test"), (skipSecond, first, "first.example.test") }) {
             using var request = new HttpRequestMessage(HttpMethod.Get, LogicalRequest);
@@ -42,7 +43,7 @@ public sealed class HttpBaseAddressTests {
             Assert.Equal(expectedId, actual);
         }
         using var unavailable = new HttpRequestMessage(HttpMethod.Get, LogicalRequest);
-        unavailable.Options.Set(exclusionKey, new HashSet<EndpointId> { first, second });
+        unavailable.Options.Set(exclusionKey, ImmutableHashSet.Create(first, second));
         await Assert.ThrowsAsync<HttpRequestException>(() => invoker.SendAsync(unavailable, Cancellation));
         Assert.Equal(3, contexts);
         Assert.Equal(2, transport.Calls);

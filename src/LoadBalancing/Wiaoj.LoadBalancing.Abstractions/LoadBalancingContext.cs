@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+
 namespace Wiaoj.LoadBalancing;
 
 public readonly struct LoadBalancingContext {
@@ -8,10 +10,10 @@ public readonly struct LoadBalancingContext {
     /// <remarks>
     /// Null or an empty set leaves ordinary selection unchanged. Exclusions apply only to this
     /// operation and do not change pool membership or health; separate calls may see new membership.
-    /// The context retains the set by reference. Do not modify it for the duration of any operation
-    /// using this context, including asynchronous quota acquisition and shared coalesced work.
+    /// The context holds an immutable snapshot. Add returns a new set; reassigning the caller's
+    /// variable does not change an existing context. Create a new context for the next attempt's set.
     /// </remarks>
-    public IReadOnlySet<EndpointId>? Excluded { get; init; }
+    public ImmutableHashSet<EndpointId>? Excluded { get; init; }
 }
 
 /// <summary>Determines whether a configured backend is eligible for an operation.</summary>

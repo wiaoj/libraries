@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Wiaoj.LoadBalancing.Policies;
 using Xunit;
 using static Wiaoj.LoadBalancing.Tests.Unit.BalancerTestSupport;
@@ -11,7 +12,7 @@ public sealed class DecisionPreviewTests {
         EndpointId first = Id("a"), second = Id("b");
         EndpointPool<string> pool = new([new(first, "first"), new(second, "second") { MaxInFlight = 1 }]);
         ILoadBalancerDiagnostics<string> selector = new LoadBalancer<string>(pool, new RendezvousHashPolicy<string>());
-        HashSet<EndpointId> excluded = [first];
+        ImmutableHashSet<EndpointId> excluded = ImmutableHashSet.Create(first);
         LoadBalancingContext context = new() { SessionKey = "session", Excluded = excluded };
 
         var preview = selector.Preview(context);
@@ -30,7 +31,8 @@ public sealed class DecisionPreviewTests {
         }
         Assert.Equal(first, Assert.Single(excluded));
         Assert.Equal(2, selector.Preview(new() { SessionKey = "session" }).Eligible);
-        excluded.Add(second);
+        excluded = excluded.Add(second);
+        context = new() { SessionKey = "session", Excluded = excluded };
         Assert.Equal(LoadBalancingDecisionReason.NoEligibleBackends, selector.Preview(context).Reason);
         Assert.False(selector.TryAcquire(context, out var none, out var unavailable));
         Assert.Null(none);
