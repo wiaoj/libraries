@@ -295,6 +295,44 @@ The definition overloads of `AddPool` and `AddKeyedPool` snapshot an enumerable 
 
 To report the backend outcome from coalesced work, use the `sp => (lease, key, token) => ...` overload of `AddCoalescingExecutor` or `AddKeyedCoalescingExecutor`. The provider-owned singleton resolves the operation factory once on activation. The operation borrows the lease for its duration; do not dispose or retain it. Complete and buffer any result that cannot safely be shared between callers. All DI executor registrations use a registered unkeyed `TimeProvider` for coalesced deadlines, or `TimeProvider.System` if none is registered; this does not change the pool or selector clock.
 
+Use explicit generic arguments with a nested operation lambda so C# can determine the work key, endpoint, and result types:
+
+```csharp
+using Microsoft.Extensions.DependencyInjection;
+using Wiaoj.LoadBalancing;
+using Wiaoj.LoadBalancing.Policies;
+
+var services = new ServiceCollection();
+services.AddSingleton(new BackendCatalog(new Uri("https://backend.example/")));
+services.AddHttpClient("backend");
+services.AddLoadBalancing(builder => {
+    builder.AddPool<Uri>(
+        sp => [new(EndpointId.From("primary"), sp.GetRequiredService<BackendCatalog>().Primary)],
+        _ => new RoundRobinPolicy<Uri>(),
+        settings => settings.Pool = new() { TrackLatency = true });
+    builder.AddCoalescingExecutor<string, Uri, string>(sp => {
+        var clients = sp.GetRequiredService<IHttpClientFactory>();
+        return async (lease, key, token) => {
+            using var client = clients.CreateClient("backend");
+            string body = await client.GetStringAsync(new Uri(lease.Endpoint, key), token);
+            lease.TryRecordObservation(EndpointObservation.Responded);
+            return body;
+        };
+    }, maxConcurrentKeys: 32, timeout: TimeSpan.FromSeconds(10),
+        contextFactory: key => new() { SessionKey = key });
+});
+
+await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+var executor = provider.GetRequiredService<ICoalescingExecutor<string, string>>();
+var result = await executor.ExecuteAsync("catalog/items");
+if (result.Status == CoalescingStatus.Succeeded)
+    Console.WriteLine(result.Value);
+
+sealed record BackendCatalog(Uri Primary);
+```
+
+Both factories receive the root provider, including when first resolved through a scope. Capture only services and data safe for a singleton's lifetime; create and dispose a scope inside each operation if it needs scoped services. The context factory runs once for each new shared operation, so its context must remain valid until that operation settles and must not borrow request-owned state. Include all result and authorization inputs in the work key. The operation above buffers the body before returning and disposes its client; the executor alone releases the borrowed lease after the operation settles.
+
 When a caller needs the reason from the **same acquisition attempt**, inject the
 optional `ILoadBalancerDiagnostics<T>` interface. Both DI contracts resolve the
 same selector and use the same pool, including for keyed registrations. Existing
@@ -349,7 +387,7 @@ var ordersSelector = provider.GetRequiredKeyedService<ILoadBalancer<string>>("or
 
 Each key has its own pool and lease counts. The same key follows .NET DI key equality and retains the first complete registration; a partial or competing closed registration fails before the collection changes. Use a stable, non-null key, not KeyedService.AnyKey. Keyed registration does not replace unkeyed registration or start readiness. Keys select DI services; they do not enforce authorization or tenant isolation.
 
-To use `AddKeyedCoalescingExecutor`, register exactly one closed keyed selector of the endpoint type at the same DI key first. An unkeyed selector, wildcard, or open-generic fallback does not meet that requirement. Resolve the executor at the same DI key; its execution `TKey` still describes equivalent in-flight work and is separate from the DI key. When a policy needs selection context, pass an explicit non-null `contextFactory` from the work key; otherwise selection uses the default context. The executor measures its timeout using the system clock.
+To use `AddKeyedCoalescingExecutor`, register exactly one closed keyed selector of the endpoint type at the same DI key first. An unkeyed selector, wildcard, or open-generic fallback does not meet that requirement. Resolve the executor at the same DI key; its execution `TKey` still describes equivalent in-flight work and is separate from the DI key. When a policy needs selection context, pass an explicit non-null `contextFactory` from the work key; otherwise selection uses the default context. DI executors measure their timeout using the registered unkeyed `TimeProvider`, or the system clock when none is registered.
 
 ## Share in-flight work by key
 
