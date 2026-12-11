@@ -3,30 +3,22 @@ using Microsoft.AspNetCore.Http;
 namespace Wiaoj.Http.AspNetCore;
 
 public static class QueryCollectionExtensions {
-    /// <summary>Flattens parsed values without LINQ closures, then uses the core's escaped canonical representation.</summary>
-    public static string ToCanonicalQuery(this IQueryCollection query) => ToCanonicalQuery(query,QueryCanonicalOptions.Default,HttpInputLimits.Unlimited);
-    public static string ToCanonicalQuery(this IQueryCollection query, QueryCanonicalOptions options) => ToCanonicalQuery(query,options,HttpInputLimits.Unlimited);
-    public static string ToCanonicalQuery(this IQueryCollection query, HttpInputLimits limits) => ToCanonicalQuery(query,QueryCanonicalOptions.Default,limits);
-    public static string ToCanonicalQuery(this IQueryCollection query, QueryCanonicalOptions options, HttpInputLimits limits) {
+    public static string ToCanonicalQuery(this IQueryCollection query, QueryCanonicalOptions? options = null, HttpInputLimits? limits = null) {
         ArgumentNullException.ThrowIfNull(query);
-        ArgumentNullException.ThrowIfNull(options);
-        ArgumentNullException.ThrowIfNull(limits);
-        return query.Count==0 ? string.Empty : QueryCanonical.Build(Flatten(query),options,limits);
+        return query.Count == 0 ? string.Empty : QueryCanonical.Build(Flatten(query), options ?? QueryCanonicalOptions.Default, limits ?? HttpInputLimits.Unlimited);
     }
-    public static HttpParseStatus TryToCanonicalQuery(this IQueryCollection query, out string result) => TryToCanonicalQuery(query,out result,QueryCanonicalOptions.Default,HttpInputLimits.Unlimited);
-    public static HttpParseStatus TryToCanonicalQuery(this IQueryCollection query, out string result, QueryCanonicalOptions options) => TryToCanonicalQuery(query,out result,options,HttpInputLimits.Unlimited);
-    public static HttpParseStatus TryToCanonicalQuery(this IQueryCollection query, out string result, HttpInputLimits limits) => TryToCanonicalQuery(query,out result,QueryCanonicalOptions.Default,limits);
-    public static HttpParseStatus TryToCanonicalQuery(this IQueryCollection query, out string result, QueryCanonicalOptions options, HttpInputLimits limits) {
+    public static bool TryToCanonicalQuery(this IQueryCollection query, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out string result, QueryCanonicalOptions? options = null, HttpInputLimits? limits = null) =>
+        ReadCanonicalQuery(query, options, limits).TryGetValue(out result!);
+    public static HttpResult<string> ReadCanonicalQuery(this IQueryCollection query, QueryCanonicalOptions? options = null, HttpInputLimits? limits = null) {
         ArgumentNullException.ThrowIfNull(query);
-        ArgumentNullException.ThrowIfNull(options);
-        ArgumentNullException.ThrowIfNull(limits);
-        if(query.Count==0) { result=string.Empty; return HttpParseStatus.Success; }
-        return QueryCanonical.TryBuild(Flatten(query),out result,options,limits);
+        if(query.Count == 0) return HttpResult<string>.Success(string.Empty);
+        var status = QueryCanonical.TryBuild(Flatten(query), out var result, options ?? QueryCanonicalOptions.Default, limits ?? HttpInputLimits.Unlimited);
+        return new(status, result);
     }
     private static IEnumerable<KeyValuePair<string, string?>> Flatten(IQueryCollection query) {
         foreach(var pair in query) {
-            var values = pair.Value;
-            for(int i = 0; i < values.Count; i++) yield return new(pair.Key, values[i]);
+            if(pair.Value.Count == 0) yield return new(pair.Key, null);
+            else for(int i = 0; i < pair.Value.Count; i++) yield return new(pair.Key, pair.Value[i]);
         }
     }
 }

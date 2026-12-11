@@ -15,9 +15,10 @@ public sealed class HttpRequestUriExtensionsTests {
     [Fact]
     public void Decoded_query_collection_preserves_each_value_and_form_decoding_is_explicit() {
         var query = new QueryCollection(new Dictionary<string, StringValues> { ["tag"] = new(["a", "b"]), ["q"] = "a b+", ["flag"] = StringValues.Empty });
-        Assert.Equal("tag=a&tag=b&q=a%20b%2B&flag", query.ReadDecodedQuery().ToString());
-        Assert.Equal("TAG=c&q=a%20b%2B&flag", query.ReadDecodedQuery().Set("TAG", "c").ToString());
-        Assert.Throws<ArgumentException>(() => query.ReadDecodedQuery(new(100, 1)));
+        Assert.Equal("tag=a&tag=b&q=a%20b%2B&flag", query.ReadDecodedQuery().Value.ToString());
+        Assert.Equal("TAG=c&q=a%20b%2B&flag", query.ToHttpQuery().Set("TAG", "c").ToString());
+        Assert.True(query.ReadDecodedQuery(new(100, 1)) is HttpLimitExceeded);
+        Assert.Throws<ArgumentException>(() => query.ToHttpQuery(new(100, 1)));
         Assert.Throws<ArgumentNullException>(() => HttpRequestUriExtensions.ReadDecodedQuery((IQueryCollection)null!));
         Assert.Throws<ArgumentNullException>(() => HttpRequestUriExtensions.GetRelativeUriReference(null!));
     }
@@ -27,9 +28,51 @@ public sealed class HttpRequestUriExtensionsTests {
         request.QueryString = new("?tag=a&tag=b&q=a+b&flag&empty=");
         var limits = new HttpInputLimits(128, 10);
         var raw = request.ReadRawQuery(limits);
-        Assert.Equal("tag=a&tag=b&q=a%2Bb&flag&empty=", raw switch { HttpQuery query => query.ToString(), _ => null });
-        Assert.Equal("tag=a&tag=b&q=a%20b&flag=&empty=", request.ReadDecodedQuery(limits).ToString());
-        Assert.True(request.ReadRawQuery(new(8, 10)) is QueryLimitExceeded);
-        Assert.Throws<ArgumentException>(() => request.ReadDecodedQuery(new(8, 10)));
+        Assert.Equal("tag=a&tag=b&q=a%2Bb&flag&empty=", raw.Value.ToString());
+        Assert.Equal("tag=a&tag=b&q=a%20b&flag=&empty=", request.ReadDecodedQuery(limits).Value.ToString());
+        Assert.True(request.ReadRawQuery(new(8, 10)) is HttpLimitExceeded);
+        Assert.True(request.ReadDecodedQuery(new(8, 10)) is HttpLimitExceeded);
+        Assert.Throws<ArgumentException>(() => request.ToHttpQuery(new(8, 10)));
+    }
+
+    [Fact]
+    public void Decoded_reads_preserve_limits_null_empty_and_literal_percent_and_plus_data() {
+        var query = new QueryCollection(new Dictionary<string, StringValues> {
+            ["TAG"] = new(["a", "b"]), ["flag"] = StringValues.Empty,
+            ["empty"] = "", ["q"] = "%2B+"
+        });
+        var read = query.ReadDecodedQuery(new(64, 5));
+        Assert.True(read.TryGetValue(out var value));
+        Assert.Equal("TAG=a&TAG=b&flag&empty=&q=%252B%2B", value.ToString());
+        Assert.Equal(QueryKeyComparison.OrdinalIgnoreCase, value.Comparison);
+        Assert.Null(value[2].Value);
+        Assert.Equal("", value[3].Value);
+        Assert.Equal("tag=c&flag&empty=&q=%252B%2B", value.Set("tag", "c").ToString());
+        Assert.Throws<ArgumentException>(() => value.Append("sixth", "x"));
+        Assert.Throws<ArgumentException>(() => value.Set("q", new string('x', 65)));
+        Assert.Equal("", new QueryCollection().ReadDecodedQuery(new(0, 0)).Value.ToString());
+    }
+
+    [Fact]
+    public void Malformed_decoded_utf16_is_invalid_and_never_a_limit_failure() {
+        var query = new QueryCollection(new Dictionary<string, StringValues> { ["ok"] = "one", ["bad"] = "\ud800" });
+        var read = query.ReadDecodedQuery();
+        Assert.True(read is HttpInvalid);
+        Assert.False(read.TryGetValue(out var partial));
+        Assert.Null(partial);
+        Assert.Throws<FormatException>(() => query.ToHttpQuery());
+        var request = new DefaultHttpContext().Request;
+        request.Query = query;
+        Assert.True(request.ReadDecodedQuery() is HttpInvalid);
+    }
+
+    [Fact]
+    public void Request_limits_check_raw_length_before_accessing_decoded_pairs() {
+        var request = new DefaultHttpContext().Request;
+        // Raw percent spelling is longer than its decoded/re-encoded value.
+        request.QueryString = new("?q=%61%61%61");
+        Assert.Equal("q=aaa", request.ToHttpQuery().ToString());
+        Assert.True(request.ReadDecodedQuery(new(5, 1)) is HttpLimitExceeded);
+        Assert.True(request.Query.ReadDecodedQuery(new(5, 1)).IsSuccess);
     }
 }

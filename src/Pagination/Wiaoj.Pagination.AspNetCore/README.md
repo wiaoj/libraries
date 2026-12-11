@@ -8,7 +8,7 @@ Link page factories now receive `long` and metadata page schemas are int64; size
 
 Pagination selects the relations, page/cursor parameters and directions; `Rfc8288LinkHeaderBuilder` remains the public
 facade and delegates header formatting to `Wiaoj.Http.LinkHeader.BuildPaging`. No canonical sorting is applied.
-The request's decoded query pairs use `Wiaoj.Http.AspNetCore.ReadDecodedQuery` and the core package's URI query replacement.
+The request's decoded query pairs use `request.ToHttpQuery()` from `Wiaoj.Http.AspNetCore` and the core package's URI query replacement. For diagnostic reading, `request.ReadDecodedQuery()` returns `HttpResult<HttpQuery>`.
 ETag hashing and conditional response policy stay in Pagination; formatting and weak comparison use `Wiaoj.Http.EntityTag`.
 Both HTTP packages are .NET 11 dependencies included in the same libraries release train.
 

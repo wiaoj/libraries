@@ -79,8 +79,8 @@ public sealed class OptimizedPathTests {
     [Fact]
     public void Large_headers_exercise_pooled_overflow_and_return_independent_results() {
         string header = string.Join(',', Enumerable.Repeat("tr-TR;q=.5", 50));
-        var first = AcceptLanguageHeader.Parse(header);
-        var second = AcceptLanguageHeader.Parse("en");
+        var first = AcceptLanguageParser.Parse(header);
+        var second = AcceptLanguageParser.Parse("en");
         Assert.Equal(50, first.Count);
         Assert.All(first, x => Assert.Equal(new AcceptLanguageRange("tr-TR", .5), x));
         Assert.Equal("en", Assert.Single(second).Range);

@@ -55,14 +55,14 @@ public sealed class HttpQueryTests {
     [InlineData("a=%ED%A0%80")]
     [InlineData("a=%F4%90%80%80")]
     public void Malformed_escapes_or_utf8_are_reported_without_partial_results(string raw) {
-        Assert.True(HttpQuery.ReadEncoded(raw) is InvalidQueryEncoding);
+        Assert.True(HttpQuery.ReadEncoded(raw) is HttpInvalid);
         Assert.Throws<FormatException>(() => HttpQuery.ParseEncoded(raw));
     }
     [Fact]
     public void Malformed_utf16_defaults_nulls_and_invalid_comparison_are_rejected() {
         Assert.Throws<ArgumentException>(() => new QueryParameter("\ud800"));
         Assert.Throws<ArgumentException>(() => new QueryParameter("a", "\udc00"));
-        Assert.True(HttpQuery.ReadEncoded("a=\ud800") is InvalidQueryEncoding);
+        Assert.True(HttpQuery.ReadEncoded("a=\ud800") is HttpInvalid);
         Assert.Throws<ArgumentException>(() => HttpQuery.Create(default(QueryParameter)));
         Assert.Throws<ArgumentNullException>(() => new QueryParameter(null!));
         Assert.Throws<ArgumentNullException>(() => HttpQuery.Create((HttpInputLimits)null!));
@@ -76,8 +76,8 @@ public sealed class HttpQueryTests {
         Assert.Throws<ArgumentException>(() => query.Append("b", "long"));
         Assert.Throws<ArgumentException>(() => query.SetValues("a", "1", "2", "3"));
         Assert.Throws<ArgumentException>(() => HttpQuery.Create(new HttpInputLimits(2, 1), new QueryParameter("ü")));
-        Assert.True(HttpQuery.ReadEncoded("&&", new(3, 2)) is QueryLimitExceeded);
-        Assert.True(HttpQuery.ReadEncoded("x=+", new(3, 1)) is QueryLimitExceeded);
+        Assert.True(HttpQuery.ReadEncoded("&&", new(3, 2)) is HttpLimitExceeded);
+        Assert.True(HttpQuery.ReadEncoded("x=+", new(3, 1)) is HttpLimitExceeded);
         var empty = Assert.IsType<HttpQuery>(HttpQuery.ReadEncoded("", new(0, 0)).Value); Assert.Empty(empty);
         Assert.Throws<ArgumentException>(() => empty.Append("a"));
         Assert.Throws<ArgumentException>(() => HttpQuery.FromPairs(Pairs(), new(3, 1), QueryKeyComparison.Ordinal));

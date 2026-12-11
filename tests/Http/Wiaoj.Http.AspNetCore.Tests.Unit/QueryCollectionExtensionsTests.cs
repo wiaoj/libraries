@@ -9,12 +9,12 @@ public sealed class QueryCollectionExtensionsTests {
         => Assert.Equal("", new QueryCollection().ToCanonicalQuery(QueryCanonicalOptions.CaseInsensitiveSorted));
 
     [Fact]
-    public void Query_collection_flattens_multivalues_and_omits_missing_values() {
+    public void Query_collection_flattens_multivalues_and_preserves_key_only_values() {
         var query = new QueryCollection(new Dictionary<string, StringValues> {
             ["Size"] = "2", ["PAGE"] = new StringValues(["3", "1"]),
             ["absent"] = StringValues.Empty, ["empty"] = ""
         });
-        Assert.Equal("empty=&page=1&page=3&size=2", query.ToCanonicalQuery(QueryCanonicalOptions.CaseInsensitiveSorted));
+        Assert.Equal("absent=&empty=&page=1&page=3&size=2", query.ToCanonicalQuery(QueryCanonicalOptions.CaseInsensitiveSorted));
     }
 
     [Fact]

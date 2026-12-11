@@ -80,11 +80,11 @@ public static class HttpClientPaginationExtensions {
     }
 
     private static Uri? ReadNext(HttpResponseMessage response, Uri representation, Uri origin) {
-        HttpHeaderReadResult<LinkReadResult> links = response.Headers.ReadLinks(LinkLimits, HttpParseMode.Strict);
-        if(!links.IsPresent) {
+        HttpResult<LinkHeader> links = response.Headers.ReadLinks(LinkLimits, HttpParseMode.Strict);
+        if(links is HttpAbsent) {
             return null;
         }
-        if(!links.HasValue) {
+        if(!links.IsSuccess) {
             throw new HttpRequestException("The pagination Link header could not be read.");
         }
 

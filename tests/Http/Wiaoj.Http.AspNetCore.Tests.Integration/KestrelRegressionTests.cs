@@ -55,13 +55,13 @@ public sealed class KestrelRegressionTests(ITestOutputHelper output) {
     [InlineData(true)]
     public async Task Typed_writers_and_readers_round_trip_with_real_conditional_responses(bool http2) {
         await using var server = await Server.Start(http2);
-        var language = AcceptLanguageValue.Create(new AcceptLanguagePreference(LanguageTag.Parse("tr-TR")), new AcceptLanguagePreference(LanguageTag.Parse("en"), new(500)), AcceptLanguagePreference.Wildcard(HttpQuality.Zero));
-        var none = RequestPreconditionSet.Empty.WithIfNoneMatch(EntityTagCondition.Of(EntityTag.Weak("typed")));
-        var match = RequestPreconditionSet.Empty.WithIfMatch(EntityTagCondition.Any);
-        var strong = RequestPreconditionSet.Empty.WithIfMatch(EntityTagCondition.Of(EntityTag.Strong("typed")));
-        var date = RequestPreconditionSet.Empty.WithIfModifiedSince(new(2026, 12, 2, 15, 0, 0, TimeSpan.FromHours(3)));
+        var language = AcceptLanguage.Create(new AcceptLanguagePreference(LanguageTag.Parse("tr-TR")), new AcceptLanguagePreference(LanguageTag.Parse("en"), new(500)), AcceptLanguagePreference.Wildcard(HttpQuality.Zero));
+        var none = HttpPreconditions.Empty.WithIfNoneMatch(EntityTagCondition.Of(EntityTag.Weak("typed")));
+        var match = HttpPreconditions.Empty.WithIfMatch(EntityTagCondition.Any);
+        var strong = HttpPreconditions.Empty.WithIfMatch(EntityTagCondition.Of(EntityTag.Strong("typed")));
+        var date = HttpPreconditions.Empty.WithIfModifiedSince(new(2026, 12, 2, 15, 0, 0, TimeSpan.FromHours(3)));
         foreach(var (method, conditions, status) in new[] {
-            ("GET", RequestPreconditionSet.Empty, 200), ("HEAD", RequestPreconditionSet.Empty, 200),
+            ("GET", HttpPreconditions.Empty, 200), ("HEAD", HttpPreconditions.Empty, 200),
             ("GET", none, 304), ("HEAD", none, 304), ("PUT", none, 412), ("QUERY", none, 412), ("PUT", match, 200), ("PUT", strong, 412), ("GET", date, 304) }) {
             using var request = server.Request(method, "/typed");
             if(method == "QUERY") request.Content = new StringContent("{\"select\":\"typed\"}", Encoding.UTF8, "application/json");
@@ -74,7 +74,7 @@ public sealed class KestrelRegressionTests(ITestOutputHelper output) {
             Assert.Equal(EntityTag.Weak("typed"), response.Headers.ReadEntityTag().Value);
             Assert.Equal(2, response.Headers.ReadLinks().Value.Count);
             Assert.Equal("X-Existing, Accept-Language, Accept-Encoding", response.Headers.ReadVary().Value.ToString());
-            Assert.Equal(HttpValueParseStatus.Success, response.Headers.ReadCacheControl().Value.TryGetPolicy(out var parsedCache));
+            Assert.Equal(HttpParseStatus.Success, response.Headers.ReadCacheControl().Value.TryGetPolicy(out var parsedCache));
             Assert.Equal(status == 412, parsedCache.NoStore);
             Assert.Equal(new[] { "X-Existing", "Accept-Language", "Accept-Encoding" }, response.Headers.Vary);
             Assert.Equal("</items?page=2>; rel=\"next\", </items?page=1>; rel=\"prev\"", string.Join(", ", response.Headers.GetValues("Link")));
@@ -252,6 +252,38 @@ public sealed class KestrelRegressionTests(ITestOutputHelper output) {
         Assert.Empty(await response.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
         Assert.Null(response.Headers.ETag);
     }
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Fetch_metadata_reader_preserves_the_request_header_contract_over_real_http(bool http2) {
+        await using var server = await Server.Start(http2);
+
+        using var valid = server.Request("GET", "/fetch-metadata");
+        Assert.True(valid.Headers.TryAddWithoutValidation("Sec-Fetch-Site", "same-origin"));
+        Assert.True(valid.Headers.TryAddWithoutValidation("Sec-Fetch-Mode", "navigate"));
+        Assert.True(valid.Headers.TryAddWithoutValidation("Sec-Fetch-Dest", "document"));
+        Assert.True(valid.Headers.TryAddWithoutValidation("Sec-Fetch-User", "?1"));
+        await AssertResult(valid, "Success:SameOrigin|Success:Navigate|Success:Document|Success:True");
+
+        using var falseUser = server.Request("GET", "/fetch-metadata");
+        Assert.True(falseUser.Headers.TryAddWithoutValidation("Sec-Fetch-User", "?0"));
+        await AssertResult(falseUser, "Absent|Absent|Absent|Success:False");
+
+        using var mixed = server.Request("GET", "/fetch-metadata");
+        Assert.True(mixed.Headers.TryAddWithoutValidation("Sec-Fetch-Site", new[] { "none", "none" }));
+        Assert.True(mixed.Headers.TryAddWithoutValidation("Sec-Fetch-Mode", "future-mode"));
+        Assert.True(mixed.Headers.TryAddWithoutValidation("Sec-Fetch-Dest", ""));
+        await AssertResult(mixed, "Invalid|Unsupported|Invalid|Absent");
+
+        async Task AssertResult(HttpRequestMessage request, string expected) {
+            var ct = TestContext.Current.CancellationToken;
+            using var response = await server.Client.SendAsync(request, ct);
+            Assert.Equal(http2 ? 2 : 1, response.Version.Major);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal(expected, await response.Content.ReadAsStringAsync(ct));
+        }
+    }
+
     private sealed class Server(WebApplication app, HttpClient client, bool http2) : IAsyncDisposable {
         internal static readonly string Payload = new('x',8192);
         internal HttpClient Client => client;
@@ -272,17 +304,17 @@ public sealed class KestrelRegressionTests(ITestOutputHelper output) {
             var app = builder.Build();
             var client = new HttpClient(new SocketsHttpHandler { AutomaticDecompression = DecompressionMethods.None }) { Timeout = TimeSpan.FromSeconds(15) };
             var server = new Server(app,client,http2);
-            var policy = new ConditionalGetPolicy(EntityTag.Weak("v1"),CacheControl.Public(60),"Accept-Language","Accept-Encoding");
-            var evaluation = new PreconditionEvaluationOptions { Limits = new HttpInputLimits(1024,16) };
-            var typedPolicy = new ConditionalGetPolicy(EntityTag.Weak("typed"), CacheControl.Public(60), "Accept-Language", "Accept-Encoding");
+            var policy = new ConditionalScenario(EntityTag.Weak("v1"),CacheControl.Public(60),"Accept-Language","Accept-Encoding");
+            var evaluation = new HttpPreconditionOptions { Limits = new HttpInputLimits(1024,16) };
+            var typedPolicy = new ConditionalScenario(EntityTag.Weak("typed"), CacheControl.Public(60), "Accept-Language", "Accept-Encoding");
             var typedVary = VaryList.Of("Accept-Language", "Accept-Encoding");
-            var nextLink = LinkHeaderValue.Create(new LinkValue("/items?page=2", "next"));
-            var previousLink = LinkHeaderValue.Create(new LinkValue("/items?page=1", "prev"));
+            var nextLink = LinkHeader.Create(HttpLink.Create("/items?page=2", "next"));
+            var previousLink = LinkHeader.Create(HttpLink.Create("/items?page=1", "prev"));
             app.UseResponseCompression();
             app.Run(async context => {
                 if(context.Request.Path == "/quick-start" || context.Request.Path == "/quick-start-error") {
                     context.Response.Headers.Vary = "X-Existing";
-                    if(context.TryHandleConditionalGetOrHead(policy)) return;
+                    if(context.HandlePreconditions(policy.Representation, policy.Cache).IsHandled) return;
                     if(context.Request.Path == "/quick-start-error") {
                         context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
                         return;
@@ -290,8 +322,25 @@ public sealed class KestrelRegressionTests(ITestOutputHelper output) {
                     if(HttpMethods.IsGet(context.Request.Method)) await context.Response.WriteAsync(Payload, context.RequestAborted);
                     return;
                 }
+                if(context.Request.Path == "/fetch-metadata") {
+                    var headers = context.Request.Headers;
+                    string result = $"{Describe(headers.ReadFetchSite())}|{Describe(headers.ReadFetchMode())}|"
+                        + $"{Describe(headers.ReadFetchDestination())}|{Describe(headers.ReadFetchUser())}";
+                    await context.Response.WriteAsync(result, context.RequestAborted);
+                    return;
+
+                    static string Describe<T>(HttpResult<T> value) where T : notnull => value switch {
+                        HttpSuccess<T>(var parsed) => $"Success:{parsed}",
+                        HttpAbsent => "Absent",
+                        HttpInvalid => "Invalid",
+                        HttpUnsupported => "Unsupported",
+                        HttpLimitExceeded => "LimitExceeded",
+                        HttpNotAcceptable => "NotAcceptable",
+                        null => throw new InvalidOperationException("Uninitialized read result.")
+                    };
+                }
                 if(context.Request.Path == "/typed") {
-                    var languages = AcceptLanguageHeader.Parse(context.Request.Headers.AcceptLanguage.ToString());
+                    var languages = AcceptLanguageParser.Parse(context.Request.Headers.AcceptLanguage.ToString());
                     if(languages.Count != 3 || languages[0].Range != "tr-TR" || languages[1].Quality != .5 || languages[2].Quality != 0) { context.Response.StatusCode = 400; return; }
                     var raw = context.Request.Headers.ReadPreconditions();
                     string method = context.Request.Method;
@@ -299,7 +348,7 @@ public sealed class KestrelRegressionTests(ITestOutputHelper output) {
                         HttpMethods.IsQuery(method) ? PreconditionMethod.Query : PreconditionMethod.Other;
                     var modified = new DateTimeOffset(2026, 12, 2, 12, 0, 0, TimeSpan.Zero);
                     var facts = new PreconditionFacts(kind, true, new RepresentationValidators(typedPolicy.EntityTag, modified));
-                    if(PreconditionEvaluator.TryEvaluate(raw, facts, PreconditionEvaluationOptions.Default, out var decision)
+                    if(PreconditionEvaluator.TryEvaluate(raw, facts, HttpPreconditionOptions.Default, out var decision)
                         != HttpParseStatus.Success) throw new InvalidOperationException("Unexpected parse limit.");
                     context.Response.Headers["X-Languages"] = string.Join('|', languages.Select(l => l.Range));
                     context.Response.Headers.SetVary(VaryList.Of("X-Existing"));
@@ -308,8 +357,8 @@ public sealed class KestrelRegressionTests(ITestOutputHelper output) {
                     context.Response.Headers.AppendLink(previousLink);
                     context.Response.Headers.SetEntityTag(typedPolicy.EntityTag);
                     context.Response.Headers.SetCacheControl(CacheControl.Public(60));
-                    bool handled = ConditionalRequest.TryHandle(context, new ConditionalResponse(true) { Policy = typedPolicy, LastModified = modified }, PreconditionEvaluationOptions.Default);
-                    if(handled != (decision != PreconditionResult.Continue)) throw new InvalidOperationException("Typed/raw evaluator disagreement.");
+                    bool handled = ConditionalScenario.Handle(context, new ScenarioResponse(true) { Policy = typedPolicy, LastModified = modified }, HttpPreconditionOptions.Default);
+                    if(handled != (decision != PreconditionDecision.Continue)) throw new InvalidOperationException("Typed/raw evaluator disagreement.");
                     if(handled) return;
                     if(!HttpMethods.IsHead(context.Request.Method)) await context.Response.WriteAsync("typed", context.RequestAborted);
                     return;
@@ -321,14 +370,14 @@ public sealed class KestrelRegressionTests(ITestOutputHelper output) {
                     return;
                 }
                 if(context.Request.Path == "/bounded") {
-                    try { _ = AcceptLanguageHeader.Parse(context.Request.Headers.AcceptLanguage.ToString(),new(64,4)); }
+                    try { _ = AcceptLanguageParser.Parse(context.Request.Headers.AcceptLanguage.ToString(),new(64,4)); }
                     catch(ArgumentException) { context.Response.StatusCode = 400; }
                     return;
                 }
                 bool exists = context.Request.Path != "/missing";
                 var selectedPolicy = context.Request.Path == "/encoded"
-                    ? new ConditionalGetPolicy(EntityTag.Strong("v1-"+context.Request.Headers.AcceptEncoding.ToString()),CacheControl.Public(60),"Accept-Encoding") : policy;
-                if(ConditionalRequest.TryHandle(context, new ConditionalResponse(exists) { Policy = selectedPolicy, LastModified = new DateTimeOffset(2026,12,2,12,0,0,TimeSpan.Zero) }, evaluation)) return;
+                    ? new ConditionalScenario(EntityTag.Strong("v1-"+context.Request.Headers.AcceptEncoding.ToString()),CacheControl.Public(60),"Accept-Encoding") : policy;
+                if(ConditionalScenario.Handle(context, new ScenarioResponse(exists) { Policy = selectedPolicy, LastModified = new DateTimeOffset(2026,12,2,12,0,0,TimeSpan.Zero) }, evaluation)) return;
                 if(!exists) { context.Response.StatusCode = 404; return; }
                 context.Response.Headers.ETag = selectedPolicy.ETagHeader;
                 context.Response.Headers.CacheControl = selectedPolicy.CacheControl;
@@ -345,4 +394,3 @@ public sealed class KestrelRegressionTests(ITestOutputHelper output) {
         public async ValueTask DisposeAsync() { client.Dispose(); await app.DisposeAsync(); }
     }
 }
-

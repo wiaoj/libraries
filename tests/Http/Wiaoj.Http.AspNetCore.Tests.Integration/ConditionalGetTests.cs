@@ -15,7 +15,7 @@ public sealed class ConditionalGetTests {
         var host = new HostBuilder().ConfigureWebHost(web => web.UseTestServer().Configure(app => app.Run(async context => {
             context.Response.Headers.Vary = "Accept-Encoding";
             var etag = weak ? EntityTag.Weak("revision") : EntityTag.Strong("revision");
-            if(ConditionalRequest.TryHandle(context, new ConditionalResponse(true) { Policy = new ConditionalGetPolicy(etag, Cache, "Accept-Language", "accept-encoding"), StampSuccessfulRead = true }, PreconditionEvaluationOptions.Default)) return;
+            if(ConditionalScenario.Handle(context, new ScenarioResponse(true) { Policy = new ConditionalScenario(etag, Cache, "Accept-Language", "accept-encoding")}, HttpPreconditionOptions.Default)) return;
             context.Response.StatusCode = status;
             if(status != 204 && !HttpMethods.IsHead(context.Request.Method)) {
                 await context.Response.WriteAsync("representation", context.RequestAborted);

@@ -6,7 +6,7 @@ using Wiaoj.Primitives.Buffers;
 namespace Wiaoj.Http;
 
 /// <summary>Escaped query pairs sorted according to explicit application semantics.</summary>
-public static class QueryCanonical {
+internal static class QueryCanonical {
     private const int SmallInputThreshold = 8;
     private const int PairStackCapacity = 16;
     private const int OutputStackCapacity = 512;

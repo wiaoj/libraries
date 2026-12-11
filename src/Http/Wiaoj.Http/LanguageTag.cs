@@ -197,6 +197,11 @@ public readonly struct LanguageTag : IEquatable<LanguageTag>
 
     /// <summary>Parses a tag or throws.</summary>
     /// <exception cref="FormatException">The value is not a well-formed BCP 47 tag.</exception>
+    public static HttpResult<LanguageTag> Read(string? value, HttpInputLimits? limits = null) {
+        if(value is null) return new HttpAbsent();
+        if(!(limits ?? HttpInputLimits.Unlimited).Allows(value.Length, 1)) return HttpResult<LanguageTag>.Failure(HttpParseStatus.LimitExceeded);
+        return TryParse(value, out var tag) ? HttpResult<LanguageTag>.Success(tag) : HttpResult<LanguageTag>.Failure(HttpParseStatus.Invalid);
+    }
     public static LanguageTag Parse(string value)
     {
         if(!TryParse(value, out var tag)) {

@@ -56,11 +56,13 @@ public sealed class HttpLink : IReadOnlyList<LinkParameter> {
             foreach(var parameter in link._parameters) parameter.Write(output, ref offset);
         });
     }
+    public static HttpLink Create(string target, string relation) => Create(target, LinkParameter.Relation(relation));
     public static HttpLink Create(string target, params ReadOnlySpan<LinkParameter> parameters) => Create(target, HttpInputLimits.Unlimited, parameters);
     public static HttpLink Create(string target, HttpInputLimits limits, params ReadOnlySpan<LinkParameter> parameters) {
         ArgumentNullException.ThrowIfNull(target); ArgumentNullException.ThrowIfNull(limits);
         if(!limits.Allows(target.Length, parameters.Length)) throw new ArgumentException("Link exceeds configured limits.", nameof(parameters));
-        _ = HttpUriReference.ParseEncoded(target, limits);
+        try { _ = HttpUriReference.ParseEncoded(target, limits); }
+        catch(FormatException error) { throw new ArgumentException("Invalid encoded Link target.", nameof(target), error); }
         long length = target.Length + 2L; int relations = 0;
         for(int i = 0; i < parameters.Length; i++) {
             var parameter = parameters[i]; length += parameter.GetFormattedLength();

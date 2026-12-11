@@ -28,14 +28,14 @@ const string pagePath = "/api/items?tag=a%2Bb&tag=c%26d";
 using var initial = await client.GetAsync(pagePath);
 Check(initial.StatusCode == HttpStatusCode.OK, "Initial GET should return 200.");
 var links = initial.Headers.ReadLinks();
-Check(links.HasValue, "The Wiaoj.Http package should read the generated Link header.");
+Check(links is HttpSuccess<LinkHeader>, "The Wiaoj.Http package should read the generated Link header.");
 Check(links.Value.Single(link => link.ContainsRelation("next")).Target == "/api/items?tag=a%2Bb&tag=c%26d&page=2",
     "The packaged ASP.NET Core adapter must preserve PathBase and the decoded repeated query values.");
 Check(initial.Headers.ETag is { IsWeak: true }, "Pagination should emit a weak ETag.");
 string wireTag = initial.Headers.ETag!.ToString();
 
 using var defaults = await client.GetAsync("/api/defaults");
-Check(defaults.StatusCode == HttpStatusCode.OK && defaults.Headers.ETag is null && defaults.Headers.ReadLinks().HasValue,
+Check(defaults.StatusCode == HttpStatusCode.OK && defaults.Headers.ETag is null && defaults.Headers.ReadLinks() is HttpSuccess<LinkHeader>,
     "Host defaults should apply without leaking an endpoint override.");
 
 using var matching = new HttpRequestMessage(HttpMethod.Get, pagePath);

@@ -5,15 +5,15 @@ namespace Wiaoj.Http;
 
 /// <summary>Replace supported client request headers using validated values. No service registration is required.</summary>
 public static class HttpRequestHeadersExtensions {
-    public static void SetAcceptLanguage(this HttpRequestHeaders headers, AcceptLanguageValue value) {
+    public static void SetAcceptLanguage(this HttpRequestHeaders headers, AcceptLanguage value) {
         ArgumentNullException.ThrowIfNull(headers);
         ArgumentNullException.ThrowIfNull(value);
         Replace(headers, RequestHeaderNames.AcceptLanguage, value.ToString());
     }
     /// <summary>Replaces all four precondition fields; absent fields remove existing values.</summary>
-    public static void SetPreconditions(this HttpRequestHeaders headers, RequestPreconditionSet value) {
+    public static void SetPreconditions(this HttpRequestHeaders headers, HttpPreconditions value) {
         ArgumentNullException.ThrowIfNull(headers);
-        var raw = value.ToRaw();
+        var raw = value.ToValidatedRaw();
         Replace(headers, RequestHeaderNames.IfMatch, raw.IfMatch);
         Replace(headers, RequestHeaderNames.IfNoneMatch, raw.IfNoneMatch);
         Replace(headers, RequestHeaderNames.IfUnmodifiedSince, raw.IfUnmodifiedSince);

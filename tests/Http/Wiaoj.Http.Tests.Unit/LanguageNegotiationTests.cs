@@ -18,14 +18,14 @@ public sealed class LanguageNegotiationTests {
     [InlineData(" ;q=1, ;, tr", "tr")]
     [InlineData(" en ; Q=0.5 , tr;q=1 ", "tr|en")]
     public void Header_parsing_filters_and_stably_sorts(string? input, string expected) {
-        var ranges = AcceptLanguageHeader.Parse(input);
+        var ranges = AcceptLanguageParser.Parse(input);
         Assert.Equal(expected.Length == 0 ? [] : expected.Split('|'), ranges.Select(x => x.Range));
         Assert.All(ranges, range => Assert.InRange(range.Quality, 0d, 1d));
     }
 
     [Fact]
     public void Quality_values_are_preserved_and_wildcard_is_explicit() {
-        var ranges = AcceptLanguageHeader.Parse("tr;q=.7, *;q=.2");
+        var ranges = AcceptLanguageParser.Parse("tr;q=.7, *;q=.2");
         Assert.Equal(new AcceptLanguageRange("tr", .7), ranges[0]);
         Assert.False(ranges[0].IsWildcard);
         Assert.True(ranges[1].IsWildcard);
@@ -79,7 +79,7 @@ public sealed class LanguageNegotiationTests {
     [InlineData("tr;q=.2, en;q=.9", "en")]
     public void Best_lookup_respects_order_and_skips_wildcard(string header, string expected) {
         string[] available = ["en", "tr", "pt"];
-        var ranges = AcceptLanguageHeader.Parse(header);
+        var ranges = AcceptLanguageParser.Parse(header);
         Assert.Equal(expected.Length > 0, LanguageMatcher.TryLookupBest(ranges, (IReadOnlyCollection<string>)available, out var a));
         Assert.Equal(expected.Length > 0, LanguageMatcher.TryLookupBest(ranges, (IReadOnlySet<string>)new HashSet<string>(available), out var b));
         Assert.Equal(expected, a);

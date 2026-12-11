@@ -11,20 +11,20 @@ public sealed class HttpPolicyRegressionTests {
     [InlineData("en;q=1,en;q=0", "en", false)]
     [InlineData("en;q=0,en-US;q=1", "en-GB", false)]
     public void Exclusions_survive_parsing_and_specificity(string header, string candidate, bool expected) {
-        var ranges = AcceptLanguageHeader.Parse(header);
+        var ranges = AcceptLanguageParser.Parse(header);
         Assert.Equal(expected, LanguageMatcher.IsAcceptable(candidate, ranges));
         Assert.Equal(expected, LanguageMatcher.TryNegotiate(ranges, new[] { candidate }, candidate, out _));
     }
     [Fact]
     public void Lookup_cannot_reintroduce_excluded_parent() {
-        var ranges = AcceptLanguageHeader.Parse("en;q=0,en-US;q=1,tr;q=.5");
+        var ranges = AcceptLanguageParser.Parse("en;q=0,en-US;q=1,tr;q=.5");
         Assert.True(LanguageMatcher.TryLookupBest(ranges, (IReadOnlyCollection<string>)new[] { "en", "tr" }, out var match));
         Assert.Equal("tr", match);
         Assert.False(LanguageMatcher.TryLookupBest(ranges, (IReadOnlySet<string>)new HashSet<string>(["en"]), out _));
     }
     [Fact]
     public void Lookup_continues_past_an_excluded_existing_candidate() {
-        var ranges = AcceptLanguageHeader.Parse("en-US-u-ca-gregory, en-US;q=0, tr;q=0.5");
+        var ranges = AcceptLanguageParser.Parse("en-US-u-ca-gregory, en-US;q=0, tr;q=0.5");
         string[] languages = ["en-US", "en", "tr"];
         Assert.True(LanguageMatcher.TryLookupBest(ranges, languages, out string collectionMatch));
         Assert.Equal("en", collectionMatch);
@@ -34,9 +34,9 @@ public sealed class HttpPolicyRegressionTests {
     }
     [Fact]
     public void Wildcard_uses_explicit_default_and_does_not_override_exclusion() {
-        Assert.True(LanguageMatcher.TryNegotiate(AcceptLanguageHeader.Parse("*"), new[] { "tr", "en" }, "en", out var match));
+        Assert.True(LanguageMatcher.TryNegotiate(AcceptLanguageParser.Parse("*"), new[] { "tr", "en" }, "en", out var match));
         Assert.Equal("en", match);
-        Assert.False(LanguageMatcher.TryNegotiate(AcceptLanguageHeader.Parse("en;q=0,*"), new[] { "en" }, "en", out _));
+        Assert.False(LanguageMatcher.TryNegotiate(AcceptLanguageParser.Parse("en;q=0,*"), new[] { "en" }, "en", out _));
         Assert.False(LanguageMatcher.TryNegotiate([], new[] { "tr" }, "en", out _));
     }
     [Theory]
@@ -85,17 +85,17 @@ public sealed class HttpPolicyRegressionTests {
     }
     [Fact]
     public void Limits_count_invalid_elements_before_allocating_results() {
-        Assert.Single(AcceptLanguageHeader.Parse("en", new(2,1)));
-        Assert.Throws<ArgumentException>(() => AcceptLanguageHeader.Parse("en", new(1,1)));
-        Assert.Throws<ArgumentException>(() => AcceptLanguageHeader.Parse("?,en", new(10,1)));
-        Assert.Throws<ArgumentException>(() => AcceptLanguageHeader.Parse(",,en", new(10,1)));
+        Assert.Single(AcceptLanguageParser.Parse("en", new(2,1)));
+        Assert.Throws<ArgumentException>(() => AcceptLanguageParser.Parse("en", new(1,1)));
+        Assert.Throws<ArgumentException>(() => AcceptLanguageParser.Parse("?,en", new(10,1)));
+        Assert.Throws<ArgumentException>(() => AcceptLanguageParser.Parse(",,en", new(10,1)));
         Assert.Single(EntityTag.ParseList("\"a\"", new HttpInputLimits(3,1)));
         Assert.Throws<ArgumentException>(() => EntityTag.ParseList("?,\"a\"", new HttpInputLimits(20,1)));
         Assert.Throws<ArgumentException>(() => EntityTag.ParseList("\"a\"", new HttpInputLimits(2,1)));
         Assert.Equal("a=b", QueryCanonical.Build([new("a", "b")], limits: new HttpInputLimits(2,1)));
         Assert.Throws<ArgumentException>(() => QueryCanonical.Build([new("a", "bb")], limits: new HttpInputLimits(2,1)));
         Assert.Throws<ArgumentException>(() => QueryCanonical.Build([new("a", null),new("b", null)], new QueryCanonicalOptions() { NullValues = QueryNullValueHandling.Omit }, new(10,1)));
-        Assert.Empty(AcceptLanguageHeader.Parse("", new(0,0)));
+        Assert.Empty(AcceptLanguageParser.Parse("", new(0,0)));
         Assert.Throws<ArgumentOutOfRangeException>(() => new HttpInputLimits(-1,1));
         Assert.Throws<ArgumentOutOfRangeException>(() => new HttpInputLimits(1,-1));
     }

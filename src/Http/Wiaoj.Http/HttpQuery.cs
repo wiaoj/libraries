@@ -147,72 +147,81 @@ public sealed class HttpQuery : IReadOnlyList<QueryParameter> {
         }
     }
     public static HttpQuery FromPairs(IEnumerable<KeyValuePair<string, string?>> pairs) => FromPairs(pairs, HttpInputLimits.Unlimited, QueryKeyComparison.Ordinal);
-    public static HttpQuery FromPairs(IEnumerable<KeyValuePair<string, string?>> pairs, HttpInputLimits limits, QueryKeyComparison comparison) {
+    public static HttpQuery FromPairs(IEnumerable<KeyValuePair<string, string?>> pairs, HttpInputLimits limits, QueryKeyComparison comparison) =>
+        ReadPairs(pairs, limits, comparison).GetValueOrThrow();
+
+    /// <summary>Reads already decoded pairs without form decoding. Malformed UTF-16 is invalid; output limits survive edits.</summary>
+    public static HttpResult<HttpQuery> ReadPairs(IEnumerable<KeyValuePair<string, string?>> pairs, HttpInputLimits? limits = null,
+        QueryKeyComparison comparison = QueryKeyComparison.Ordinal) {
+        limits ??= HttpInputLimits.Unlimited;
         Preca.ThrowIfNull(pairs, static () => new ArgumentNullException(nameof(pairs))); Preca.ThrowIfNull(limits, static () => new ArgumentNullException(nameof(limits))); ValidateComparison(comparison);
         InlineBuffer<QueryParameter> storage = default;
         var values = new ValueList<QueryParameter>(storage);
         long length = 0;
         try {
             foreach(var pair in pairs) {
-                var parameter = new QueryParameter(pair.Key, pair.Value);
+                QueryParameter parameter;
+                // Catch only component validation, never exceptions thrown by the caller's enumerable.
+                try { parameter = new QueryParameter(pair.Key, pair.Value); }
+                catch(ArgumentException) { return HttpResult<HttpQuery>.Failure(HttpParseStatus.Invalid); }
+                catch(OverflowException) { return HttpResult<HttpQuery>.Failure(HttpParseStatus.LimitExceeded); }
                 length += (values.Count > 0 ? 1L : 0L) + parameter.EncodedLength;
-                if(length > int.MaxValue || !limits.Allows(length, values.Count + 1L)) throw new ArgumentException("Query output exceeds configured limits.", nameof(pairs));
+                if(length > int.MaxValue || !limits.Allows(length, values.Count + 1L)) return HttpResult<HttpQuery>.Failure(HttpParseStatus.LimitExceeded);
                 values.Add(parameter);
             }
-            return Create(limits, comparison, values.AsSpan());
+            return HttpResult<HttpQuery>.Success(Create(limits, comparison, values.AsSpan()));
         } finally { values.Dispose(); }
     }
     private bool KeyEquals(string a, string b) => string.Equals(a, b, Comparison == QueryKeyComparison.Ordinal ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
     private static void ValidateComparison(QueryKeyComparison comparison) {
         if(!Enum.IsDefined(comparison)) throw new ArgumentOutOfRangeException(nameof(comparison));
     }
-    public static HttpQuery ParseEncoded(ReadOnlySpan<char> query) => ParseEncoded(query, HttpInputLimits.Unlimited, QueryKeyComparison.Ordinal);
-    public static HttpQuery ParseEncoded(ReadOnlySpan<char> query, HttpInputLimits limits) => ParseEncoded(query, limits, QueryKeyComparison.Ordinal);
-    public static HttpQuery ParseEncoded(ReadOnlySpan<char> query, HttpInputLimits limits, QueryKeyComparison comparison) {
-        return ReadEncodedCore(query, limits, comparison) switch {
-            HttpQuery result => result,
-            QueryLimitExceeded => throw new ArgumentException("Query input/output exceeds configured limits.", nameof(query)),
-            _ => throw new FormatException("Invalid encoded query component or UTF-8.")
-        };
-    }
+    public static HttpQuery ParseEncoded(ReadOnlySpan<char> query, HttpInputLimits? limits = null,
+        QueryKeyComparison comparison = QueryKeyComparison.Ordinal) => ReadEncoded(query, limits, comparison).GetValueOrThrow();
 
-    /// <summary>Reads an RFC 3986 query without throwing for malformed or over-limit data.</summary>
-    public static HttpQueryReadResult ReadEncoded(ReadOnlySpan<char> query) =>
-        ReadEncodedCore(query, HttpInputLimits.Unlimited, QueryKeyComparison.Ordinal);
+    public static bool TryParseEncoded(ReadOnlySpan<char> query, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out HttpQuery? value,
+        HttpInputLimits? limits = null, QueryKeyComparison comparison = QueryKeyComparison.Ordinal) =>
+        ReadEncoded(query, limits, comparison).TryGetValue(out value);
 
-    /// <inheritdoc cref="ReadEncoded(ReadOnlySpan{char})"/>
-    public static HttpQueryReadResult ReadEncoded(ReadOnlySpan<char> query, HttpInputLimits limits) =>
-        ReadEncodedCore(query, limits, QueryKeyComparison.Ordinal);
-
-    /// <inheritdoc cref="ReadEncoded(ReadOnlySpan{char})"/>
-    public static HttpQueryReadResult ReadEncoded(ReadOnlySpan<char> query, HttpInputLimits limits, QueryKeyComparison comparison) =>
-        ReadEncodedCore(query, limits, comparison);
-
-    private static HttpQueryReadResult ReadEncodedCore(ReadOnlySpan<char> query, HttpInputLimits limits, QueryKeyComparison comparison) {
-        Preca.ThrowIfNull(limits, static () => new ArgumentNullException(nameof(limits)));
+    /// <summary>Reads an RFC 3986 component without '?'. A literal '+' remains a plus.</summary>
+    public static HttpResult<HttpQuery> ReadEncoded(ReadOnlySpan<char> query, HttpInputLimits? limits = null,
+        QueryKeyComparison comparison = QueryKeyComparison.Ordinal) {
+        limits ??= HttpInputLimits.Unlimited;
         ValidateComparison(comparison);
-        if(!limits.Allows(query.Length, 0)) return QueryLimitExceeded.Instance;
-        if(query.IsEmpty) return Create(limits, comparison, []);
+        if(!limits.Allows(query.Length, 0)) return HttpResult<HttpQuery>.Failure(HttpParseStatus.LimitExceeded);
+        if(query.IsEmpty) return HttpResult<HttpQuery>.Success(Create(limits, comparison, []));
         int count = 1;
-        foreach(char c in query) if(c == '&') { if(++count > limits.MaxItems) return QueryLimitExceeded.Instance; }
-        if(count > limits.MaxItems) return QueryLimitExceeded.Instance;
+        foreach(char c in query) if(c == '&') { if(++count > limits.MaxItems) return HttpResult<HttpQuery>.Failure(HttpParseStatus.LimitExceeded); }
+        if(count > limits.MaxItems) return HttpResult<HttpQuery>.Failure(HttpParseStatus.LimitExceeded);
         InlineBuffer<QueryParameter> storage = default;
         var values = new ValueList<QueryParameter>(storage);
         long length = count - 1L;
         try {
             foreach(var range in query.Split('&')) {
                 var entry = query[range]; int equals = entry.IndexOf('=');
-                if(!UriComponentEncoding.TryDecode(equals < 0 ? entry : entry[..equals], out string name)) return InvalidQueryEncoding.Instance;
+                if(!UriComponentEncoding.TryDecode(equals < 0 ? entry : entry[..equals], out string name)) return HttpResult<HttpQuery>.Failure(HttpParseStatus.Invalid);
                 string? value = null;
-                if(equals >= 0) { if(!UriComponentEncoding.TryDecode(entry[(equals + 1)..], out string decoded)) return InvalidQueryEncoding.Instance; value = decoded; }
+                if(equals >= 0) { if(!UriComponentEncoding.TryDecode(entry[(equals + 1)..], out string decoded)) return HttpResult<HttpQuery>.Failure(HttpParseStatus.Invalid); value = decoded; }
                 var parameter = new QueryParameter(name, value); length += parameter.EncodedLength;
-                if(!limits.Allows(length, count)) return QueryLimitExceeded.Instance;
+                if(!limits.Allows(length, count)) return HttpResult<HttpQuery>.Failure(HttpParseStatus.LimitExceeded);
                 values.Add(parameter);
             }
-            return Create(limits, comparison, values.AsSpan());
-        } catch(OverflowException) { return QueryLimitExceeded.Instance; }
+            return HttpResult<HttpQuery>.Success(Create(limits, comparison, values.AsSpan()));
+        } catch(OverflowException) { return HttpResult<HttpQuery>.Failure(HttpParseStatus.LimitExceeded); }
         finally { values.Dispose(); }
     }
+    public string ToCanonicalString(QueryCanonicalOptions? options = null, HttpInputLimits? limits = null) =>
+        QueryCanonical.Build(CanonicalPairs(), options ?? QueryCanonicalOptions.Default, limits ?? _limits);
+
+    public HttpResult<string> ReadCanonicalString(QueryCanonicalOptions? options = null, HttpInputLimits? limits = null) {
+        var status = QueryCanonical.TryBuild(CanonicalPairs(), out var value, options ?? QueryCanonicalOptions.Default, limits ?? _limits);
+        return new(status, value);
+    }
+
+    private IEnumerable<KeyValuePair<string, string?>> CanonicalPairs() {
+        foreach(var pair in _parameters) yield return new(pair.Name, pair.Value);
+    }
+
     public int Count => _parameters.Length;
     public QueryParameter this[int index] => _parameters[index];
     public ReadOnlySpan<QueryParameter> AsSpan() => _parameters;

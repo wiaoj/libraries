@@ -4,16 +4,7 @@ using System.Globalization;
 
 namespace Wiaoj.Http;
 
-public enum PreconditionResult { Continue, NotModified, PreconditionFailed }
-public enum PreconditionHeader { IfMatch, IfNoneMatch, IfUnmodifiedSince, IfModifiedSince }
-
-/// <summary>A transport-independent view of header lines. A present empty header has one empty value.</summary>
-public interface IPreconditionHeaders {
-    int GetCount(PreconditionHeader header);
-    string? GetValue(PreconditionHeader header, int index);
-}
-
-public readonly record struct RequestPreconditions : IPreconditionHeaders {
+internal readonly record struct RequestPreconditions : IPreconditionHeaders {
     public string? IfMatch { get; init; }
     public string? IfNoneMatch { get; init; }
     public string? IfUnmodifiedSince { get; init; }
@@ -34,11 +25,11 @@ public readonly record struct RequestPreconditions : IPreconditionHeaders {
 }
 
 /// <summary>RFC 9110 section 13.2.2, after ordinary routing/authorization checks. Range/If-Range is outside this evaluator.</summary>
-public static class PreconditionEvaluator {
+internal static class PreconditionEvaluator {
     /// <summary>Evaluate raw header lines against the selected representation without partial results on limit failures.</summary>
     public static HttpParseStatus TryEvaluate<THeaders>(
-        in THeaders conditions, in PreconditionFacts facts, PreconditionEvaluationOptions options,
-        out PreconditionResult result) where THeaders : IPreconditionHeaders {
+        in THeaders conditions, in PreconditionFacts facts, HttpPreconditionOptions options,
+        out PreconditionDecision result) where THeaders : IPreconditionHeaders {
         Preca.ThrowIfNull(options, static () => new ArgumentNullException(nameof(options)));
         bool isGetOrHead = facts.Method == PreconditionMethod.GetOrHead;
         bool resourceExists = facts.ResourceExists;
@@ -46,7 +37,7 @@ public static class PreconditionEvaluator {
         var limits=options.Limits;
         var current=validators.EntityTag;
         var lastModified=validators.LastModified;
-        result = PreconditionResult.Continue;
+        result = PreconditionDecision.Continue;
         if(!ReferenceEquals(limits,HttpInputLimits.Unlimited)) {
             long characters = 0, items = 0;
             for(int h = 0; h < 4; h++) {
@@ -63,15 +54,15 @@ public static class PreconditionEvaluator {
         }
         long? modified = resourceExists ? lastModified?.ToUnixTimeSeconds() : null;
         if(conditions.GetCount(PreconditionHeader.IfMatch) > 0) {
-            if(!Matches(conditions, PreconditionHeader.IfMatch, resourceExists, current, true)) { result = PreconditionResult.PreconditionFailed; return HttpParseStatus.Success; }
+            if(!Matches(conditions, PreconditionHeader.IfMatch, resourceExists, current, true)) { result = PreconditionDecision.PreconditionFailed; return HttpParseStatus.Success; }
         } else if(modified is { } m && TryDate(conditions, PreconditionHeader.IfUnmodifiedSince, options.TimeProvider, out long unmodified) && m > unmodified) {
-            result = PreconditionResult.PreconditionFailed; return HttpParseStatus.Success;
+            result = PreconditionDecision.PreconditionFailed; return HttpParseStatus.Success;
         }
         if(conditions.GetCount(PreconditionHeader.IfNoneMatch) > 0) {
             if(Matches(conditions, PreconditionHeader.IfNoneMatch, resourceExists, current, false))
-                result = isGetOrHead ? PreconditionResult.NotModified : PreconditionResult.PreconditionFailed;
+                result = isGetOrHead ? PreconditionDecision.NotModified : PreconditionDecision.PreconditionFailed;
         } else if(isGetOrHead && modified is { } m && TryDate(conditions, PreconditionHeader.IfModifiedSince, options.TimeProvider, out long since) && m <= since)
-            result = PreconditionResult.NotModified;
+            result = PreconditionDecision.NotModified;
         return HttpParseStatus.Success;
     }
     private static bool Matches<T>(in T conditions, PreconditionHeader header, bool exists, EntityTag current, bool strong) where T : IPreconditionHeaders {
@@ -93,7 +84,7 @@ public static class PreconditionEvaluator {
     private const string ExpandedDateFormat = "dd-MMM-yyyy HH:mm:ss 'GMT'";
     private static readonly string[] DateFormats = ["r", "ddd MMM d HH:mm:ss yyyy", "ddd MMM  d HH:mm:ss yyyy"];
     private static readonly string[] DayNames = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-    private static bool TryDate<T>(in T conditions, PreconditionHeader header, TimeProvider clock, out long seconds) where T : IPreconditionHeaders {
+    internal static bool TryDate<T>(in T conditions, PreconditionHeader header, TimeProvider clock, out long seconds) where T : IPreconditionHeaders {
         seconds = 0;
         if(conditions.GetCount(header) != 1) return false;
         var value = conditions.GetValue(header, 0).AsSpan().Trim(HttpSyntax.OptionalWhitespace);
@@ -125,5 +116,35 @@ public static class PreconditionEvaluator {
     private static bool IsDayName(ReadOnlySpan<char> value) {
         foreach(string name in DayNames) if(value.SequenceEqual(name)) return true;
         return false;
+    }
+}
+
+/// <summary>Validators of the selected representation. Absent metadata is distinct from absent configuration.</summary>
+internal readonly record struct RepresentationValidators {
+    public EntityTag EntityTag { get; init; }
+    public DateTimeOffset? LastModified { get; init; }
+    public RepresentationValidators(EntityTag entityTag) { EntityTag = entityTag; }
+    public RepresentationValidators(DateTimeOffset lastModified) { LastModified = lastModified; }
+    public RepresentationValidators(EntityTag entityTag, DateTimeOffset lastModified) { EntityTag = entityTag; LastModified = lastModified; }
+}
+
+/// <summary>The method distinction used by HTTP conditional requests.</summary>
+internal enum PreconditionMethod {
+    Other,
+    GetOrHead,
+    Query
+}
+
+/// <summary>Facts established after routing, checks and representation selection.</summary>
+internal readonly struct PreconditionFacts {
+    public PreconditionMethod Method { get; }
+    public bool ResourceExists { get; }
+    public RepresentationValidators Validators { get; }
+
+    public PreconditionFacts(PreconditionMethod method, bool resourceExists, RepresentationValidators validators) {
+        if(!Enum.IsDefined(method)) throw new ArgumentOutOfRangeException(nameof(method));
+        Method = method;
+        ResourceExists = resourceExists;
+        Validators = validators;
     }
 }

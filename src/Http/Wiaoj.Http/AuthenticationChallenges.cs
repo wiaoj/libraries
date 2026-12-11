@@ -32,20 +32,44 @@ public readonly record struct AuthenticationChallengeParameter(string Name, stri
 
 /// <summary>Reads and edits RFC 9110 authentication challenge field values without interpreting their schemes.</summary>
 public static class AuthenticationChallenges {
+    public static IReadOnlyList<AuthenticationChallenge> Parse(string fieldValue, HttpInputLimits? limits = null) =>
+        Read(fieldValue, limits).GetValueOrThrow();
+
+    public static IReadOnlyList<AuthenticationChallenge> Parse(IEnumerable<string> fieldValues, HttpInputLimits? limits = null) =>
+        Read(fieldValues, limits).GetValueOrThrow();
+
+    public static HttpResult<IReadOnlyList<AuthenticationChallenge>> Read(string? fieldValue, HttpInputLimits? limits = null) =>
+        fieldValue is null ? new HttpAbsent() : Read(new[] { fieldValue }, limits);
+
+    public static HttpResult<IReadOnlyList<AuthenticationChallenge>> Read(IEnumerable<string>? fieldValues, HttpInputLimits? limits = null) {
+        if(fieldValues is null) return new HttpAbsent();
+        limits ??= HttpInputLimits.Unlimited;
+        if(ReferenceEquals(limits, HttpInputLimits.Unlimited)) return ReadCore(fieldValues);
+        var lines = new List<string>();
+        long characters = 0, items = 0;
+        foreach(var line in fieldValues) {
+            characters += line?.Length ?? 0;
+            if(!limits.Allows(characters, items)) return HttpResult<IReadOnlyList<AuthenticationChallenge>>.Failure(HttpParseStatus.LimitExceeded);
+            var scanner = new Wiaoj.Http.Internal.HeaderListScanner(line, Wiaoj.Http.Internal.HeaderListSyntax.Quoted);
+            while(scanner.MoveNext()) if(!limits.Allows(characters, ++items)) return HttpResult<IReadOnlyList<AuthenticationChallenge>>.Failure(HttpParseStatus.LimitExceeded);
+            lines.Add(line!);
+        }
+        return ReadCore(lines);
+    }
+
+    private static HttpResult<IReadOnlyList<AuthenticationChallenge>> ReadCore(IEnumerable<string> fieldValues) =>
+        TryRead(fieldValues, out var value) ? HttpResult<IReadOnlyList<AuthenticationChallenge>>.Success(value.AsReadOnly())
+            : HttpResult<IReadOnlyList<AuthenticationChallenge>>.Failure(HttpParseStatus.Invalid);
+
     // Do not manufacture a quoted value from an unterminated quote on a previous physical field.
     private const char FieldBoundary = '\n';
 
     /// <summary>Parses all field values in wire order. Returns false without partial results for malformed framing or syntax.</summary>
-    public static bool TryParse(IEnumerable<string> fieldValues, [NotNullWhen(true)] out IReadOnlyList<AuthenticationChallenge>? challenges) {
-        Preca.ThrowIfNull(fieldValues);
-        if(TryRead(fieldValues, out List<AuthenticationChallenge>? parsed)) {
-            challenges = parsed.AsReadOnly();
-            return true;
-        }
+    public static bool TryParse(string? fieldValue, [NotNullWhen(true)] out IReadOnlyList<AuthenticationChallenge>? challenges,
+        HttpInputLimits? limits = null) => Read(fieldValue, limits).TryGetValue(out challenges);
 
-        challenges = null;
-        return false;
-    }
+    public static bool TryParse(IEnumerable<string>? fieldValues, [NotNullWhen(true)] out IReadOnlyList<AuthenticationChallenge>? challenges,
+        HttpInputLimits? limits = null) => Read(fieldValues, limits).TryGetValue(out challenges);
 
     /// <summary>
     /// Adds a quoted parameter to each matching challenge that lacks the exact name. Existing token68 challenges cannot

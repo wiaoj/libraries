@@ -1,99 +1,62 @@
+using System.Collections;
+using System.Diagnostics.CodeAnalysis;
 using Wiaoj.Http.Internal;
-using System.Buffers;
-using Wiaoj.Primitives.Buffers;
 
 namespace Wiaoj.Http;
 
-/// <summary>Validated Link header formatting for paging relationships.</summary>
-public static class LinkHeader {
-    private const string TargetPrefix = "<";
-    private const string RelationPrefix = ">; rel=\"";
-    private const int StackCapacity = 256;
-    private static readonly SearchValues<char> UnsafeUri = SearchValues.Create("<>\"\\");
-    private static readonly SearchValues<char> UnsafeRelation = SearchValues.Create("\"\\");
+/// <summary>Immutable ordered links used for both reading and writing. Empty means a present-empty list.</summary>
+public sealed class LinkHeader : IReadOnlyList<HttpLink> {
     public const string RelFirst = "first", RelNext = "next", RelPrev = "prev", RelLast = "last";
-    public static string? BuildPaging(string? nextUri, string? previousUri) => BuildPaging(null, previousUri, nextUri, null);
-    public static string? BuildPaging(string? firstUri, string? previousUri, string? nextUri, string? lastUri) {
-        int length = 0, count = 0;
-        Count(firstUri, RelFirst, ref length, ref count);
-        Count(previousUri, RelPrev, ref length, ref count);
-        Count(nextUri, RelNext, ref length, ref count);
-        Count(lastUri, RelLast, ref length, ref count);
-        if(count == 0) return null;
-        length = checked(length + (count - 1) * HttpSyntax.ListDelimiter.Length);
-        using var buffer = new ValueBuffer<char>(length, stackalloc char[StackCapacity]);
-        Span<char> destination = buffer.Span;
-        int written = 0;
-        Append(destination, ref written, firstUri, RelFirst);
-        Append(destination, ref written, previousUri, RelPrev);
-        Append(destination, ref written, nextUri, RelNext);
-        Append(destination, ref written, lastUri, RelLast);
-        return new string(destination);
-    }
-    public static string Format(string uri, string rel) {
-        int length = GetFormattedLength(uri, rel);
-        return string.Create(length, (uri,rel), static (destination,state) => {
+    private readonly HttpLink[] _links;
+    private readonly string _formatted;
+    internal int InvalidItems { get; }
+    internal int UnsupportedItems { get; }
+    internal int IgnoredParameters { get; }
+    internal LinkHeader(HttpLink[] links, int invalid, int unsupported, int ignored) {
+        _links = links; InvalidItems = invalid; UnsupportedItems = unsupported; IgnoredParameters = ignored;
+        int length = Math.Max(0, links.Length - 1) * 2;
+        foreach(var link in links) length = checked(length + link.GetFormattedLength());
+        _formatted = string.Create(length, links, static (output, values) => {
             int offset = 0;
-            Write(destination, ref offset, state.uri, state.rel);
+            foreach(var link in values) {
+                if(offset > 0) { output[offset++] = ','; output[offset++] = ' '; }
+                link.TryFormat(output[offset..], out int written); offset += written;
+            }
         });
     }
-    public static int GetFormattedLength(string uri, string rel) {
-        ValidateUri(uri);
-        ArgumentException.ThrowIfNullOrWhiteSpace(rel);
-        if(ContainsOutsidePrintableAscii(rel, ' ') || rel.AsSpan().ContainsAny(UnsafeRelation)) throw new ArgumentException("Invalid Link relation.", nameof(rel));
-        return checked(uri.Length + rel.Length + TargetPrefix.Length + RelationPrefix.Length + 1);
+    public static LinkHeader Empty { get; } = new([], 0, 0, 0);
+    public static LinkHeader Create(params ReadOnlySpan<HttpLink> links) => Create(HttpInputLimits.Unlimited, links);
+    public static LinkHeader Create(HttpInputLimits limits, params ReadOnlySpan<HttpLink> links) {
+        ArgumentNullException.ThrowIfNull(limits);
+        long length = Math.Max(0, links.Length - 1L) * 2;
+        foreach(var link in links) { ArgumentNullException.ThrowIfNull(link); length += link.GetFormattedLength(); }
+        if(length > int.MaxValue || !limits.Allows(length, links.Length)) throw new ArgumentException("Link output exceeds configured limits.", nameof(links));
+        return links.IsEmpty ? Empty : new(links.ToArray(), 0, 0, 0);
     }
-    public static bool TryFormat(string uri, string rel, Span<char> destination, out int charsWritten) {
-        charsWritten = 0;
-        int length = GetFormattedLength(uri, rel);
-        if(destination.Length < length) return false;
-        Write(destination, ref charsWritten, uri, rel);
-        return true;
+    public static LinkHeader Parse(string text, HttpInputLimits? limits = null, HttpParseMode mode = HttpParseMode.Strict) => Read(text, limits, mode).GetValueOrThrow();
+    public static bool TryParse(string text, [NotNullWhen(true)] out LinkHeader? value, HttpInputLimits? limits = null, HttpParseMode mode = HttpParseMode.Strict) =>
+        Read(text, limits, mode).TryGetValue(out value);
+    public static HttpResult<LinkHeader> Read(string? text, HttpInputLimits? limits = null, HttpParseMode mode = HttpParseMode.Strict) =>
+        ReadLines(text is null ? null : new[] { text }, limits, mode);
+    internal static HttpResult<LinkHeader> ReadLines(IEnumerable<string?>? lines, HttpInputLimits? limits = null, HttpParseMode mode = HttpParseMode.Strict) {
+        if(lines is null) return new HttpAbsent();
+        var status = LinkParser.TryParseLines(lines, out var value, limits ?? HttpInputLimits.Unlimited, mode);
+        return new(status, value, status == HttpParseStatus.Success ? new(value.InvalidItems, value.UnsupportedItems, value.IgnoredParameters) : default);
     }
-    public static bool TryFormatPaging(string? firstUri, string? previousUri, string? nextUri, string? lastUri, Span<char> destination, out int charsWritten) {
-        charsWritten = 0;
-        int length = 0, count = 0;
-        Count(firstUri, RelFirst, ref length, ref count);
-        Count(previousUri, RelPrev, ref length, ref count);
-        Count(nextUri, RelNext, ref length, ref count);
-        Count(lastUri, RelLast, ref length, ref count);
-        if(count == 0) return true;
-        length = checked(length + (count - 1) * HttpSyntax.ListDelimiter.Length);
-        if(destination.Length < length) return false;
-        Append(destination, ref charsWritten, firstUri, RelFirst);
-        Append(destination, ref charsWritten, previousUri, RelPrev);
-        Append(destination, ref charsWritten, nextUri, RelNext);
-        Append(destination, ref charsWritten, lastUri, RelLast);
-        return true;
-    }
-    private static void ValidateUri(string uri) {
-        ArgumentNullException.ThrowIfNull(uri);
-        if(uri.Length == 0 || ContainsOutsidePrintableAscii(uri, '!') || uri.AsSpan().ContainsAny(UnsafeUri)) throw new ArgumentException("Invalid Link target; percent-encode unsafe URI characters.", nameof(uri));
-    }
-    private static bool ContainsOutsidePrintableAscii(ReadOnlySpan<char> value, char minimum) {
-        foreach(char c in value) if(c < minimum || c > '~') return true;
-        return false;
-    }
-    private static void Count(string? uri, string rel, ref int length, ref int count) {
-        if(string.IsNullOrEmpty(uri)) return;
-        ValidateUri(uri);
-        length = checked(length + uri.Length + rel.Length + TargetPrefix.Length + RelationPrefix.Length + 1);
-        count++;
-    }
-    private static void Append(Span<char> destination, ref int offset, string? uri, string rel) {
-        if(string.IsNullOrEmpty(uri)) return;
-        if(offset > 0) { destination[offset++] = HttpSyntax.ListSeparator; destination[offset++] = HttpSyntax.Space; }
-        Write(destination, ref offset, uri, rel);
-    }
-    private static void Write(Span<char> destination, ref int offset, string uri, string rel) {
-        destination[offset++] = '<';
-        uri.AsSpan().CopyTo(destination[offset..]); offset += uri.Length;
-        RelationPrefix.AsSpan().CopyTo(destination[offset..]); offset += RelationPrefix.Length;
-        rel.AsSpan().CopyTo(destination[offset..]); offset += rel.Length;
-        destination[offset++] = HttpSyntax.Quote;
-    }
-    internal static void WriteValidated(Span<char> destination, string uri, string relation) {
-        int offset = 0;
-        Write(destination, ref offset, uri, relation);
-    }
+    public int Count => _links.Length;
+    public HttpLink this[int index] => _links[index];
+    public int GetFormattedLength() => _formatted.Length;
+    public bool TryFormat(Span<char> destination, out int charsWritten) => HeaderFormatting.TryCopy(_formatted, destination, out charsWritten);
+    public override string ToString() => _formatted;
+    public IEnumerator<HttpLink> GetEnumerator() => ((IEnumerable<HttpLink>)_links).GetEnumerator();
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+    // Direct formatting avoids constructing link objects on repeated paging paths.
+    public static string? BuildPaging(string? nextUri, string? previousUri) => LinkFormatting.BuildPaging(nextUri, previousUri);
+    public static string? BuildPaging(string? firstUri, string? previousUri, string? nextUri, string? lastUri) => LinkFormatting.BuildPaging(firstUri, previousUri, nextUri, lastUri);
+    public static string Format(string uri, string rel) => LinkFormatting.Format(uri, rel);
+    public static int GetFormattedLength(string uri, string rel) => LinkFormatting.GetFormattedLength(uri, rel);
+    public static bool TryFormat(string uri, string rel, Span<char> destination, out int charsWritten) => LinkFormatting.TryFormat(uri, rel, destination, out charsWritten);
+    public static bool TryFormatPaging(string? firstUri, string? previousUri, string? nextUri, string? lastUri, Span<char> destination, out int charsWritten) =>
+        LinkFormatting.TryFormatPaging(firstUri, previousUri, nextUri, lastUri, destination, out charsWritten);
 }

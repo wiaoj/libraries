@@ -8,7 +8,7 @@ public sealed class PolicyRegressionTests {
     [Fact]
     public void Typed_cache_policy_and_record_copy_have_identical_headers() {
         var control = CacheControl.Public(60) with { SharedMaxAge = 120 };
-        var policy = new ConditionalGetPolicy(EntityTag.Strong("v1"),control,"Accept-Language");
+        var policy = new ConditionalScenario(EntityTag.Strong("v1"),control,"Accept-Language");
         Assert.Equal(control.ToString(),policy.CacheControl);
         Assert.Equal("Accept-Language",policy.VaryHeader);
     }
@@ -18,7 +18,7 @@ public sealed class PolicyRegressionTests {
         context.Request.Method = "HEAD";
         context.Request.Headers.IfNoneMatch = new StringValues(["\"other\"","W/\"v1\""]);
         context.Response.Headers.Vary = "Origin";
-        Assert.True(ConditionalRequest.TryHandle(context, new ConditionalResponse(true) { Policy = new ConditionalGetPolicy(EntityTag.Strong("v1"),CacheControl.Public(1),"Accept-Language") }, PreconditionEvaluationOptions.Default));
+        Assert.True(ConditionalScenario.Handle(context, new ScenarioResponse(true) { Policy = new ConditionalScenario(EntityTag.Strong("v1"),CacheControl.Public(1),"Accept-Language") }, HttpPreconditionOptions.Default));
         Assert.Equal(304,context.Response.StatusCode);
         Assert.Equal("Origin, Accept-Language",context.Response.Headers.Vary.ToString());
         Assert.Equal(0,context.Response.Body.Length);
@@ -28,10 +28,10 @@ public sealed class PolicyRegressionTests {
         var context = new DefaultHttpContext();
         context.Request.Method = "GET";
         context.Request.Headers.IfNoneMatch = "*";
-        Assert.False(ConditionalRequest.TryHandle(context, new ConditionalResponse(false), PreconditionEvaluationOptions.Default));
+        Assert.False(ConditionalScenario.Handle(context, new ScenarioResponse(false), HttpPreconditionOptions.Default));
         Assert.Empty(context.Response.Headers);
         context.Request.Headers.IfMatch = "*";
-        Assert.True(ConditionalRequest.TryHandle(context, new ConditionalResponse(false), PreconditionEvaluationOptions.Default));
+        Assert.True(ConditionalScenario.Handle(context, new ScenarioResponse(false), HttpPreconditionOptions.Default));
         Assert.Equal(412,context.Response.StatusCode);
         Assert.Equal("no-store",context.Response.Headers.CacheControl.ToString());
         Assert.False(context.Response.Headers.ContainsKey("ETag"));
@@ -42,10 +42,10 @@ public sealed class PolicyRegressionTests {
         context.Request.Method = "PUT";
         context.Response.StatusCode = 201;
         context.Response.Headers["X-Test"] = "kept";
-        Assert.False(ConditionalRequest.TryHandle(context, new ConditionalResponse(true), PreconditionEvaluationOptions.Default));
+        Assert.False(ConditionalScenario.Handle(context, new ScenarioResponse(true), HttpPreconditionOptions.Default));
         Assert.Equal(201,context.Response.StatusCode);
         Assert.Equal("kept",context.Response.Headers["X-Test"].ToString());
-        Assert.Throws<ArgumentNullException>(() => ConditionalRequest.TryHandle(null!, new ConditionalResponse(true), PreconditionEvaluationOptions.Default));
+        Assert.Throws<ArgumentNullException>(() => ConditionalScenario.Handle(null!, new ScenarioResponse(true), HttpPreconditionOptions.Default));
     }
     [Fact]
     public void Query_adapter_default_and_application_policy_are_explicit() {

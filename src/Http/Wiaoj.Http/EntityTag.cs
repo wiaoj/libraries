@@ -35,6 +35,12 @@ public readonly struct EntityTag : IEquatable<EntityTag> {
         tag = new(opaque.ToString(), weak);
         return true;
     }
+    public static EntityTag Parse(string value, HttpParseMode mode = HttpParseMode.Strict) =>
+        Read(value, mode: mode).GetValueOrThrow();
+
+    public static HttpResult<EntityTag> Read(string? value, HttpInputLimits? limits = null, HttpParseMode mode = HttpParseMode.Strict) =>
+        ResponseHeaderReader.ReadEntityTag(value is null ? null : new[] { value }, limits ?? HttpInputLimits.Unlimited, mode);
+
     private static bool TryRead(ReadOnlySpan<char> value, out ReadOnlySpan<char> opaque, out bool weak, HttpParseMode mode) {
         value = value.Trim(HttpSyntax.OptionalWhitespace);
         weak = value.StartsWith(WeakPrefix, mode == HttpParseMode.Tolerant ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
@@ -56,17 +62,17 @@ public readonly struct EntityTag : IEquatable<EntityTag> {
     private static bool IsWildcard(ReadOnlySpan<char> condition) =>
         condition.Trim(HttpSyntax.OptionalWhitespace).SequenceEqual(HttpSyntax.Wildcard);
 
-    public static IReadOnlyList<EntityTag> ParseList(string? condition) => ParseList(condition,HttpInputLimits.Unlimited,HttpParseMode.Strict);
-    public static IReadOnlyList<EntityTag> ParseList(string? condition, HttpParseMode mode) => ParseList(condition,HttpInputLimits.Unlimited,mode);
-    public static IReadOnlyList<EntityTag> ParseList(string? condition, HttpInputLimits limits) => ParseList(condition,limits,HttpParseMode.Strict);
-    public static IReadOnlyList<EntityTag> ParseList(string? condition, HttpInputLimits limits, HttpParseMode mode) {
+    internal static IReadOnlyList<EntityTag> ParseList(string? condition) => ParseList(condition,HttpInputLimits.Unlimited,HttpParseMode.Strict);
+    internal static IReadOnlyList<EntityTag> ParseList(string? condition, HttpParseMode mode) => ParseList(condition,HttpInputLimits.Unlimited,mode);
+    internal static IReadOnlyList<EntityTag> ParseList(string? condition, HttpInputLimits limits) => ParseList(condition,limits,HttpParseMode.Strict);
+    internal static IReadOnlyList<EntityTag> ParseList(string? condition, HttpInputLimits limits, HttpParseMode mode) {
         if(TryParseList(condition,out var result,limits,mode)==HttpParseStatus.LimitExceeded) throw new ArgumentException("HTTP input exceeds configured limits.",nameof(condition));
         return result;
     }
-    public static HttpParseStatus TryParseList(string? condition, out IReadOnlyList<EntityTag> result) => TryParseList(condition,out result,HttpInputLimits.Unlimited,HttpParseMode.Strict);
-    public static HttpParseStatus TryParseList(string? condition, out IReadOnlyList<EntityTag> result, HttpParseMode mode) => TryParseList(condition,out result,HttpInputLimits.Unlimited,mode);
-    public static HttpParseStatus TryParseList(string? condition, out IReadOnlyList<EntityTag> result, HttpInputLimits limits) => TryParseList(condition,out result,limits,HttpParseMode.Strict);
-    public static HttpParseStatus TryParseList(string? condition, out IReadOnlyList<EntityTag> result, HttpInputLimits limits, HttpParseMode mode) {
+    internal static HttpParseStatus TryParseList(string? condition, out IReadOnlyList<EntityTag> result) => TryParseList(condition,out result,HttpInputLimits.Unlimited,HttpParseMode.Strict);
+    internal static HttpParseStatus TryParseList(string? condition, out IReadOnlyList<EntityTag> result, HttpParseMode mode) => TryParseList(condition,out result,HttpInputLimits.Unlimited,mode);
+    internal static HttpParseStatus TryParseList(string? condition, out IReadOnlyList<EntityTag> result, HttpInputLimits limits) => TryParseList(condition,out result,limits,HttpParseMode.Strict);
+    internal static HttpParseStatus TryParseList(string? condition, out IReadOnlyList<EntityTag> result, HttpInputLimits limits, HttpParseMode mode) {
         ArgumentNullException.ThrowIfNull(limits);
         result = Array.Empty<EntityTag>();
         if(!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
@@ -80,6 +86,18 @@ public readonly struct EntityTag : IEquatable<EntityTag> {
             result = tags.AsSpan().ToArray();
             return HttpParseStatus.Success;
         } finally { tags.Dispose(); }
+    }
+    internal static bool IsValidCondition(ReadOnlySpan<char> condition) {
+        if(IsWildcard(condition)) return true;
+        bool found = false;
+        var enumerator = new ConditionEnumerator(condition);
+        while(enumerator.MoveNext()) {
+            var item = enumerator.Current.Trim(HttpSyntax.OptionalWhitespace);
+            if(item.IsEmpty) continue;
+            if(!TryRead(item, out _, out _, HttpParseMode.Strict)) return false;
+            found = true;
+        }
+        return found;
     }
     internal static int CountConditions(ReadOnlySpan<char> condition, int maxItems) {
         if(condition.IsWhiteSpace()) return 0;
@@ -119,6 +137,8 @@ public readonly struct EntityTag : IEquatable<EntityTag> {
     public bool WeaklyMatches(in EntityTag other) => !IsEmpty && !other.IsEmpty && OpaqueTag == other.OpaqueTag;
     public bool StronglyMatches(in EntityTag other) => !IsWeak && !other.IsWeak && WeaklyMatches(other);
     public bool Equals(EntityTag other) => IsWeak == other.IsWeak && _opaqueTag == other._opaqueTag;
+    public static bool operator ==(EntityTag left, EntityTag right) => left.Equals(right);
+    public static bool operator !=(EntityTag left, EntityTag right) => !left.Equals(right);
     public override bool Equals(object? obj) => obj is EntityTag other && Equals(other);
     public override int GetHashCode() => HashCode.Combine(_opaqueTag, IsWeak);
     public override string ToString() => IsEmpty ? throw new InvalidOperationException("A default entity-tag has no wire representation.") : string.Concat(GetPrefix(IsWeak), OpaqueTag, QuoteText);
