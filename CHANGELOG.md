@@ -10,6 +10,10 @@ Versions below are NuGet package versions. The release train publishes every pac
 
 ## Unreleased
 
+- Add Wiaoj.Polling.Abstractions, Wiaoj.Polling and Wiaoj.Polling.Npgsql
+  to the release train. PostgreSQL wake hints are optional. The Tyto.Locking
+  adapter remains outside the publish filter.
+
 ### Public API boundary changes
 
 - Wiaoj.RateLimiting.AspNetCore: remove `UseProblemDetails`. The built-in
