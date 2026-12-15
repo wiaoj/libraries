@@ -1,6 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using Testcontainers.PostgreSql;
 using Xunit;
@@ -8,6 +7,20 @@ using Xunit;
 namespace Wiaoj.Polling.Npgsql.Tests.Integration;
 
 public sealed class PostgresWakeTests {
+    [Fact]
+    public void EachRegistrationKeepsItsOwnListener() {
+        var services = new ServiceCollection();
+        Dictionary<string, string[]> routes = new() { ["jobs"] = ["relay"] };
+        const string first = "Host=localhost;Database=first";
+        services.AddPolling(p => {
+            Assert.Same(p, p.AddNpgsqlWakeSource(first, routes));
+            p.AddNpgsqlWakeSource("Host=localhost;Database=second", routes);
+            p.AddNpgsqlWakeSource(first, routes);
+        });
+        using var provider = services.BuildServiceProvider();
+        Assert.Equal(3, provider.GetServices<IWakeSource>().Distinct().Count());
+    }
+
     [Fact]
     public async Task Notification_and_reconnect_wake_the_idle_host_before_max_sleep() {
         using CancellationTokenSource deadline = new(TimeSpan.FromMinutes(2));
@@ -37,9 +50,14 @@ public sealed class PostgresWakeTests {
         string connectionString = new NpgsqlConnectionStringBuilder(database.GetConnectionString()) {
             ApplicationName = "polling-reconnect"
         }.ConnectionString;
-        var source = new PostgresWakeSource(connectionString,
-            new Dictionary<string, string[]> { ["work-channel"] = ["relay"], ["more"] = ["relay", "other"] },
-            NullLogger<PostgresWakeSource>.Instance);
+        string[] mutableRoutes = ["relay", "other"];
+        var registrations = new ServiceCollection();
+        registrations.AddPolling(p => p.AddNpgsqlWakeSource(connectionString,
+            new Dictionary<string, string[]> { ["work-channel"] = ["relay"], ["more"] = mutableRoutes }));
+        mutableRoutes[1] = "not-configured";
+        using var provider = registrations.BuildServiceProvider();
+        var source = Assert.Single(provider.GetServices<IWakeSource>());
+        Assert.Same(source, Assert.Single(provider.GetServices<IWakeSource>()));
         var listener = source.RunAsync(host.Services.GetRequiredService<IPollingControl>(), ct);
         try {
             await ticks.WaitAsync(ct);

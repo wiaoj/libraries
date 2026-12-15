@@ -5,7 +5,7 @@ using Npgsql;
 namespace Wiaoj.Polling.Npgsql;
 
 /// <summary>Translates PostgreSQL notifications into immediate, best-effort polling hints.</summary>
-public sealed class PostgresWakeSource : IWakeSource {
+internal sealed class PostgresWakeSource : IWakeSource {
     private const int KeepAliveSeconds = 30;
     private static readonly TimeSpan InitialRetryDelay = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan MaximumRetryDelay = TimeSpan.FromSeconds(30);

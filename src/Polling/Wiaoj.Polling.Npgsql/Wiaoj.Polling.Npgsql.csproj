@@ -6,6 +6,6 @@
   <ItemGroup>
     <None Update="README.md" Pack="true" PackagePath="/" />
     <PackageReference Include="Npgsql" />
-    <ProjectReference Include="../Wiaoj.Polling.Abstractions/Wiaoj.Polling.Abstractions.csproj" />
+    <ProjectReference Include="../Wiaoj.Polling/Wiaoj.Polling.csproj" />
   </ItemGroup>
 </Project>
