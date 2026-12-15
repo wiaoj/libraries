@@ -14,7 +14,7 @@ public readonly struct AspNetPreconditionHeaders : IPreconditionHeaders {
     private readonly StringValues _match, _none, _unmodified, _modified;
     private readonly int _present;
     public AspNetPreconditionHeaders(IHeaderDictionary headers) {
-        Preca.ThrowIfNull(headers, static () => new ArgumentNullException(nameof(headers)));
+        Preca.ThrowIfNull(headers);
         if(headers.TryGetValue(HeaderNames.IfMatch, out _match)) _present |= MatchPresent;
         if(headers.TryGetValue(HeaderNames.IfNoneMatch, out _none)) _present |= NonePresent;
         if(headers.TryGetValue(HeaderNames.IfUnmodifiedSince, out _unmodified)) _present |= UnmodifiedPresent;

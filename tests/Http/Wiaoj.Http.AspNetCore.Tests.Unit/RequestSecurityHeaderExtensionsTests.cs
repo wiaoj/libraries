@@ -14,6 +14,12 @@ public sealed class RequestSecurityHeaderExtensionsTests {
         Assert.True(headers.ReadOrigin() is HttpInvalid);
     }
 
+    [Fact]
+    public void Header_guards_preserve_the_parameter_name() {
+        Assert.Equal("headers", Assert.ThrowsAny<ArgumentNullException>(() => RequestSecurityHeaderExtensions.ReadOrigin(null!)).ParamName);
+        Assert.Equal("headers", Assert.ThrowsAny<ArgumentNullException>(() => RequestSecurityHeaderExtensions.HasForwardingHeaders(null!)).ParamName);
+    }
+
     [Theory]
     [InlineData("fOrWaRdEd", true)]
     [InlineData("x-forwarded-for", true)]

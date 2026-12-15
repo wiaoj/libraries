@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 using Wiaoj.Polling.Npgsql;
+using Wiaoj.Preconditions;
 
 #pragma warning disable IDE0130 // Match the namespace of IPollingBuilder.
 namespace Wiaoj.Polling;
@@ -13,12 +14,12 @@ public static class NpgsqlPollingBuilderExtensions {
     /// <remarks>Each call adds a listener, including repeated calls for the same database.</remarks>
     public static IPollingBuilder AddNpgsqlWakeSource(this IPollingBuilder builder,
         string connectionString, IReadOnlyDictionary<string, string[]> routes) {
-        ArgumentNullException.ThrowIfNull(builder);
+        Preca.ThrowIfNull(builder);
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
-        ArgumentNullException.ThrowIfNull(routes);
+        Preca.ThrowIfNull(routes);
         Dictionary<string, string[]> snapshot = new(StringComparer.Ordinal);
         foreach(var (channel, names) in routes) {
-            ArgumentNullException.ThrowIfNull(names);
+            Preca.ThrowIfNull(names);
             snapshot.Add(channel, (string[])names.Clone());
         }
         builder.Services.AddSingleton<IWakeSource>(sp => new PostgresWakeSource(connectionString, snapshot,

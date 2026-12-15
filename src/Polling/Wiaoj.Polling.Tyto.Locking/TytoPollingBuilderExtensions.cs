@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Tyto.Locking;
 using Wiaoj.Polling.Tyto.Locking;
+using Wiaoj.Preconditions;
 
 #pragma warning disable IDE0130 // Namespace does not match folder structure
 namespace Wiaoj.Polling;
@@ -19,7 +20,7 @@ public static class TytoPollingBuilderExtensions {
     /// Requires <see cref="IDistributedLockManager"/> to be registered in the <see cref="IServiceCollection"/>.
     /// </remarks>
     public static IPollingBuilder UseTytoLeaderElector(this IPollingBuilder builder) {
-        ArgumentNullException.ThrowIfNull(builder);
+        Preca.ThrowIfNull(builder);
 
         builder.Services.Replace(ServiceDescriptor.Singleton<ILeaderElector, TytoLeaderElector>());
         return builder;
