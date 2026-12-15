@@ -1,4 +1,4 @@
-# Wiaoj.Polling.Postgres
+# Wiaoj.Polling.Npgsql
 
 Register alongside AddPolling. Each instance uses one dedicated, unpooled
 connection. Map each channel to one poller (payload ignored) or multiple

@@ -5,7 +5,7 @@ using Npgsql;
 using Testcontainers.PostgreSql;
 using Xunit;
 
-namespace Wiaoj.Polling.Postgres.Tests.Integration;
+namespace Wiaoj.Polling.Npgsql.Tests.Integration;
 
 public sealed class PostgresWakeTests {
     [Fact]

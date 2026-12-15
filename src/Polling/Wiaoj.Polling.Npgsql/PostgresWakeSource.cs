@@ -2,7 +2,7 @@ using System.Text;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 
-namespace Wiaoj.Polling.Postgres;
+namespace Wiaoj.Polling.Npgsql;
 
 /// <summary>Translates PostgreSQL notifications into immediate, best-effort polling hints.</summary>
 public sealed class PostgresWakeSource : IWakeSource {
