@@ -24,7 +24,7 @@ public static class WebhookServiceCollectionExtensions {
     public static IWebhookBuilder AddWiaojWebhooks(this IServiceCollection services) {
         Preca.ThrowIfNull(services);
         services.TryAddSingleton<TimeProvider>(TimeProvider.System);
-        WebhookOAuth.Register(services);
+
 
         services.AddSingleton<IValidateOptions<WebhookSecurityOptions>, WebhookSecurityOptionsValidator>();
         services.AddOptions<WebhookSecurityOptions>().ValidateOnStart();
@@ -84,7 +84,7 @@ public static class WebhookServiceCollectionExtensions {
             IWebhookDeliverer deliverer = sp.GetRequiredService<IWebhookDeliverer>();
             TimeProvider timeProvider = sp.GetRequiredService<TimeProvider>();
             ILogger<WebhookPipelineRunner> logger = sp.GetRequiredService<ILogger<WebhookPipelineRunner>>();
-            return new WebhookPipelineRunner(middleware, deliverer, timeProvider, logger, sp.GetRequiredService<WebhookOAuth>());
+            return new WebhookPipelineRunner(middleware, deliverer, timeProvider, logger, sp.GetService<WebhookOAuth>());
         });
 
         services.TryAddTransient<IWebhookDeliveryPipeline>(static sp => sp.GetRequiredService<WebhookPipelineRunner>());

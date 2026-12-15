@@ -7,13 +7,20 @@ them confirm the first receiver's grant, scope, audience/resource, expiry
 and rotation requirements. See WebhookOAuthTests for an executable example.
 
 ```csharp
-services.AddWiaojWebhooks(w => w.UseHmacSha256Signing());
-services.AddSingleton(new OAuthBinding(endpointId, "tenant-a/orders"));
-services.AddSingleton(new OAuthProfile("tenant-a/orders",
-    new Uri("https://issuer.example/token"), new Uri("https://receiver.example"),
-    ct => vault.ResolveClientAsync("tenant-a/orders", ct),
-    Scope: "orders.push", Audience: "orders"));
+services.AddWiaojWebhooks(w => w.UseHmacSha256Signing()
+    .UseOAuthClientCredentials(oauth => {
+        oauth.AddProfile(new("tenant-a/orders",
+            new Uri("https://issuer.example/token"), new Uri("https://receiver.example"),
+            ct => vault.ResolveClientAsync("tenant-a/orders", ct),
+            Scope: "orders.push", Audience: "orders"));
+        oauth.BindEndpoint(endpointId, "tenant-a/orders");
+    }));
 ```
+
+Call UseOAuthClientCredentials on the existing Webhook builder. It registers
+the internal provider and its separate issuer HTTP client automatically; no
+additional consumer-side service registration is required. Leaving the call
+out does not install either OAuth service.
 
 Bind globally unique endpoint IDs to immutable profiles. Use one name per tenant,
 issuer, receiver origin, scope and audience/resource. The callback must resolve

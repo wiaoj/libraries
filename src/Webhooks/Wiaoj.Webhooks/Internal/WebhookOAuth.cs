@@ -75,6 +75,7 @@ internal sealed class WebhookOAuth {
     }
 
     internal static void Register(IServiceCollection services) {
+        if(services.Any(descriptor => descriptor.ServiceType == typeof(WebhookOAuth))) return;
         services.AddSingleton<WebhookOAuth>();
         services.AddHttpClient(nameof(WebhookOAuth), client => {
             client.Timeout = IssuerTimeout;

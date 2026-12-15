@@ -108,19 +108,22 @@ public sealed class WebhookOAuthTests : IAsyncLifetime {
         services.AddLogging(b => b.SetMinimumLevel(LogLevel.Trace).AddProvider(this._logs));
         services.AddSingleton<ISecretProtector<WebhookSigningContext>>(this._protector);
         services.AddSingleton<TimeProvider>(this._clock);
-        services.AddWiaojWebhooks(w => w.UseInMemoryTransport().UseIdempotency().UseHmacSha256Signing());
+        services.AddWiaojWebhooks(w => w.UseInMemoryTransport().UseIdempotency().UseHmacSha256Signing()
+            .UseOAuthClientCredentials(oauth => {
+                foreach(string tenant in new[] { "a", "b" }) {
+                    oauth.BindEndpoint(new(tenant), tenant);
+                    oauth.AddProfile(new(tenant, new("https://issuer.invalid/token"), new("https://receiver.invalid"),
+                        _ => {
+                            Interlocked.Increment(ref this._vaultReads);
+                            if(this._vaultUnavailable) throw new InvalidOperationException(ClientSecret);
+                            return ValueTask.FromResult(new ClientCredential("client", ClientSecret, this._version));
+                        }, "push", tenant));
+                }
+                oauth.BindEndpoint(new("missing"), "missing");
+            }));
+        // Synthetic transports only; the profile, endpoint bindings and provider use the normal builder.
         services.AddHttpClient(nameof(WebhookOAuth)).ConfigurePrimaryHttpMessageHandler(() => this._issuer.GetTestServer().CreateHandler());
         services.AddHttpClient<HttpWebhookSender>().ConfigurePrimaryHttpMessageHandler(() => this._receiver.GetTestServer().CreateHandler());
-        foreach(string tenant in new[] { "a", "b" }) {
-            services.AddSingleton(new OAuthBinding(new(tenant), tenant));
-            services.AddSingleton(new OAuthProfile(tenant, new("https://issuer.invalid/token"), new("https://receiver.invalid"),
-                _ => {
-                    Interlocked.Increment(ref this._vaultReads);
-                    if(this._vaultUnavailable) throw new InvalidOperationException(ClientSecret);
-                    return ValueTask.FromResult(new ClientCredential("client", ClientSecret, this._version));
-                }, "push", tenant));
-        }
-        services.AddSingleton(new OAuthBinding(new("missing"), "missing"));
         this._host = services.BuildServiceProvider();
         this._pipeline = this._host.GetRequiredService<IWebhookDeliveryPipeline>();
     }
@@ -286,7 +289,7 @@ public sealed class WebhookOAuthTests : IAsyncLifetime {
     public async Task Production_handlers_disable_redirects_on_both_clients() {
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddWiaojWebhooks();
+        services.AddWiaojWebhooks().UseOAuthClientCredentials(_ => { });
         await using var host = services.BuildServiceProvider();
         var factory = host.GetRequiredService<IHttpMessageHandlerFactory>();
         foreach(string name in new[] { nameof(WebhookOAuth), nameof(HttpWebhookSender) }) {
@@ -295,6 +298,16 @@ public sealed class WebhookOAuthTests : IAsyncLifetime {
             while(handler is DelegatingHandler wrapper) handler = wrapper.InnerHandler!;
             Assert.False(Assert.IsType<SocketsHttpHandler>(handler).AllowAutoRedirect);
         }
+    }
+
+    [Fact]
+    public async Task Default_builder_does_not_register_the_OAuth_provider() {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddWiaojWebhooks();
+        await using var host = services.BuildServiceProvider();
+        Assert.Null(host.GetService<WebhookOAuth>());
+        Assert.NotNull(host.GetRequiredService<IWebhookDeliveryPipeline>());
     }
 
     private sealed class Capture : ILoggerProvider, ILogger {
