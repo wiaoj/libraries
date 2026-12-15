@@ -11,7 +11,7 @@ synthetic issuer and receiver, not a production provider.
 
 ```csharp
 services.AddWiaojWebhooks(w => w.UseHmacSha256Signing()
-    .UseOAuthClientCredentials(oauth => {
+    .UseOAuthClientCredentials((IWebhookOAuthBuilder oauth) => {
         oauth.AddProfile(new("tenant-a/orders",
             new Uri("https://issuer.example/token"), new Uri("https://receiver.example"),
             ct => vault.ResolveClientAsync("tenant-a/orders", ct)) {
