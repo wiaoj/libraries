@@ -1,7 +1,6 @@
 # Wiaoj.DistributedCounter.StackExchangeRedis
 
-This adapter uses `StackExchange.Redis`. Local validation exercised Redis
-7.4.12; this does not establish Valkey or other server compatibility.
+This adapter uses `StackExchange.Redis`.
 
 This is a breaking package, assembly and adapter namespace rename from
 `Wiaoj.DistributedCounter.Redis`. Replace the PackageReference with `Wiaoj.DistributedCounter.StackExchangeRedis`,
@@ -15,7 +14,7 @@ approved. Use the local feed for the installation example below.
 
 Redis storage provider implementation for the `Wiaoj.DistributedCounter` library, backed by `StackExchange.Redis` and server-side Lua scripts.
 
-This package implements the `ICounterStorage` contract for distributed Redis environments, providing atomic limit checks, sliding window TTL handling, and pipelined batch operations on Redis. Cluster and Sentinel are not covered by the rename validation.
+This package implements the `ICounterStorage` contract for distributed Redis environments, providing atomic limit checks, sliding window TTL handling, and pipelined batch operations on Redis.
 
 ---
 
