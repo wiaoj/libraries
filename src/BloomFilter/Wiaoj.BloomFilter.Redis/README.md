@@ -1,4 +1,11 @@
-# Wiaoj.BloomFilter.Redis
+# Wiaoj.BloomFilter.StackExchangeRedis
+
+This source-only adapter uses StackExchange.Redis. Its assembly and C# namespace remain `Wiaoj.BloomFilter.Redis`. The package is excluded from the ordinary release train; install from an authorized local feed. The old ID was not found on NuGet.org.
+If a private feed already distributed that ID, update references to the new ID
+rather than referencing both implementation packages together.
+
+The local package smoke used Redis 7.4.12 and exercised a live bit add/read plus
+snapshot save/load through this adapter. No other server compatibility is implied.
 
 High-performance Redis integration for `Wiaoj.BloomFilter` providing persistent snapshot storage, distributed remote bit-level filters, and hybrid memory-speed replicated filters with Redis Pub/Sub delta synchronization.
 
@@ -6,7 +13,7 @@ High-performance Redis integration for `Wiaoj.BloomFilter` providing persistent 
 
 ## 🚀 Operational Models
 
-`Wiaoj.BloomFilter.Redis` provides **3 distinct operational models**, allowing systems to select the exact balance between latency, memory footprint, and cross-node consistency:
+`Wiaoj.BloomFilter.StackExchangeRedis` provides **3 distinct operational models**, allowing systems to select the exact balance between latency, memory footprint, and cross-node consistency:
 
 ```
 ────────────────────────────────────────────────────────────────────────────────────────
@@ -180,7 +187,7 @@ Redis stores strings up to **512 MB** ($2^{32}-1$ bits = 4,294,967,295 bits = 53
 The command below applies only if your configured package feed already contains a compatible version. This project is not in the [current release filter](../../../Wiaoj.Publish.slnf); a repository release does not automatically publish it. From this checkout you can use a project reference instead.
 
 ```bash
-dotnet add package Wiaoj.BloomFilter.Redis
+dotnet add package Wiaoj.BloomFilter.StackExchangeRedis
 ```
 
 ---

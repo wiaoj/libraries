@@ -3,7 +3,8 @@
 	<PropertyGroup>
 		<RootNamespace>Wiaoj.BloomFilter.Redis</RootNamespace>
 		<AssemblyName>Wiaoj.BloomFilter.Redis</AssemblyName>
-		<PackageId>Wiaoj.BloomFilter.Redis</PackageId>
+		<!-- Keep assembly and namespace identity for existing source/private builds. -->
+		<PackageId>Wiaoj.BloomFilter.StackExchangeRedis</PackageId>
 		<GenerateDocumentationFile>true</GenerateDocumentationFile>
 		<TreatWarningsAsErrors>true</TreatWarningsAsErrors>
 		<PackageReadmeFile>README.md</PackageReadmeFile>
