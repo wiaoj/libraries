@@ -8,6 +8,7 @@ public sealed class HttpOriginTests {
     [InlineData("https://example.com", "http://example.com", false)]
     [InlineData("https://example.com", "https://example.com:8443", false)]
     [InlineData("https://example.com", "https://other.example", false)]
+    [InlineData(" \thttps://example.com\t ", "https://example.com", true)]
     [InlineData("null", "null", false)]
     public void Compares_only_nonopaque_origin_tuples(string first, string second, bool same) {
         HttpOrigin a = HttpOrigin.Read([first]).Value;
@@ -18,6 +19,8 @@ public sealed class HttpOriginTests {
 
     [Theory]
     [InlineData("")]
+    [InlineData("\r\nhttps://example.com")]
+    [InlineData(" \t\rhttps://example.com")]
     [InlineData("https://example.com/")]
     [InlineData("https://example.com?a=b")]
     [InlineData("https://example.com#fragment")]

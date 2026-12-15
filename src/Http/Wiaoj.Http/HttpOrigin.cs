@@ -48,7 +48,7 @@ public readonly struct HttpOrigin {
             return new HttpSuccess<HttpOrigin>(new HttpOrigin(null, true));
 
         int colon = value.IndexOf("://", StringComparison.Ordinal);
-        if(colon <= 0 || colon + 3 >= value.Length)
+        if(colon <= 0 || colon + 3 >= value.Length || !IsScheme(value[..colon]))
             return new HttpInvalid();
         ReadOnlySpan<char> authority = value[(colon + 3)..];
         foreach(char c in authority) {
@@ -72,5 +72,17 @@ public readonly struct HttpOrigin {
         }
 
         return new HttpSuccess<HttpOrigin>(new HttpOrigin(uri, false));
+    }
+
+    private static bool IsScheme(ReadOnlySpan<char> value) {
+        if(value.IsEmpty || !char.IsAsciiLetter(value[0]))
+            return false;
+
+        foreach(char c in value[1..]) {
+            if(!char.IsAsciiLetterOrDigit(c) && c is not ('+' or '-' or '.'))
+                return false;
+        }
+
+        return true;
     }
 }
