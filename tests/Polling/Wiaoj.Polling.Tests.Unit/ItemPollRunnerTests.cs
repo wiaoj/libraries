@@ -269,8 +269,9 @@ public sealed class ItemPollRunnerTests {
 
         Assert.False(handled);
         var empty = harness.Control.GetStatus("inv-fetch");
-        var (_, _, _, _, _, _, _, _, _, _, items) = empty;
-        Assert.Equal(new ItemPollStatus(0, 0), items);
+        var (name, _, _, _, _, _, _, _, _, _) = empty;
+        Assert.Equal("inv-fetch", name);
+        Assert.Equal(new ItemPollStatus(0, 0), empty.Items);
         Assert.Null(empty.Admission);
     }
 
