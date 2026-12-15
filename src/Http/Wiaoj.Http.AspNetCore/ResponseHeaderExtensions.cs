@@ -15,7 +15,7 @@ public static class ResponseHeaderExtensions {
     public static HttpResult<LinkHeader> ReadLinks(this IHeaderDictionary headers, HttpInputLimits? limits = null, HttpParseMode mode = HttpParseMode.Strict) =>
         ResponseHeaderReader.ReadLinks(Lines(headers, HeaderNames.Link), limits ?? HttpInputLimits.Unlimited, mode);
     private static IEnumerable<string?>? Lines(IHeaderDictionary headers, string name) {
-        Preca.ThrowIfNull(headers, static () => new ArgumentNullException(nameof(headers)));
+        Preca.ThrowIfNull(headers);
         return headers.TryGetValue(name, out var values) ? Enumerate(values) : null;
     }
     private static IEnumerable<string?> Enumerate(StringValues values) {

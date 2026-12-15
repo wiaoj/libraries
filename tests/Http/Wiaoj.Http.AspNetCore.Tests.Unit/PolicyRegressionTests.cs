@@ -45,7 +45,7 @@ public sealed class PolicyRegressionTests {
         Assert.False(ConditionalScenario.Handle(context, new ScenarioResponse(true), HttpPreconditionOptions.Default));
         Assert.Equal(201,context.Response.StatusCode);
         Assert.Equal("kept",context.Response.Headers["X-Test"].ToString());
-        Assert.Throws<ArgumentNullException>(() => ConditionalScenario.Handle(null!, new ScenarioResponse(true), HttpPreconditionOptions.Default));
+        Assert.Equal("context", Assert.ThrowsAny<ArgumentNullException>(() => ConditionalScenario.Handle(null!, new ScenarioResponse(true), HttpPreconditionOptions.Default)).ParamName);
     }
     [Fact]
     public void Query_adapter_default_and_application_policy_are_explicit() {

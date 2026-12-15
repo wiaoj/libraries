@@ -21,9 +21,9 @@ public sealed class ResponseHeaderExtensionsTests {
         Assert.Equal(2, links.Count); Assert.Equal("a,b", links[0].Title); Assert.Equal("#part", links[1].Anchor);
         Assert.True(headers.ReadLinks(new(1000, 1), HttpParseMode.Strict) is HttpLimitExceeded);
         headers.ETag = new StringValues(["\"v1\"", "\"v2\""]); Assert.True(headers.ReadEntityTag() is HttpInvalid);
-        Assert.Throws<ArgumentNullException>(() => ResponseHeaderExtensions.ReadEntityTag(null!));
-        Assert.Throws<ArgumentNullException>(() => ResponseHeaderExtensions.ReadVary(null!));
-        Assert.Throws<ArgumentNullException>(() => ResponseHeaderExtensions.ReadLinks(null!));
-        Assert.Throws<ArgumentNullException>(() => ResponseHeaderExtensions.ReadCacheControl(null!));
+        Assert.ThrowsAny<ArgumentNullException>(() => ResponseHeaderExtensions.ReadEntityTag(null!));
+        Assert.ThrowsAny<ArgumentNullException>(() => ResponseHeaderExtensions.ReadVary(null!));
+        Assert.ThrowsAny<ArgumentNullException>(() => ResponseHeaderExtensions.ReadLinks(null!));
+        Assert.ThrowsAny<ArgumentNullException>(() => ResponseHeaderExtensions.ReadCacheControl(null!));
     }
 }

@@ -19,7 +19,7 @@ public sealed class HttpRequestUriExtensionsTests {
         Assert.Equal("TAG=c&q=a%20b%2B&flag", query.ToHttpQuery().Set("TAG", "c").ToString());
         Assert.True(query.ReadDecodedQuery(new(100, 1)) is HttpLimitExceeded);
         Assert.Throws<ArgumentException>(() => query.ToHttpQuery(new(100, 1)));
-        Assert.Throws<ArgumentNullException>(() => HttpRequestUriExtensions.ReadDecodedQuery((IQueryCollection)null!));
+        Assert.ThrowsAny<ArgumentNullException>(() => HttpRequestUriExtensions.ReadDecodedQuery((IQueryCollection)null!));
         Assert.Throws<ArgumentNullException>(() => HttpRequestUriExtensions.GetRelativeUriReference(null!));
     }
     [Fact]

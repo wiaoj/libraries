@@ -13,7 +13,7 @@ public sealed class ResponseCachePolicy {
     public VaryList Vary {
         get => _vary;
         init {
-            Preca.ThrowIfNull(value, static () => new ArgumentNullException(nameof(value)));
+            Preca.ThrowIfNull(value);
             _vary = value;
         }
     }

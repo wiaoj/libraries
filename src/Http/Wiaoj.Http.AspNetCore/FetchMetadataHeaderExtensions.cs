@@ -18,7 +18,7 @@ public static class FetchMetadataHeaderExtensions {
         FetchMetadataHeaderReader.ReadUser(Lines(headers, "Sec-Fetch-User"), limits);
 
     private static IEnumerable<string?>? Lines(IHeaderDictionary headers, string name) {
-        Preca.ThrowIfNull(headers, static () => new ArgumentNullException(nameof(headers)));
+        Preca.ThrowIfNull(headers);
         if(!headers.TryGetValue(name, out var values))
             return null;
 

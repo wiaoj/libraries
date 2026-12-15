@@ -14,14 +14,14 @@ public static class HttpRequestUriExtensions {
     }
     /// <summary>Reads the original URI query as encoded pairs without interpreting '+' as a space.</summary>
     public static HttpResult<HttpQuery> ReadRawQuery(this HttpRequest request, HttpInputLimits? limits = null) {
-        Preca.ThrowIfNull(request, static () => new ArgumentNullException(nameof(request)));
+        Preca.ThrowIfNull(request);
         ReadOnlySpan<char> query = request.QueryString.Value.AsSpan();
         return HttpQuery.ReadEncoded((query.Length > 0 && query[0] == '?') ? query[1..] : query, limits);
     }
 
     /// <summary>Reads the values ASP.NET has already decoded from the query string.</summary>
     public static HttpResult<HttpQuery> ReadDecodedQuery(this HttpRequest request, HttpInputLimits? limits = null) {
-        Preca.ThrowIfNull(request, static () => new ArgumentNullException(nameof(request)));
+        Preca.ThrowIfNull(request);
         limits ??= HttpInputLimits.Unlimited;
         ReadOnlySpan<char> query = request.QueryString.Value.AsSpan();
         if(!limits.Allows((query.Length > 0 && query[0] == '?') ? query.Length - 1 : query.Length, 0)) {
@@ -33,7 +33,7 @@ public static class HttpRequestUriExtensions {
 
     /// <summary>Creates ordinary query pairs from ASP.NET's decoded values, preserving each repeated value separately.</summary>
     public static HttpResult<HttpQuery> ReadDecodedQuery(this IQueryCollection query, HttpInputLimits? limits = null) {
-        Preca.ThrowIfNull(query, static () => new ArgumentNullException(nameof(query)));
+        Preca.ThrowIfNull(query);
         return HttpQuery.ReadPairs(Pairs(query), limits, QueryKeyComparison.OrdinalIgnoreCase);
     }
     /// <summary>Converts ASP.NET's decoded values, throwing on invalid input or exceeded limits.</summary>
