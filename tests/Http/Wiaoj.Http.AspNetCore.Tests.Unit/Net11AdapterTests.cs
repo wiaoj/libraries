@@ -58,6 +58,6 @@ public sealed class Net11AdapterTests {
         Assert.True(query.ReadCanonicalQuery(limits:new(100,1)) is HttpLimitExceeded);
         Assert.False(query.TryToCanonicalQuery(out canonical, limits:new(100,1)));
         Assert.Null(canonical);
-        Assert.Throws<ArgumentNullException>(() => QueryCollectionExtensions.TryToCanonicalQuery(null!,out _));
+        Assert.ThrowsAny<ArgumentNullException>(() => QueryCollectionExtensions.TryToCanonicalQuery(null!,out _));
     }
 }

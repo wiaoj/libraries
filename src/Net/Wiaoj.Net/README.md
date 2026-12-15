@@ -216,3 +216,7 @@ A refusal throws `OutboundNetworkPolicyException` and is counted with `stage=req
 For the direct `AddOutboundNetworkPolicy` registration, the primary handler must
 be a `SocketsHttpHandler`, the default in `IHttpClientFactory`. With any other
 handler, creating the client throws rather than sending requests unprotected.
+
+`Loopback.IsHostLiteral` recognizes localhost and direct IPv4/IPv6 loopback literals without DNS.
+`Loopback.IsDirectAddress` normalizes IPv4-mapped IPv6 but, unlike the general classifier,
+does not treat tunneled IPv4 addresses as direct loopback.

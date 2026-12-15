@@ -149,7 +149,7 @@ public sealed class PublicationRegressionTests {
             h.Control.GetStatus("oversized").LastError is not null || Volatile.Read(ref handled) > 0);
         Assert.Equal(0, Volatile.Read(ref handled));
         Assert.Contains("MaxBatch", h.Control.GetStatus("oversized").LastError);
-        Assert.Equal(0, h.Control.GetStatus("oversized").HeapCount);
+        Assert.Equal(0, h.Control.GetStatus("oversized").Items!.PendingCount);
     }
 
     [Fact]
@@ -172,16 +172,92 @@ public sealed class PublicationRegressionTests {
         }));
         now = h.Clock.GetUtcNow();
         await h.StartAsync(ct);
-        await PollingTestHarness.WaitUntilAsync(() => h.Control.GetStatus("bounded").HeapCount == 2 &&
+        await PollingTestHarness.WaitUntilAsync(() => h.Control.GetStatus("bounded").Items!.PendingCount == 2 &&
             h.Clock.TimerCreatedCount >= 1);
         long timer = h.Clock.TimerCreatedCount;
         h.Control.Wake("bounded");
         await h.Clock.WaitForNewTimerAsync(timer, ct);
         Assert.Equal(2, Volatile.Read(ref reads));
-        Assert.Equal(2, h.Control.GetStatus("bounded").HeapCount);
+        Assert.Equal(2, h.Control.GetStatus("bounded").Items!.PendingCount);
         h.Clock.Advance(TimeSpan.FromSeconds(10));
         await PollingTestHarness.WaitUntilAsync(() => !handled.IsEmpty);
         Assert.Equal(new[] { 1 }, handled.ToArray());
+    }
+
+    [Fact]
+    public async Task CombinedCapacityDefersDurableRowsUntilHandlerCompletes() {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        var rows = new System.Collections.Concurrent.ConcurrentDictionary<int, Item>();
+        for(int id = 0; id < 32; id++) rows[id] = new(id, DateTimeOffset.UnixEpoch);
+        int reads = 0, largest = 0;
+        var finish = Signal();
+        await using var h = PollingTestHarness.Create(p => p.AddItemPoller<Item>("capacity", o => {
+            o.Capacity = 3;
+            o.MaxConcurrency = 1;
+            o.Key = i => i.Id;
+            o.DueAt = i => i.Due;
+            o.Fetch = (_, _, limit, _) => {
+                Interlocked.Increment(ref reads);
+                largest = Math.Max(largest, limit);
+                return Task.FromResult(rows.Values.OrderBy(i => i.Id).Take(limit).ToList());
+            };
+            o.Handle = async (sp, item, token) => {
+                await finish.Task.WaitAsync(token);
+                rows.TryRemove(item.Id, out _);
+            };
+        }));
+        await h.StartAsync(ct);
+        try {
+            await PollingTestHarness.WaitUntilAsync(() => h.Control.GetStatus("capacity").Items!.InflightCount == 1);
+            for(int j = 0; j < 10000; j++) h.Control.Wake("capacity");
+            await PollingTestHarness.WaitUntilAsync(() => h.Control.GetStatus("capacity").Admission!.DeferredPolls > 0);
+            var status = h.Control.GetStatus("capacity").Admission!;
+            Assert.Equal(3, status.Pending + status.Inflight + status.Reserved);
+            Assert.Equal(1, Volatile.Read(ref reads));
+            Assert.Equal(3, largest);
+        } finally {
+            finish.TrySetResult();
+        }
+        await PollingTestHarness.WaitUntilAsync(() => rows.IsEmpty);
+    }
+
+    [Fact]
+    public async Task InvalidationOverflowDiscardsStalePageAndRefetchesWithinCapacity() {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        var fetching = Signal();
+        var release = Signal();
+        var handled = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int reads = 0;
+        await using var h = PollingTestHarness.Create(p => p.AddItemPoller<Item>("capacity", o => {
+            o.Capacity = 2;
+            o.RefreshEvery = TimeSpan.FromSeconds(30);
+            o.Jitter = 0;
+            o.Key = i => i.Id;
+            o.DueAt = i => i.Due;
+            o.Fetch = async (_, _, limit, token) => {
+                Assert.InRange(limit, 1, 2);
+                if(Interlocked.Increment(ref reads) == 1) {
+                    fetching.TrySetResult();
+                    await release.Task.WaitAsync(token);
+                    return [new(10, DateTimeOffset.UnixEpoch)];
+                }
+                return [new(20, DateTimeOffset.UnixEpoch)];
+            };
+            o.Handle = (_, item, _) => {
+                handled.TrySetResult(item.Id);
+                return Task.CompletedTask;
+            };
+        }));
+        await h.StartAsync(ct);
+        await fetching.Task.WaitAsync(TimeSpan.FromSeconds(2), ct);
+        Assert.Equal(2, h.Control.GetStatus("capacity").Admission!.Reserved);
+        for(int key = 0; key < 100; key++) h.ItemControl.Invalidate("capacity", key + 100);
+        release.TrySetResult();
+        await PollingTestHarness.WaitUntilAsync(() => h.Control.GetStatus("capacity").State == PollerState.Sleeping);
+        Assert.False(handled.Task.IsCompleted);
+        Assert.Equal(0, h.Control.GetStatus("capacity").Admission!.Reserved);
+        h.Clock.Advance(TimeSpan.FromSeconds(30));
+        Assert.Equal(20, await handled.Task.WaitAsync(TimeSpan.FromSeconds(2), ct));
     }
 
     private sealed record Item(int Id, DateTimeOffset Due);

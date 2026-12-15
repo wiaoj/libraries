@@ -54,31 +54,32 @@ public sealed class TypedHeaderExtensionsTests {
         IHeaderDictionary headers = new HeaderDictionary(); headers.ETag = "\"old\""; headers.Vary = "Accept-Encoding"; headers["X-Keep"] = "yes";
         string before = Snapshot(headers);
         Assert.Throws<InvalidOperationException>(() => headers.SetEntityTag(default));
-        Assert.Throws<ArgumentNullException>(() => headers.SetVary(null!));
-        Assert.Throws<ArgumentNullException>(() => headers.AppendVary((VaryList)null!));
-        Assert.Throws<ArgumentNullException>(() => headers.SetLink((LinkHeader)null!));
-        Assert.Throws<ArgumentNullException>(() => headers.AppendLink((LinkHeader)null!));
-        Assert.Throws<ArgumentNullException>(() => headers.SetAcceptLanguage(null!));
-        Assert.Throws<ArgumentNullException>(() => headers.SetIfMatch(null!));
-        Assert.Throws<ArgumentNullException>(() => headers.SetIfNoneMatch(null!));
+        Assert.Equal("value", Assert.ThrowsAny<ArgumentNullException>(() => headers.SetVary(null!)).ParamName);
+        Assert.ThrowsAny<ArgumentNullException>(() => headers.AppendVary((VaryList)null!));
+        Assert.ThrowsAny<ArgumentNullException>(() => headers.SetLink((LinkHeader)null!));
+        Assert.ThrowsAny<ArgumentNullException>(() => headers.AppendLink((LinkHeader)null!));
+        Assert.ThrowsAny<ArgumentNullException>(() => headers.SetAcceptLanguage(null!));
+        Assert.ThrowsAny<ArgumentNullException>(() => headers.SetIfMatch(null!));
+        Assert.ThrowsAny<ArgumentNullException>(() => headers.SetIfNoneMatch(null!));
         Assert.Equal(before, Snapshot(headers));
     }
     [Fact]
     public void Null_destinations_are_rejected_at_the_extension_boundary() {
         var vary = VaryList.Empty; var language = AcceptLanguage.Create(AcceptLanguagePreference.Wildcard());
         var links = LinkHeader.Create(HttpLink.Create("/", "next"));
-        Assert.Throws<ArgumentNullException>(() => TypedHeaderExtensions.SetEntityTag(null!, EntityTag.Strong("x")));
-        Assert.Throws<ArgumentNullException>(() => TypedHeaderExtensions.SetCacheControl(null!, default));
-        Assert.Throws<ArgumentNullException>(() => TypedHeaderExtensions.SetVary(null!, vary));
-        Assert.Throws<ArgumentNullException>(() => TypedHeaderExtensions.AppendVary(null!, vary));
-        Assert.Throws<ArgumentNullException>(() => TypedHeaderExtensions.SetLink(null!, links));
-        Assert.Throws<ArgumentNullException>(() => TypedHeaderExtensions.AppendLink(null!, links));
-        Assert.Throws<ArgumentNullException>(() => TypedHeaderExtensions.SetAcceptLanguage(null!, language));
-        Assert.Throws<ArgumentNullException>(() => TypedHeaderExtensions.SetIfMatch(null!, EntityTagCondition.Any));
-        Assert.Throws<ArgumentNullException>(() => TypedHeaderExtensions.SetIfNoneMatch(null!, EntityTagCondition.Any));
-        Assert.Throws<ArgumentNullException>(() => TypedHeaderExtensions.SetPreconditions(null!, default));
-        Assert.Throws<ArgumentNullException>(() => TypedHeaderExtensions.ReadPreconditions(null!));
-        Assert.Throws<ArgumentNullException>(() => new AspNetPreconditionHeaders(null!));
+        Assert.ThrowsAny<ArgumentNullException>(() => TypedHeaderExtensions.SetEntityTag(null!, EntityTag.Strong("x")));
+        Assert.ThrowsAny<ArgumentNullException>(() => TypedHeaderExtensions.SetCacheControl(null!, default));
+        Assert.Equal("headers", Assert.ThrowsAny<ArgumentNullException>(() => TypedHeaderExtensions.SetVary(null!, vary)).ParamName);
+        Assert.Equal("headers", Assert.ThrowsAny<ArgumentNullException>(() => TypedHeaderExtensions.SetVary(null!, null!)).ParamName);
+        Assert.ThrowsAny<ArgumentNullException>(() => TypedHeaderExtensions.AppendVary(null!, vary));
+        Assert.ThrowsAny<ArgumentNullException>(() => TypedHeaderExtensions.SetLink(null!, links));
+        Assert.ThrowsAny<ArgumentNullException>(() => TypedHeaderExtensions.AppendLink(null!, links));
+        Assert.ThrowsAny<ArgumentNullException>(() => TypedHeaderExtensions.SetAcceptLanguage(null!, language));
+        Assert.ThrowsAny<ArgumentNullException>(() => TypedHeaderExtensions.SetIfMatch(null!, EntityTagCondition.Any));
+        Assert.ThrowsAny<ArgumentNullException>(() => TypedHeaderExtensions.SetIfNoneMatch(null!, EntityTagCondition.Any));
+        Assert.ThrowsAny<ArgumentNullException>(() => TypedHeaderExtensions.SetPreconditions(null!, default));
+        Assert.ThrowsAny<ArgumentNullException>(() => TypedHeaderExtensions.ReadPreconditions(null!));
+        Assert.ThrowsAny<ArgumentNullException>(() => new AspNetPreconditionHeaders(null!));
     }
     [Fact]
     public void Prepared_header_and_raw_reader_paths_do_not_allocate_when_warm() {

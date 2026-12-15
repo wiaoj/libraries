@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
     <Compile Include="../Contracts/CounterIntegerContract.cs" Link="Contracts/CounterIntegerContract.cs" />
@@ -7,6 +7,7 @@
   <ItemGroup>
     <PackageReference Include="coverlet.MTP" />
     <PackageReference Include="Testcontainers.Redis" />
+    <PackageReference Include="Microsoft.AspNetCore.TestHost" />
     <PackageReference Include="Microsoft.Extensions.Hosting" />
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
 	<PackageReference Include="xunit.v3" />
@@ -15,6 +16,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\..\src\DistributedCounter\Wiaoj.DistributedCounter.Redis\Wiaoj.DistributedCounter.Redis.csproj" />
     <ProjectReference Include="../../../src/Resilience/Wiaoj.Resilience/Wiaoj.Resilience.csproj" />
+    <ProjectReference Include="../../../samples/Wiaoj.Samples.RateLimiting/Wiaoj.Samples.RateLimiting.csproj" />
   </ItemGroup>
 
   <ItemGroup>
