@@ -136,7 +136,10 @@ internal abstract class PollRunner {
         Logger.LogInformation("'{Poller}' resumed.", Name);
     }
 
+    protected virtual ItemAdmissionStatus? AdmissionSnapshot() => null;
+
     public PollerStatus GetStatus() {
+        var admission = AdmissionSnapshot();
         (int? heap, int? inflight) = GetItemCounts();
         bool paused;
         lock(_wakeLock) paused = _paused;
@@ -154,7 +157,7 @@ internal abstract class PollRunner {
                 Volatile.Read(ref _errors),
                 _lastError,
                 heap,
-                inflight);
+                inflight) { Admission = admission };
         }
     }
 

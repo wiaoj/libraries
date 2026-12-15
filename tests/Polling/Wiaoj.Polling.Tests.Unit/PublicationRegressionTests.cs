@@ -184,6 +184,43 @@ public sealed class PublicationRegressionTests {
         Assert.Equal(new[] { 1 }, handled.ToArray());
     }
 
+    [Fact]
+    public async Task CombinedCapacityDefersDurableRowsUntilHandlerCompletes() {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        var rows = new System.Collections.Concurrent.ConcurrentDictionary<int, Item>();
+        for(int id = 0; id < 32; id++) rows[id] = new(id, DateTimeOffset.UnixEpoch);
+        int reads = 0, largest = 0;
+        var finish = Signal();
+        await using var h = PollingTestHarness.Create(p => p.AddItemPoller<Item>("capacity", o => {
+            o.Capacity = 3;
+            o.MaxConcurrency = 1;
+            o.Key = i => i.Id;
+            o.DueAt = i => i.Due;
+            o.Fetch = (_, _, limit, _) => {
+                Interlocked.Increment(ref reads);
+                largest = Math.Max(largest, limit);
+                return Task.FromResult(rows.Values.OrderBy(i => i.Id).Take(limit).ToList());
+            };
+            o.Handle = async (sp, item, token) => {
+                await finish.Task.WaitAsync(token);
+                rows.TryRemove(item.Id, out _);
+            };
+        }));
+        await h.StartAsync(ct);
+        try {
+            await PollingTestHarness.WaitUntilAsync(() => h.Control.GetStatus("capacity").InflightCount == 1);
+            for(int j = 0; j < 10000; j++) h.Control.Wake("capacity");
+            await PollingTestHarness.WaitUntilAsync(() => h.Control.GetStatus("capacity").Admission!.DeferredPolls > 0);
+            var status = h.Control.GetStatus("capacity").Admission!;
+            Assert.Equal(3, status.Pending + status.Inflight + status.Reserved);
+            Assert.Equal(1, Volatile.Read(ref reads));
+            Assert.Equal(3, largest);
+        } finally {
+            finish.TrySetResult();
+        }
+        await PollingTestHarness.WaitUntilAsync(() => rows.IsEmpty);
+    }
+
     private sealed record Item(int Id, DateTimeOffset Due);
 
     private sealed class BlockingWakeSource : IWakeSource {

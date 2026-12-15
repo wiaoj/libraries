@@ -18,6 +18,9 @@ public sealed class ItemPollOptions<T> : PollOptionsBase where T : class {
 
     /// <summary>Hard limit on returned rows per fetch and live buffered items, excluding active handlers.</summary>
     public int MaxBatch { get; set; } = 500;
+    /// <summary>Optional combined pending, active and reserved row bound. This is not a byte limit.</summary>
+    public int? Capacity { get; set; }
+
     public int MaxConcurrency { get; set; } = 4;
 
     /// <summary>
@@ -63,6 +66,8 @@ public sealed class ItemPollOptions<T> : PollOptionsBase where T : class {
             throw new InvalidOperationException($"'{name}': LookAhead must be greater than RefreshEvery.");
         if(MaxIdleCheck <= TimeSpan.Zero)
             throw new InvalidOperationException($"'{name}': MaxIdleCheck must be greater than zero.");
+        if(Capacity is <= 0)
+            throw new InvalidOperationException($"'{name}': Capacity must be greater than zero.");
         if(MaxBatch <= 0)
             throw new InvalidOperationException($"'{name}': MaxBatch must be greater than zero.");
         if(MaxConcurrency <= 0)

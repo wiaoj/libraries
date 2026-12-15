@@ -41,6 +41,20 @@ internal sealed class ItemPollRunner<T> : PollRunner where T : class {
     private long _forceAtTicks = long.MaxValue;
     private int _forceRefresh;
     private bool _truncated;
+    private int _reserved;
+    private int _lastLimit;
+    private long _deferred;
+    private bool _discardPage;
+    private bool _awaitingSpace;
+
+    protected override ItemAdmissionStatus? AdmissionSnapshot() {
+        if(_o.Capacity is null) return null;
+        lock(_lock) {
+            long oldest = PeekDueTicks();
+            return new(_map.Count, _inflight.Count, _reserved, _lastLimit, _deferred,
+                TimeSpan.FromTicks(Math.Max(0, Now.UtcTicks - oldest)), _heap.Count);
+        }
+    }
 
     public ItemPollRunner(string name, ItemPollOptions<T> options, PollingContext context)
         : base(name, options, context) {
@@ -83,6 +97,7 @@ internal sealed class ItemPollRunner<T> : PollRunner where T : class {
             _inflightInvalidated.Clear();
             _invalidatedDuringFetch.Clear();
             _isFetching = false;
+            _reserved = 0;
             _truncated = false;
         }
         Interlocked.Exchange(ref _forceRefresh, 0);
@@ -95,7 +110,12 @@ internal sealed class ItemPollRunner<T> : PollRunner where T : class {
         lock(_lock) {
             if(_map.Remove(key, out Entry? e)) CancelEntryLocked(e);
             _done.Remove(key);
-            if(_isFetching) _invalidatedDuringFetch.Add(key);
+            if(_isFetching) {
+                if(_o.Capacity is int bound && _invalidatedDuringFetch.Count >= bound)
+                    _discardPage = true; // Retain no unbounded invalidation log.
+                else _invalidatedDuringFetch.Add(key);
+            }
+            if(_awaitingSpace && refresh) _awaitingSpace = false;
             if(_inflight.Contains(key)) {
                 _inflightInvalidated.TryGetValue(key, out bool prevRefresh);
                 _inflightInvalidated[key] = prevRefresh || refresh;
@@ -148,6 +168,20 @@ internal sealed class ItemPollRunner<T> : PollRunner where T : class {
         // Clear wake hints up to `until` before querying the store so hints arriving during the query are preserved.
         ClearRefreshHintsUpTo(untilTicks);
 
+        int limit = _o.MaxBatch;
+        lock(_lock) {
+            if(_o.Capacity is int capacity) {
+                limit = Math.Min(limit, capacity - _map.Count - _inflight.Count);
+                _lastLimit = limit;
+                if(limit == 0) {
+                    _awaitingSpace = true;
+                    _deferred++;
+                    Volatile.Write(ref _nextRefreshTicks, (now + _o.RefreshEvery).UtcTicks);
+                    return;
+                }
+                _awaitingSpace = false;
+            }
+        }
         await using AsyncServiceScope scope = _scopes.CreateAsyncScope();
         IServiceProvider sp = scope.ServiceProvider;
 
@@ -180,18 +214,22 @@ internal sealed class ItemPollRunner<T> : PollRunner where T : class {
         List<T> rows;
         lock(_lock) {
             _isFetching = true;
+            _discardPage = false;
+            _reserved = limit;
+            if(_o.Capacity.HasValue) _done.Clear(); // Only completions racing this snapshot need a fence.
             _invalidatedDuringFetch.Clear();
         }
 
         try {
-            rows = await _o.Fetch!(sp, until, _o.MaxBatch, ct).ConfigureAwait(false);
+            rows = await _o.Fetch!(sp, until, limit, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
-            if(rows.Count > _o.MaxBatch) {
-                throw new InvalidOperationException($"'{Name}': Fetch returned {rows.Count} items, exceeding MaxBatch ({_o.MaxBatch}).");
+            if(rows.Count > limit) {
+                throw new InvalidOperationException($"'{Name}': Fetch returned {rows.Count} items, exceeding MaxBatch admission limit ({limit}).");
             }
         } catch {
             lock(_lock) {
                 _isFetching = false;
+                _reserved = 0;
                 _invalidatedDuringFetch.Clear();
             }
             throw;
@@ -199,13 +237,18 @@ internal sealed class ItemPollRunner<T> : PollRunner where T : class {
 
         long lastDue = now.UtcTicks;
         int mapCountAfter;
-        bool truncated = rows.Count >= _o.MaxBatch;
+        bool truncated = rows.Count >= limit;
         lock(_lock) {
             _isFetching = false;
+            _reserved = 0;
             try {
+                if(_discardPage) {
+                    Volatile.Write(ref _nextRefreshTicks, (Now + _o.RefreshEvery).UtcTicks);
+                    return;
+                }
                 PruneDoneLocked(now);
 
-                HashSet<object>? fetchedKeys = rows.Count < _o.MaxBatch ? new(rows.Count) : null;
+                HashSet<object>? fetchedKeys = rows.Count < limit ? new(rows.Count) : null;
 
                 foreach(T row in rows) {
                     object key = _o.Key!(row)
@@ -225,6 +268,8 @@ internal sealed class ItemPollRunner<T> : PollRunner where T : class {
 
                 CompactHeapIfNeededLocked();
                 _truncated = truncated;
+                if(_o.Capacity is int capacity && _map.Count + _inflight.Count >= capacity)
+                    _awaitingSpace = true;
                 mapCountAfter = _map.Count;
             } finally {
                 _invalidatedDuringFetch.Clear();
@@ -351,13 +396,22 @@ internal sealed class ItemPollRunner<T> : PollRunner where T : class {
                     && nextKey.Equals(e.Key)
                     && nextDue == e.DueTicks;
 
-                if(done && !invalidated && !sameTickReschedule)
+                if(done && !invalidated && !sameTickReschedule && (!_o.Capacity.HasValue || _isFetching))
                     _done[e.Key] = (e.DueTicks, Now.UtcTicks);
 
                 if(!ct.IsCancellationRequested && !invalidated && next is not null && nextKey is not null
                    && nextDue <= (Now + _o.LookAhead).UtcTicks) {
-                    _truncated |= !AddLocked(next, nextKey, nextDue);
+                    // A speculative occurrence must never consume the final opportunity
+                    // to discover a durable row. The source owns the persisted reschedule.
+                    if(_o.Capacity is int cap && _map.Count + _inflight.Count + _reserved >= cap - 1)
+                        refreshAfterInflight = true;
+                    else
+                        _truncated |= !AddLocked(next, nextKey, nextDue);
                     CompactHeapIfNeededLocked();
+                }
+                if(_awaitingSpace && _o.Capacity is int capacity && _map.Count + _inflight.Count < capacity) {
+                    _awaitingSpace = false;
+                    refreshAfterInflight = true;
                 }
             }
             if(refreshAfterInflight)
@@ -391,6 +445,8 @@ internal sealed class ItemPollRunner<T> : PollRunner where T : class {
         if(_map.TryGetValue(key, out Entry? old)) {
             if(old.DueTicks == dueTicks) { old.Item = item; return true; }
             CancelEntryLocked(old);
+        } else if(_o.Capacity is int capacity) {
+            if(_map.Count + _inflight.Count >= capacity) return false;
         } else if(_map.Count >= _o.MaxBatch) {
             // This is a cache of durable rows, not storage. At capacity, prefer earlier work.
             // Normally Fetch is ordered and the current store page removes the need to evict.
