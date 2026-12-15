@@ -1,6 +1,7 @@
 using System.Text;
 using Microsoft.Extensions.Logging;
 using Npgsql;
+using Wiaoj.Preconditions;
 
 namespace Wiaoj.Polling.Npgsql;
 
@@ -17,7 +18,7 @@ internal sealed class PostgresWakeSource : IWakeSource {
     public PostgresWakeSource(string connectionString, IReadOnlyDictionary<string, string[]> routes,
                               ILogger<PostgresWakeSource> logger) {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
-        ArgumentNullException.ThrowIfNull(routes);
+        Preca.ThrowIfNull(routes);
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _connectionString = new NpgsqlConnectionStringBuilder(connectionString) {
             Pooling = false, Enlist = false, KeepAlive = KeepAliveSeconds
@@ -33,7 +34,7 @@ internal sealed class PostgresWakeSource : IWakeSource {
     }
 
     public async Task RunAsync(IPollingControl control, CancellationToken cancellationToken = default) {
-        ArgumentNullException.ThrowIfNull(control);
+        Preca.ThrowIfNull(control);
         using NpgsqlCommandBuilder builder = new();
         string sql = string.Join(";", _routes.Keys.Select(channel => "LISTEN " + builder.QuoteIdentifier(channel)));
         string[] pollers = _routes.Values.SelectMany(names => names).Distinct(StringComparer.Ordinal).ToArray();
