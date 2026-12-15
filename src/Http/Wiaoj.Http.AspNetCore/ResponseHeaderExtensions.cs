@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Primitives;
 using Microsoft.Net.Http.Headers;
+using Wiaoj.Preconditions;
 
 namespace Wiaoj.Http.AspNetCore;
 
@@ -14,7 +15,7 @@ public static class ResponseHeaderExtensions {
     public static HttpResult<LinkHeader> ReadLinks(this IHeaderDictionary headers, HttpInputLimits? limits = null, HttpParseMode mode = HttpParseMode.Strict) =>
         ResponseHeaderReader.ReadLinks(Lines(headers, HeaderNames.Link), limits ?? HttpInputLimits.Unlimited, mode);
     private static IEnumerable<string?>? Lines(IHeaderDictionary headers, string name) {
-        ArgumentNullException.ThrowIfNull(headers);
+        Preca.ThrowIfNull(headers, static () => new ArgumentNullException(nameof(headers)));
         return headers.TryGetValue(name, out var values) ? Enumerate(values) : null;
     }
     private static IEnumerable<string?> Enumerate(StringValues values) {
