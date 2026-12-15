@@ -8,14 +8,14 @@ update adapter imports and recompile. Do not use both implementations together.
 To roll back, remove the new reference, restore the old imports and pin the previous implementation-bearing package (0.5.8-alpha at review; confirm your previous version). Existing NuGet versions remain available.
 No compatibility or forwarding package is shipped.
 
-The new package is excluded from ordinary publishing until explicitly
-approved. Use the local feed for the installation example below.
+The package is in the shared release filter. Use a local feed until its
+first shared release is available on NuGet.org.
 
 
 A distributed [`IIdempotencyStore`](../Wiaoj.Idempotency.Abstractions/README.md), so a claim outlives the process that made it and is shared by every replica.
 
 ```bash
-dotnet add package Wiaoj.Idempotency.StackExchangeRedis --source <local-feed>
+dotnet add package Wiaoj.Idempotency.StackExchangeRedis
 ```
 
 ## Usage

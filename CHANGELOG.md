@@ -10,6 +10,15 @@ Versions below are NuGet package versions. The release train publishes every pac
 
 ## Unreleased
 
+
+### Package IDs
+
+- Include Wiaoj.DistributedCounter.StackExchangeRedis and
+  Wiaoj.Idempotency.StackExchangeRedis in the shared release train. This is
+  a breaking package, assembly and adapter namespace change: replace the
+  former .Redis reference, update imports, and rebuild. Existing legacy
+  packages are not changed by this release filter.
+
 ### Public API boundary changes
 
 - Wiaoj.RateLimiting.AspNetCore: remove `UseProblemDetails`. The built-in
