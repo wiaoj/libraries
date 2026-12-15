@@ -7,7 +7,7 @@ the application owns **what** to run, durable claim/retry, and idempotency.
 | --- | --- |
 | [Wiaoj.Polling.Abstractions](Wiaoj.Polling.Abstractions/README.md) | Poller, leader lease and wake contracts; options and status types. |
 | [Wiaoj.Polling](Wiaoj.Polling/README.md) | Hosted scheduling, backoff, per-tick scopes, bounded item prefetch, health and metrics. |
-| [Wiaoj.Polling.Postgres](Wiaoj.Polling.Postgres/README.md) | Optional dedicated LISTEN/NOTIFY source with reconnect catch-up. |
+| [Wiaoj.Polling.Npgsql](Wiaoj.Polling.Npgsql/README.md) | Optional dedicated LISTEN/NOTIFY source with reconnect catch-up. |
 | [Wiaoj.Polling.Tyto.Locking](Wiaoj.Polling.Tyto.Locking/README.md) | Optional distributed leader election through the application's Tyto lock manager. |
 
 The default elector coordinates within one host only. The Tyto adapter is not a
@@ -27,7 +27,7 @@ NextAt(at) for a due-time hint bounded by MaxSleep.
 IWakeSource.RunAsync follows the host lifetime. IPollingControl.Wake(name)
 requests an immediate check; WakeAt(name, at) moves the deadline earlier.
 Hints may coalesce and do not claim rows. PostgreSQL notifications only use
-Wake; the poller owns future deadlines. Installing Wiaoj.Polling.Postgres is
+Wake; the poller owns future deadlines. Installing Wiaoj.Polling.Npgsql is
 optional; neither other package requires Npgsql.
 
 Run the targeted tests from the repository root:
