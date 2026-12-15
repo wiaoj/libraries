@@ -166,6 +166,7 @@ public sealed class CircuitBreakerMiddlewareTests {
         [Theory]
         [InlineData(TransientFailureReason.RateLimitThrottled)]
         [InlineData(TransientFailureReason.CircuitBreakerOpen)]
+        [InlineData(TransientFailureReason.AuthorizationUnavailable)]
         public async Task ALocalThrottle_IsNotAFailureOfTheEndpoint(TransientFailureReason reason) {
             // The local limiter or another breaker declined to send; the remote was never asked.
             RecordingBreaker breaker = new();

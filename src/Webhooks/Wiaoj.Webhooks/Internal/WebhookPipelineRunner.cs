@@ -34,7 +34,12 @@ internal sealed class WebhookPipelineRunner : IWebhookDeliveryPipeline {
         IReadOnlyList<IWebhookMiddleware> middleware,
         IWebhookDeliverer deliverer,
         TimeProvider timeProvider,
-        ILogger<WebhookPipelineRunner> logger) {
+        ILogger<WebhookPipelineRunner> logger)
+        : this(middleware, deliverer, timeProvider, logger, NoWebhookAuthorization.Instance) { }
+
+    public WebhookPipelineRunner(
+        IReadOnlyList<IWebhookMiddleware> middleware, IWebhookDeliverer deliverer,
+        TimeProvider timeProvider, ILogger<WebhookPipelineRunner> logger, IWebhookAuthorizationPreparation authorization) {
         Preca.ThrowIfNull(middleware);
         Preca.ThrowIfNull(deliverer);
         Preca.ThrowIfNull(timeProvider);
@@ -43,7 +48,7 @@ internal sealed class WebhookPipelineRunner : IWebhookDeliveryPipeline {
         this._tracksIdempotency = middleware.Any(static item => item is IdempotencyMiddleware);
         this._timeProvider = timeProvider;
         this._logger = logger;
-        this._pipeline = BuildPipeline(middleware, deliverer);
+        this._pipeline = BuildPipeline(middleware, deliverer, authorization);
     }
 
     /// <summary>
@@ -140,8 +145,26 @@ internal sealed class WebhookPipelineRunner : IWebhookDeliveryPipeline {
         error is not (OutOfMemoryException or AccessViolationException)
         && !(error is OperationCanceledException && token.IsCancellationRequested);
 
-    private static WebhookDelegate BuildPipeline(IReadOnlyList<IWebhookMiddleware> middleware, IWebhookDeliverer deliverer) {
+    private static WebhookDelegate BuildPipeline(IReadOnlyList<IWebhookMiddleware> middleware, IWebhookDeliverer deliverer, IWebhookAuthorizationPreparation authorization) {
         WebhookDelegate terminal = async (ctx, ct) => {
+            ct.ThrowIfCancellationRequested();
+            IAuthorizedWebhookTransport? transport = deliverer as IAuthorizedWebhookTransport;
+            if(authorization.IsRequired(ctx.Endpoint.Id) && transport?.AcceptsAuthorization != true) {
+                ctx.SetResult(Preparation.InvalidTransport);
+                return;
+            }
+
+            Preparation prepared = await authorization.PrepareAsync(ctx, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            if(prepared.Failure is { } failure) {
+                ctx.SetResult(failure);
+                return;
+            }
+            if(!prepared.Lease.Permits(ctx.TargetUrl)
+                || (prepared.Lease.IsAuthenticated && transport?.AcceptsAuthorization != true)) {
+                ctx.SetResult(Preparation.InvalidTransport);
+                return;
+            }
             IdempotencyDeliveryBoundary? boundary = IdempotencyDeliveryBoundary.Get(ctx);
             if(boundary is not null) {
                 ct.ThrowIfCancellationRequested();
@@ -150,7 +173,8 @@ internal sealed class WebhookPipelineRunner : IWebhookDeliveryPipeline {
 
             WebhookDeliveryResult result;
             try {
-                result = await deliverer.DeliverAsync(ctx, ct);
+                result = transport is null ? await deliverer.DeliverAsync(ctx, ct)
+                    : await transport.DispatchAsync(ctx, prepared.Lease, ct);
             }
             catch(Exception error) when(boundary?.Protected == true && IsNonFatalDispatchFailure(error, ct)) {
                 result = IdempotencyDeliveryBoundary.Unknown();

@@ -18,7 +18,8 @@ namespace Wiaoj.Webhooks.Internal;
 /// <see cref="HttpResponseMessage"/> (including status codes, bounded body inspection, and <c>Retry-After</c> headers)
 /// into a strongly-typed <see cref="WebhookDeliveryResult"/>.
 /// </remarks>
-internal sealed class HttpWebhookDeliverer : IWebhookDeliverer {
+internal sealed class HttpWebhookDeliverer : IWebhookDeliverer, IAuthorizedWebhookTransport {
+    private readonly IWebhookAuthorizationPreparation _authorization;
     private readonly HttpWebhookSender _sender;
     private readonly WebhookSecurityOptions _securityOptions;
     private readonly TimeProvider _timeProvider;
@@ -36,7 +37,12 @@ internal sealed class HttpWebhookDeliverer : IWebhookDeliverer {
         HttpWebhookSender sender,
         IOptions<WebhookSecurityOptions> securityOptions,
         TimeProvider timeProvider,
-        ILogger<HttpWebhookDeliverer> logger) {
+        ILogger<HttpWebhookDeliverer> logger)
+        : this(sender, securityOptions, timeProvider, logger, NoWebhookAuthorization.Instance) { }
+
+    public HttpWebhookDeliverer(HttpWebhookSender sender, IOptions<WebhookSecurityOptions> securityOptions,
+        TimeProvider timeProvider, ILogger<HttpWebhookDeliverer> logger, IWebhookAuthorizationPreparation authorization) {
+        this._authorization = authorization;
         Preca.ThrowIfNull(sender);
         Preca.ThrowIfNull(securityOptions);
         Preca.ThrowIfNull(timeProvider);
@@ -48,10 +54,21 @@ internal sealed class HttpWebhookDeliverer : IWebhookDeliverer {
         this._logger = logger;
     }
 
-    /// <inheritdoc/>
-    public async Task<WebhookDeliveryResult> DeliverAsync(WebhookDeliveryContext context, CancellationToken cancellationToken = default) {
-        Preca.ThrowIfNull(context);
+    public bool AcceptsAuthorization => !this._sender.HasConflictingDefaults;
 
+    public Task<WebhookDeliveryResult> DeliverAsync(WebhookDeliveryContext context, CancellationToken cancellationToken = default) {
+        Preca.ThrowIfNull(context);
+        cancellationToken.ThrowIfCancellationRequested();
+        // The protected path must run inside the pipeline with its normal middleware.
+        return this._authorization.IsRequired(context.Endpoint.Id)
+            ? Task.FromResult(Preparation.InvalidTransport)
+            : this.DispatchAsync(context, PreparedRequestAuthorization.None, cancellationToken);
+    }
+
+    public async Task<WebhookDeliveryResult> DispatchAsync(WebhookDeliveryContext context, PreparedRequestAuthorization authorization,
+        CancellationToken cancellationToken) {
+        if(!authorization.Permits(context.TargetUrl) || (authorization.IsAuthenticated && !this.AcceptsAuthorization))
+            return Preparation.InvalidTransport;
         IReadOnlyDictionary<string, string> headers = context.GetHeaders();
 
         try {
@@ -59,9 +76,10 @@ internal sealed class HttpWebhookDeliverer : IWebhookDeliverer {
                 context.TargetUrl,
                 context.Utf8Payload,
                 headers,
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken, authorization).ConfigureAwait(false);
 
-            string responseBody = await ReadBoundedResponseBodyAsync(
+            authorization.Observe(response);
+            string responseBody = authorization.IsAuthenticated ? string.Empty : await ReadBoundedResponseBodyAsync(
                 response.Content,
                 this._securityOptions.MaxResponseBodyBytes,
                 cancellationToken).ConfigureAwait(false);
@@ -81,6 +99,28 @@ internal sealed class HttpWebhookDeliverer : IWebhookDeliverer {
         catch(OperationCanceledException) when(!cancellationToken.IsCancellationRequested) {
             this._logger.LogHttpRequestTimedOut(context.TargetUrl, context.Endpoint.Id);
             return WebhookDeliveryResult.Timeout($"Request to '{context.TargetUrl}' timed out.");
+        }
+        catch(Exception ex) when(authorization.IsAuthenticated && ex is not (OutOfMemoryException or AccessViolationException)) {
+            cancellationToken.ThrowIfCancellationRequested();
+            if(ex.TryGetSsrfRefusal(out _)) {
+                Activity.Current?.SetTag("webhook.ssrf_blocked", true);
+                WebhookMeter.SsrfBlockedCount.Add(1, new TagList { { "webhook.endpoint_id", context.Endpoint.Id.Value } });
+                return WebhookDeliveryResult.Permanent("Blocked webhook destination.", PermanentFailureReason.InvalidDestination);
+            }
+
+            if(ex is HttpRequestException http) {
+                int? statusCode = (int?)http.StatusCode;
+                if(!HttpStatusClassifier.IsTransient(statusCode))
+                    return WebhookDeliveryResult.Permanent("Webhook transport rejected delivery.", statusCode, PermanentFailureReason.DestinationRejected);
+                Exception? cause = http.HttpRequestError == HttpRequestError.NameResolutionError
+                    || http.InnerException is System.Net.Sockets.SocketException {
+                        SocketErrorCode: System.Net.Sockets.SocketError.HostNotFound or System.Net.Sockets.SocketError.NoData
+                    }
+                    ? new HttpRequestException(HttpRequestError.NameResolutionError, "Webhook destination name resolution failed.")
+                    : null;
+                return WebhookDeliveryResult.NetworkFailure("Webhook transport failed.", statusCode, cause);
+            }
+            return new WebhookDeliveryResult.TransientFailure("Webhook transport failed.", TransientFailureReason.NetworkGlitch);
         }
         catch(Exception ex) when(ex.TryGetSsrfRefusal(out Exception? ssrfEx)) {
             Activity? activity = Activity.Current;

@@ -55,7 +55,8 @@ internal sealed partial class WebhookEndpointHealthMonitor(IWebhookEndpointHealt
                 InnerException: SocketException { SocketErrorCode: SocketError.HostNotFound or SocketError.NoData }
             } };
         bool transient = result is WebhookDeliveryResult.TransientFailure {
-            Reason: not (TransientFailureReason.RateLimitThrottled or TransientFailureReason.CircuitBreakerOpen)
+            Reason: not (TransientFailureReason.RateLimitThrottled or TransientFailureReason.CircuitBreakerOpen
+                or TransientFailureReason.AuthorizationUnavailable)
         };
         if(!succeeded && !permanent && !transient) {
             return;

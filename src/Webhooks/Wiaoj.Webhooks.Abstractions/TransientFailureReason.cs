@@ -32,5 +32,8 @@ public enum TransientFailureReason {
     /// <summary>
     /// The delivery was fast-failed because the destination endpoint's circuit breaker is in OPEN state.
     /// </summary>
-    CircuitBreakerOpen = 5
+    CircuitBreakerOpen = 5,
+
+    /// <summary>Authorization preparation failed before contacting the receiver.</summary>
+    AuthorizationUnavailable = 6
 }
