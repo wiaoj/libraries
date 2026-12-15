@@ -1,16 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <PackageId>Wiaoj.DistributedCounter.Redis</PackageId>
-    <Authors>wiaoj</Authors>
-    <Description>Compatibility bridge to Wiaoj.DistributedCounter.StackExchangeRedis.</Description>
-    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <IsPackable Condition="'$(WiaojPreviewStackExchangeRedisMigration)' != 'true'">false</IsPackable>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <IncludeBuildOutput>false</IncludeBuildOutput>
-    <IsPackable Condition="'$(WiaojPreviewStackExchangeRedisMigration)' != 'true'">false</IsPackable>
+    <NuspecFile>LegacyBridge.nuspec</NuspecFile>
+    <NuspecBasePath>$(MSBuildProjectDirectory)</NuspecBasePath>
+    <NuspecProperties>version=$(PackageVersion)</NuspecProperties>
   </PropertyGroup>
-  <ItemGroup>
-    <None Update="README.md" Pack="true" PackagePath="/" />
-    <None Update="_._" Pack="true" PackagePath="lib/net11.0/" />
-    <ProjectReference Include="../../../src/DistributedCounter/Wiaoj.DistributedCounter.Redis/Wiaoj.DistributedCounter.Redis.csproj" />
-  </ItemGroup>
 </Project>
