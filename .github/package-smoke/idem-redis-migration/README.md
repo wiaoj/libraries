@@ -19,7 +19,7 @@ for the adapter, bridge and locally packed Wiaoj project dependencies. The bridg
 project is not packable without the explicit preview switch. Do not give the
 bridge a version already published to NuGet.org.
 
-Check that the bridge nuspec depends on `Wiaoj.Idempotency.StackExchangeRedis` and
+Check that the bridge nuspec depends on `Wiaoj.Idempotency.StackExchangeRedis` as its only dependency, pins the exact aligned version, and
 contains no DLL. Restore separate fresh external consumers referencing the new
 ID alone, the bridge alone, and both aligned IDs. In all cases the canonical
 package must supply exactly one `Wiaoj.Idempotency.Redis.dll`. Also rebuild against the
@@ -27,6 +27,13 @@ prior published ID, then exercise the precompiled probe without recompiling it
 against the migration package. Do not combine a historical implementation-bearing
 old ID with the new ID in the same application: update the old dependency to
 the bridge or remove it first.
+
+To roll back, remove direct references to the canonical ID, pin all old-ID
+references back to the last implementation-bearing version (currently
+`0.5.8-alpha`, recheck before rollout), and ensure no transitive dependency
+still requests the canonical ID. Restore into a clean graph, verify exactly
+one implementation assembly from the old package, then rebuild and redeploy.
+Do not mix the rollback package with a canonical implementation.
 
 The existing runtime integration fixture was exercised locally using Redis
 7.4.12 from the `redis:7-alpine` image. This does not claim Valkey or any
