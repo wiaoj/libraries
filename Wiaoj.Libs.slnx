@@ -82,7 +82,7 @@
   </Folder>
   <Folder Name="/src/Idempotency/">
     <Project Path="src/Idempotency/Wiaoj.Idempotency.Abstractions/Wiaoj.Idempotency.Abstractions.csproj" />
-    <Project Path="src/Idempotency/Wiaoj.Idempotency.Redis/Wiaoj.Idempotency.Redis.csproj" />
+    <Project Path="src/Idempotency/Wiaoj.Idempotency.StackExchangeRedis/Wiaoj.Idempotency.StackExchangeRedis.csproj" />
     <Project Path="src/Idempotency/Wiaoj.Idempotency/Wiaoj.Idempotency.csproj" />
   </Folder>
   <Folder Name="/src/Identifiers/">
@@ -225,7 +225,7 @@
   </Folder>
   <Folder Name="/tests/Idempotency/">
     <Project Path="tests/Idempotency/Wiaoj.Idempotency.Tests.Unit/Wiaoj.Idempotency.Tests.Unit.csproj" />
-    <Project Path="tests/Idempotency/Wiaoj.Idempotency.Redis.Tests.Integration/Wiaoj.Idempotency.Redis.Tests.Integration.csproj" />
+    <Project Path="tests/Idempotency/Wiaoj.Idempotency.StackExchangeRedis.Tests.Integration/Wiaoj.Idempotency.StackExchangeRedis.Tests.Integration.csproj" />
   </Folder>
   <Folder Name="/tests/Identifiers/">
     <Project Path="tests/Identifiers/Wiaoj.Identifiers.Security.Tests.Unit/Wiaoj.Identifiers.Security.Tests.Unit.csproj" />

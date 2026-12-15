@@ -1,14 +1,28 @@
-# Wiaoj.Idempotency.Redis
+# Wiaoj.Idempotency.StackExchangeRedis
+
+This adapter uses `StackExchange.Redis`. Local validation exercised Redis
+7.4.12; this does not establish Valkey or other server compatibility.
+
+This is a breaking package, assembly and adapter namespace rename from
+`Wiaoj.Idempotency.Redis`. Replace the PackageReference with `Wiaoj.Idempotency.StackExchangeRedis`,
+update adapter imports and recompile. Do not use both implementations together.
+To roll back, remove the new reference, restore the old imports and pin the previous implementation-bearing package (0.5.8-alpha at review; confirm your previous version). Existing NuGet versions remain available.
+No compatibility or forwarding package is shipped.
+
+The new package is excluded from ordinary publishing until explicitly
+approved. Use the local feed for the installation example below.
+
 
 A distributed [`IIdempotencyStore`](../Wiaoj.Idempotency.Abstractions/README.md), so a claim outlives the process that made it and is shared by every replica.
 
 ```bash
-dotnet add package Wiaoj.Idempotency.Redis
+dotnet add package Wiaoj.Idempotency.StackExchangeRedis --source <local-feed>
 ```
 
 ## Usage
 
 ```csharp
+using Wiaoj.Idempotency.StackExchangeRedis;
 // Uses the IConnectionMultiplexer already registered, sharing one connection.
 builder.Services.AddRedisIdempotencyStore();
 
@@ -45,7 +59,3 @@ Every operation throws `RedisConnectionException` **at once** instead of queuein
 **The decision is yours:** whether an unavailable store means "run the work anyway" (risking a duplicate) or "fail and let the message be redelivered" depends on what the work does. The store does not choose for you.
 
 Use `abortConnect=false` so the application starts while Redis is down.
-
-The client is StackExchange.Redis. Ordinary releases still use
-`Wiaoj.Idempotency.Redis`; `Wiaoj.Idempotency.StackExchangeRedis` is an internal migration candidate,
-not a released package. See the [migration rehearsal](../../../.github/package-smoke/idem-redis-migration/README.md).

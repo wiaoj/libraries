@@ -21,7 +21,6 @@
                           '$(MSBuildProjectName)' == 'Wiaoj.Extensions.DependencyInjection' or
                           '$(MSBuildProjectName)' == 'Wiaoj.Idempotency' or
                           '$(MSBuildProjectName)' == 'Wiaoj.Idempotency.Abstractions' or
-                          '$(MSBuildProjectName)' == 'Wiaoj.Idempotency.Redis' or
                           '$(MSBuildProjectName)' == 'Wiaoj.Identifiers' or
                           '$(MSBuildProjectName)' == 'Wiaoj.Identifiers.Abstractions' or
                           '$(MSBuildProjectName)' == 'Wiaoj.Identifiers.EntityFrameworkCore' or

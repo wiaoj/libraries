@@ -37,7 +37,7 @@ public static class IdempotencyServiceCollectionExtensions {
     /// <returns>The same service collection, for chaining.</returns>
     /// <remarks>
     /// A claim recorded here lives only in this process: it is forgotten on restart and not shared with other replicas.
-    /// That is the case idempotency exists for, so use a distributed store (<c>Wiaoj.Idempotency.Redis</c>) wherever more
+    /// That is the case idempotency exists for, so use a distributed store (<c>Wiaoj.Idempotency.StackExchangeRedis</c>) wherever more
     /// than one process, or a process that can restart, handles the same messages.
     /// </remarks>
     public static IServiceCollection AddInMemoryIdempotencyStore(this IServiceCollection services) {

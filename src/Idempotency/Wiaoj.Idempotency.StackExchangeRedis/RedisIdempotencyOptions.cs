@@ -1,4 +1,4 @@
-namespace Wiaoj.Idempotency.Redis;
+namespace Wiaoj.Idempotency.StackExchangeRedis;
 
 /// <summary>
 /// Options for the Redis-backed idempotency store.

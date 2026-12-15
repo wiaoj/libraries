@@ -23,6 +23,7 @@ src/DistributedCounter/Wiaoj.DistributedCounter.Testing/Wiaoj.DistributedCounter
 # Current filter gaps; this inventory does not decide future eligibility.
 src/BloomFilter/Wiaoj.BloomFilter.Redis/Wiaoj.BloomFilter.Redis.csproj
 src/Endpoints/Wiaoj.Endpoints/Wiaoj.Endpoints.csproj
+src/Idempotency/Wiaoj.Idempotency.StackExchangeRedis/Wiaoj.Idempotency.StackExchangeRedis.csproj
 src/Mediator/Wiaoj.Mediator/Wiaoj.Mediator.csproj
 src/Modulith/Wiaoj.Modulith.AspNetCore/Wiaoj.Modulith.AspNetCore.csproj
 src/Modulith/Wiaoj.Modulith/Wiaoj.Modulith.csproj

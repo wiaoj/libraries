@@ -1,7 +1,7 @@
 using StackExchange.Redis;
 using Testcontainers.Redis;
 
-namespace Wiaoj.Idempotency.Redis.Tests.Integration.Fixtures;
+namespace Wiaoj.Idempotency.StackExchangeRedis.Tests.Integration.Fixtures;
 
 /// <summary>
 /// Runs an isolated Redis for the suite.

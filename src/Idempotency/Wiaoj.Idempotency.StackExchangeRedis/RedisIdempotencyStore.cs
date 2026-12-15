@@ -1,6 +1,6 @@
 using StackExchange.Redis;
 
-namespace Wiaoj.Idempotency.Redis;
+namespace Wiaoj.Idempotency.StackExchangeRedis;
 
 /// <summary>
 /// Redis-backed <see cref="IIdempotencyStore"/>. A claim is a key that exists, so it outlives the process that made it
