@@ -5,6 +5,9 @@ src/Polling/Wiaoj.Polling.Abstractions/Wiaoj.Polling.Abstractions.csproj
 src/Polling/Wiaoj.Polling.Tyto.Locking/Wiaoj.Polling.Tyto.Locking.csproj
 src/Polling/Wiaoj.Polling/Wiaoj.Polling.csproj
 
+# Npgsql adapter is source-only until the Polling release is enabled.
+src/Polling/Wiaoj.Polling.Npgsql/Wiaoj.Polling.Npgsql.csproj
+
 # Load Balancing development and test-support packages; not in the release filter.
 src/LoadBalancing/Wiaoj.LoadBalancing/Wiaoj.LoadBalancing.csproj
 src/LoadBalancing/Wiaoj.LoadBalancing.Abstractions/Wiaoj.LoadBalancing.Abstractions.csproj
