@@ -53,6 +53,22 @@ dotnet "$work/consumer/LegacyConsumer.dll" --old-dual
 # Resolve the upgraded package as a NuGet consumer would. Do not mix a new
 # library assembly with the old dependency manifest or dependency binaries.
 mkdir "$work/upgrade"
+cat > "$work/upgrade/NuGet.Config" <<'CONFIG'
+<configuration>
+  <packageSources>
+    <clear />
+    <add key="candidate" value="./unused-candidate-path" />
+    <add key="nuget" value="https://api.nuget.org/v3/index.json" />
+  </packageSources>
+  <packageSourceMapping>
+    <clear />
+    <packageSource key="candidate"><package pattern="Wiaoj.*" /></packageSource>
+    <packageSource key="nuget"><package pattern="*" /></packageSource>
+  </packageSourceMapping>
+</configuration>
+CONFIG
+# Let NuGet serialize the path, including any XML-special characters.
+dotnet nuget update source candidate --source "$new_feed" --configfile "$work/upgrade/NuGet.Config"
 cp "$base/global.json" "$work/upgrade/global.json"
 cp -R "$fixture/LegacyConsumer" "$work/upgrade/LegacyConsumer"
 # Build the host for its dependency graph only. The baseline dual-backing
@@ -60,8 +76,10 @@ cp -R "$fixture/LegacyConsumer" "$work/upgrade/LegacyConsumer"
 printf 'return;\n' > "$work/upgrade/LegacyConsumer/Program.cs"
 (
     cd "$work/upgrade"
-    dotnet publish LegacyConsumer/LegacyConsumer.csproj -c Release -o "$work/upgraded" \
-        --source "$new_feed" --source https://api.nuget.org/v3/index.json \
+    export NUGET_PACKAGES="$work/upgrade/packages"
+    dotnet restore LegacyConsumer/LegacyConsumer.csproj --configfile "$work/upgrade/NuGet.Config" \
+        -p:IdentifierBaselinePackageVersion="$new_version"
+    dotnet publish LegacyConsumer/LegacyConsumer.csproj -c Release -o "$work/upgraded" --no-restore \
         -p:IdentifierBaselinePackageVersion="$new_version"
 )
 
