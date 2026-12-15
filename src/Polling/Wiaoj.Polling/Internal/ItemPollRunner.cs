@@ -47,12 +47,13 @@ internal sealed class ItemPollRunner<T> : PollRunner where T : class {
     private bool _discardPage;
     private bool _awaitingSpace;
 
-    protected override ItemAdmissionStatus? AdmissionSnapshot() {
-        if(_o.Capacity is null) return null;
+    protected override (ItemPollStatus Items, ItemAdmissionStatus? Admission) ItemStatusSnapshot() {
         lock(_lock) {
+            ItemPollStatus items = new(_map.Count, _inflight.Count);
+            if(_o.Capacity is null) return (items, null);
             long oldest = PeekDueTicks();
-            return new(_map.Count, _inflight.Count, _reserved, _lastLimit, _deferred,
-                TimeSpan.FromTicks(Math.Max(0, Now.UtcTicks - oldest)), _heap.Count);
+            return (items, new(items.PendingCount, items.InflightCount, _reserved, _lastLimit, _deferred,
+                TimeSpan.FromTicks(Math.Max(0, Now.UtcTicks - oldest)), _heap.Count));
         }
     }
 

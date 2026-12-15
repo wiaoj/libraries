@@ -33,6 +33,7 @@ public sealed class HealthCheckWakeAndTelemetryTests {
         await harness.StartAsync(TestContext.Current.CancellationToken);
         await ran.Task.WaitAsync(TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken);
         await PollingTestHarness.WaitUntilAsync(() => harness.Control.GetStatus("hc").State == PollerState.Sleeping);
+        Assert.Null(harness.Control.GetStatus("hc").Items);
 
         Assert.Equal(HealthStatus.Healthy, (await hc.CheckHealthAsync(TestContext.Current.CancellationToken)).Status);
 

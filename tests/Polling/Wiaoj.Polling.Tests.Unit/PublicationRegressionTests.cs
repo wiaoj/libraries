@@ -149,7 +149,7 @@ public sealed class PublicationRegressionTests {
             h.Control.GetStatus("oversized").LastError is not null || Volatile.Read(ref handled) > 0);
         Assert.Equal(0, Volatile.Read(ref handled));
         Assert.Contains("MaxBatch", h.Control.GetStatus("oversized").LastError);
-        Assert.Equal(0, h.Control.GetStatus("oversized").HeapCount);
+        Assert.Equal(0, h.Control.GetStatus("oversized").Items!.PendingCount);
     }
 
     [Fact]
@@ -172,13 +172,13 @@ public sealed class PublicationRegressionTests {
         }));
         now = h.Clock.GetUtcNow();
         await h.StartAsync(ct);
-        await PollingTestHarness.WaitUntilAsync(() => h.Control.GetStatus("bounded").HeapCount == 2 &&
+        await PollingTestHarness.WaitUntilAsync(() => h.Control.GetStatus("bounded").Items!.PendingCount == 2 &&
             h.Clock.TimerCreatedCount >= 1);
         long timer = h.Clock.TimerCreatedCount;
         h.Control.Wake("bounded");
         await h.Clock.WaitForNewTimerAsync(timer, ct);
         Assert.Equal(2, Volatile.Read(ref reads));
-        Assert.Equal(2, h.Control.GetStatus("bounded").HeapCount);
+        Assert.Equal(2, h.Control.GetStatus("bounded").Items!.PendingCount);
         h.Clock.Advance(TimeSpan.FromSeconds(10));
         await PollingTestHarness.WaitUntilAsync(() => !handled.IsEmpty);
         Assert.Equal(new[] { 1 }, handled.ToArray());
@@ -208,7 +208,7 @@ public sealed class PublicationRegressionTests {
         }));
         await h.StartAsync(ct);
         try {
-            await PollingTestHarness.WaitUntilAsync(() => h.Control.GetStatus("capacity").InflightCount == 1);
+            await PollingTestHarness.WaitUntilAsync(() => h.Control.GetStatus("capacity").Items!.InflightCount == 1);
             for(int j = 0; j < 10000; j++) h.Control.Wake("capacity");
             await PollingTestHarness.WaitUntilAsync(() => h.Control.GetStatus("capacity").Admission!.DeferredPolls > 0);
             var status = h.Control.GetStatus("capacity").Admission!;
