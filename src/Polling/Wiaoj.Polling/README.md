@@ -164,6 +164,12 @@ The example is illustrative: incrementing a record version alone does not acquir
 
 `IPollingControl` and `IItemPollingControl` allow runtime inspection and control:
 
+`PollerStatus.Items` is null for tick pollers. Item pollers report logical
+`PendingCount` and `InflightCount` together, including zero counts when empty
+and when no combined capacity limit is configured. The optional `Admission`
+snapshot adds bounded-capacity diagnostics, including physical `HeapEntries`,
+which can exceed the logical pending count due to stale heap entries.
+
 * `Wake(name)` / `WakeAt(name, at)` — Wakes a sleeping poller immediately or no later than `at`.
 * `Pause(name)` / `Resume(name)` — Allows active ticks/items to finish, prevents subsequent ticks until resumed, and keeps leadership renewal running while paused.
 * `GetStatus(name)` / `GetStatuses()` — Exposes state, leadership, pause flag, tick timestamps, next wake time, consecutive errors, and item heap/inflight counts.
