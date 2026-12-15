@@ -45,3 +45,7 @@ Every operation throws `RedisConnectionException` **at once** instead of queuein
 **The decision is yours:** whether an unavailable store means "run the work anyway" (risking a duplicate) or "fail and let the message be redelivered" depends on what the work does. The store does not choose for you.
 
 Use `abortConnect=false` so the application starts while Redis is down.
+
+The client is StackExchange.Redis. Ordinary releases still use
+`Wiaoj.Idempotency.Redis`; `Wiaoj.Idempotency.StackExchangeRedis` is an internal migration candidate,
+not a released package. See the [migration rehearsal](../../../.github/package-smoke/idem-redis-migration/README.md).

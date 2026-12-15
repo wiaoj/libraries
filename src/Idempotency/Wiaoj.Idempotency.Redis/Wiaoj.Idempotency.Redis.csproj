@@ -2,10 +2,12 @@
 
 	<PropertyGroup>
 		<EnablePackageValidation>true</EnablePackageValidation>
-		<PackageValidationBaselineVersion>$(WiaojDefaultPackageValidationBaselineVersion)</PackageValidationBaselineVersion>
+		<PackageValidationBaselineVersion Condition="'$(WiaojPreviewStackExchangeRedisMigration)' != 'true'">$(WiaojDefaultPackageValidationBaselineVersion)</PackageValidationBaselineVersion>
 		<RootNamespace>Wiaoj.Idempotency.Redis</RootNamespace>
 		<AssemblyName>Wiaoj.Idempotency.Redis</AssemblyName>
 		<PackageId>Wiaoj.Idempotency.Redis</PackageId>
+		<!-- Keep ordinary release tags on the established package ID until migration is approved. -->
+		<PackageId Condition="'$(WiaojPreviewStackExchangeRedisMigration)' == 'true'">Wiaoj.Idempotency.StackExchangeRedis</PackageId>
 		<GenerateDocumentationFile>true</GenerateDocumentationFile>
 		<TreatWarningsAsErrors>true</TreatWarningsAsErrors>
 		<PackageReadmeFile>README.md</PackageReadmeFile>

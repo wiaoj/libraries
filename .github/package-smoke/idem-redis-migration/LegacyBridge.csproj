@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Wiaoj.Idempotency.Redis</PackageId>
+    <Authors>wiaoj</Authors>
+    <Description>Compatibility bridge to Wiaoj.Idempotency.StackExchangeRedis.</Description>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <IsPackable Condition="'$(WiaojPreviewStackExchangeRedisMigration)' != 'true'">false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Update="README.md" Pack="true" PackagePath="/" />
+    <None Update="_._" Pack="true" PackagePath="lib/net11.0/" />
+    <ProjectReference Include="../../../src/Idempotency/Wiaoj.Idempotency.Redis/Wiaoj.Idempotency.Redis.csproj" />
+  </ItemGroup>
+</Project>
