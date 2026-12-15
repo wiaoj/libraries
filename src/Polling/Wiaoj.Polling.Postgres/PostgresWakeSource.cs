@@ -6,6 +6,10 @@ namespace Wiaoj.Polling.Postgres;
 
 /// <summary>Translates PostgreSQL notifications into immediate, best-effort polling hints.</summary>
 public sealed class PostgresWakeSource : IWakeSource {
+    private const int KeepAliveSeconds = 30;
+    private static readonly TimeSpan InitialRetryDelay = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan MaximumRetryDelay = TimeSpan.FromSeconds(30);
+
     private readonly string _connectionString;
     private readonly Dictionary<string, string[]> _routes = new(StringComparer.Ordinal);
     private readonly ILogger<PostgresWakeSource> _logger;
@@ -16,7 +20,7 @@ public sealed class PostgresWakeSource : IWakeSource {
         ArgumentNullException.ThrowIfNull(routes);
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _connectionString = new NpgsqlConnectionStringBuilder(connectionString) {
-            Pooling = false, Enlist = false, KeepAlive = 30
+            Pooling = false, Enlist = false, KeepAlive = KeepAliveSeconds
         }.ConnectionString;
         if(routes.Count == 0)
             throw new ArgumentException("Specify at least one channel.", nameof(routes));
@@ -33,7 +37,7 @@ public sealed class PostgresWakeSource : IWakeSource {
         using NpgsqlCommandBuilder builder = new();
         string sql = string.Join(";", _routes.Keys.Select(channel => "LISTEN " + builder.QuoteIdentifier(channel)));
         string[] pollers = _routes.Values.SelectMany(names => names).Distinct(StringComparer.Ordinal).ToArray();
-        int seconds = 1;
+        TimeSpan retryDelay = InitialRetryDelay;
         while(!cancellationToken.IsCancellationRequested) {
             try {
                 await using NpgsqlConnection connection = new(_connectionString);
@@ -50,20 +54,20 @@ public sealed class PostgresWakeSource : IWakeSource {
                     await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
                 foreach(string name in pollers)
                     control.Wake(name);
-                seconds = 1;
+                retryDelay = InitialRetryDelay;
                 while(!cancellationToken.IsCancellationRequested)
                     await connection.WaitAsync(cancellationToken).ConfigureAwait(false);
             } catch(Exception error) {
                 if(cancellationToken.IsCancellationRequested)
                     return;
                 _logger.LogWarning("PostgreSQL listener disconnected ({ErrorType}); retrying in {Seconds}s.",
-                                   error.GetType().Name, seconds);
+                                   error.GetType().Name, retryDelay.TotalSeconds);
                 try {
-                    await Task.Delay(TimeSpan.FromSeconds(seconds), cancellationToken).ConfigureAwait(false);
+                    await Task.Delay(retryDelay, cancellationToken).ConfigureAwait(false);
                 } catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested) {
                     return;
                 }
-                seconds = Math.Min(30, seconds * 2);
+                retryDelay = TimeSpan.FromTicks(Math.Min(MaximumRetryDelay.Ticks, retryDelay.Ticks * 2));
             }
         }
     }
