@@ -64,9 +64,7 @@ internal sealed class ItemPollRunner<T> : PollRunner where T : class {
         _gate = new SemaphoreSlim(options.MaxConcurrency, options.MaxConcurrency);
 
         if(options.LeaderKey is not null && options.Claim is null) {
-            Logger.LogWarning(
-                "'{Poller}': LeaderKey is configured without Claim. During leadership failover or transient lock loss, " +
-                "the same item may execute on two instances. Configure Claim (conditional UPDATE) for critical workloads.", name);
+            Logger.LogLeaderWithoutClaim(name);
         }
     }
 
@@ -280,7 +278,7 @@ internal sealed class ItemPollRunner<T> : PollRunner where T : class {
         DateTimeOffset postFetchNow = Now;
         long regular = (postFetchNow + _o.RefreshEvery).UtcTicks;
         if(truncated) {
-            Logger.LogDebug("'{Poller}' reached the look-ahead buffer limit ({Max}).", Name, _o.MaxBatch);
+            Logger.LogLookAheadLimitReached(Name, _o.MaxBatch);
 
             long soon;
             if(mapCountAfter <= GetLowWatermark()) {
@@ -359,7 +357,7 @@ internal sealed class ItemPollRunner<T> : PollRunner where T : class {
 
             ct.ThrowIfCancellationRequested();
             if(_o.Claim is { } claim && !await claim(sp, item, ct).ConfigureAwait(false)) {
-                Logger.LogDebug("'{Poller}' skipped item claim (key: {Key}); stale or claimed by another instance.", Name, e.Key);
+                Logger.LogItemClaimSkipped(Name, e.Key);
                 Metrics.RecordItemClaimSkipped(Name);
                 done = true;
                 return;
@@ -383,8 +381,7 @@ internal sealed class ItemPollRunner<T> : PollRunner where T : class {
         } catch(Exception ex) {
             Metrics.RecordItemFailed(Name);
             activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
-            Logger.LogError(ex, "'{Poller}' failed to process item (key: {Key}); will retry on next refresh if still due.",
-                Name, e.Key);
+            Logger.LogItemProcessingFailed(Name, e.Key, ex);
         } finally {
             bool refreshAfterInflight = false;
             lock(_lock) {
@@ -549,10 +546,10 @@ internal sealed class ItemPollRunner<T> : PollRunner where T : class {
             try {
                 await all.WaitAsync(Options.ShutdownGracePeriod, TimeProvider, hostShutdownToken).ConfigureAwait(false);
             } catch(TimeoutException) {
-                Logger.LogWarning("'{Poller}' still has running items at shutdown (grace period expired); cancelling handlers.", Name);
+                Logger.LogItemGracePeriodExpired(Name);
                 await CancelAndAwaitUnwindAsync(all, TimeSpan.FromSeconds(5)).ConfigureAwait(false);
             } catch(OperationCanceledException) when(hostShutdownToken.IsCancellationRequested) {
-                Logger.LogWarning("'{Poller}' host ShutdownTimeout reached; cancelling running items.", Name);
+                Logger.LogItemShutdownDeadlineReached(Name);
                 await CancelAndAwaitUnwindAsync(all, TimeSpan.FromSeconds(2)).ConfigureAwait(false);
             }
         }
@@ -567,7 +564,7 @@ internal sealed class ItemPollRunner<T> : PollRunner where T : class {
         try {
             await all.WaitAsync(unwindWindow, TimeProvider).ConfigureAwait(false);
         } catch(TimeoutException) {
-            Logger.LogWarning("'{Poller}' cancelled items did not unwind within {Window}.", Name, unwindWindow);
+            Logger.LogItemUnwindDeadlineReached(Name, unwindWindow);
         } catch {
             // Tasks completed/faulted/cancelled.
         }

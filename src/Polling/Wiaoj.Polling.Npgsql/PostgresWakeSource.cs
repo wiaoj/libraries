@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Net.Sockets;
 using System.Text;
 using Microsoft.Extensions.Logging;
 using Npgsql;
@@ -6,7 +8,8 @@ using Wiaoj.Preconditions;
 namespace Wiaoj.Polling.Npgsql;
 
 /// <summary>Translates PostgreSQL notifications into immediate, best-effort polling hints.</summary>
-internal sealed class PostgresWakeSource : IWakeSource {
+internal sealed partial class PostgresWakeSource : IWakeSource {
+    private static readonly ActivitySource Activities = new(PostgresPollingTelemetry.ActivitySourceName);
     private const int KeepAliveSeconds = 30;
     private static readonly TimeSpan InitialRetryDelay = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan MaximumRetryDelay = TimeSpan.FromSeconds(30);
@@ -39,10 +42,10 @@ internal sealed class PostgresWakeSource : IWakeSource {
         string sql = string.Join(";", _routes.Keys.Select(channel => "LISTEN " + builder.QuoteIdentifier(channel)));
         string[] pollers = _routes.Values.SelectMany(names => names).Distinct(StringComparer.Ordinal).ToArray();
         TimeSpan retryDelay = InitialRetryDelay;
+        bool reconnecting = false;
         while(!cancellationToken.IsCancellationRequested) {
             try {
                 await using NpgsqlConnection connection = new(_connectionString);
-                await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
                 connection.Notification += (_, notification) => {
                     if(!_routes.TryGetValue(notification.Channel, out var names))
                         return;
@@ -51,8 +54,7 @@ internal sealed class PostgresWakeSource : IWakeSource {
                     else if(names.Contains(notification.Payload, StringComparer.Ordinal))
                         control.Wake(notification.Payload);
                 };
-                await using(var command = new NpgsqlCommand(sql, connection))
-                    await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                await ConnectAndListenAsync(connection, sql, reconnecting, cancellationToken).ConfigureAwait(false);
                 foreach(string name in pollers)
                     control.Wake(name);
                 retryDelay = InitialRetryDelay;
@@ -61,8 +63,8 @@ internal sealed class PostgresWakeSource : IWakeSource {
             } catch(Exception error) {
                 if(cancellationToken.IsCancellationRequested)
                     return;
-                _logger.LogWarning("PostgreSQL listener disconnected ({ErrorType}); retrying in {Seconds}s.",
-                                   error.GetType().Name, retryDelay.TotalSeconds);
+                reconnecting = true;
+                LogListenerDisconnected(_logger, ErrorCategory(error), retryDelay.TotalSeconds);
                 try {
                     await Task.Delay(retryDelay, cancellationToken).ConfigureAwait(false);
                 } catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested) {
@@ -72,4 +74,37 @@ internal sealed class PostgresWakeSource : IWakeSource {
             }
         }
     }
+
+    private static async Task ConnectAndListenAsync(NpgsqlConnection connection, string sql,
+                                                    bool reconnecting, CancellationToken cancellationToken) {
+        using Activity? activity = Activities.StartActivity("Wiaoj.Polling.Npgsql.ConnectAndListen", ActivityKind.Internal);
+        activity?.SetTag("polling.postgres.reconnect", reconnecting);
+
+        try {
+            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+            await using var command = new NpgsqlCommand(sql, connection);
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            activity?.SetTag("polling.postgres.outcome", "listening");
+        } catch(Exception) when(cancellationToken.IsCancellationRequested) {
+            activity?.SetTag("polling.postgres.outcome", "cancelled");
+            throw;
+        } catch(Exception error) {
+            activity?.SetTag("polling.postgres.outcome", "failed");
+            activity?.SetTag("error.type", ErrorCategory(error));
+            activity?.SetStatus(ActivityStatusCode.Error);
+            throw;
+        }
+    }
+
+    private static string ErrorCategory(Exception error) => error switch {
+        PostgresException => "postgres",
+        TimeoutException or NpgsqlException { InnerException: TimeoutException } => "timeout",
+        SocketException or NpgsqlException { InnerException: SocketException } => "network",
+        NpgsqlException => "driver",
+        _ => "other"
+    };
+
+    [LoggerMessage(EventId = 1100, Level = LogLevel.Warning,
+        Message = "PostgreSQL listener disconnected ({ErrorType}); retrying in {Seconds}s.")]
+    private static partial void LogListenerDisconnected(ILogger logger, string errorType, double seconds);
 }

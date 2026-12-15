@@ -19,3 +19,17 @@ effect. The integration suite exercises PostgreSQL 18.6.
 Call SELECT pg_notify('jobs', '') in the transaction inserting work. Every
 listener wakes its pollers on connection and reconnection. Notifications are
 only hints: retain durable rows, periodic scans, claims and PollResult.NextAt.
+
+## Tracing
+
+If you collect traces, subscribe to `PostgresPollingTelemetry.ActivitySourceName` (for example,
+`tracing.AddSource(PostgresPollingTelemetry.ActivitySourceName)`). This is independent of the
+core `PollingTelemetry.ActivitySourceName`: it traces each PostgreSQL listener setup attempt
+(connect and LISTEN), including reconnects, not the idle wait or individual notifications.
+The span reports whether it is a reconnect and the setup outcome, plus a bounded error
+category for failures. Cancellation during shutdown is not reported as an error.
+The adapter does not tag the database host, channel, route, payload or credentials.
+
+If you separately collect Npgsql driver traces, its database spans can also appear under
+this internal setup span. Choose which sources you want to collect; the Polling adapter
+does not configure or require an exporter.
