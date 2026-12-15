@@ -6,8 +6,8 @@
  
   <ItemGroup>
     <ProjectReference Include="..\..\src\DistributedCounter\Wiaoj.DistributedCounter\Wiaoj.DistributedCounter.csproj" />
-    <ProjectReference Include="..\..\src\DistributedCounter\Wiaoj.DistributedCounter.Redis\Wiaoj.DistributedCounter.Redis.csproj" />
-    <InternalsVisibleTo Include="Wiaoj.DistributedCounter.Redis.Tests.Integration" />
+    <ProjectReference Include="..\..\src\DistributedCounter\Wiaoj.DistributedCounter.StackExchangeRedis\Wiaoj.DistributedCounter.StackExchangeRedis.csproj" />
+    <InternalsVisibleTo Include="Wiaoj.DistributedCounter.StackExchangeRedis.Tests.Integration" />
     <ProjectReference Include="..\..\src\RateLimiting\Wiaoj.RateLimiting.AspNetCore\Wiaoj.RateLimiting.AspNetCore.csproj" />
     <ProjectReference Include="..\..\src\RateLimiting\Wiaoj.RateLimiting\Wiaoj.RateLimiting.csproj" />
   </ItemGroup>

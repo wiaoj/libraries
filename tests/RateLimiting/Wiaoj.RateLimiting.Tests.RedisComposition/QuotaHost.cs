@@ -1,3 +1,4 @@
+using Wiaoj.DistributedCounter.StackExchangeRedis;
 using System.Globalization;
 using System.IO.Pipes;
 using System.Net;

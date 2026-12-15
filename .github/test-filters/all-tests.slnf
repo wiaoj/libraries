@@ -8,7 +8,7 @@
       "tests/Ddd/Wiaoj.Ddd.EntityFrameworkCore.Tests.Integration/Wiaoj.Ddd.EntityFrameworkCore.Tests.Integration.csproj",
       "tests/Ddd/Wiaoj.Ddd.Tests.Unit/Wiaoj.Ddd.Tests.Unit.csproj",
       "tests/DependencyInjection/Wiaoj.Extensions.DependencyInjection.Tests.Unit/Wiaoj.Extensions.DependencyInjection.Tests.Unit.csproj",
-      "tests/DistributedCounter/Wiaoj.DistributedCounter.Redis.Tests.Integration/Wiaoj.DistributedCounter.Redis.Tests.Integration.csproj",
+      "tests/DistributedCounter/Wiaoj.DistributedCounter.StackExchangeRedis.Tests.Integration/Wiaoj.DistributedCounter.StackExchangeRedis.Tests.Integration.csproj",
       "tests/DistributedCounter/Wiaoj.DistributedCounter.Tests.Unit/Wiaoj.DistributedCounter.Tests.Unit.csproj",
       "tests/Endpoints/Wiaoj.Endpoints.Tests.Unit/Wiaoj.Endpoints.Tests.Unit.csproj",
       "tests/Extensions/Wiaoj.Extensions.Tests.Unit/Wiaoj.Extensions.Tests.Unit.csproj",
