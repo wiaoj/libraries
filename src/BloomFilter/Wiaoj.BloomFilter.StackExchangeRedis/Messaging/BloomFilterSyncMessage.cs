@@ -1,6 +1,6 @@
 using System.Buffers.Binary;
 
-namespace Wiaoj.BloomFilter.Redis.Messaging;
+namespace Wiaoj.BloomFilter.StackExchangeRedis.Messaging;
 
 /// <summary>
 /// Binary message published over Redis Pub/Sub to synchronize Bloom Filter additions across distributed peer nodes.

@@ -25,7 +25,7 @@
   <Folder Name="/src/BloomFilter/">
     <File Path="src/BloomFilter/README.md" />
     <Project Path="src/BloomFilter/Wiaoj.BloomFilter.Abstractions/Wiaoj.BloomFilter.Abstractions.csproj" />
-    <Project Path="src/BloomFilter/Wiaoj.BloomFilter.Redis/Wiaoj.BloomFilter.Redis.csproj" />
+    <Project Path="src/BloomFilter/Wiaoj.BloomFilter.StackExchangeRedis/Wiaoj.BloomFilter.StackExchangeRedis.csproj" />
     <Project Path="src/BloomFilter/Wiaoj.BloomFilter.Testing/Wiaoj.BloomFilter.Testing.csproj" Id="7bfbce92-656b-4154-a8e3-dda841ae4aaa" />
     <Project Path="src/BloomFilter/Wiaoj.BloomFilter/Wiaoj.BloomFilter.csproj" />
   </Folder>
@@ -196,7 +196,7 @@
     <Project Path="src/WellKnown/Wiaoj.WellKnown/Wiaoj.WellKnown.csproj" />
   </Folder>
   <Folder Name="/tests/BloomFilter/">
-    <Project Path="tests/BloomFilter/Wiaoj.BloomFilter.Redis.Tests.Unit/Wiaoj.BloomFilter.Redis.Tests.Unit.csproj" />
+    <Project Path="tests/BloomFilter/Wiaoj.BloomFilter.StackExchangeRedis.Tests.Unit/Wiaoj.BloomFilter.StackExchangeRedis.Tests.Unit.csproj" />
     <Project Path="tests/BloomFilter/Wiaoj.BloomFilter.Tests.Unit/Wiaoj.BloomFilter.Tests.Unit.csproj" Id="7e199388-2442-4420-844b-3cc58288d009" />
   </Folder>
   <Folder Name="/tests/Concurrency/">

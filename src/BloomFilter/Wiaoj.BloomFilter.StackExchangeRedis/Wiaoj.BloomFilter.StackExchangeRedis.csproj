@@ -1,12 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
 	<PropertyGroup>
-		<RootNamespace>Wiaoj.BloomFilter.Redis</RootNamespace>
-		<AssemblyName>Wiaoj.BloomFilter.Redis</AssemblyName>
-		<PackageId>Wiaoj.BloomFilter.Redis</PackageId>
+		<RootNamespace>Wiaoj.BloomFilter.StackExchangeRedis</RootNamespace>
+		<AssemblyName>Wiaoj.BloomFilter.StackExchangeRedis</AssemblyName>
+		<PackageId>Wiaoj.BloomFilter.StackExchangeRedis</PackageId>
 		<GenerateDocumentationFile>true</GenerateDocumentationFile>
 		<TreatWarningsAsErrors>true</TreatWarningsAsErrors>
 		<PackageReadmeFile>README.md</PackageReadmeFile>
+		<!-- This is the first version of the new package ID; no previous package baseline. -->
 		<EnablePackageValidation>true</EnablePackageValidation>
 		<Description>Redis-backed Bloom filter storage for Wiaoj.BloomFilter.</Description>
 	</PropertyGroup>
@@ -17,7 +18,7 @@
 
 	<ItemGroup>
 		<AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
-			<_Parameter1>Wiaoj.BloomFilter.Redis.Tests.Unit</_Parameter1>
+			<_Parameter1>Wiaoj.BloomFilter.StackExchangeRedis.Tests.Unit</_Parameter1>
 		</AssemblyAttribute>
 	</ItemGroup>
 

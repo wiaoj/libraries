@@ -4,10 +4,10 @@ using System.Buffers;
 using System.Text;
 using Wiaoj.BloomFilter.Diagnostics;
 using Wiaoj.BloomFilter.Engine;
-using Wiaoj.BloomFilter.Redis.Options;
+using Wiaoj.BloomFilter.StackExchangeRedis.Options;
 using Wiaoj.Preconditions;
 
-namespace Wiaoj.BloomFilter.Redis.Engine;
+namespace Wiaoj.BloomFilter.StackExchangeRedis.Engine;
 
 /// <summary>
 /// Distributed remote Bloom Filter that delegates bit-level storage to Redis.

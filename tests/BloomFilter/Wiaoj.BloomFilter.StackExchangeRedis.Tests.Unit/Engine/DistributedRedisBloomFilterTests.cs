@@ -3,10 +3,10 @@ using NSubstitute;
 using StackExchange.Redis;
 using System.Text;
 using Wiaoj.BloomFilter.Engine;
-using Wiaoj.BloomFilter.Redis.Engine;
-using Wiaoj.BloomFilter.Redis.Options;
+using Wiaoj.BloomFilter.StackExchangeRedis.Engine;
+using Wiaoj.BloomFilter.StackExchangeRedis.Options;
 
-namespace Wiaoj.BloomFilter.Redis.Tests.Unit.Engine;
+namespace Wiaoj.BloomFilter.StackExchangeRedis.Tests.Unit.Engine;
 
 public class DistributedRedisBloomFilterTests {
     private sealed record TestTag;

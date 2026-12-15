@@ -6,13 +6,13 @@ using Microsoft.Extensions.Options;
 using Microsoft.IO;
 using StackExchange.Redis;
 using Wiaoj.BloomFilter.Engine;
-using Wiaoj.BloomFilter.Redis.Engine;
-using Wiaoj.BloomFilter.Redis.Options;
-using Wiaoj.BloomFilter.Redis.Storage;
+using Wiaoj.BloomFilter.StackExchangeRedis.Engine;
+using Wiaoj.BloomFilter.StackExchangeRedis.Options;
+using Wiaoj.BloomFilter.StackExchangeRedis.Storage;
 using Wiaoj.Preconditions;
 
 #pragma warning disable IDE0130
-namespace Wiaoj.BloomFilter;
+namespace Wiaoj.BloomFilter.StackExchangeRedis;
 #pragma warning restore IDE0130
 
 /// <summary>
@@ -219,7 +219,7 @@ public static class RedisBloomFilterBuilderExtensions {
             long hashSeed = bfOptions?.Value.DefaultHashSeed ?? BloomFilterConfiguration.DefaultHashSeed;
             BloomFilterConfiguration config = configFactory.Create(FilterName.Parse(name), expectedItems, errorRate, hashSeed);
 
-            return new DistributedRedisBloomFilter<TTag>(redis, config, Options.Create(options));
+            return new DistributedRedisBloomFilter<TTag>(redis, config, Microsoft.Extensions.Options.Options.Create(options));
         });
 
         builder.Services.TryAddSingleton<IBloomFilter<TTag>>(sp => sp.GetRequiredService<DistributedRedisBloomFilter<TTag>>());
@@ -281,7 +281,7 @@ public static class RedisBloomFilterBuilderExtensions {
             long hashSeed = bfOptions?.Value.DefaultHashSeed ?? BloomFilterConfiguration.DefaultHashSeed;
             BloomFilterConfiguration config = configFactory.Create(FilterName.Parse(name), expectedItems, errorRate, hashSeed);
 
-            return new DistributedRedisBloomFilter(redis, config, Options.Create(options));
+            return new DistributedRedisBloomFilter(redis, config, Microsoft.Extensions.Options.Options.Create(options));
         });
 
         builder.Services.TryAddKeyedSingleton<IBloomFilter>(name, (sp, _) =>
@@ -358,7 +358,7 @@ public static class RedisBloomFilterBuilderExtensions {
             ILogger<SynchronizedRedisBloomFilter> logger = sp.GetService<ILogger<SynchronizedRedisBloomFilter>>()
                 ?? NullLogger<SynchronizedRedisBloomFilter>.Instance;
 
-            SynchronizedRedisBloomFilter<TTag> filter = new(redis, inMemory, Options.Create(options), logger);
+            SynchronizedRedisBloomFilter<TTag> filter = new(redis, inMemory, Microsoft.Extensions.Options.Options.Create(options), logger);
 
             sp.GetService<IBloomFilterRegistry>()?.Register(filter);
 
@@ -435,7 +435,7 @@ public static class RedisBloomFilterBuilderExtensions {
             ILogger<SynchronizedRedisBloomFilter> logger = sp.GetService<ILogger<SynchronizedRedisBloomFilter>>()
                 ?? NullLogger<SynchronizedRedisBloomFilter>.Instance;
 
-            SynchronizedRedisBloomFilter filter = new(redis, inMemory, Options.Create(options), logger);
+            SynchronizedRedisBloomFilter filter = new(redis, inMemory, Microsoft.Extensions.Options.Options.Create(options), logger);
 
             sp.GetService<IBloomFilterRegistry>()?.Register(filter);
 
