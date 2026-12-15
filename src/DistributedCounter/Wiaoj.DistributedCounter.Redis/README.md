@@ -167,3 +167,6 @@ Counters back claims, circuit state, rate limits and frequency caps. Each caller
 ## License
 
 This project is licensed under the MIT License.
+The client is StackExchange.Redis. Ordinary releases still use
+`Wiaoj.DistributedCounter.Redis`; `Wiaoj.DistributedCounter.StackExchangeRedis` is an internal migration candidate,
+not a released package. See the [migration rehearsal](../../../.github/package-smoke/counter-redis-migration/README.md).
