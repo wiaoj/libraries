@@ -10,8 +10,8 @@ public sealed record PollerStatus(
     DateTimeOffset? NextWakeAt,
     PollKind? LastResultKind,
     int ConsecutiveErrors,
-    string? LastError,
-    ItemPollStatus? Items = null) {
+    string? LastError) {
+    public ItemPollStatus? Items { get; init; }
     public ItemAdmissionStatus? Admission { get; init; }
 }
 

@@ -34,6 +34,10 @@ public sealed class HealthCheckWakeAndTelemetryTests {
         await ran.Task.WaitAsync(TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken);
         await PollingTestHarness.WaitUntilAsync(() => harness.Control.GetStatus("hc").State == PollerState.Sleeping);
         Assert.Null(harness.Control.GetStatus("hc").Items);
+        var positional = new PollerStatus("hc", PollerState.Sleeping, true, false, null, null, null, null, 0, null);
+        Assert.Null(positional.Items);
+        Assert.Equal(10, Assert.Single(typeof(PollerStatus).GetConstructors()).GetParameters().Length);
+        Assert.Equal(10, typeof(PollerStatus).GetMethod("Deconstruct")!.GetParameters().Length);
 
         Assert.Equal(HealthStatus.Healthy, (await hc.CheckHealthAsync(TestContext.Current.CancellationToken)).Status);
 

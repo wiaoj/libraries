@@ -154,8 +154,7 @@ internal abstract class PollRunner {
                 _nextWakeAt,
                 _lastResultKind,
                 Volatile.Read(ref _errors),
-                _lastError,
-                items) { Admission = admission };
+                _lastError) { Items = items, Admission = admission };
         }
     }
 
