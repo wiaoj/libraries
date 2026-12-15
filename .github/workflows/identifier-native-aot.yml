@@ -3,6 +3,7 @@ name: Identifier Native AOT smoke
 on:
   pull_request:
     paths:
+      - '.github/actions/prepare-aot-feed/**'
       - '.github/workflows/identifier-native-aot.yml'
       - '.github/package-smoke/identifiers/**'
       - '.github/package-smoke/identifier-openapi/**'
@@ -37,23 +38,14 @@ jobs:
           ref: f212e2139a71d8bc8af324640c1585bef73fb48b
           path: .identifier-abi-base
           persist-credentials: false
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+      - uses: ./.github/actions/prepare-aot-feed
         with:
-          global-json-file: global.json
-      - name: Verify Linux Native AOT prerequisites
-        run: |
-          clang --version
-          test -f /usr/include/zlib.h
-      - name: Pack the exact source dependencies
-        shell: bash
-        run: |
-          for project in \
-            src/Preconditions/Wiaoj.Preconditions/Wiaoj.Preconditions.csproj \
-            src/Extensions/Primitives/Wiaoj.Primitives/Wiaoj.Primitives.csproj \
-            src/Identifiers/Wiaoj.Identifiers.Abstractions/Wiaoj.Identifiers.Abstractions.csproj; do
-            dotnet pack "$project" -c Release -o "$RUNNER_TEMP/id-feed" \
-              -p:PackageVersion="$SMOKE_VERSION" -p:GeneratePackageOnBuild=false
-          done
+          version: ${{ env.SMOKE_VERSION }}
+          feed: 'id-feed'
+          projects: |-
+            src/Preconditions/Wiaoj.Preconditions/Wiaoj.Preconditions.csproj
+            src/Extensions/Primitives/Wiaoj.Primitives/Wiaoj.Primitives.csproj
+            src/Identifiers/Wiaoj.Identifiers.Abstractions/Wiaoj.Identifiers.Abstractions.csproj
       - name: Publish and run a clean package-only consumer
         run: bash .github/package-smoke/identifiers/run.sh "$RUNNER_TEMP/id-feed" "$SMOKE_VERSION"
       - name: Run a consumer compiled against the base package without rebuilding it

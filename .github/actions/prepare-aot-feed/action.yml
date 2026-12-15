@@ -1,0 +1,37 @@
+name: Prepare Native AOT package feed
+description: Check Linux prerequisites and pack the specified source projects into an isolated feed.
+inputs:
+  projects:
+    description: One project path per line, in dependency order.
+    required: true
+  feed:
+    description: Feed directory name under the runner's temporary directory.
+    required: true
+  version:
+    description: Exact version for all candidate packages.
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+      with:
+        global-json-file: global.json
+    - name: Verify Linux Native AOT prerequisites
+      shell: bash
+      run: |
+        clang --version
+        test -f /usr/include/zlib.h
+    - name: Pack exact source dependencies
+      shell: bash
+      env:
+        PROJECTS: ${{ inputs.projects }}
+        FEED: ${{ inputs.feed }}
+        VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        : "${PROJECTS:?}" "${FEED:?}" "${VERSION:?}"
+        while IFS= read -r project; do
+          [[ -n "$project" ]] || continue
+          dotnet pack "$project" -c Release -o "$RUNNER_TEMP/$FEED" \
+            -p:PackageVersion="$VERSION" -p:GeneratePackageOnBuild=false
+        done <<< "$PROJECTS"
