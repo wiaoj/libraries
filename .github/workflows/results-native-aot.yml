@@ -3,6 +3,7 @@ name: Results Native AOT smoke
 on:
   pull_request:
     paths:
+      - '.github/actions/prepare-aot-feed/**'
       - '.github/workflows/results-native-aot.yml'
       - '.github/package-smoke/results/**'
       - 'src/Extensions/Results/**'
@@ -26,21 +27,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+      - uses: ./.github/actions/prepare-aot-feed
         with:
-          global-json-file: global.json
-      - name: Verify Linux Native AOT prerequisites
-        run: |
-          clang --version
-          test -f /usr/include/zlib.h
-      - name: Pack Results and its ASP.NET Core adapter
-        shell: bash
-        run: |
-          for project in \
-            src/Extensions/Results/Wiaoj.Results/Wiaoj.Results.csproj \
-            src/Extensions/Results/Wiaoj.Results.AspNetCore/Wiaoj.Results.AspNetCore.csproj; do
-            dotnet pack "$project" -c Release -o "$RUNNER_TEMP/results-feed" \
-              -p:PackageVersion="$SMOKE_VERSION" -p:GeneratePackageOnBuild=false
-          done
+          version: ${{ env.SMOKE_VERSION }}
+          feed: 'results-feed'
+          projects: |-
+            src/Extensions/Results/Wiaoj.Results/Wiaoj.Results.csproj
+            src/Extensions/Results/Wiaoj.Results.AspNetCore/Wiaoj.Results.AspNetCore.csproj
       - name: Publish and run a clean package-only consumer
         run: bash .github/package-smoke/results/run.sh "$RUNNER_TEMP/results-feed" "$SMOKE_VERSION"
