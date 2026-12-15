@@ -221,6 +221,45 @@ public sealed class PublicationRegressionTests {
         await PollingTestHarness.WaitUntilAsync(() => rows.IsEmpty);
     }
 
+    [Fact]
+    public async Task InvalidationOverflowDiscardsStalePageAndRefetchesWithinCapacity() {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        var fetching = Signal();
+        var release = Signal();
+        var handled = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int reads = 0;
+        await using var h = PollingTestHarness.Create(p => p.AddItemPoller<Item>("capacity", o => {
+            o.Capacity = 2;
+            o.RefreshEvery = TimeSpan.FromSeconds(30);
+            o.Jitter = 0;
+            o.Key = i => i.Id;
+            o.DueAt = i => i.Due;
+            o.Fetch = async (_, _, limit, token) => {
+                Assert.InRange(limit, 1, 2);
+                if(Interlocked.Increment(ref reads) == 1) {
+                    fetching.TrySetResult();
+                    await release.Task.WaitAsync(token);
+                    return [new(10, DateTimeOffset.UnixEpoch)];
+                }
+                return [new(20, DateTimeOffset.UnixEpoch)];
+            };
+            o.Handle = (_, item, _) => {
+                handled.TrySetResult(item.Id);
+                return Task.CompletedTask;
+            };
+        }));
+        await h.StartAsync(ct);
+        await fetching.Task.WaitAsync(TimeSpan.FromSeconds(2), ct);
+        Assert.Equal(2, h.Control.GetStatus("capacity").Admission!.Reserved);
+        for(int key = 0; key < 100; key++) h.ItemControl.Invalidate("capacity", key + 100);
+        release.TrySetResult();
+        await PollingTestHarness.WaitUntilAsync(() => h.Control.GetStatus("capacity").State == PollerState.Sleeping);
+        Assert.False(handled.Task.IsCompleted);
+        Assert.Equal(0, h.Control.GetStatus("capacity").Admission!.Reserved);
+        h.Clock.Advance(TimeSpan.FromSeconds(30));
+        Assert.Equal(20, await handled.Task.WaitAsync(TimeSpan.FromSeconds(2), ct));
+    }
+
     private sealed record Item(int Id, DateTimeOffset Due);
 
     private sealed class BlockingWakeSource : IWakeSource {
