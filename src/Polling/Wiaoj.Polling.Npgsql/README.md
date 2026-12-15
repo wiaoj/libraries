@@ -4,7 +4,8 @@ Register alongside AddPolling. Each instance uses one dedicated, unpooled
 connection. Map each channel to one poller (payload ignored) or multiple
 pollers (payload must exactly match one configured name).
 
-    using Wiaoj.Polling.Npgsql;
+    using Microsoft.Extensions.DependencyInjection;
+    using Wiaoj.Polling;
 
     services.AddPolling(p => p.AddNpgsqlWakeSource(connectionString,
         new Dictionary<string, string[]> { ["jobs"] = ["relay"] }));

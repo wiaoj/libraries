@@ -2,9 +2,10 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Npgsql;
 using Testcontainers.PostgreSql;
+using Wiaoj.Polling;
 using Xunit;
 
-namespace Wiaoj.Polling.Npgsql.Tests.Integration;
+namespace NpgsqlWakeAdapterConsumerTests;
 
 public sealed class PostgresWakeTests {
     [Fact]

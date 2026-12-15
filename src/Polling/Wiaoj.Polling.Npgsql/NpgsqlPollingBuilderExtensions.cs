@@ -2,7 +2,11 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
-namespace Wiaoj.Polling.Npgsql;
+using Wiaoj.Polling.Npgsql;
+
+#pragma warning disable IDE0130 // Match the namespace of IPollingBuilder.
+namespace Wiaoj.Polling;
+#pragma warning restore IDE0130
 
 public static class NpgsqlPollingBuilderExtensions {
     /// <summary>Registers one dedicated PostgreSQL notification listener for the polling host.</summary>
