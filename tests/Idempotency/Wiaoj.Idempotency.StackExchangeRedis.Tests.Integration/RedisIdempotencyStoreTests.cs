@@ -1,7 +1,7 @@
 using StackExchange.Redis;
-using Wiaoj.Idempotency.Redis.Tests.Integration.Fixtures;
+using Wiaoj.Idempotency.StackExchangeRedis.Tests.Integration.Fixtures;
 
-namespace Wiaoj.Idempotency.Redis.Tests.Integration;
+namespace Wiaoj.Idempotency.StackExchangeRedis.Tests.Integration;
 
 /// <summary>
 /// A claim is a key that exists: recorded atomically, shared by every connection, and gone when its window expires (#52).

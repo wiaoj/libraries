@@ -27,4 +27,4 @@ The contract knows nothing about HTTP, webhooks or messaging: it is membership w
 | Package | Store | Use it when |
 | --- | --- | --- |
 | [`Wiaoj.Idempotency`](../Wiaoj.Idempotency/README.md) | In-process dictionary | One process, and a restart losing claims is acceptable |
-| [`Wiaoj.Idempotency.Redis`](../Wiaoj.Idempotency.Redis/README.md) | Redis `SET NX PX` | More than one replica, or claims must outlive a restart |
+| [`Wiaoj.Idempotency.StackExchangeRedis`](../Wiaoj.Idempotency.StackExchangeRedis/README.md) | Redis `SET NX PX` | More than one replica, or claims must outlive a restart |

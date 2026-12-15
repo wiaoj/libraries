@@ -1,11 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
 	<PropertyGroup>
+		<!-- This is the first version of the new package ID; no previous package baseline. -->
 		<EnablePackageValidation>true</EnablePackageValidation>
-		<PackageValidationBaselineVersion>$(WiaojDefaultPackageValidationBaselineVersion)</PackageValidationBaselineVersion>
-		<RootNamespace>Wiaoj.Idempotency.Redis</RootNamespace>
-		<AssemblyName>Wiaoj.Idempotency.Redis</AssemblyName>
-		<PackageId>Wiaoj.Idempotency.Redis</PackageId>
+		<RootNamespace>Wiaoj.Idempotency.StackExchangeRedis</RootNamespace>
+		<AssemblyName>Wiaoj.Idempotency.StackExchangeRedis</AssemblyName>
+		<PackageId>Wiaoj.Idempotency.StackExchangeRedis</PackageId>
 		<GenerateDocumentationFile>true</GenerateDocumentationFile>
 		<TreatWarningsAsErrors>true</TreatWarningsAsErrors>
 		<PackageReadmeFile>README.md</PackageReadmeFile>
@@ -26,7 +26,7 @@
 	</ItemGroup>
 
 	<ItemGroup>
-		<InternalsVisibleTo Include="Wiaoj.Idempotency.Redis.Tests.Integration" />
+		<InternalsVisibleTo Include="Wiaoj.Idempotency.StackExchangeRedis.Tests.Integration" />
 	</ItemGroup>
 
 </Project>

@@ -48,4 +48,4 @@ public sealed class OrderHandler(IIdempotencyStore claims) {
 
 ## When this store is not enough
 
-Claims live in this process's memory, so they are **forgotten on restart** and **not shared between replicas** — which is exactly when a message is redelivered. Use [`Wiaoj.Idempotency.Redis`](../Wiaoj.Idempotency.Redis/README.md) for anything running more than one process, or a process that can restart mid-flight.
+Claims live in this process's memory, so they are **forgotten on restart** and **not shared between replicas** — which is exactly when a message is redelivered. Use [`Wiaoj.Idempotency.StackExchangeRedis`](../Wiaoj.Idempotency.StackExchangeRedis/README.md) for anything running more than one process, or a process that can restart mid-flight.

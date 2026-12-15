@@ -15,7 +15,7 @@
       "tests/Http/Wiaoj.Http.AspNetCore.Tests.Integration/Wiaoj.Http.AspNetCore.Tests.Integration.csproj",
       "tests/Http/Wiaoj.Http.AspNetCore.Tests.Unit/Wiaoj.Http.AspNetCore.Tests.Unit.csproj",
       "tests/Http/Wiaoj.Http.Tests.Unit/Wiaoj.Http.Tests.Unit.csproj",
-      "tests/Idempotency/Wiaoj.Idempotency.Redis.Tests.Integration/Wiaoj.Idempotency.Redis.Tests.Integration.csproj",
+      "tests/Idempotency/Wiaoj.Idempotency.StackExchangeRedis.Tests.Integration/Wiaoj.Idempotency.StackExchangeRedis.Tests.Integration.csproj",
       "tests/Idempotency/Wiaoj.Idempotency.Tests.Unit/Wiaoj.Idempotency.Tests.Unit.csproj",
       "tests/Identifiers/Wiaoj.Identifiers.EntityFrameworkCore.Tests.Integration/Wiaoj.Identifiers.EntityFrameworkCore.Tests.Integration.csproj",
       "tests/Identifiers/Wiaoj.Identifiers.OpenApi.Tests.Integration/Wiaoj.Identifiers.OpenApi.Tests.Integration.csproj",

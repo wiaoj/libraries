@@ -2,7 +2,7 @@ using System.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using StackExchange.Redis;
 
-namespace Wiaoj.Idempotency.Redis.Tests.Integration;
+namespace Wiaoj.Idempotency.StackExchangeRedis.Tests.Integration;
 
 /// <summary>
 /// With Redis unreachable, every operation fails at once instead of waiting out StackExchange.Redis' backlog timeout, so
