@@ -4,6 +4,21 @@ using Wiaoj.DistributedCounter;
 using Wiaoj.RateLimiting;
 using Wiaoj.RateLimiting.AspNetCore;
 
+if(args.FirstOrDefault() == "--tenant-quota") {
+    WebApplicationBuilder quotaBuilder = WebApplication.CreateBuilder(args[1..]);
+    string redis = quotaBuilder.Configuration["TenantQuota:Redis"]
+        ?? throw new InvalidOperationException("Set TenantQuota__Redis to the disposable Redis endpoint.");
+    string demoTenant = quotaBuilder.Configuration["TenantQuota:DemoTenant"] ?? "demo";
+    TenantQuotaSample.Configure(quotaBuilder, redis);
+
+    WebApplication quotaApp = quotaBuilder.Build();
+    // This loopback demo uses a server-configured identity, not request headers.
+    // In a real app, resolve the tenant from authenticated, authorization-checked app state.
+    TenantQuotaSample.Map(quotaApp, _ => demoTenant);
+    quotaApp.Run();
+    return;
+}
+
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 
 // 1. Core Distributed Counter Infrastructure (In-Memory or Redis)

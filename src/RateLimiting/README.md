@@ -339,3 +339,8 @@ RateLimit-Reset: 12
 ## License
 
 This project is licensed under the MIT License.
+## Local burst plus strict shared tenant quota
+
+See the [executable tenant quota sample](../../samples/Wiaoj.Samples.RateLimiting/README.md)
+for local-first admission, Redis-backed fixed-window tenant accounting,
+and distinct HTTP outcomes for quota denial and store unavailability.
