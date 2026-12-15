@@ -1,12 +1,15 @@
 namespace Wiaoj.Webhooks.Internal;
 
 internal interface IWebhookAuthorizationPreparation {
+    bool IsRequired(WebhookEndpointId endpoint);
     Task<Preparation> PrepareAsync(WebhookDeliveryContext context, CancellationToken ct);
 }
 
 internal sealed class NoWebhookAuthorization : IWebhookAuthorizationPreparation {
     internal static NoWebhookAuthorization Instance { get; } = new();
     private static readonly Task<Preparation> Result = Task.FromResult(Preparation.None);
+
+    public bool IsRequired(WebhookEndpointId endpoint) => false;
 
     public Task<Preparation> PrepareAsync(WebhookDeliveryContext context, CancellationToken ct) {
         ct.ThrowIfCancellationRequested();

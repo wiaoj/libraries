@@ -106,6 +106,8 @@ internal sealed class WebhookOAuth : IWebhookAuthorizationPreparation {
         headers?.Keys.Any(name => name.Equals("Authorization", StringComparison.OrdinalIgnoreCase)
             || name.Equals("Host", StringComparison.OrdinalIgnoreCase)) == true;
 
+    public bool IsRequired(WebhookEndpointId endpoint) => this._bindings.ContainsKey(endpoint);
+
     public async Task<Preparation> PrepareAsync(WebhookDeliveryContext context, CancellationToken ct) {
         ct.ThrowIfCancellationRequested();
         if(!this._bindings.TryGetValue(context.Endpoint.Id, out string? name)) return Preparation.None;

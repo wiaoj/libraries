@@ -319,19 +319,27 @@ public sealed class WebhookOAuthTests : IAsyncLifetime {
         Assert.True((await pipeline.RunAsync(this.Context("unbound"), this._ct)).IsSuccess);
         Assert.False((await pipeline.RunAsync(this.Context(), this._ct)).IsSuccess);
         Assert.Equal(1, transport.Calls);
+        Assert.Equal(0, this._vaultReads);
+        Assert.Empty(this._audiences);
     }
 
     [Fact]
-    public async Task Direct_http_deliverer_respects_the_same_authorization_contract() {
+    public async Task Direct_http_deliverer_rejects_bound_endpoints_without_accessing_the_issuer() {
         var transport = this._host.GetRequiredService<IWebhookDeliverer>();
-        // Direct delivery authenticates the request, but does not run the separate signing middleware.
-        var unsigned = await transport.DeliverAsync(this.Context(), this._ct);
-        Assert.Equal(PermanentFailureReason.DestinationRejected,
-            Assert.IsType<WebhookDeliveryResult.PermanentFailure>(unsigned).Reason);
-        Assert.Single(this._audiences);
-        Assert.Equal(0, this._handled);
-        Assert.False((await transport.DeliverAsync(this.Context(target: "https://other.invalid/hook"), this._ct)).IsSuccess);
-        Assert.Equal(1, this._calls);
+        var refused = await transport.DeliverAsync(this.Context(), this._ct);
+        Assert.Equal(PermanentFailureReason.SecurityValidationFailed,
+            Assert.IsType<WebhookDeliveryResult.PermanentFailure>(refused).Reason);
+        Assert.Equal(0, this._vaultReads);
+        Assert.Empty(this._audiences);
+        Assert.Equal(0, this._calls);
+
+        // The legacy direct call still POSTs unbound endpoints; this receiver
+        // expects a bearer and signature, so it rejects the request itself.
+        var unbound = await transport.DeliverAsync(this.Context("unbound"), this._ct);
+        var rejection = Assert.IsType<WebhookDeliveryResult.PermanentFailure>(unbound);
+        Assert.Equal(PermanentFailureReason.DestinationRejected, rejection.Reason);
+        Assert.Equal(401, rejection.StatusCode);
+        Assert.Empty(this._audiences);
     }
 
     [Fact]

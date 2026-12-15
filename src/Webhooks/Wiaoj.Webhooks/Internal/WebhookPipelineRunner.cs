@@ -147,9 +147,15 @@ internal sealed class WebhookPipelineRunner : IWebhookDeliveryPipeline {
 
     private static WebhookDelegate BuildPipeline(IReadOnlyList<IWebhookMiddleware> middleware, IWebhookDeliverer deliverer, IWebhookAuthorizationPreparation authorization) {
         WebhookDelegate terminal = async (ctx, ct) => {
-            Preparation prepared = await authorization.PrepareAsync(ctx, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             IAuthorizedWebhookTransport? transport = deliverer as IAuthorizedWebhookTransport;
+            if(authorization.IsRequired(ctx.Endpoint.Id) && transport?.AcceptsAuthorization != true) {
+                ctx.SetResult(Preparation.InvalidTransport);
+                return;
+            }
+
+            Preparation prepared = await authorization.PrepareAsync(ctx, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
             if(prepared.Failure is { } failure) {
                 ctx.SetResult(failure);
                 return;

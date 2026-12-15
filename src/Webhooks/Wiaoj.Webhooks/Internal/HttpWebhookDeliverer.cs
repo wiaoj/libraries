@@ -56,12 +56,13 @@ internal sealed class HttpWebhookDeliverer : IWebhookDeliverer, IAuthorizedWebho
 
     public bool AcceptsAuthorization => !this._sender.HasConflictingDefaults;
 
-    public async Task<WebhookDeliveryResult> DeliverAsync(WebhookDeliveryContext context, CancellationToken cancellationToken = default) {
+    public Task<WebhookDeliveryResult> DeliverAsync(WebhookDeliveryContext context, CancellationToken cancellationToken = default) {
         Preca.ThrowIfNull(context);
-        Preparation prepared = await this._authorization.PrepareAsync(context, cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
-        if(prepared.Failure is { } failure) return failure;
-        return await this.DispatchAsync(context, prepared.Lease, cancellationToken).ConfigureAwait(false);
+        // The protected path must run inside the pipeline with its normal middleware.
+        return this._authorization.IsRequired(context.Endpoint.Id)
+            ? Task.FromResult(Preparation.InvalidTransport)
+            : this.DispatchAsync(context, PreparedRequestAuthorization.None, cancellationToken);
     }
 
     public async Task<WebhookDeliveryResult> DispatchAsync(WebhookDeliveryContext context, PreparedRequestAuthorization authorization,
