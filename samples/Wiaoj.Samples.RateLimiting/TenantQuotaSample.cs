@@ -7,6 +7,10 @@ using FixedWindowRateLimiter = Wiaoj.RateLimiting.FixedWindowRateLimiter;
 using TokenBucketRateLimiter = System.Threading.RateLimiting.TokenBucketRateLimiter;
 
 internal static class TenantQuotaSample {
+    private const int SharedLimit = 2;
+    private const int RedisAsyncTimeoutMs = 1500;
+    private static readonly TimeSpan SharedWindow = TimeSpan.FromMinutes(1);
+
     internal static void Configure(WebApplicationBuilder builder, string redis, string policy = "sample-tenant-quota",
         int localLimit = 4, bool autoReplenish = true) {
         builder.Services.AddSingleton(_ => new TokenBucketRateLimiter(new TokenBucketRateLimiterOptions {
@@ -20,11 +24,11 @@ internal static class TenantQuotaSample {
             ConfigurationOptions options = ConfigurationOptions.Parse(redis);
             options.AbortOnConnectFail = false;
             options.BacklogPolicy = BacklogPolicy.FailFast;
-            options.AsyncTimeout = 1500;
+            options.AsyncTimeout = RedisAsyncTimeoutMs;
             return options;
         }));
         builder.Services.AddSingleton(sp => new FixedWindowRateLimiter(
-            sp.GetRequiredService<IDistributedCounterFactory>(), policy, 2, TimeSpan.FromMinutes(1)));
+            sp.GetRequiredService<IDistributedCounterFactory>(), policy, SharedLimit, SharedWindow));
         builder.Services.AddSingleton<IRateLimitAlgorithm>(sp => sp.GetRequiredService<FixedWindowRateLimiter>());
     }
 
@@ -49,7 +53,7 @@ internal static class TenantQuotaSample {
             }
             catch(Exception e) when(e is RedisConnectionException or RedisTimeoutException or TimeoutException) {
                 // Unknown outcome: Redis may already have spent the permit. Do not retry or allow.
-                return Results.Json(new { outcome = "shared-quota-unavailable" }, statusCode: 503);
+                return Results.Json(new { outcome = "shared-quota-unavailable" }, statusCode: StatusCodes.Status503ServiceUnavailable);
             }
 
             return shared.IsAllowed
@@ -62,6 +66,6 @@ internal static class TenantQuotaSample {
         if(retryAfter is { } delay)
             context.Response.Headers.RetryAfter = Math.Ceiling(delay.TotalSeconds).ToString(CultureInfo.InvariantCulture);
 
-        return Results.Json(new { outcome }, statusCode: 429);
+        return Results.Json(new { outcome }, statusCode: StatusCodes.Status429TooManyRequests);
     }
 }

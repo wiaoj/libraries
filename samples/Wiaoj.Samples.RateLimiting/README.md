@@ -28,6 +28,8 @@ Retry-After comes only from the denying decision when it supplies a delay.
 Disposing a token-bucket lease does not refund a rate token. A refundable in-flight
 capacity lease is separate and would need release on all completion paths.
 The sample does not use a capacity lease, a local quota substitute, or fail-open.
+Request cancellation after dispatch cannot undo an in-flight Redis command or refund
+the already-spent local token.
 
 The integration fixture uses two ASP.NET Core hosts, one disposable Redis, and a
 controlled lost acknowledgement after an actual Redis write. It verifies shared quota,
