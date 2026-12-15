@@ -1,7 +1,6 @@
 # Wiaoj.BloomFilter.StackExchangeRedis
 
-This adapter uses `StackExchange.Redis`. Local validation exercised Redis
-7.4.12; this does not establish Valkey or other server compatibility.
+This adapter uses `StackExchange.Redis`.
 
 This is a breaking package, assembly and adapter namespace rename from
 `Wiaoj.BloomFilter.Redis`. Replace the PackageReference with `Wiaoj.BloomFilter.StackExchangeRedis`,
