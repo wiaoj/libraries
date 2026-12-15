@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Http;
 using System.Net.Http;
+using Wiaoj.Preconditions;
 
 namespace Wiaoj.Http.AspNetCore;
 
@@ -10,7 +11,7 @@ public static class HttpContextExtensions {
     /// <remarks>On continuation, stamps selected metadata only on a final 200 GET/HEAD. Does not infer cache visibility.</remarks>
     public static HttpResult<PreconditionDecision> HandlePreconditions(this HttpContext context, HttpRepresentation representation,
         ResponseCachePolicy? cache = null, HttpPreconditionOptions? options = null) {
-        ArgumentNullException.ThrowIfNull(context);
+        Preca.ThrowIfNull(context, static () => new ArgumentNullException(nameof(context)));
         if(context.Response.HasStarted) throw new InvalidOperationException("Conditional requests must be evaluated before the response starts.");
         var headers = new AspNetPreconditionHeaders(context.Request.Headers);
         var evaluation = HttpPreconditions.Evaluate(headers, HttpMethod.Parse(context.Request.Method), representation, options);
