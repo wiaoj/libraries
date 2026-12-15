@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Dedicated PostgreSQL LISTEN/NOTIFY wake source for Wiaoj.Polling.</Description>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Update="README.md" Pack="true" PackagePath="/" />
+    <PackageReference Include="Npgsql" />
+    <ProjectReference Include="../Wiaoj.Polling/Wiaoj.Polling.csproj" />
+  </ItemGroup>
+</Project>

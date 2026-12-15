@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <PackageReference Include="Testcontainers.PostgreSql" />
+    <ProjectReference Include="../../../src/Polling/Wiaoj.Polling.Npgsql/Wiaoj.Polling.Npgsql.csproj" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="xunit.v3" />
+    <ProjectReference Include="../../../src/Polling/Wiaoj.Polling/Wiaoj.Polling.csproj" />
+  </ItemGroup>
+</Project>
