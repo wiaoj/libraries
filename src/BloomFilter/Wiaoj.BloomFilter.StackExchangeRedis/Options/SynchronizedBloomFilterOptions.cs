@@ -1,4 +1,4 @@
-namespace Wiaoj.BloomFilter.Redis.Options;
+namespace Wiaoj.BloomFilter.StackExchangeRedis.Options;
 
 /// <summary>
 /// Configuration options for hybrid synchronized Redis Bloom Filters.

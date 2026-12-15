@@ -3,11 +3,11 @@ using Microsoft.Extensions.Options;
 using NSubstitute;
 using StackExchange.Redis;
 using Wiaoj.BloomFilter.Engine;
-using Wiaoj.BloomFilter.Redis.Engine;
-using Wiaoj.BloomFilter.Redis.Options;
-using Wiaoj.BloomFilter.Redis.Storage;
+using Wiaoj.BloomFilter.StackExchangeRedis.Engine;
+using Wiaoj.BloomFilter.StackExchangeRedis.Options;
+using Wiaoj.BloomFilter.StackExchangeRedis.Storage;
 
-namespace Wiaoj.BloomFilter.Redis.Tests.Unit.DependencyInjection;
+namespace Wiaoj.BloomFilter.StackExchangeRedis.Tests.Unit.DependencyInjection;
 
 public class RedisBloomFilterRegistrationTests {
     private sealed record UserTag;

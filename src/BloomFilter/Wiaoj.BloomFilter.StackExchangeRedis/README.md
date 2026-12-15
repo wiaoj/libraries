@@ -1,11 +1,17 @@
 # Wiaoj.BloomFilter.StackExchangeRedis
 
-This source-only adapter uses StackExchange.Redis. Its assembly and C# namespace remain `Wiaoj.BloomFilter.Redis`. The package is excluded from the ordinary release train; install from an authorized local feed. The old ID was not found on NuGet.org.
-If a private feed already distributed that ID, update references to the new ID
-rather than referencing both implementation packages together.
+This adapter uses `StackExchange.Redis`. Local validation exercised Redis
+7.4.12; this does not establish Valkey or other server compatibility.
 
-The local package smoke used Redis 7.4.12 and exercised a live bit add/read plus
-snapshot save/load through this adapter. No other server compatibility is implied.
+This is a breaking package, assembly and adapter namespace rename from
+`Wiaoj.BloomFilter.Redis`. Replace the PackageReference with `Wiaoj.BloomFilter.StackExchangeRedis`,
+update adapter imports and recompile. Do not use both implementations together.
+To roll back, remove the new reference, restore the old imports and use the prior implementation-bearing package if it was supplied through a private feed. NuGet.org did not contain the old ID.
+No compatibility or forwarding package is shipped.
+
+The new package is excluded from ordinary publishing until explicitly
+approved. Use the local feed for the installation example below.
+
 
 High-performance Redis integration for `Wiaoj.BloomFilter` providing persistent snapshot storage, distributed remote bit-level filters, and hybrid memory-speed replicated filters with Redis Pub/Sub delta synchronization.
 
@@ -187,7 +193,7 @@ Redis stores strings up to **512 MB** ($2^{32}-1$ bits = 4,294,967,295 bits = 53
 The command below applies only if your configured package feed already contains a compatible version. This project is not in the [current release filter](../../../Wiaoj.Publish.slnf); a repository release does not automatically publish it. From this checkout you can use a project reference instead.
 
 ```bash
-dotnet add package Wiaoj.BloomFilter.StackExchangeRedis
+dotnet add package Wiaoj.BloomFilter.StackExchangeRedis --source <local-feed>
 ```
 
 ---
@@ -199,7 +205,7 @@ dotnet add package Wiaoj.BloomFilter.StackExchangeRedis
 ```csharp
 using StackExchange.Redis;
 using Wiaoj.BloomFilter;
-using Wiaoj.BloomFilter.Redis;
+using Wiaoj.BloomFilter.StackExchangeRedis;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -228,6 +234,7 @@ builder.Services.AddBloomFilter(bf => {
 Ideal for stateless containers, serverless functions, or multi-tenant architectures:
 
 ```csharp
+using Wiaoj.BloomFilter.StackExchangeRedis;
 builder.Services.AddBloomFilter(bf => {
     // Shared Redis connection
     bf.UseRedis("localhost:6379");
@@ -274,6 +281,7 @@ public class TransactionService {
 Ideal for ultra-high-throughput APIs (e.g. rate-limiters, WAF, bot protection):
 
 ```csharp
+using Wiaoj.BloomFilter.StackExchangeRedis;
 builder.Services.AddBloomFilter(bf => {
     bf.UseRedis("localhost:6379");
 
@@ -372,5 +380,5 @@ public class FirewallMiddleware {
 The library includes a hermetic, zero-dependency unit test suite testing all models and edge cases without requiring an active Redis server:
 
 ```bash
-dotnet test --project tests/BloomFilter/Wiaoj.BloomFilter.Redis.Tests.Unit/Wiaoj.BloomFilter.Redis.Tests.Unit.csproj -c Release
+dotnet test --project tests/BloomFilter/Wiaoj.BloomFilter.StackExchangeRedis.Tests.Unit/Wiaoj.BloomFilter.StackExchangeRedis.Tests.Unit.csproj -c Release
 ```

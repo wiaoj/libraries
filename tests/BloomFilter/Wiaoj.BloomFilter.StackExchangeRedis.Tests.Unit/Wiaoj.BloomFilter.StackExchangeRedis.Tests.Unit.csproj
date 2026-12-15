@@ -14,7 +14,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\..\src\BloomFilter\Wiaoj.BloomFilter.Redis\Wiaoj.BloomFilter.Redis.csproj" />
+    <ProjectReference Include="..\..\..\src\BloomFilter\Wiaoj.BloomFilter.StackExchangeRedis\Wiaoj.BloomFilter.StackExchangeRedis.csproj" />
     <ProjectReference Include="..\..\..\src\BloomFilter\Wiaoj.BloomFilter.Testing\Wiaoj.BloomFilter.Testing.csproj" />
     <ProjectReference Include="..\..\..\src\BloomFilter\Wiaoj.BloomFilter\Wiaoj.BloomFilter.csproj" />
   </ItemGroup>

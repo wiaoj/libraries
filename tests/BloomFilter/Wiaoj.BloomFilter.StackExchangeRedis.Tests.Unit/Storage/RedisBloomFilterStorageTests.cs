@@ -5,10 +5,10 @@ using StackExchange.Redis;
 using System.IO.Compression;
 using System.Text;
 using Wiaoj.BloomFilter.Engine;
-using Wiaoj.BloomFilter.Redis.Options;
-using Wiaoj.BloomFilter.Redis.Storage;
+using Wiaoj.BloomFilter.StackExchangeRedis.Options;
+using Wiaoj.BloomFilter.StackExchangeRedis.Storage;
 
-namespace Wiaoj.BloomFilter.Redis.Tests.Unit.Storage;
+namespace Wiaoj.BloomFilter.StackExchangeRedis.Tests.Unit.Storage;
 
 public class RedisBloomFilterStorageTests {
     private readonly IConnectionMultiplexer _multiplexer;

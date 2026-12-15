@@ -2,9 +2,9 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using StackExchange.Redis;
 using Wiaoj.BloomFilter.Engine;
-using Wiaoj.BloomFilter.Redis.Options;
+using Wiaoj.BloomFilter.StackExchangeRedis.Options;
 
-namespace Wiaoj.BloomFilter.Redis.Engine;
+namespace Wiaoj.BloomFilter.StackExchangeRedis.Engine;
 
 /// <summary>
 /// Strongly-typed marker wrapper for <see cref="SynchronizedRedisBloomFilter"/> allowing Dependency Injection to distinguish between different filters.

@@ -3,10 +3,10 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using StackExchange.Redis;
 using System.IO.Compression;
-using Wiaoj.BloomFilter.Redis.Options;
+using Wiaoj.BloomFilter.StackExchangeRedis.Options;
 using Wiaoj.Preconditions;
 
-namespace Wiaoj.BloomFilter.Redis.Storage;
+namespace Wiaoj.BloomFilter.StackExchangeRedis.Storage;
 
 /// <summary>
 /// Redis-backed persistence storage provider for Bloom Filter snapshots.

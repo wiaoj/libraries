@@ -5,11 +5,11 @@ using StackExchange.Redis;
 using System.Buffers;
 using System.Text;
 using Wiaoj.BloomFilter.Engine;
-using Wiaoj.BloomFilter.Redis.Messaging;
-using Wiaoj.BloomFilter.Redis.Options;
+using Wiaoj.BloomFilter.StackExchangeRedis.Messaging;
+using Wiaoj.BloomFilter.StackExchangeRedis.Options;
 using Wiaoj.Preconditions;
 
-namespace Wiaoj.BloomFilter.Redis.Engine;
+namespace Wiaoj.BloomFilter.StackExchangeRedis.Engine;
 
 /// <summary>
 /// Hybrid Bloom Filter combining local L1 SIMD memory queries (10–50ns reads)

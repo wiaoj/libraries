@@ -2,7 +2,7 @@
   "solution": {
     "path": "../../Wiaoj.Libs.slnx",
     "projects": [
-      "tests/BloomFilter/Wiaoj.BloomFilter.Redis.Tests.Unit/Wiaoj.BloomFilter.Redis.Tests.Unit.csproj",
+      "tests/BloomFilter/Wiaoj.BloomFilter.StackExchangeRedis.Tests.Unit/Wiaoj.BloomFilter.StackExchangeRedis.Tests.Unit.csproj",
       "tests/BloomFilter/Wiaoj.BloomFilter.Tests.Unit/Wiaoj.BloomFilter.Tests.Unit.csproj",
       "tests/Concurrency/Wiaoj.Concurrency.Tests.Unit/Wiaoj.Concurrency.Tests.Unit.csproj",
       "tests/Ddd/Wiaoj.Ddd.EntityFrameworkCore.Tests.Integration/Wiaoj.Ddd.EntityFrameworkCore.Tests.Integration.csproj",
