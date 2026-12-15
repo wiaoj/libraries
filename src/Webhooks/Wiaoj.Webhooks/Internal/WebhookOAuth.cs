@@ -33,7 +33,7 @@ internal sealed class BearerLease(string token, DateTimeOffset refreshAt, Action
                 || challenge.Parameter is not string parameters) continue;
 
             // Do not match an error embedded in a quoted realm or description.
-            foreach(string field in parameters.Split(',')) {
+            foreach(string field in ChallengeFields(parameters)) {
                 if(!NameValueHeaderValue.TryParse(field.Trim(), out var pair)) break;
                 if(pair.Name.Equals("error", StringComparison.OrdinalIgnoreCase)
                     && pair.Value is "invalid_token" or "\"invalid_token\"") {
@@ -43,9 +43,28 @@ internal sealed class BearerLease(string token, DateTimeOffset refreshAt, Action
             }
         }
     }
+
+    private static IEnumerable<string> ChallengeFields(string parameters) {
+        int start = 0;
+        bool quoted = false;
+        for(int i = 0; i < parameters.Length; i++) {
+            switch(parameters[i]) {
+                case '\\' when quoted: i++; break;
+                case '"': quoted = !quoted; break;
+                case ',' when !quoted:
+                    yield return parameters[start..i];
+                    start = i + 1;
+                    break;
+            }
+        }
+        if(!quoted) yield return parameters[start..];
+    }
 }
 
 internal sealed class WebhookOAuth {
+    private static readonly TimeSpan IssuerTimeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan IssuerConnectTimeout = TimeSpan.FromSeconds(5);
+    private const int MaxIssuerResponseBytes = 16 * 1024;
     private readonly Dictionary<WebhookEndpointId, string> _bindings;
     private readonly Dictionary<string, TokenSlot> _slots;
 
@@ -58,12 +77,12 @@ internal sealed class WebhookOAuth {
     internal static void Register(IServiceCollection services) {
         services.AddSingleton<WebhookOAuth>();
         services.AddHttpClient(nameof(WebhookOAuth), client => {
-            client.Timeout = TimeSpan.FromSeconds(10);
-            client.MaxResponseContentBufferSize = 16384;
+            client.Timeout = IssuerTimeout;
+            client.MaxResponseContentBufferSize = MaxIssuerResponseBytes;
         }).RemoveAllLoggers().ConfigurePrimaryHttpMessageHandler(sp => {
             SocketsHttpHandler handler = new() {
                 UseProxy = false, UseCookies = false, AllowAutoRedirect = false,
-                ConnectTimeout = TimeSpan.FromSeconds(5)
+                ConnectTimeout = IssuerConnectTimeout
             };
             handler.UseOutboundNetworkPolicy(OutboundNetworkPolicy.PublicOnly,
                 sp.GetService<DnsResolver>() ?? DnsResolver.System);
@@ -105,7 +124,11 @@ internal sealed class WebhookOAuth {
     private sealed class TokenSlot(OAuthProfile profile, IHttpClientFactory clients, TimeProvider clock) {
         private readonly Lock _gate = new();
         private long _generation = -1;
-        private long _flightGeneration = -1;
+        private static readonly TimeSpan CredentialLookupTimeout = TimeSpan.FromSeconds(10);
+        private const int MaxEarlyRefreshSeconds = 30;
+        private const double EarlyRefreshFraction = 0.1;
+        private static readonly TimeSpan CredentialRecheck = TimeSpan.FromSeconds(30);
+        private DateTimeOffset _checkedUntil;
         private BearerLease? _cached;
         private Task<Preparation>? _flight;
 
@@ -116,41 +139,53 @@ internal sealed class WebhookOAuth {
             && profile.Origin.IdnHost == target.IdnHost && profile.Origin.Port == target.Port;
 
         internal async Task<Preparation> AcquireAsync(CancellationToken ct) {
-            using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            deadline.CancelAfter(TimeSpan.FromSeconds(10));
-            ClientCredential credential = await profile.Resolve(deadline.Token).AsTask().WaitAsync(deadline.Token).ConfigureAwait(false);
+            Task<Preparation> flight;
+            lock(this._gate) {
+                ct.ThrowIfCancellationRequested();
+                if(this.IsFresh(out BearerLease? cached)) return new(cached, null);
+                if(this._flight is null or { IsCompleted: true }) this._flight = this.CheckAndRefreshAsync();
+                flight = this._flight;
+            }
+
+            Preparation result = await flight.WaitAsync(ct).ConfigureAwait(false);
+            lock(this._gate) {
+                if(result.Failure is not null) return result;
+                return this.IsFresh(out BearerLease? lease) && ReferenceEquals(lease, result.Lease)
+                    ? result : Preparation.Unavailable;
+            }
+        }
+
+        private bool IsFresh(out BearerLease? lease) {
+            lease = this._cached;
+            DateTimeOffset now = clock.GetUtcNow();
+            return lease is not null && lease.RefreshAt > now && this._checkedUntil > now;
+        }
+
+        private async Task<Preparation> CheckAndRefreshAsync() {
+            DateTimeOffset observedAt = clock.GetUtcNow();
+            using CancellationTokenSource deadline = new();
+            deadline.CancelAfter(CredentialLookupTimeout);
+            ClientCredential credential;
+            try {
+                credential = await profile.Resolve(deadline.Token).AsTask().WaitAsync(deadline.Token).ConfigureAwait(false);
+            }
+            catch(Exception ex) when(ex is not (OutOfMemoryException or AccessViolationException)) {
+                return Preparation.Unavailable;
+            }
             if(credential is null || string.IsNullOrWhiteSpace(credential.Id)
                 || string.IsNullOrWhiteSpace(credential.Secret) || credential.Generation < 0)
                 return new(null, Invalid("Invalid OAuth client credentials."));
 
-            while(true) {
-                Task<Preparation> flight;
-                bool waitingForOlder;
-                lock(this._gate) {
-                    ct.ThrowIfCancellationRequested();
-                    if(credential.Generation < this._generation) return Preparation.Unavailable;
-                    if(credential.Generation > this._generation) {
-                        this._generation = credential.Generation;
-                        this._cached = null;
-                    }
-                    waitingForOlder = credential.Generation != this._flightGeneration && this._flight is { IsCompleted: false };
-                    if(!waitingForOlder) {
-                        if(this._cached is { } current && current.RefreshAt > clock.GetUtcNow()) return new(current, null);
-                        if(this._flight is null or { IsCompleted: true }) {
-                            this._flightGeneration = credential.Generation;
-                            this._flight = this.RefreshAsync(credential);
-                        }
-                    }
-                    flight = this._flight!;
+            lock(this._gate) {
+                if(credential.Generation < this._generation) return Preparation.Unavailable;
+                if(credential.Generation > this._generation) {
+                    this._generation = credential.Generation;
+                    this._cached = null;
                 }
-                Preparation result = await flight.WaitAsync(ct).ConfigureAwait(false);
-                if(waitingForOlder) continue;
-                lock(this._gate) {
-                    if(result.Failure is not null) return result;
-                    return result.Lease is { } lease && ReferenceEquals(lease, this._cached)
-                        && lease.RefreshAt > clock.GetUtcNow() ? result : Preparation.Unavailable;
-                }
+                this._checkedUntil = observedAt + CredentialRecheck;
+                if(this.IsFresh(out BearerLease? existing)) return new(existing, null);
             }
+            return await this.RefreshAsync(credential).ConfigureAwait(false);
         }
 
         private void Invalidate(BearerLease lease) {
@@ -187,7 +222,13 @@ internal sealed class WebhookOAuth {
                     || !root.TryGetProperty("expires_in", out var seconds) || !seconds.TryGetInt32(out int ttl) || ttl <= 0)
                     return new(null, Invalid("Invalid OAuth issuer response."));
 
-                DateTimeOffset refreshAt = started.AddSeconds(ttl - Math.Min(30, ttl * 0.1));
+                if(root.TryGetProperty("scope", out var granted) && profile.Scope is { } requested
+                    && (granted.ValueKind != JsonValueKind.String || !requested.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                        .All(granted.GetString()!.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal).Contains))) {
+                    return new(null, Invalid("OAuth issuer omitted required scopes."));
+                }
+
+                DateTimeOffset refreshAt = started.AddSeconds(ttl - Math.Min(MaxEarlyRefreshSeconds, ttl * EarlyRefreshFraction));
                 lock(this._gate) {
                     if(credential.Generation != this._generation || refreshAt <= clock.GetUtcNow()) return Preparation.Unavailable;
                     this._cached = new(token, refreshAt, this.Invalidate);

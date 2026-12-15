@@ -97,9 +97,25 @@ internal sealed class HttpWebhookDeliverer : IWebhookDeliverer {
         }
         catch(Exception ex) when(bearer is not null && ex is not (OutOfMemoryException or AccessViolationException)) {
             cancellationToken.ThrowIfCancellationRequested();
-            return ex.TryGetSsrfRefusal(out _)
-                ? WebhookDeliveryResult.Permanent("Blocked webhook destination.", PermanentFailureReason.InvalidDestination)
-                : new WebhookDeliveryResult.TransientFailure("Webhook transport failed.", TransientFailureReason.NetworkGlitch);
+            if(ex.TryGetSsrfRefusal(out _)) {
+                Activity.Current?.SetTag("webhook.ssrf_blocked", true);
+                WebhookMeter.SsrfBlockedCount.Add(1, new TagList { { "webhook.endpoint_id", context.Endpoint.Id.Value } });
+                return WebhookDeliveryResult.Permanent("Blocked webhook destination.", PermanentFailureReason.InvalidDestination);
+            }
+
+            if(ex is HttpRequestException http) {
+                int? statusCode = (int?)http.StatusCode;
+                if(!HttpStatusClassifier.IsTransient(statusCode))
+                    return WebhookDeliveryResult.Permanent("Webhook transport rejected delivery.", statusCode, PermanentFailureReason.DestinationRejected);
+                Exception? cause = http.HttpRequestError == HttpRequestError.NameResolutionError
+                    || http.InnerException is System.Net.Sockets.SocketException {
+                        SocketErrorCode: System.Net.Sockets.SocketError.HostNotFound or System.Net.Sockets.SocketError.NoData
+                    }
+                    ? new HttpRequestException(HttpRequestError.NameResolutionError, "Webhook destination name resolution failed.")
+                    : null;
+                return WebhookDeliveryResult.NetworkFailure("Webhook transport failed.", statusCode, cause);
+            }
+            return new WebhookDeliveryResult.TransientFailure("Webhook transport failed.", TransientFailureReason.NetworkGlitch);
         }
         catch(Exception ex) when(ex.TryGetSsrfRefusal(out Exception? ssrfEx)) {
             Activity? activity = Activity.Current;

@@ -38,6 +38,9 @@ public sealed class WebhookOAuthTests : IAsyncLifetime {
     private string _jwt = "";
     private int _calls, _handled, _issuerError, _receiverError;
     private long _version = 1;
+    private int _vaultReads;
+    private bool _vaultUnavailable;
+    private string? _grantedScope;
     private string? _challenge;
     private TaskCompletionSource? _hold;
     private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -64,7 +67,9 @@ public sealed class WebhookOAuthTests : IAsyncLifetime {
                 Issuer = "https://issuer.invalid", Audience = "hooks",
                 Claims = new Dictionary<string, object> { ["scope"] = "push" }
             });
-            return Results.Json(new { access_token = this._jwt, token_type = "Bearer", expires_in = 100 });
+            return this._grantedScope is null
+                ? Results.Json(new { access_token = this._jwt, token_type = "Bearer", expires_in = 100 })
+                : Results.Json(new { access_token = this._jwt, token_type = "Bearer", expires_in = 100, scope = this._grantedScope });
         });
         await this._issuer.StartAsync(this._ct);
 
@@ -109,7 +114,11 @@ public sealed class WebhookOAuthTests : IAsyncLifetime {
         foreach(string tenant in new[] { "a", "b" }) {
             services.AddSingleton(new OAuthBinding(new(tenant), tenant));
             services.AddSingleton(new OAuthProfile(tenant, new("https://issuer.invalid/token"), new("https://receiver.invalid"),
-                _ => ValueTask.FromResult(new ClientCredential("client", ClientSecret, this._version)), "push", tenant));
+                _ => {
+                    Interlocked.Increment(ref this._vaultReads);
+                    if(this._vaultUnavailable) throw new InvalidOperationException(ClientSecret);
+                    return ValueTask.FromResult(new ClientCredential("client", ClientSecret, this._version));
+                }, "push", tenant));
         }
         services.AddSingleton(new OAuthBinding(new("missing"), "missing"));
         this._host = services.BuildServiceProvider();
@@ -169,9 +178,11 @@ public sealed class WebhookOAuthTests : IAsyncLifetime {
         this._hold.SetResult();
         Assert.All(await Task.WhenAll(others), a => Assert.True(a.IsSuccess));
         Assert.Single(this._audiences);
+        Assert.Equal(1, this._vaultReads);
         this._clock.Advance(TimeSpan.FromSeconds(91));
         await this._pipeline.RunAsync(this.Context(), this._ct);
         this._version++;
+        this._clock.Advance(TimeSpan.FromSeconds(31));
         await this._pipeline.RunAsync(this.Context(), this._ct);
         await this._pipeline.RunAsync(this.Context("b"), this._ct);
         Assert.Equal(["a", "a", "a", "b"], this._audiences.ToArray());
@@ -202,6 +213,8 @@ public sealed class WebhookOAuthTests : IAsyncLifetime {
 
     [Theory]
     [InlineData(401, "Bearer error=\"invalid_token\"", 2)]
+    [InlineData(401, "Bearer realm=\"example, realm\", error=\"invalid_token\"", 2)]
+    [InlineData(401, "Bearer realm=\"example, error=invalid_token, test\"", 1)]
     [InlineData(401, "Bearer realm=\"test\"", 1)]
     [InlineData(403, "Bearer error=\"invalid_token\"", 1)]
     [InlineData(302, null, 1)]
@@ -228,17 +241,29 @@ public sealed class WebhookOAuthTests : IAsyncLifetime {
     }
 
     [Fact]
-    public async Task In_flight_old_generation_cannot_publish_or_send() {
-        this._hold = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        var older = this._pipeline.RunAsync(this.Context(), this._ct);
-        await this._started.Task.WaitAsync(TimeSpan.FromSeconds(5), this._ct);
-        this._version++;
-        var current = this._pipeline.RunAsync(this.Context(), this._ct);
-        this._hold.SetResult();
-        Assert.False((await older).IsSuccess);
-        Assert.True((await current).IsSuccess);
+    public async Task Cached_token_survives_only_the_credential_recheck_window() {
+        Assert.True((await this._pipeline.RunAsync(this.Context(), this._ct)).IsSuccess);
+        this._vaultUnavailable = true;
+        Assert.True((await this._pipeline.RunAsync(this.Context(), this._ct)).IsSuccess);
+        Assert.Equal(1, this._vaultReads);
+        this._clock.Advance(TimeSpan.FromSeconds(31));
+        var failure = (await this._pipeline.RunAsync(this.Context(), this._ct)).Result;
+        Assert.IsType<WebhookDeliveryResult.TransientFailure>(failure);
+        Assert.DoesNotContain(ClientSecret, failure.ToString());
+        Assert.Equal(2, this._calls);
+        this._vaultUnavailable = false;
+        Assert.True((await this._pipeline.RunAsync(this.Context(), this._ct)).IsSuccess);
+        Assert.Single(this._audiences);
+    }
+
+    [Fact]
+    public async Task Reduced_scope_is_neither_sent_nor_cached() {
+        this._grantedScope = "other";
+        Assert.False((await this._pipeline.RunAsync(this.Context(), this._ct)).IsSuccess);
+        Assert.Equal(0, this._calls);
+        this._grantedScope = "other push";
+        Assert.True((await this._pipeline.RunAsync(this.Context(), this._ct)).IsSuccess);
         Assert.Equal(2, this._audiences.Count);
-        Assert.Equal(1, this._calls);
     }
 
     [Fact]
@@ -246,6 +271,7 @@ public sealed class WebhookOAuthTests : IAsyncLifetime {
         var provider = this._host.GetRequiredService<WebhookOAuth>();
         var previous = await provider.PrepareAsync(this.Context(), this._ct);
         this._version++;
+        this._clock.Advance(TimeSpan.FromSeconds(31));
         var current = await provider.PrepareAsync(this.Context(), this._ct);
         using HttpResponseMessage stale = new(HttpStatusCode.Unauthorized);
         stale.Headers.WwwAuthenticate.ParseAdd("Bearer error=\"invalid_token\"");

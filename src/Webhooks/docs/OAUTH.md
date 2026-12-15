@@ -28,12 +28,21 @@ no redirects, proxy or cookies, a 10 s timeout and a 16 KiB response limit.
 Do not add automatic retries, credential logging or redirect handlers.
 
 One token and one shared refresh per profile. Refresh on demand at 10% remaining
-lifetime (at most 30 s early). Cancellation removes only the caller. Require
-Bearer and positive expires_in. Throttling, timeouts and service failures return
+lifetime (at most 30 s early). Cache hits do not call the vault. A shared credential
+check occurs after at most 30 seconds or when token refresh is due, whichever
+comes first. Rotation/revocation in the vault can take up to that window to be
+observed (already-dispatched requests cannot be recalled). An outage inside the
+valid cached window does not interrupt delivery; once due, a failed check defers
+delivery without serving stale credentials. One cancelled waiter does not cancel
+another. Require Bearer and positive expires_in. If the issuer supplies scope,
+every explicitly requested scope must be present; an omitted scope follows RFC
+6749's unchanged-scope convention (confirm this with the real issuer). Throttling, timeouts and service failures return
 local transient outcomes to the bounded retry policy without receiver health or
 circuit penalties. Rejected grants and malformed tokens fail permanently. Receiver
 bodies are omitted. Only a 401 Bearer invalid_token evicts the matching lease
-for future attempts; no automatic POST replay.
+for future attempts; no automatic POST replay. Status 401 remains a permanent
+receiver rejection under the existing health policy; review whether to treat
+invalid_token differently when the first receiver contract is known.
 
 ## Inbound ASP.NET Core
 
