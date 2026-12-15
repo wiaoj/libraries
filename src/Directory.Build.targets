@@ -16,7 +16,6 @@
                           '$(MSBuildProjectName)' == 'Wiaoj.Ddd.Tyto' or
                           '$(MSBuildProjectName)' == 'Wiaoj.DistributedCounter' or
                           '$(MSBuildProjectName)' == 'Wiaoj.DistributedCounter.Abstractions' or
-                          '$(MSBuildProjectName)' == 'Wiaoj.DistributedCounter.Redis' or
                           '$(MSBuildProjectName)' == 'Wiaoj.Extensions' or
                           '$(MSBuildProjectName)' == 'Wiaoj.Extensions.DependencyInjection' or
                           '$(MSBuildProjectName)' == 'Wiaoj.Idempotency' or

@@ -10,7 +10,7 @@ A modular distributed counter library for .NET supporting strongly-typed marker 
 | :--- | :--- |
 | **`Wiaoj.DistributedCounter.Abstractions`** | Core contracts, interfaces (`IDistributedCounter`, `ICounterStorage`), and lightweight value primitives (`CounterKey`, `CounterValue`, `CounterExpiry`) with zero third-party runtime dependencies. |
 | **`Wiaoj.DistributedCounter`** | Core runtime engine, in-memory storage implementation, background periodic `CounterAutoFlushService`, object pooling, and DI builder extensions. |
-| **`Wiaoj.DistributedCounter.Redis`** | Redis storage provider backed by `StackExchange.Redis` and atomic Lua scripts. Supports single instances, connection options, and keyed multiplexers. |
+| **`Wiaoj.DistributedCounter.StackExchangeRedis`** | Redis storage provider backed by `StackExchange.Redis` and atomic Lua scripts. Supports single instances, connection options, and keyed multiplexers. |
 | **`Wiaoj.DistributedCounter.Testing`** | Test doubles (`FakeCounterStorage`), assertion extensions, and test context harness for unit and integration testing. |
 
 ---
@@ -51,7 +51,7 @@ Install the core package and the storage backend for your application:
 
 ```bash
 dotnet add package Wiaoj.DistributedCounter
-dotnet add package Wiaoj.DistributedCounter.Redis
+dotnet add package Wiaoj.DistributedCounter.StackExchangeRedis
 ```
 
 ### 2. Dependency Injection Setup
@@ -59,6 +59,7 @@ dotnet add package Wiaoj.DistributedCounter.Redis
 Register the counter services in your application startup:
 
 ```csharp
+using Wiaoj.DistributedCounter.StackExchangeRedis;
 using Wiaoj.DistributedCounter;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -190,6 +191,7 @@ await counter.IncrementAsync(amount: 1, expiry: TimeSpan.FromSeconds(60), cancel
 Route specific counter categories to different storage backends or keyed service instances:
 
 ```csharp
+using Wiaoj.DistributedCounter.StackExchangeRedis;
 builder.Services.AddDistributedCounter(counter => {
     // Default storage
     counter.UseRedis("redis-main:6379");

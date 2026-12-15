@@ -1,4 +1,5 @@
-﻿using Microsoft.Extensions.Hosting;
+using Wiaoj.DistributedCounter.StackExchangeRedis;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using System.Collections.Concurrent;
 using System.Diagnostics;

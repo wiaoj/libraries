@@ -184,6 +184,7 @@ foreach (GatewayDescriptor candidate in candidates)
 `Wiaoj.Resilience` delegates counter state, time-to-live (TTL), and distributed locking to `Wiaoj.DistributedCounter`.
 
 ```csharp
+using Wiaoj.DistributedCounter.StackExchangeRedis;
 // 1. Single-Node In-Memory Mode (Zero Network Overhead)
 builder.Services.AddDistributedCounter(c => c.UseInMemory());
 

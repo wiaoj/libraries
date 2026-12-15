@@ -202,6 +202,7 @@ By default, distributed algorithms (`FixedWindow`, `SlidingWindow`, `Gcra`) rout
 Specific policies can be routed to dedicated storage instances, keyed Redis multiplexers, or custom database backends directly within the policy builder:
 
 ```csharp
+using Wiaoj.DistributedCounter.StackExchangeRedis;
 // Register multiple Redis multiplexers in DI
 builder.Services.AddKeyedSingleton<IConnectionMultiplexer>(
     "security-cluster", 
