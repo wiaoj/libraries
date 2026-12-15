@@ -54,7 +54,7 @@ public sealed class TypedHeaderExtensionsTests {
         IHeaderDictionary headers = new HeaderDictionary(); headers.ETag = "\"old\""; headers.Vary = "Accept-Encoding"; headers["X-Keep"] = "yes";
         string before = Snapshot(headers);
         Assert.Throws<InvalidOperationException>(() => headers.SetEntityTag(default));
-        Assert.Throws<ArgumentNullException>(() => headers.SetVary(null!));
+        Assert.Equal("value", Assert.Throws<ArgumentNullException>(() => headers.SetVary(null!)).ParamName);
         Assert.Throws<ArgumentNullException>(() => headers.AppendVary((VaryList)null!));
         Assert.Throws<ArgumentNullException>(() => headers.SetLink((LinkHeader)null!));
         Assert.Throws<ArgumentNullException>(() => headers.AppendLink((LinkHeader)null!));
@@ -69,7 +69,8 @@ public sealed class TypedHeaderExtensionsTests {
         var links = LinkHeader.Create(HttpLink.Create("/", "next"));
         Assert.Throws<ArgumentNullException>(() => TypedHeaderExtensions.SetEntityTag(null!, EntityTag.Strong("x")));
         Assert.Throws<ArgumentNullException>(() => TypedHeaderExtensions.SetCacheControl(null!, default));
-        Assert.Throws<ArgumentNullException>(() => TypedHeaderExtensions.SetVary(null!, vary));
+        Assert.Equal("headers", Assert.Throws<ArgumentNullException>(() => TypedHeaderExtensions.SetVary(null!, vary)).ParamName);
+        Assert.Equal("headers", Assert.Throws<ArgumentNullException>(() => TypedHeaderExtensions.SetVary(null!, null!)).ParamName);
         Assert.Throws<ArgumentNullException>(() => TypedHeaderExtensions.AppendVary(null!, vary));
         Assert.Throws<ArgumentNullException>(() => TypedHeaderExtensions.SetLink(null!, links));
         Assert.Throws<ArgumentNullException>(() => TypedHeaderExtensions.AppendLink(null!, links));

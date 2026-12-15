@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Http;
+using Wiaoj.Preconditions;
 
 namespace Wiaoj.Http.AspNetCore;
 
@@ -17,7 +18,7 @@ public static class FetchMetadataHeaderExtensions {
         FetchMetadataHeaderReader.ReadUser(Lines(headers, "Sec-Fetch-User"), limits);
 
     private static IEnumerable<string?>? Lines(IHeaderDictionary headers, string name) {
-        ArgumentNullException.ThrowIfNull(headers);
+        Preca.ThrowIfNull(headers, static () => new ArgumentNullException(nameof(headers)));
         if(!headers.TryGetValue(name, out var values))
             return null;
 

@@ -216,3 +216,12 @@ dotnet test --project tests/Http/Wiaoj.Http.Tests.Unit/Wiaoj.Http.Tests.Unit.csp
 ```
 
 See [ASP.NET Core integration](../Wiaoj.Http.AspNetCore/README.md), the [feature migration map](../MIGRATION.md), and the [benchmark scope](../../../benchmarks/Wiaoj.Benchmarks.Http/README.md).
+
+### Request Origin
+
+`HttpOrigin.Read` preserves absent, invalid, unsupported, and explicit opaque `null` separately.
+`IsSameOrigin` compares HTTP(S) scheme, host and effective port; an opaque or uninitialized
+origin never matches. Pass one raw field line with an ASCII host (IDNA form where needed).
+ASP.NET Core exposes `ReadOrigin()` and `HasForwardingHeaders()` on `IHeaderDictionary`.
+The latter tests only for the presence of Forwarded or X-Forwarded-For, not their provenance
+or trustworthiness. None of these helpers decide authorization.
