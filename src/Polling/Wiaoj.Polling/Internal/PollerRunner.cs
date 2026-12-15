@@ -107,9 +107,9 @@ internal sealed class PollerRunner : PollRunner {
                     await tickTask.WaitAsync(_options.ShutdownGracePeriod, TimeProvider, HostShutdownToken).ConfigureAwait(false);
                     return;
                 } catch(TimeoutException) {
-                    Logger.LogWarning("'{Poller}' active tick grace period expired at shutdown; cancelling.", Name);
+                    Logger.LogTickGracePeriodExpired(Name);
                 } catch(OperationCanceledException) when(HostShutdownToken.IsCancellationRequested) {
-                    Logger.LogWarning("'{Poller}' host ShutdownTimeout reached; cancelling active tick.", Name);
+                    Logger.LogTickShutdownDeadlineReached(Name);
                     await tickCts.CancelAsync().ConfigureAwait(false);
                     await AwaitUnwindOrDetachAsync(tickTask, graceDoneCts, TimeSpan.FromSeconds(2)).ConfigureAwait(false);
                     return;
@@ -123,7 +123,7 @@ internal sealed class PollerRunner : PollRunner {
         } catch(ObjectDisposedException) {
             // Tick completed and CTS instances were already disposed.
         } catch(Exception ex) {
-            Logger.LogError(ex, "'{Poller}' failed while cancelling active tick on shutdown.", Name);
+            Logger.LogTickCancellationFailed(Name, ex);
         }
     }
 
@@ -134,7 +134,7 @@ internal sealed class PollerRunner : PollRunner {
         try {
             await tickTask.WaitAsync(unwindWindow, TimeProvider).ConfigureAwait(false);
         } catch(TimeoutException) {
-            Logger.LogWarning("'{Poller}' cancelled active tick did not unwind within {Window}; detaching.", Name, unwindWindow);
+            Logger.LogTickUnwindDeadlineReached(Name, unwindWindow);
             await graceDoneCts.CancelAsync().ConfigureAwait(false);
         } catch {
             // Tick completed, faulted, or cancelled within the unwind window.

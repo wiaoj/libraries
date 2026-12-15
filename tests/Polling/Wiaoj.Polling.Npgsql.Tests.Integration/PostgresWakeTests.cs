@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Npgsql;
@@ -10,6 +12,13 @@ namespace NpgsqlWakeAdapterConsumerTests;
 public sealed class PostgresWakeTests {
     [Fact]
     public async Task HostManagesListenerFromStartupThroughReconnectAndShutdown() {
+        ConcurrentQueue<Activity> spans = new();
+        using ActivityListener activityListener = new() {
+            ShouldListenTo = source => source.Name == global::Wiaoj.Polling.Npgsql.PostgresPollingTelemetry.ActivitySourceName,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+            ActivityStopped = spans.Enqueue
+        };
+        ActivitySource.AddActivityListener(activityListener);
         using CancellationTokenSource deadline = new(TimeSpan.FromMinutes(2));
         await using var database = new PostgreSqlBuilder("docker.io/library/postgres:18.6").Build();
         await database.StartAsync(deadline.Token);
@@ -48,6 +57,10 @@ public sealed class PostgresWakeTests {
             while((backend = await ready.ExecuteScalarAsync(ct)) is not int)
                 await Task.Delay(10, ct);
             int pid = (int)backend;
+            // Server-side ClientRead can precede the client finishing its setup span.
+            while(spans.IsEmpty)
+                await Task.Delay(10, ct);
+            Assert.Single(spans); // LISTEN setup has ended even while the connection remains idle.
 
             control.Resume("relay");
             Assert.Equal(0, await observed.Reader.ReadAsync(ct));
@@ -59,6 +72,7 @@ public sealed class PostgresWakeTests {
             int result;
             do result = await observed.Reader.ReadAsync(ct); while(result == 0);
             Assert.Equal(1, result);
+            Assert.Single(spans); // Notification delivery adds no setup spans.
 
             await using var insert = new NpgsqlCommand("INSERT INTO work VALUES (2)", admin);
             await insert.ExecuteNonQueryAsync(ct);
@@ -72,10 +86,47 @@ public sealed class PostgresWakeTests {
         } finally {
             await host.StopAsync(deadline.Token);
         }
+        Assert.Collection(spans,
+            initial => AssertListeningSpan(initial, reconnect: false),
+            retry => AssertListeningSpan(retry, reconnect: true));
         await using var closed = new NpgsqlCommand(
             "SELECT count(*) FROM pg_stat_activity WHERE application_name = 'host-managed-listener'", admin);
         while((long)(await closed.ExecuteScalarAsync(ct))! != 0)
             await Task.Delay(10, ct);
+
+        spans.Clear();
+        const string missingDatabase = "missing-polling-telemetry-test";
+        string unavailable = new NpgsqlConnectionStringBuilder(connectionString) { Database = missingDatabase }.ConnectionString;
+        var failedServices = new ServiceCollection();
+        failedServices.AddPolling(p => p.AddNpgsqlWakeSource(unavailable,
+            new Dictionary<string, string[]> { ["jobs"] = ["relay"] }));
+        using var failedProvider = failedServices.BuildServiceProvider();
+        using CancellationTokenSource stopAttempt = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var failedWakeSource = Assert.Single(failedProvider.GetServices<IWakeSource>());
+        Task attempt = failedWakeSource.RunAsync(control, stopAttempt.Token);
+        Activity failed;
+        try {
+            while(!spans.TryDequeue(out failed!))
+                await Task.Delay(10, ct);
+        } finally {
+            await stopAttempt.CancelAsync();
+            await attempt.WaitAsync(deadline.Token);
+        }
+        Assert.Equal(ActivityStatusCode.Error, failed.Status);
+        Assert.Equal("failed", failed.GetTagItem("polling.postgres.outcome"));
+        Assert.Equal("postgres", failed.GetTagItem("error.type"));
+        Assert.Null(failed.StatusDescription);
+        Assert.Empty(failed.Events);
+        Assert.Equal(3, failed.TagObjects.Count());
+    }
+
+    private static void AssertListeningSpan(Activity span, bool reconnect) {
+        Assert.Equal("Wiaoj.Polling.Npgsql.ConnectAndListen", span.OperationName);
+        Assert.Equal(ActivityKind.Internal, span.Kind);
+        Assert.Equal(reconnect, span.GetTagItem("polling.postgres.reconnect"));
+        Assert.Equal("listening", span.GetTagItem("polling.postgres.outcome"));
+        Assert.Equal(2, span.TagObjects.Count());
+        Assert.Null(span.StatusDescription);
     }
 
     [Fact]

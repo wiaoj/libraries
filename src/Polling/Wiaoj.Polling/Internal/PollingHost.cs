@@ -75,7 +75,7 @@ internal sealed class PollingHost(
             // Signal the deadline before this method unregisters that callback.
             SignalDeadline();
             PollRunner.ObserveFault(all);
-            logger.LogWarning("Polling host deadline reached; some callbacks may still be running.");
+            logger.LogHostShutdownDeadlineReached();
         }
     }
 
@@ -85,7 +85,7 @@ internal sealed class PollingHost(
         } catch(OperationCanceledException) when(stop.IsCancellationRequested) {
             // Normal shutdown.
         } catch(Exception ex) {
-            logger.LogCritical(ex, "Poller '{Poller}' terminated with an unhandled error.", runner.Name);
+            logger.LogPollerTerminated(runner.Name, ex);
             lifetime?.StopApplication();
             throw;
         }
@@ -101,7 +101,7 @@ internal sealed class PollingHost(
             } catch(OperationCanceledException) when(stop.IsCancellationRequested) {
                 return;
             } catch(Exception ex) {
-                logger.LogError(ex, "Wake source '{Source}' failed; restarting in 5s.", name);
+                logger.LogWakeSourceFailed(name, ex);
                 try { await Task.Delay(TimeSpan.FromSeconds(5), stop).ConfigureAwait(false); } catch(OperationCanceledException) { return; }
             }
         }

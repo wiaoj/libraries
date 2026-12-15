@@ -121,7 +121,7 @@ internal abstract class PollRunner {
             toCancel = _sleepCts;
         }
         CancelCts(toCancel);
-        Logger.LogInformation("'{Poller}' paused.", Name);
+        Logger.LogPaused(Name);
     }
 
     public void Resume() {
@@ -133,7 +133,7 @@ internal abstract class PollRunner {
             toCancel = _pauseCts;
         }
         CancelCts(toCancel);
-        Logger.LogInformation("'{Poller}' resumed.", Name);
+        Logger.LogResumed(Name);
     }
 
     protected virtual (ItemPollStatus? Items, ItemAdmissionStatus? Admission) ItemStatusSnapshot() => (null, null);
@@ -222,7 +222,7 @@ internal abstract class PollRunner {
         } finally {
             SetLeader(false);
             if(!faulted) SetState(PollerState.Stopped, null);
-            try { await OnStopAsync(hostShutdownToken).ConfigureAwait(false); } catch(Exception ex) { Logger.LogError(ex, "'{Poller}' failed while stopping.", Name); }
+            try { await OnStopAsync(hostShutdownToken).ConfigureAwait(false); } catch(Exception ex) { Logger.LogStopFailed(Name, ex); }
         }
     }
 
@@ -239,8 +239,7 @@ internal abstract class PollRunner {
                 int count = Interlocked.Increment(ref _errors);
                 TimeSpan delay = ErrorDelay();
                 RecordError(ex, PollerState.Sleeping, Now + delay);
-                Logger.LogError(ex, "'{Poller}' failed to initialize lifecycle ({Count} consecutive errors); retrying in {Delay}.",
-                    Name, count, delay);
+                Logger.LogLifecycleInitializationFailed(Name, count, delay, ex);
                 await SleepAsync(delay, stop).ConfigureAwait(false);
             }
         }
@@ -251,7 +250,7 @@ internal abstract class PollRunner {
             try {
                 await OnLeadershipLostAsync().ConfigureAwait(false);
             } catch(Exception ex) {
-                Logger.LogError(ex, "'{Poller}' failed in OnLeadershipLostAsync.", Name);
+                Logger.LogLeadershipLostCallbackFailed(Name, ex);
             }
         }
     }
@@ -273,8 +272,7 @@ internal abstract class PollRunner {
                 int count = Interlocked.Increment(ref _errors);
                 TimeSpan delay = ErrorDelay();
                 RecordError(ex, PollerState.WaitingLeadership, Now + delay);
-                Logger.LogError(ex, "'{Poller}' failed to acquire leadership ({Count} consecutive errors); retrying in {Delay}.",
-                    Name, count, delay);
+                Logger.LogLeadershipAcquireFailed(Name, count, delay, ex);
                 await Task.Delay(delay, TimeProvider, stop).ConfigureAwait(false);
                 continue;
             }
@@ -287,7 +285,7 @@ internal abstract class PollRunner {
                 continue;
             }
 
-            Logger.LogInformation("'{Poller}' acquired leadership (key: {Key}).", Name, Options.LeaderKey);
+            Logger.LogLeadershipAcquired(Name, Options.LeaderKey);
             SetLeader(true);
 
             bool failed = false;
@@ -315,11 +313,11 @@ internal abstract class PollRunner {
                         failed = true;
                         int count = Interlocked.Increment(ref _errors);
                         RecordError(ex, PollerState.WaitingLeadership);
-                        Logger.LogError(ex, "'{Poller}' failed in leader loop ({Count} consecutive errors).", Name, count);
+                        Logger.LogLeaderLoopFailed(Name, count, ex);
                     } finally {
                         bool gracefulShutdown = !failed && stop.IsCancellationRequested && !lostCts.IsCancellationRequested;
                         if(lease.LockLostToken.IsCancellationRequested && !stop.IsCancellationRequested)
-                            Logger.LogWarning("'{Poller}' leadership lock was lost via LockLostToken (key: {Key}).", Name, Options.LeaderKey);
+                            Logger.LogLeadershipLockLost(Name, Options.LeaderKey);
 
                         if(!gracefulShutdown && !lostCts.IsCancellationRequested)
                             await lostCts.CancelAsync().ConfigureAwait(false);
@@ -327,7 +325,7 @@ internal abstract class PollRunner {
                         try {
                             await OnReleasingLeadershipAsync(leadershipLost: !gracefulShutdown, HostShutdownToken).ConfigureAwait(false);
                         } catch(Exception ex) {
-                            Logger.LogError(ex, "'{Poller}' failed while draining work before releasing leadership.", Name);
+                            Logger.LogLeadershipDrainFailed(Name, ex);
                         }
 
                         LeadershipToken = CancellationToken.None;
@@ -344,8 +342,7 @@ internal abstract class PollRunner {
                         failed = true;
                         Interlocked.Increment(ref _errors);
                         RecordError(ex, PollerState.WaitingLeadership);
-                        Logger.LogWarning(ex, "'{Poller}' could not release leadership lease (key: {Key}).",
-                            Name, Options.LeaderKey);
+                        Logger.LogLeadershipReleaseFailed(Name, Options.LeaderKey, ex);
                     }
                 }
             } finally {
@@ -354,7 +351,7 @@ internal abstract class PollRunner {
                 try {
                     await OnLeadershipLostAsync().ConfigureAwait(false);
                 } catch(Exception ex) {
-                    Logger.LogError(ex, "'{Poller}' failed in OnLeadershipLostAsync.", Name);
+                    Logger.LogLeadershipLostCallbackFailed(Name, ex);
                 }
             }
 
@@ -403,8 +400,7 @@ internal abstract class PollRunner {
                     activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
                     RecordError(ex, PollerState.Sleeping, Now + delay);
 
-                    Logger.LogError(ex, "'{Poller}' poll tick failed ({Count} consecutive errors); retrying in {Delay}.",
-                        Name, count, delay);
+                    Logger.LogTickFailed(Name, count, delay, ex);
                 }
             }
 
@@ -457,7 +453,7 @@ internal abstract class PollRunner {
                     continue;
                 }
 
-                Logger.LogWarning("'{Poller}' leadership lock was lost (key: {Key}).", Name, Options.LeaderKey);
+                Logger.LogLeadershipRenewalLost(Name, Options.LeaderKey);
                 await lostCts.CancelAsync().ConfigureAwait(false);
                 return;
             } catch(OperationCanceledException) when(attempt.IsCancellationRequested) {
@@ -467,12 +463,12 @@ internal abstract class PollRunner {
             } catch(Exception ex) {
                 if(RemainingTicks() <= 0) break;
                 lastAttemptFailed = true;
-                Logger.LogWarning(ex, "'{Poller}' leadership renewal encountered a transient error; retrying before TTL expires.", Name);
+                Logger.LogLeadershipRenewalFailed(Name, ex);
             }
         }
 
         if(!ct.IsCancellationRequested) {
-            Logger.LogError("'{Poller}' leadership renewal deadline exceeded; relinquishing leadership.", Name);
+            Logger.LogLeadershipRenewalDeadlineExceeded(Name);
             await lostCts.CancelAsync().ConfigureAwait(false);
         }
     }
