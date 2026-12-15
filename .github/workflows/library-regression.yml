@@ -111,7 +111,7 @@ jobs:
             $focusedTests = @($focused.projects | Where-Object { $_.Replace('\', '/').StartsWith('tests/', [StringComparison]::Ordinal) })
             if ($focusedTests.Count -eq 0) { throw "No test projects in the $focus filter." }
             foreach ($project in $focusedTests) {
-              if ($project -cnotin $filter.projects -or $project -like '*.Redis.Tests.Integration.csproj') {
+              if ($project -cnotin $filter.projects -or $project -like '*.Redis.Tests.Integration.csproj' -or $project -like '*.Postgres.Tests.Integration.csproj') {
                 throw "$project from $focus must run in general CI on Linux and Windows."
               }
             }
@@ -126,7 +126,7 @@ jobs:
         shell: pwsh
         run: |
           $filter = (Get-Content .github/test-filters/all-tests.slnf -Raw | ConvertFrom-Json).solution
-          $projects = @($filter.projects | Where-Object { $_ -notlike '*.Redis.Tests.Integration.csproj' })
+          $projects = @($filter.projects | Where-Object { $_ -notlike '*.Redis.Tests.Integration.csproj' -and $_ -notlike '*.Postgres.Tests.Integration.csproj' })
           @{
             solution = @{
               path = $filter.path
