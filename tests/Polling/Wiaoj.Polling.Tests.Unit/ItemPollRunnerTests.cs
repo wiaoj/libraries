@@ -38,7 +38,7 @@ public sealed class ItemPollRunnerTests {
         await harness.StartAsync(TestContext.Current.CancellationToken);
         await PollingTestHarness.WaitUntilAsync(() =>
             harness.Control.GetStatus("jobs").State == PollerState.Sleeping
-            && harness.Control.GetStatus("jobs").HeapCount == 2);
+            && harness.Control.GetStatus("jobs").Items!.PendingCount == 2);
 
         Assert.Empty(handled);
 
@@ -213,7 +213,7 @@ public sealed class ItemPollRunnerTests {
         await harness.StartAsync(TestContext.Current.CancellationToken);
         await PollingTestHarness.WaitUntilAsync(() =>
             harness.Control.GetStatus("backlog").State == PollerState.Sleeping
-            && harness.Control.GetStatus("backlog").InflightCount == 2);
+            && harness.Control.GetStatus("backlog").Items!.InflightCount == 2);
 
         Assert.Equal(1, Volatile.Read(ref fetchCalls));
 
@@ -268,7 +268,11 @@ public sealed class ItemPollRunnerTests {
             harness.Control.GetStatus("inv-fetch").State == PollerState.Sleeping);
 
         Assert.False(handled);
-        Assert.Equal(0, harness.Control.GetStatus("inv-fetch").HeapCount);
+        var empty = harness.Control.GetStatus("inv-fetch");
+        var (name, _, _, _, _, _, _, _, _, _) = empty;
+        Assert.Equal("inv-fetch", name);
+        Assert.Equal(new ItemPollStatus(0, 0), empty.Items);
+        Assert.Null(empty.Admission);
     }
 
     [Fact]
@@ -297,7 +301,7 @@ public sealed class ItemPollRunnerTests {
 
         await PollingTestHarness.WaitUntilAsync(() =>
             harness.Control.GetStatus("claim-skip").State == PollerState.Sleeping
-            && harness.Control.GetStatus("claim-skip").InflightCount == 0);
+            && harness.Control.GetStatus("claim-skip").Items!.InflightCount == 0);
 
         Assert.False(handled);
         Assert.False(rescheduled);
@@ -333,7 +337,7 @@ public sealed class ItemPollRunnerTests {
         await harness.StartAsync(TestContext.Current.CancellationToken);
         await PollingTestHarness.WaitUntilAsync(() =>
             harness.Control.GetStatus("next-due").State == PollerState.Sleeping
-            && harness.Control.GetStatus("next-due").HeapCount == 1);
+            && harness.Control.GetStatus("next-due").Items!.PendingCount == 1);
         Assert.Equal(1, Volatile.Read(ref fetchCalls));
 
         // Item 1 removed; earliest item is now beyond LookAhead -> must reconcile heap without calling Fetch
@@ -344,7 +348,7 @@ public sealed class ItemPollRunnerTests {
         await PollingTestHarness.WaitUntilAsync(() => Volatile.Read(ref nextDueCalls) >= 2);
         await PollingTestHarness.WaitUntilAsync(() =>
             harness.Control.GetStatus("next-due").State == PollerState.Sleeping
-            && harness.Control.GetStatus("next-due").HeapCount == 0);
+            && harness.Control.GetStatus("next-due").Items!.PendingCount == 0);
         Assert.Equal(1, Volatile.Read(ref fetchCalls));
 
         // Queue becomes completely empty -> MaxIdleCheck runs NextDue without Fetch
@@ -384,7 +388,7 @@ public sealed class ItemPollRunnerTests {
         await attempt1Failed.Task.WaitAsync(TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken);
         await PollingTestHarness.WaitUntilAsync(() =>
             harness.Control.GetStatus("item-retry").State == PollerState.Sleeping
-            && harness.Control.GetStatus("item-retry").InflightCount == 0);
+            && harness.Control.GetStatus("item-retry").Items!.InflightCount == 0);
 
         harness.Clock.Advance(TimeSpan.FromSeconds(10));
         await attempt2Succeeded.Task.WaitAsync(TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken);

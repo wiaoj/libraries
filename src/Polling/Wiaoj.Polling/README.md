@@ -138,7 +138,21 @@ services.AddPolling(p => {
 });
 ```
 
-> **Note:** `MaxBatch` bounds both a fetch response and the live look-ahead queue, excluding in-flight handlers (bounded by `MaxConcurrency`). An oversized response is rejected before any returned row is buffered. At capacity, earlier items are kept; backing-store reads must continue to expose deferred rows. Treat `RescheduleAsync` as a hint only after the new occurrence has been persisted.
+Set `Capacity` to opt into combined admission control. The scheduler reserves
+`min(MaxBatch, Capacity - pending - active)` rows before invoking Fetch. Apply that
+limit in the read-only source query, ordered by due time with a stable key tie-break;
+never advance a cursor over rejected rows. A full page (including duplicates)
+does not prove absence. Overlapping keys use their existing slots; claim only at
+dispatch and durably retire successful items before returning. A blocked key can
+occupy a short page until it is claimed or completed; exclude leased records
+in the query. Full queues keep admitted rows, including future work: choose a
+short look-ahead and invalidate changed rows explicitly. Saturation defers reads
+until completion, wake or the refresh timer. Inspect `GetStatus(name).Admission`
+for reserved slots, pending/active, limit, deferred polls, oldest pending age and heap.
+This limits item count, not bytes: use lightweight bounded projections and fetch
+large bodies only after claim. No exactly-once or payload sizing guarantee is implied.
+
+> **Default (Capacity unset):** `MaxBatch` bounds both a fetch response and the live look-ahead queue, excluding in-flight handlers (bounded by `MaxConcurrency`). An oversized response is rejected before any returned row is buffered. At capacity, earlier items are kept; backing-store reads must continue to expose deferred rows. Treat `RescheduleAsync` as a hint only after the new occurrence has been persisted.
 >
 > Use an atomic, ownership-checked claim before side effects. The heap and recent-completion cache are in memory and cannot guarantee exactly-once processing across workers, lease loss, or restart.
 
@@ -149,6 +163,12 @@ The example is illustrative: incrementing a record version alone does not acquir
 ## Runtime Control & Wake Sources
 
 `IPollingControl` and `IItemPollingControl` allow runtime inspection and control:
+
+`PollerStatus.Items` is null for tick pollers. Item pollers report logical
+`PendingCount` and `InflightCount` together, including zero counts when empty
+and when no combined capacity limit is configured. The optional `Admission`
+snapshot adds bounded-capacity diagnostics, including physical `HeapEntries`,
+which can exceed the logical pending count due to stale heap entries.
 
 * `Wake(name)` / `WakeAt(name, at)` — Wakes a sleeping poller immediately or no later than `at`.
 * `Pause(name)` / `Resume(name)` — Allows active ticks/items to finish, prevents subsequent ticks until resumed, and keeps leadership renewal running while paused.
