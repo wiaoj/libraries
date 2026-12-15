@@ -30,12 +30,16 @@ internal sealed class WebhookPipelineRunner : IWebhookDeliveryPipeline {
     /// <param name="deliverer">The terminal deliverer invoked after all middleware has run.</param>
     /// <param name="timeProvider">The time provider used for measuring pipeline execution duration and recording attempt timestamps.</param>
     /// <param name="logger">The logger instance.</param>
-    /// <param name="oauth">Optional host-owned authorization profiles.</param>
     public WebhookPipelineRunner(
         IReadOnlyList<IWebhookMiddleware> middleware,
         IWebhookDeliverer deliverer,
         TimeProvider timeProvider,
-        ILogger<WebhookPipelineRunner> logger, WebhookOAuth? oauth = null) {
+        ILogger<WebhookPipelineRunner> logger)
+        : this(middleware, deliverer, timeProvider, logger, NoWebhookAuthorization.Instance) { }
+
+    public WebhookPipelineRunner(
+        IReadOnlyList<IWebhookMiddleware> middleware, IWebhookDeliverer deliverer,
+        TimeProvider timeProvider, ILogger<WebhookPipelineRunner> logger, IWebhookAuthorizationPreparation authorization) {
         Preca.ThrowIfNull(middleware);
         Preca.ThrowIfNull(deliverer);
         Preca.ThrowIfNull(timeProvider);
@@ -44,7 +48,7 @@ internal sealed class WebhookPipelineRunner : IWebhookDeliveryPipeline {
         this._tracksIdempotency = middleware.Any(static item => item is IdempotencyMiddleware);
         this._timeProvider = timeProvider;
         this._logger = logger;
-        this._pipeline = BuildPipeline(middleware, deliverer, oauth);
+        this._pipeline = BuildPipeline(middleware, deliverer, authorization);
     }
 
     /// <summary>
@@ -141,21 +145,19 @@ internal sealed class WebhookPipelineRunner : IWebhookDeliveryPipeline {
         error is not (OutOfMemoryException or AccessViolationException)
         && !(error is OperationCanceledException && token.IsCancellationRequested);
 
-    private static WebhookDelegate BuildPipeline(IReadOnlyList<IWebhookMiddleware> middleware, IWebhookDeliverer deliverer, WebhookOAuth? oauth) {
+    private static WebhookDelegate BuildPipeline(IReadOnlyList<IWebhookMiddleware> middleware, IWebhookDeliverer deliverer, IWebhookAuthorizationPreparation authorization) {
         WebhookDelegate terminal = async (ctx, ct) => {
-            BearerLease? bearer = null;
-            if(oauth?.RequiresAuthorization(ctx.Endpoint.Id) == true) {
-                if(deliverer is not HttpWebhookDeliverer http || http.HasConflictingDefaults) {
-                    ctx.SetResult(WebhookOAuth.Invalid());
-                    return;
-                }
-                var prepared = await oauth.PrepareAsync(ctx, ct).ConfigureAwait(false);
-                ct.ThrowIfCancellationRequested();
-                if(prepared.Lease is null) {
-                    ctx.SetResult(prepared.Failure ?? WebhookOAuth.Invalid());
-                    return;
-                }
-                bearer = prepared.Lease;
+            Preparation prepared = await authorization.PrepareAsync(ctx, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            IAuthorizedWebhookTransport? transport = deliverer as IAuthorizedWebhookTransport;
+            if(prepared.Failure is { } failure) {
+                ctx.SetResult(failure);
+                return;
+            }
+            if(!prepared.Lease.Permits(ctx.TargetUrl)
+                || (prepared.Lease.IsAuthenticated && transport?.AcceptsAuthorization != true)) {
+                ctx.SetResult(Preparation.InvalidTransport);
+                return;
             }
             IdempotencyDeliveryBoundary? boundary = IdempotencyDeliveryBoundary.Get(ctx);
             if(boundary is not null) {
@@ -165,8 +167,8 @@ internal sealed class WebhookPipelineRunner : IWebhookDeliveryPipeline {
 
             WebhookDeliveryResult result;
             try {
-                result = bearer is null ? await deliverer.DeliverAsync(ctx, ct)
-                    : await ((HttpWebhookDeliverer)deliverer).DispatchAsync(ctx, bearer, ct);
+                result = transport is null ? await deliverer.DeliverAsync(ctx, ct)
+                    : await transport.DispatchAsync(ctx, prepared.Lease, ct);
             }
             catch(Exception error) when(boundary?.Protected == true && IsNonFatalDispatchFailure(error, ct)) {
                 result = IdempotencyDeliveryBoundary.Unknown();

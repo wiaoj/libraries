@@ -18,8 +18,8 @@ namespace Wiaoj.Webhooks.Internal;
 /// <see cref="HttpResponseMessage"/> (including status codes, bounded body inspection, and <c>Retry-After</c> headers)
 /// into a strongly-typed <see cref="WebhookDeliveryResult"/>.
 /// </remarks>
-internal sealed class HttpWebhookDeliverer : IWebhookDeliverer {
-    private readonly WebhookOAuth? _oauth;
+internal sealed class HttpWebhookDeliverer : IWebhookDeliverer, IAuthorizedWebhookTransport {
+    private readonly IWebhookAuthorizationPreparation _authorization;
     private readonly HttpWebhookSender _sender;
     private readonly WebhookSecurityOptions _securityOptions;
     private readonly TimeProvider _timeProvider;
@@ -33,13 +33,16 @@ internal sealed class HttpWebhookDeliverer : IWebhookDeliverer {
     /// <param name="timeProvider">The time provider used for timestamp and date calculations.</param>
     /// <param name="logger">The logger instance.</param>
     /// <exception cref="ArgumentNullException">Thrown when any required parameter is <see langword="null"/>.</exception>
-    /// <param name="oauth">Optional authorization bindings.</param>
     public HttpWebhookDeliverer(
         HttpWebhookSender sender,
         IOptions<WebhookSecurityOptions> securityOptions,
         TimeProvider timeProvider,
-        ILogger<HttpWebhookDeliverer> logger, WebhookOAuth? oauth = null) {
-        this._oauth = oauth;
+        ILogger<HttpWebhookDeliverer> logger)
+        : this(sender, securityOptions, timeProvider, logger, NoWebhookAuthorization.Instance) { }
+
+    public HttpWebhookDeliverer(HttpWebhookSender sender, IOptions<WebhookSecurityOptions> securityOptions,
+        TimeProvider timeProvider, ILogger<HttpWebhookDeliverer> logger, IWebhookAuthorizationPreparation authorization) {
+        this._authorization = authorization;
         Preca.ThrowIfNull(sender);
         Preca.ThrowIfNull(securityOptions);
         Preca.ThrowIfNull(timeProvider);
@@ -51,19 +54,20 @@ internal sealed class HttpWebhookDeliverer : IWebhookDeliverer {
         this._logger = logger;
     }
 
-    internal bool HasConflictingDefaults => this._sender.HasConflictingDefaults;
+    public bool AcceptsAuthorization => !this._sender.HasConflictingDefaults;
 
-    /// <inheritdoc/>
-    public Task<WebhookDeliveryResult> DeliverAsync(WebhookDeliveryContext context, CancellationToken cancellationToken = default) {
+    public async Task<WebhookDeliveryResult> DeliverAsync(WebhookDeliveryContext context, CancellationToken cancellationToken = default) {
         Preca.ThrowIfNull(context);
-        if(this._oauth?.RequiresAuthorization(context.Endpoint.Id) == true)
-            return Task.FromResult(WebhookOAuth.Invalid("OAuth delivery requires the webhook pipeline."));
-        return this.DispatchAsync(context, null, cancellationToken);
+        Preparation prepared = await this._authorization.PrepareAsync(context, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        if(prepared.Failure is { } failure) return failure;
+        return await this.DispatchAsync(context, prepared.Lease, cancellationToken).ConfigureAwait(false);
     }
 
-    internal async Task<WebhookDeliveryResult> DispatchAsync(WebhookDeliveryContext context, BearerLease? bearer,
+    public async Task<WebhookDeliveryResult> DispatchAsync(WebhookDeliveryContext context, PreparedRequestAuthorization authorization,
         CancellationToken cancellationToken) {
-
+        if(!authorization.Permits(context.TargetUrl) || (authorization.IsAuthenticated && !this.AcceptsAuthorization))
+            return Preparation.InvalidTransport;
         IReadOnlyDictionary<string, string> headers = context.GetHeaders();
 
         try {
@@ -71,10 +75,10 @@ internal sealed class HttpWebhookDeliverer : IWebhookDeliverer {
                 context.TargetUrl,
                 context.Utf8Payload,
                 headers,
-                cancellationToken, bearer).ConfigureAwait(false);
+                cancellationToken, authorization).ConfigureAwait(false);
 
-            bearer?.Observe(response);
-            string responseBody = bearer is not null ? string.Empty : await ReadBoundedResponseBodyAsync(
+            authorization.Observe(response);
+            string responseBody = authorization.IsAuthenticated ? string.Empty : await ReadBoundedResponseBodyAsync(
                 response.Content,
                 this._securityOptions.MaxResponseBodyBytes,
                 cancellationToken).ConfigureAwait(false);
@@ -95,7 +99,7 @@ internal sealed class HttpWebhookDeliverer : IWebhookDeliverer {
             this._logger.LogHttpRequestTimedOut(context.TargetUrl, context.Endpoint.Id);
             return WebhookDeliveryResult.Timeout($"Request to '{context.TargetUrl}' timed out.");
         }
-        catch(Exception ex) when(bearer is not null && ex is not (OutOfMemoryException or AccessViolationException)) {
+        catch(Exception ex) when(authorization.IsAuthenticated && ex is not (OutOfMemoryException or AccessViolationException)) {
             cancellationToken.ThrowIfCancellationRequested();
             if(ex.TryGetSsrfRefusal(out _)) {
                 Activity.Current?.SetTag("webhook.ssrf_blocked", true);

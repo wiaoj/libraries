@@ -29,7 +29,7 @@ generation on rotation. Never put secrets in URLs, headers, jobs or logs.
 
 Unbound deliveries are unchanged. Bound endpoints require the HTTP pipeline,
 an exact HTTPS origin and no conflicting Authorization or Host header. Preparation
-runs after middleware admission, before marking dispatch started. The separate
+runs after middleware admission, before marking dispatch started. The same preparation stage runs for every delivery; unbound endpoints return an explicit no-credential result. Only the HTTP request gets the prepared authorization, not the signing middleware or delivery context. The separate
 issuer client uses client_secret_basic, client_credentials, public HTTPS only,
 no redirects, proxy or cookies, a 10 s timeout and a 16 KiB response limit.
 Do not add automatic retries, credential logging or redirect handlers.

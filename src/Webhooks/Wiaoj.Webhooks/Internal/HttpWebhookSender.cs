@@ -44,11 +44,15 @@ internal sealed class HttpWebhookSender {
     /// <param name="headers">Custom HTTP headers to include in the request.</param>
     /// <param name="cancellationToken">A token to observe for cancellation requests.</param>
     /// <returns>The raw <see cref="HttpResponseMessage"/> returned by the target.</returns>
-    /// <param name="bearer">Ephemeral authorization for this request only.</param>
-    public async Task<HttpResponseMessage> SendAsync(Uri targetUrl,
+
+    public Task<HttpResponseMessage> SendAsync(Uri targetUrl,
                                                      ReadOnlyMemory<byte> payload,
                                                      IReadOnlyDictionary<string, string> headers,
-                                                     CancellationToken cancellationToken, BearerLease? bearer = null) {
+                                                     CancellationToken cancellationToken) =>
+        this.SendAsync(targetUrl, payload, headers, cancellationToken, PreparedRequestAuthorization.None);
+
+    internal async Task<HttpResponseMessage> SendAsync(Uri targetUrl, ReadOnlyMemory<byte> payload,
+        IReadOnlyDictionary<string, string> headers, CancellationToken cancellationToken, PreparedRequestAuthorization authorization) {
         Preca.ThrowIfNull(targetUrl);
         Preca.ThrowIfNull(headers);
 
@@ -69,7 +73,7 @@ internal sealed class HttpWebhookSender {
             request.Headers.TryAddWithoutValidation(header.Key, header.Value);
         }
 
-        bearer?.Attach(request);
+        authorization.Attach(request);
         long startTimestamp = Stopwatch.GetTimestamp();
         try {
             // 🌟 ResponseHeadersRead: Yanıtın devasa gövdesini beklemeden başlıklar geldiği an döner!
@@ -92,7 +96,7 @@ internal sealed class HttpWebhookSender {
         }
         catch(Exception ex) {
             double durationMs = Stopwatch.GetElapsedTime(startTimestamp).TotalMilliseconds;
-            if(bearer is null) {
+            if(!authorization.IsAuthenticated) {
                 activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
                 activity?.AddException(ex);
             }
@@ -100,7 +104,7 @@ internal sealed class HttpWebhookSender {
             throw;
         }
         finally {
-            if(bearer is not null) request.Headers.Authorization = null;
+            if(authorization.IsAuthenticated) request.Headers.Authorization = null;
         }
     }
 }

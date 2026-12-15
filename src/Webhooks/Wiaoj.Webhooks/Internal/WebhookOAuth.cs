@@ -22,11 +22,18 @@ internal sealed class ClientCredential(string id, string secret, long generation
     internal long Generation => generation;
 }
 
-internal sealed class BearerLease(string token, DateTimeOffset refreshAt, Action<BearerLease> invalidate) {
+internal sealed class BearerLease(string token, DateTimeOffset refreshAt, Action<BearerLease> invalidate, Func<BearerLease, Uri, bool> permits) : PreparedRequestAuthorization {
     internal DateTimeOffset RefreshAt => refreshAt;
-    internal void Attach(HttpRequestMessage request) => request.Headers.Authorization = new("Bearer", token);
+    internal override bool IsAuthenticated => true;
+    internal override bool Permits(Uri target) => permits(this, target);
+    internal override void Attach(HttpRequestMessage request) {
+        if(request.RequestUri is not { } target || !this.Permits(target)
+            || request.Headers.Contains("Authorization") || request.Headers.Contains("Host"))
+            throw new InvalidOperationException("Prepared request authorization no longer applies.");
+        request.Headers.Authorization = new("Bearer", token);
+    }
 
-    internal void Observe(HttpResponseMessage response) {
+    internal override void Observe(HttpResponseMessage response) {
         if(response.StatusCode != HttpStatusCode.Unauthorized) return;
         foreach(AuthenticationHeaderValue challenge in response.Headers.WwwAuthenticate) {
             if(!challenge.Scheme.Equals("Bearer", StringComparison.OrdinalIgnoreCase)
@@ -61,7 +68,7 @@ internal sealed class BearerLease(string token, DateTimeOffset refreshAt, Action
     }
 }
 
-internal sealed class WebhookOAuth {
+internal sealed class WebhookOAuth : IWebhookAuthorizationPreparation {
     private static readonly TimeSpan IssuerTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan IssuerConnectTimeout = TimeSpan.FromSeconds(5);
     private const int MaxIssuerResponseBytes = 16 * 1024;
@@ -77,6 +84,7 @@ internal sealed class WebhookOAuth {
     internal static void Register(IServiceCollection services) {
         if(services.Any(descriptor => descriptor.ServiceType == typeof(WebhookOAuth))) return;
         services.AddSingleton<WebhookOAuth>();
+        services.AddSingleton<IWebhookAuthorizationPreparation>(sp => sp.GetRequiredService<WebhookOAuth>());
         services.AddHttpClient(nameof(WebhookOAuth), client => {
             client.Timeout = IssuerTimeout;
             client.MaxResponseContentBufferSize = MaxIssuerResponseBytes;
@@ -91,8 +99,6 @@ internal sealed class WebhookOAuth {
         });
     }
 
-    internal bool RequiresAuthorization(WebhookEndpointId endpoint) => this._bindings.ContainsKey(endpoint);
-
     internal static WebhookDeliveryResult Invalid(string message = "Invalid webhook authorization configuration.") =>
         WebhookDeliveryResult.Permanent(message, PermanentFailureReason.SecurityValidationFailed);
 
@@ -100,12 +106,12 @@ internal sealed class WebhookOAuth {
         headers?.Keys.Any(name => name.Equals("Authorization", StringComparison.OrdinalIgnoreCase)
             || name.Equals("Host", StringComparison.OrdinalIgnoreCase)) == true;
 
-    internal async Task<Preparation> PrepareAsync(WebhookDeliveryContext context, CancellationToken ct) {
+    public async Task<Preparation> PrepareAsync(WebhookDeliveryContext context, CancellationToken ct) {
         ct.ThrowIfCancellationRequested();
-        if(!this._bindings.TryGetValue(context.Endpoint.Id, out string? name)
-            || string.IsNullOrWhiteSpace(name) || !this._slots.TryGetValue(name, out TokenSlot? slot)
+        if(!this._bindings.TryGetValue(context.Endpoint.Id, out string? name)) return Preparation.None;
+        if(string.IsNullOrWhiteSpace(name) || !this._slots.TryGetValue(name, out TokenSlot? slot)
             || !slot.Permits(context.TargetUrl) || HasConflict(context.Endpoint.CustomHeaders)
-            || HasConflict(context.GetHeaders())) return new(null, Invalid());
+            || HasConflict(context.GetHeaders())) return new(PreparedRequestAuthorization.None, Invalid());
 
         try {
             return await slot.AcquireAsync(ct).ConfigureAwait(false);
@@ -114,11 +120,6 @@ internal sealed class WebhookOAuth {
             ct.ThrowIfCancellationRequested();
             return Preparation.Unavailable;
         }
-    }
-
-    internal readonly record struct Preparation(BearerLease? Lease, WebhookDeliveryResult? Failure) {
-        internal static Preparation Unavailable => new(null, new WebhookDeliveryResult.TransientFailure(
-            "Webhook authorization temporarily unavailable.", TransientFailureReason.AuthorizationUnavailable));
     }
 
     // Fixed number of slots, one token and at most one active refresh per slot.
@@ -143,7 +144,7 @@ internal sealed class WebhookOAuth {
             Task<Preparation> flight;
             lock(this._gate) {
                 ct.ThrowIfCancellationRequested();
-                if(this.IsFresh(out BearerLease? cached)) return new(cached, null);
+                if(this.IsFresh(out BearerLease? cached)) return new(cached!, null);
                 if(this._flight is null or { IsCompleted: true }) this._flight = this.CheckAndRefreshAsync();
                 flight = this._flight;
             }
@@ -175,7 +176,7 @@ internal sealed class WebhookOAuth {
             }
             if(credential is null || string.IsNullOrWhiteSpace(credential.Id)
                 || string.IsNullOrWhiteSpace(credential.Secret) || credential.Generation < 0)
-                return new(null, Invalid("Invalid OAuth client credentials."));
+                return new(PreparedRequestAuthorization.None, Invalid("Invalid OAuth client credentials."));
 
             lock(this._gate) {
                 if(credential.Generation < this._generation) return Preparation.Unavailable;
@@ -184,9 +185,13 @@ internal sealed class WebhookOAuth {
                     this._cached = null;
                 }
                 this._checkedUntil = observedAt + CredentialRecheck;
-                if(this.IsFresh(out BearerLease? existing)) return new(existing, null);
+                if(this.IsFresh(out BearerLease? existing)) return new(existing!, null);
             }
             return await this.RefreshAsync(credential).ConfigureAwait(false);
+        }
+
+        private bool CanUse(BearerLease lease, Uri target) {
+            lock(this._gate) return this.Permits(target) && this.IsFresh(out BearerLease? current) && ReferenceEquals(current, lease);
         }
 
         private void Invalidate(BearerLease lease) {
@@ -211,7 +216,7 @@ internal sealed class WebhookOAuth {
                 using HttpResponseMessage response = await client.SendAsync(request, CancellationToken.None).ConfigureAwait(false);
                 int status = (int)response.StatusCode;
                 if(status is 408 or 429 or >= 500) return Preparation.Unavailable;
-                if(status != 200) return new(null, Invalid("OAuth issuer rejected the client or requested grant."));
+                if(status != 200) return new(PreparedRequestAuthorization.None, Invalid("OAuth issuer rejected the client or requested grant."));
 
                 using JsonDocument doc = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false));
                 JsonElement root = doc.RootElement;
@@ -221,23 +226,23 @@ internal sealed class WebhookOAuth {
                     || !root.TryGetProperty("access_token", out var access) || access.GetString() is not { Length: > 0 } token
                     || token.TrimEnd('=').Length == 0 || token.TrimEnd('=').Any(c => !char.IsAsciiLetterOrDigit(c) && !"-._~+/".Contains(c))
                     || !root.TryGetProperty("expires_in", out var seconds) || !seconds.TryGetInt32(out int ttl) || ttl <= 0)
-                    return new(null, Invalid("Invalid OAuth issuer response."));
+                    return new(PreparedRequestAuthorization.None, Invalid("Invalid OAuth issuer response."));
 
                 if(root.TryGetProperty("scope", out var granted) && profile.Scope is { } requested
                     && (granted.ValueKind != JsonValueKind.String || !requested.Split(' ', StringSplitOptions.RemoveEmptyEntries)
                         .All(granted.GetString()!.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal).Contains))) {
-                    return new(null, Invalid("OAuth issuer omitted required scopes."));
+                    return new(PreparedRequestAuthorization.None, Invalid("OAuth issuer omitted required scopes."));
                 }
 
                 DateTimeOffset refreshAt = started.AddSeconds(ttl - Math.Min(MaxEarlyRefreshSeconds, ttl * EarlyRefreshFraction));
                 lock(this._gate) {
                     if(credential.Generation != this._generation || refreshAt <= clock.GetUtcNow()) return Preparation.Unavailable;
-                    this._cached = new(token, refreshAt, this.Invalidate);
+                    this._cached = new(token, refreshAt, this.Invalidate, this.CanUse);
                     return new(this._cached, null);
                 }
             }
             catch(Exception ex) when(ex is JsonException or InvalidOperationException) {
-                return new(null, Invalid("Invalid OAuth issuer response."));
+                return new(PreparedRequestAuthorization.None, Invalid("Invalid OAuth issuer response."));
             }
             catch(Exception ex) when(ex is not (OutOfMemoryException or AccessViolationException)) {
                 return Preparation.Unavailable;

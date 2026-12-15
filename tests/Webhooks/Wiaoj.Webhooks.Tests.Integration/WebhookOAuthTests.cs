@@ -310,6 +310,53 @@ public sealed class WebhookOAuthTests : IAsyncLifetime {
         Assert.NotNull(host.GetRequiredService<IWebhookDeliveryPipeline>());
     }
 
+    [Fact]
+    public async Task Same_pipeline_supports_legacy_custom_transport_but_never_sends_a_bound_endpoint_unauthenticated() {
+        var transport = new LegacyTransport();
+        var pipeline = new WebhookPipelineRunner([], transport, this._clock,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<WebhookPipelineRunner>.Instance,
+            this._host.GetRequiredService<IWebhookAuthorizationPreparation>());
+        Assert.True((await pipeline.RunAsync(this.Context("unbound"), this._ct)).IsSuccess);
+        Assert.False((await pipeline.RunAsync(this.Context(), this._ct)).IsSuccess);
+        Assert.Equal(1, transport.Calls);
+    }
+
+    [Fact]
+    public async Task Direct_http_deliverer_respects_the_same_authorization_contract() {
+        var transport = this._host.GetRequiredService<IWebhookDeliverer>();
+        // Direct delivery authenticates the request, but does not run the separate signing middleware.
+        var unsigned = await transport.DeliverAsync(this.Context(), this._ct);
+        Assert.Equal(PermanentFailureReason.DestinationRejected,
+            Assert.IsType<WebhookDeliveryResult.PermanentFailure>(unsigned).Reason);
+        Assert.Single(this._audiences);
+        Assert.Equal(0, this._handled);
+        Assert.False((await transport.DeliverAsync(this.Context(target: "https://other.invalid/hook"), this._ct)).IsSuccess);
+        Assert.Equal(1, this._calls);
+    }
+
+    [Fact]
+    public async Task Prepared_credential_cannot_be_attached_to_the_wrong_request_or_reused_after_expiry() {
+        var provider = this._host.GetRequiredService<IWebhookAuthorizationPreparation>();
+        var prepared = await provider.PrepareAsync(this.Context(), this._ct);
+        Assert.Null(prepared.Failure);
+        using var wrong = new HttpRequestMessage(HttpMethod.Post, "https://other.invalid/hook");
+        Assert.Throws<InvalidOperationException>(() => prepared.Lease.Attach(wrong));
+        Assert.Null(wrong.Headers.Authorization);
+
+        this._clock.Advance(TimeSpan.FromSeconds(110));
+        using var expired = new HttpRequestMessage(HttpMethod.Post, "https://receiver.invalid/hook");
+        Assert.Throws<InvalidOperationException>(() => prepared.Lease.Attach(expired));
+        Assert.Null(expired.Headers.Authorization);
+    }
+
+    private sealed class LegacyTransport : IWebhookDeliverer {
+        public int Calls { get; private set; }
+        public Task<WebhookDeliveryResult> DeliverAsync(WebhookDeliveryContext context, CancellationToken cancellationToken = default) {
+            this.Calls++;
+            return Task.FromResult(WebhookDeliveryResult.Success());
+        }
+    }
+
     private sealed class Capture : ILoggerProvider, ILogger {
         internal ConcurrentQueue<string> Messages { get; } = new();
         public ILogger CreateLogger(string categoryName) => this;
