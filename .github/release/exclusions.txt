@@ -23,7 +23,6 @@ src/DistributedCounter/Wiaoj.DistributedCounter.Testing/Wiaoj.DistributedCounter
 # Current filter gaps; this inventory does not decide future eligibility.
 src/BloomFilter/Wiaoj.BloomFilter.StackExchangeRedis/Wiaoj.BloomFilter.StackExchangeRedis.csproj
 src/Endpoints/Wiaoj.Endpoints/Wiaoj.Endpoints.csproj
-src/Idempotency/Wiaoj.Idempotency.StackExchangeRedis/Wiaoj.Idempotency.StackExchangeRedis.csproj
 src/Mediator/Wiaoj.Mediator/Wiaoj.Mediator.csproj
 src/Modulith/Wiaoj.Modulith.AspNetCore/Wiaoj.Modulith.AspNetCore.csproj
 src/Modulith/Wiaoj.Modulith/Wiaoj.Modulith.csproj
@@ -41,9 +40,6 @@ src/Webhooks/Wiaoj.Webhooks/Wiaoj.Webhooks.csproj
 
 # IDE-only assembly embedded in Wiaoj.Identifiers.Abstractions, not a standalone package.
 src/Identifiers/Wiaoj.Identifiers.CodeFixes/Wiaoj.Identifiers.CodeFixes.csproj
-
-# Pending approval for the breaking DistributedCounter driver package cutover.
-src/DistributedCounter/Wiaoj.DistributedCounter.StackExchangeRedis/Wiaoj.DistributedCounter.StackExchangeRedis.csproj
 
 # Standalone sketch verifier: not a shipping package.
 src/experiments/Sketches/CountMinSketch/Wiaoj.Experiments.CountMinSketch.csproj
