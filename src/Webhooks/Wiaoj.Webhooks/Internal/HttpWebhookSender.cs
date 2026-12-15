@@ -20,6 +20,8 @@ namespace Wiaoj.Webhooks.Internal;
 /// </remarks>
 internal sealed class HttpWebhookSender { 
     private readonly HttpClient _httpClient;
+    internal bool HasConflictingDefaults => this._httpClient.DefaultRequestHeaders.Contains("Authorization")
+        || this._httpClient.DefaultRequestHeaders.Contains("Host");
     private readonly ILogger<HttpWebhookSender> _logger;
 
     /// <summary>
@@ -42,10 +44,11 @@ internal sealed class HttpWebhookSender {
     /// <param name="headers">Custom HTTP headers to include in the request.</param>
     /// <param name="cancellationToken">A token to observe for cancellation requests.</param>
     /// <returns>The raw <see cref="HttpResponseMessage"/> returned by the target.</returns>
+    /// <param name="bearer">Ephemeral authorization for this request only.</param>
     public async Task<HttpResponseMessage> SendAsync(Uri targetUrl,
                                                      ReadOnlyMemory<byte> payload,
                                                      IReadOnlyDictionary<string, string> headers,
-                                                     CancellationToken cancellationToken) {
+                                                     CancellationToken cancellationToken, BearerLease? bearer = null) {
         Preca.ThrowIfNull(targetUrl);
         Preca.ThrowIfNull(headers);
 
@@ -66,6 +69,7 @@ internal sealed class HttpWebhookSender {
             request.Headers.TryAddWithoutValidation(header.Key, header.Value);
         }
 
+        bearer?.Attach(request);
         long startTimestamp = Stopwatch.GetTimestamp();
         try {
             // 🌟 ResponseHeadersRead: Yanıtın devasa gövdesini beklemeden başlıklar geldiği an döner!
@@ -88,9 +92,15 @@ internal sealed class HttpWebhookSender {
         }
         catch(Exception ex) {
             double durationMs = Stopwatch.GetElapsedTime(startTimestamp).TotalMilliseconds;
-            activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
-            activity?.AddException(ex);
+            if(bearer is null) {
+                activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
+                activity?.AddException(ex);
+            }
+            else activity?.SetStatus(ActivityStatusCode.Error);
             throw;
+        }
+        finally {
+            if(bearer is not null) request.Headers.Authorization = null;
         }
     }
 }

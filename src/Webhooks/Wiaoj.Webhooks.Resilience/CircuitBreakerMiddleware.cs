@@ -78,6 +78,7 @@ internal sealed class CircuitBreakerMiddleware : IWebhookMiddleware {
     /// the circuit of a healthy endpoint just because it is busy.
     /// </remarks>
     private static bool IsLocalDecision(TransientFailureReason reason) {
-        return reason is TransientFailureReason.RateLimitThrottled or TransientFailureReason.CircuitBreakerOpen;
+        return reason is TransientFailureReason.RateLimitThrottled or TransientFailureReason.CircuitBreakerOpen
+            or TransientFailureReason.AuthorizationUnavailable;
     }
 }
