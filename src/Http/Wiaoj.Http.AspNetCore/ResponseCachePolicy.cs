@@ -1,3 +1,5 @@
+using Wiaoj.Preconditions;
+
 namespace Wiaoj.Http.AspNetCore;
 
 /// <summary>Explicit cache metadata, independent of representation validators. Prepare once and reuse.</summary>
@@ -10,7 +12,10 @@ public sealed class ResponseCachePolicy {
     }
     public VaryList Vary {
         get => _vary;
-        init { ArgumentNullException.ThrowIfNull(value); _vary = value; }
+        init {
+            Preca.ThrowIfNull(value, static () => new ArgumentNullException(nameof(value)));
+            _vary = value;
+        }
     }
     internal string CacheControlHeader { get; private init; } = string.Empty;
 }
