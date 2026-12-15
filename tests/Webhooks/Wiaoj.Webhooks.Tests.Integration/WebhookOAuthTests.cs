@@ -108,18 +108,13 @@ public sealed class WebhookOAuthTests : IAsyncLifetime {
         services.AddLogging(b => b.SetMinimumLevel(LogLevel.Trace).AddProvider(this._logs));
         services.AddSingleton<ISecretProtector<WebhookSigningContext>>(this._protector);
         services.AddSingleton<TimeProvider>(this._clock);
-        services.AddWiaojWebhooks(w => w.UseInMemoryTransport().UseIdempotency().UseHmacSha256Signing()
-            .UseOAuthClientCredentials(oauth => {
-                foreach(string tenant in new[] { "a", "b" }) {
-                    oauth.BindEndpoint(new(tenant), tenant);
-                    oauth.AddProfile(new(tenant, new("https://issuer.invalid/token"), new("https://receiver.invalid"),
-                        _ => {
-                            Interlocked.Increment(ref this._vaultReads);
-                            if(this._vaultUnavailable) throw new InvalidOperationException(ClientSecret);
-                            return ValueTask.FromResult(new ClientCredential("client", ClientSecret, this._version));
-                        }, "push", tenant));
-                }
-                oauth.BindEndpoint(new("missing"), "missing");
+        services.AddWiaojWebhooks(w => OAuthConsumer.Configure(w.UseInMemoryTransport(),
+            new("https://issuer.invalid/token"), new("https://receiver.invalid"),
+            cancellationToken => {
+                cancellationToken.ThrowIfCancellationRequested();
+                Interlocked.Increment(ref this._vaultReads);
+                if(this._vaultUnavailable) throw new InvalidOperationException(ClientSecret);
+                return ValueTask.FromResult(new WebhookOAuthClientCredential("client", ClientSecret, this._version));
             }));
         // Synthetic transports only; the profile, endpoint bindings and provider use the normal builder.
         services.AddHttpClient(nameof(WebhookOAuth)).ConfigurePrimaryHttpMessageHandler(() => this._issuer.GetTestServer().CreateHandler());
@@ -363,6 +358,19 @@ public sealed class WebhookOAuthTests : IAsyncLifetime {
             this.Calls++;
             return Task.FromResult(WebhookDeliveryResult.Success());
         }
+    }
+
+    [Theory]
+    [InlineData("http://issuer.invalid/token", "https://receiver.invalid", "tokenEndpoint")]
+    [InlineData("https://issuer.invalid/token#fragment", "https://receiver.invalid", "tokenEndpoint")]
+    [InlineData("https://issuer.invalid/token", "https://receiver.invalid/hook", "receiverOrigin")]
+    [InlineData("https://issuer.invalid/token", "https://receiver.invalid/?q=x", "receiverOrigin")]
+    [InlineData("https://issuer.invalid/token", "https://user@receiver.invalid", "receiverOrigin")]
+    public void Consumer_rejects_invalid_profile_uris_at_registration(string issuer, string receiver, string parameter) {
+        var services = new ServiceCollection();
+        var builder = services.AddWiaojWebhooks();
+        Assert.Throws<ArgumentException>(parameter, () =>
+            OAuthConsumer.Configure(builder, new(issuer), new(receiver), _ => throw new InvalidOperationException()));
     }
 
     private sealed class Capture : ILoggerProvider, ILogger {

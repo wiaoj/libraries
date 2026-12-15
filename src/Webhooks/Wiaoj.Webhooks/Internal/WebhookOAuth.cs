@@ -8,21 +8,7 @@ using DnsResolver = Wiaoj.Net.DnsResolver;
 
 namespace Wiaoj.Webhooks.Internal;
 
-// Host contracts remain internal pending validation with a first receiver (#506).
-// Endpoint IDs are host-global. A profile belongs to one tenant and one immutable
-// issuer, origin and scope tuple. Never select credentials from a job payload.
-internal sealed record OAuthBinding(WebhookEndpointId Endpoint, string Profile);
-internal sealed record OAuthProfile(string Name, Uri Issuer, Uri Origin,
-    Func<CancellationToken, ValueTask<ClientCredential>> Resolve,
-    string? Scope = null, string? Audience = null, string? Resource = null);
-
-internal sealed class ClientCredential(string id, string secret, long generation) {
-    internal string Id => id;
-    internal string Secret => secret;
-    internal long Generation => generation;
-}
-
-internal sealed class BearerLease(string token, DateTimeOffset refreshAt, Action<BearerLease> invalidate, Func<BearerLease, Uri, bool> permits) : PreparedRequestAuthorization {
+internal sealed record OAuthBinding(WebhookEndpointId Endpoint, string Profile);internal sealed class BearerLease(string token, DateTimeOffset refreshAt, Action<BearerLease> invalidate, Func<BearerLease, Uri, bool> permits) : PreparedRequestAuthorization {
     internal DateTimeOffset RefreshAt => refreshAt;
     internal override bool IsAuthenticated => true;
     internal override bool Permits(Uri target) => permits(this, target);
@@ -75,7 +61,7 @@ internal sealed class WebhookOAuth : IWebhookAuthorizationPreparation {
     private readonly Dictionary<WebhookEndpointId, string> _bindings;
     private readonly Dictionary<string, TokenSlot> _slots;
 
-    public WebhookOAuth(IEnumerable<OAuthBinding> bindings, IEnumerable<OAuthProfile> profiles,
+    public WebhookOAuth(IEnumerable<OAuthBinding> bindings, IEnumerable<WebhookOAuthProfile> profiles,
         IHttpClientFactory clients, TimeProvider clock) {
         this._bindings = bindings.ToDictionary(b => b.Endpoint, b => b.Profile);
         this._slots = profiles.ToDictionary(p => p.Name, p => new TokenSlot(p, clients, clock), StringComparer.Ordinal);
@@ -125,7 +111,7 @@ internal sealed class WebhookOAuth : IWebhookAuthorizationPreparation {
     }
 
     // Fixed number of slots, one token and at most one active refresh per slot.
-    private sealed class TokenSlot(OAuthProfile profile, IHttpClientFactory clients, TimeProvider clock) {
+    private sealed class TokenSlot(WebhookOAuthProfile profile, IHttpClientFactory clients, TimeProvider clock) {
         private readonly Lock _gate = new();
         private long _generation = -1;
         private static readonly TimeSpan CredentialLookupTimeout = TimeSpan.FromSeconds(10);
@@ -169,7 +155,7 @@ internal sealed class WebhookOAuth : IWebhookAuthorizationPreparation {
             DateTimeOffset observedAt = clock.GetUtcNow();
             using CancellationTokenSource deadline = new();
             deadline.CancelAfter(CredentialLookupTimeout);
-            ClientCredential credential;
+            WebhookOAuthClientCredential credential;
             try {
                 credential = await profile.Resolve(deadline.Token).AsTask().WaitAsync(deadline.Token).ConfigureAwait(false);
             }
@@ -202,7 +188,7 @@ internal sealed class WebhookOAuth : IWebhookAuthorizationPreparation {
             }
         }
 
-        private async Task<Preparation> RefreshAsync(ClientCredential credential) {
+        private async Task<Preparation> RefreshAsync(WebhookOAuthClientCredential credential) {
             try {
                 using HttpClient client = clients.CreateClient(nameof(WebhookOAuth));
                 using HttpRequestMessage request = new(HttpMethod.Post, profile.Issuer);

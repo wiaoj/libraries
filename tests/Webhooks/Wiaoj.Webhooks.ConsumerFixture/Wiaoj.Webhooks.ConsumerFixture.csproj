@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <IsTestProject>false</IsTestProject>
+        <OutputType>Library</OutputType>
+        <UseMicrosoftTestingPlatformRunner>false</UseMicrosoftTestingPlatformRunner>
+    </PropertyGroup>
+    <ItemGroup>
+        <ProjectReference Include="../../../src/Webhooks/Wiaoj.Webhooks/Wiaoj.Webhooks.csproj" />
+    </ItemGroup>
+</Project>

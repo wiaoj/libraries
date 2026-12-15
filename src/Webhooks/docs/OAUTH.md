@@ -1,18 +1,22 @@
 # OAuth and webhook delivery
 
-## Internal outbound adapter (#506)
+## Outbound client credentials
 
-The registration types are internal, not a released host API. Before exposing
-them confirm the first receiver's grant, scope, audience/resource, expiry
-and rotation requirements. See WebhookOAuthTests for an executable example.
+Configure this option on the existing webhook builder. The example and external
+consumer fixture use the public API; the HTTP transport and token cache remain
+internal. This implementation supports client_secret_basic only. It does not
+discover endpoints or implement client_secret_post, private_key_jwt, mutual-TLS
+client authentication, delegated flows or claim mapping. Tests exercise a
+synthetic issuer and receiver, not a production provider.
 
 ```csharp
 services.AddWiaojWebhooks(w => w.UseHmacSha256Signing()
     .UseOAuthClientCredentials(oauth => {
         oauth.AddProfile(new("tenant-a/orders",
             new Uri("https://issuer.example/token"), new Uri("https://receiver.example"),
-            ct => vault.ResolveClientAsync("tenant-a/orders", ct),
-            Scope: "orders.push", Audience: "orders"));
+            ct => vault.ResolveClientAsync("tenant-a/orders", ct)) {
+                Scope = "orders.push", Audience = "orders"
+            });
         oauth.BindEndpoint(endpointId, "tenant-a/orders");
     }));
 ```
@@ -49,7 +53,7 @@ circuit penalties. Rejected grants and malformed tokens fail permanently. Receiv
 bodies are omitted. Only a 401 Bearer invalid_token evicts the matching lease
 for future attempts; no automatic POST replay. Status 401 remains a permanent
 receiver rejection under the existing health policy; review whether to treat
-invalid_token differently when the first receiver contract is known.
+invalid_token differently when integrating a real receiver.
 
 ## Inbound ASP.NET Core
 
