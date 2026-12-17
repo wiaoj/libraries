@@ -1,4 +1,4 @@
-﻿using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using System.Collections.Concurrent;
 using Wiaoj.Concurrency;
@@ -88,64 +88,29 @@ public sealed class TokenBucketRateLimiter : IRateLimitAlgorithm {
         RateLimitDecision decision = this._state.CompareAndSwap(
             key,
             (cost, capacity: this._capacity, refillPerSec: this._refillPerSecond, now),
-            static (current, state) => {
-                if(current is null) {
-                    BucketState initial = new(state.capacity - state.cost, state.now);
-                    return (initial, RateLimitDecision.Allowed((long)initial.Tokens), true);
-                }
-                 
-                BucketState existing = current.Value;
-                double elapsed = Math.Max(0, (state.now - existing.LastRefill).TotalSeconds);
-                double refilled = Math.Min(state.capacity, existing.Tokens + (elapsed * state.refillPerSec));
-                 
-                if(refilled < state.cost) {
-                    double deficit = state.cost - refilled;
-                    TimeSpan retryAfter = TimeSpan.FromSeconds(deficit / state.refillPerSec);
-                    return (default, RateLimitDecision.Denied(retryAfter, remaining: (long)refilled), false);
-                }
-                 
-                BucketState next = new(refilled - state.cost, state.now);
-                return (next, RateLimitDecision.Allowed((long)next.Tokens), true);
-            },
+            static (current, state) => Charge(current, state.cost, state.capacity, state.refillPerSec, state.now),
             fallbackDenied,
             cancellationToken);
 
         RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, decision);
         return ValueTask.FromResult(decision);
+    }
 
-        //while(!cancellationToken.IsCancellationRequested) {
-        //    if(!this._state.TryGetValue(key, out BucketState current)) {
-        //        BucketState initialState = new(this._capacity - cost, now);
-        //        if(this._state.TryAdd(key, initialState)) {
-        //            RateLimitDecision firstAllowed = RateLimitDecision.Allowed((long)initialState.Tokens);
-        //            RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, firstAllowed);
-        //            return ValueTask.FromResult(firstAllowed);
-        //        }
+    internal static (BucketState Next, RateLimitDecision Decision, bool Update) Charge(
+        BucketState? current, int cost, int capacity, double refillPerSecond, MonotonicTimestamp now) {
+        double tokens = capacity;
+        if(current is { } existing) {
+            double elapsed = Math.Max(0, (now - existing.LastRefill).TotalSeconds);
+            tokens = Math.Min(capacity, existing.Tokens + (elapsed * refillPerSecond));
+        }
 
-        //        continue;
-        //    }
+        if(tokens < cost) {
+            TimeSpan retryAfter = TimeSpan.FromSeconds((cost - tokens) / refillPerSecond);
+            return (default, RateLimitDecision.Denied(retryAfter, (long)tokens), false);
+        }
 
-        //    double elapsedSeconds = Math.Max(0, (now - current.LastRefill).TotalSeconds);
-        //    double refilled = Math.Min(this._capacity, current.Tokens + (elapsedSeconds * this._refillPerSecond));
-
-        //    if(refilled < cost) {
-        //        double deficit = cost - refilled;
-        //        TimeSpan retryAfter = TimeSpan.FromSeconds(deficit / this._refillPerSecond);
-        //        RateLimitDecision deniedDecision = RateLimitDecision.Denied(retryAfter, remaining: (long)refilled);
-        //        RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, deniedDecision);
-        //        return ValueTask.FromResult(deniedDecision);
-        //    }
-
-        //    BucketState nextState = new(refilled - cost, now);
-
-        //    if(this._state.TryUpdate(key, nextState, current)) {
-        //        RateLimitDecision allowedDecision = RateLimitDecision.Allowed((long)nextState.Tokens);
-        //        RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, allowedDecision);
-        //        return ValueTask.FromResult(allowedDecision);
-        //    }
-        //}
-
-        //return ValueTask.FromResult(RateLimitDecision.Denied(this._window, remaining: 0));
+        BucketState next = new(tokens - cost, now);
+        return (next, RateLimitDecision.Allowed((long)next.Tokens), true);
     }
 
     /// <summary>
@@ -155,5 +120,5 @@ public sealed class TokenBucketRateLimiter : IRateLimitAlgorithm {
         this._state.Clear();
     }
 
-    private readonly record struct BucketState(double Tokens, MonotonicTimestamp LastRefill);
+    internal readonly record struct BucketState(double Tokens, MonotonicTimestamp LastRefill);
 }

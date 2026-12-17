@@ -1,5 +1,37 @@
 # Rate limiting samples
 
+## Typed partitions
+
+Run the local consumer from the repository root. It prints True, False, True
+for user 1 in tenants A, A, B. This mode needs no server or external storage.
+
+```powershell
+dotnet run --project samples/Wiaoj.Samples.RateLimiting -c Release --no-launch-profile -- --partitions
+$env:DOTNET_TieredCompilation = "0"
+dotnet samples/Wiaoj.Samples.RateLimiting/bin/Release/net11.0/Wiaoj.Samples.RateLimiting.dll --measure-partitions
+```
+
+The measurement mode uses a frozen clock, one thread, 20,000 warmup calls and
+100,000 measured successful calls per depth with integer selectors. Medians
+from three processes on Windows x64, .NET 11, Ryzen 5 7500F follow.
+
+| Levels below root | ns/call | Additional ns | Allocated B/call |
+| --- | ---: | ---: | ---: |
+| 0 | 108 | — | 0 |
+| 1 | 468 | 360 | 216 |
+| 2 | 777 | 309 | 400 |
+| 3 | 1,098 | 321 | 584 |
+
+The churn probe submitted 32,768 distinct device paths with caps of 16 tenants,
+512 users and 4,096 devices. It admitted 4,096 and allocated 19,932,784 bytes.
+At peak occupancy the managed heap grew by about 1,341,136 bytes. After advancing
+one full window, pruning all 4,624 entries took 1.389 ms and the heap remained
+about 262,096 bytes above baseline, including reusable dictionary storage.
+These are local smoke measurements. Heap deltas use forced collections and
+include process noise. They do not measure peak RSS or contention.
+
+## Redis tenant quota
+
 The default mode illustrates basic policies. The optional tenant quota mode is a strict composition example, not a production service. Use a disposable Redis and bind both sample processes to loopback:
 
     docker run --rm -p 127.0.0.1:6389:6379 redis:7-alpine

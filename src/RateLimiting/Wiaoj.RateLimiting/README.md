@@ -14,6 +14,83 @@ dotnet add package Wiaoj.RateLimiting
 
 ---
 
+## Typed requests and nested partitions
+
+Use a named partitioned policy when a quota covers several parts of a request.
+This first implementation uses local token buckets. Each service provider has
+its own state. Every call to the same keyed singleton shares the root bucket.
+
+```csharp
+using Microsoft.Extensions.DependencyInjection;
+using Wiaoj.RateLimiting;
+
+ServiceCollection services = new();
+services.AddWiaojRateLimiting(rl => rl.AddPartitionedPolicy<Request>("catalog", root => {
+    TimeSpan minute = TimeSpan.FromMinutes(1);
+    root.UseTokenBucket(100_000, minute);
+    root.PartitionBy(x => x.TenantId, tenant => {
+        tenant.UseTokenBucket(1_000, minute, maxKeys: 500);
+        tenant.PartitionBy(x => x.UserId).UseTokenBucket(100, minute, maxKeys: 10_000);
+    });
+    root.PartitionBy(x => (x.CatalogId, x.Locale)).UseTokenBucket(500, minute);
+}));
+
+using ServiceProvider provider = services.BuildServiceProvider(validateScopes: true);
+var limiter = provider.GetRequiredKeyedService<IPartitionedRateLimiter<Request>>("catalog");
+RateLimitDecision decision = await limiter.TryAcquireAsync(new Request("A", 1, 42, "tr"));
+
+record Request(string TenantId, int UserId, int CatalogId, string Locale);
+```
+
+User 1 has separate buckets in A and B. The catalog/locale rule spans tenants.
+Move the user rule directly under the root to share a user's quota across tenants.
+For a single shared quota, call only `root.UseTokenBucket(...)`. Structural
+nodes may omit the bucket. Every leaf requires one and each scope allows at most one.
+
+### Registration and charging
+
+- The DI identity is the request type and ordinal policy name. Duplicate pairs
+  throw. Existing `AddPolicy<TPolicy>` markers and named policies remain separate.
+- The ordinary callback validates and seals the tree at registration. Fluent
+  `AddPartitionedPolicy<Request>("catalog").UseTokenBucket(...)` seals on first
+  resolution. The provider callback `(sp, root) => root.UseTokenBucket(sp.GetRequiredService<Limits>().Capacity, minute)`
+  runs and validates at singleton activation. Resolve only singleton dependencies
+  there. Pass per-request data through `Request`. Enable DI scope validation.
+- Selectors must be thread-safe. The limiter resolves every key before charging.
+  Missing or invalid data throws without spending quota. Ancestors charge first,
+  followed by sibling subtrees in declaration order. The first denial stops
+  charging and earlier charges stand, including on cancellation. Success reports
+  the smallest remaining balance. Separate scopes do not form an atomic transaction.
+
+### Identity and limits
+
+Names and string components are nonblank, strictly valid UTF-8, up to 256 bytes
+each. They preserve case, whitespace and Unicode composition. Apply domain
+normalization in the selector if needed. Selectors accept `string`, `int`, `long`,
+`Guid` and two-element value tuples of these scalars. The tree permits eight
+partition levels below the root and 64 scopes including the root.
+
+The stable storage namespace is the explicit policy name. Keep names unique
+across schemas and version them when changing selectors or declaration order.
+The v1 root is uppercase hex SHA-256 of UTF-8 `rl1:` followed by the name.
+Each child hashes the 64 ASCII bytes of its parent's hex digest, one byte
+for its preorder index (root 0), one byte for arity (1 or 2), then each
+type-tagged scalar. Tags 1–4 encode UTF-8 with a two-byte byte count, signed
+32-bit integer, signed 64-bit integer and 16-byte GUID respectively. All
+multi-byte fields use big-endian order. This makes paths reproducible across
+processes without depending on assembly names or local hash codes.
+
+Each bucket rule tracks up to `maxKeys` distinct full paths across all parents
+(default 4,096, root always one). The policy bound is the sum of those limits,
+14,597 buckets in this example. Structural nodes retain no keys. At capacity
+an unseen path is denied with a retry estimate until the oldest bucket is safe
+to remove. Live paths can still spend. Each acquisition reclaims at most one
+idle entry per visited rule after a full refill window since the last successful
+charge. Call `limiter.PruneIdle()` to drain all eligible entries during quiet
+periods. Cleanup and charging share a per-rule lock. No timer is required.
+Metrics report decisions by configured policy and count `pruned` and `saturated`
+events under `rate_limit.partition.events`. Selector values stay out of telemetry.
+
 ## Included Algorithms
 
 ### 1. `FixedWindowRateLimiter` (Distributed / Storage-Backed)

@@ -4,6 +4,16 @@ using Wiaoj.DistributedCounter;
 using Wiaoj.RateLimiting;
 using Wiaoj.RateLimiting.AspNetCore;
 
+if(args.FirstOrDefault() == "--measure-partitions") {
+    await PartitionMeasurements.RunAsync();
+    return;
+}
+
+if(args.FirstOrDefault() == "--partitions") {
+    await PartitionSample.RunAsync();
+    return;
+}
+
 if(args.FirstOrDefault() == "--tenant-quota") {
     WebApplicationBuilder quotaBuilder = WebApplication.CreateBuilder(args[1..]);
     string redis = quotaBuilder.Configuration["TenantQuota:Redis"]

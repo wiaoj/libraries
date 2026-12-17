@@ -37,6 +37,17 @@ internal static class RateLimitingMetrics {
         unit: "{decision}",
         description: "Rate limit decisions allowed without a confirmed counter result.");
 
+    private static readonly Counter<long> PartitionEvents = Meter.CreateCounter<long>("rate_limit.partition.events");
+
+    public static void RecordPartitions(int removed, bool saturated) {
+        if(removed > 0) {
+            PartitionEvents.Add(removed, new KeyValuePair<string, object?>("rate_limit.outcome", "pruned"));
+        }
+        if(saturated) {
+            PartitionEvents.Add(1, new KeyValuePair<string, object?>("rate_limit.outcome", "saturated"));
+        }
+    }
+
     public static void RecordStoreFallback(string policy, string reason) {
         if(StoreFallbackCounter.Enabled) {
             StoreFallbackCounter.Add(1, new("rate_limit.policy", policy), new("rate_limit.failure", reason));
