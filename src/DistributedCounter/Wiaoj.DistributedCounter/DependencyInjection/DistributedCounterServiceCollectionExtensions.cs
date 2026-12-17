@@ -28,7 +28,7 @@ public static class DistributedCounterServiceCollectionExtensions {
         services.TryAddSingleton<ICounterKeyBuilder, DefaultCounterKeyBuilder>();
 
         services.TryAddSingleton<DistributedCounterFactory>(static sp => new DistributedCounterFactory(
-            sp.GetRequiredService<ICounterStorage>(),
+            GetDefaultStorage(sp),
             sp.GetRequiredService<ICounterKeyBuilder>(),
             sp.GetRequiredService<IOptions<DistributedCounterOptions>>(),
             sp));
@@ -36,7 +36,7 @@ public static class DistributedCounterServiceCollectionExtensions {
         services.TryAddSingleton<IDistributedCounterFactory>(static sp => sp.GetRequiredService<DistributedCounterFactory>());
 
         services.TryAddSingleton<IDistributedCounterService>(static sp => new DistributedCounterService(
-            sp.GetRequiredService<ICounterStorage>(),
+            GetDefaultStorage(sp),
             sp.GetRequiredService<ICounterKeyBuilder>(),
             sp.GetRequiredService<IDistributedCounterFactory>(),
             sp.GetRequiredService<IOptions<DistributedCounterOptions>>(),
@@ -46,6 +46,11 @@ public static class DistributedCounterServiceCollectionExtensions {
 
         return new DistributedCounterBuilder(services);
     }
+
+    private static ICounterStorage GetDefaultStorage(IServiceProvider provider) =>
+        provider.GetService<ICounterStorage>() ?? throw new InvalidOperationException(
+            "The default distributed counter services require an ICounterStorage. " +
+            "Choose a storage in AddDistributedCounter(...) or register an ICounterStorage.");
 
     /// <summary>
     /// Adds distributed counter infrastructure and configures it using a builder delegate.

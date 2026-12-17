@@ -56,7 +56,7 @@ public static class RateLimitPolicyBuilderExtensions {
         Preca.ThrowIfNull(builder);
         EnsureImmediateCounter(builder);
 
-        return builder.UseAlgorithm(sp => {
+        return UseCounterAlgorithm(builder, sp => {
             IDistributedCounterFactory factory = sp.GetRequiredService<IDistributedCounterFactory>();
             ILogger<FixedWindowRateLimiter> logger = sp.GetService<ILogger<FixedWindowRateLimiter>>()
                 ?? NullLogger<FixedWindowRateLimiter>.Instance;
@@ -74,7 +74,7 @@ public static class RateLimitPolicyBuilderExtensions {
         Preca.ThrowIfNull(builder);
         EnsureImmediateCounter(builder);
 
-        return builder.UseAlgorithm(sp => {
+        return UseCounterAlgorithm(builder, sp => {
             IDistributedCounterFactory factory = sp.GetRequiredService<IDistributedCounterFactory>();
             TimeProvider timeProvider = sp.GetRequiredService<TimeProvider>();
             ILogger<SlidingWindowRateLimiter> logger = sp.GetService<ILogger<SlidingWindowRateLimiter>>()
@@ -93,7 +93,7 @@ public static class RateLimitPolicyBuilderExtensions {
         Preca.ThrowIfNull(builder);
         EnsureImmediateCounter(builder);
 
-        return builder.UseAlgorithm(sp => {
+        return UseCounterAlgorithm(builder, sp => {
             IDistributedCounterFactory factory = sp.GetRequiredService<IDistributedCounterFactory>();
             TimeProvider timeProvider = sp.GetRequiredService<TimeProvider>();
             ILogger<GcraRateLimiter> logger = sp.GetService<ILogger<GcraRateLimiter>>()
@@ -250,6 +250,10 @@ public static class RateLimitPolicyBuilderExtensions {
 
         return builder;
     }
+
+    private static IRateLimitPolicyBuilder UseCounterAlgorithm(
+        IRateLimitPolicyBuilder builder, Func<IServiceProvider, IRateLimitAlgorithm> factory) =>
+        builder is RateLimitPolicyBuilder builtIn ? builtIn.UseCounterAlgorithm(factory) : builder.UseAlgorithm(factory);
 
     private static void EnsureImmediateCounter(IRateLimitPolicyBuilder builder) {
         builder.Services.Configure<DistributedCounterOptions>(options => {
