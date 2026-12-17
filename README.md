@@ -1,5 +1,7 @@
 # Wiaoj Libraries
 
+[![NuGet including prereleases](https://img.shields.io/nuget/vpre/Wiaoj.Primitives.svg)](https://www.nuget.org/packages/Wiaoj.Primitives)
+
 A collection of .NET libraries for building applications and services. Install the
 package family that owns the capability you need; the repository is not a single
 runtime dependency.
