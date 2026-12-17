@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Wiaoj.DistributedCounter;
 using Wiaoj.Preconditions;
 using Wiaoj.RateLimiting.Internal;
@@ -23,6 +24,21 @@ public static class RateLimitingCounterBuilderExtensions {
 
         services.AddDistributedCounter(configure);
         services.AddSingleton(new ExplicitCounterConfiguration());
+        return builder.ValidateCounterPoliciesOnStart();
+    }
+
+    /// <summary>Opts into host startup checks for the built-in counter-backed policies.</summary>
+    /// <remarks>Use when the application intends to run its configured built-in policies.
+    /// ConfigureCounters already enables this. The check does not activate custom algorithms or storage.</remarks>
+    public static IRateLimitingBuilder ValidateCounterPoliciesOnStart(this IRateLimitingBuilder builder) {
+        Preca.ThrowIfNull(builder);
+
+        IServiceCollection services = builder.Services;
+        if(!services.Any(static service => service.ServiceType == typeof(IValidateOptions<CounterPolicyStartupOptions>))) {
+            services.AddOptions<CounterPolicyStartupOptions>().ValidateOnStart();
+            services.AddSingleton<IValidateOptions<CounterPolicyStartupOptions>, CounterPolicyStartupValidator>();
+        }
+
         return builder;
     }
 }

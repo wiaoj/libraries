@@ -113,11 +113,14 @@ entry points. In-memory counters live in one service provider and do not enforce
 a shared quota across replicas. `UseTokenBucket` stores its own state and does
 not need counter registration.
 
-In a hosted app, startup checks dependencies for directly configured
+In a hosted app, `ConfigureCounters(...)` enables startup checks for directly configured
 `UseFixedWindow`, `UseSlidingWindow` and `UseGcra` policies, including the default
 policy. That check requires a counter factory and, when you use the explicit
 builder helper, verifies that default and referenced keyed storage services were
-registered. Standalone factory registrations can provide their own storage;
+registered. Standalone registrations keep their existing behavior unless you opt in with
+`ValidateCounterPoliciesOnStart()`. Use it only when the app intends to run the
+configured built-in policies, not merely when registering a custom limiter.
+Standalone factory registrations can provide their own storage;
 a missing stock default in that path is reported when the policy is used.
 Validation does not construct storage, connect to Redis or invoke custom
 algorithm or composite-tier callbacks. The helper rejects an existing counter

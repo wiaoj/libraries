@@ -10,7 +10,7 @@ public sealed class CounterRegistrationTests {
     [Fact]
     public void Startup_names_named_and_default_policies_missing_a_factory() {
         ServiceCollection services = new();
-        services.AddWiaojRateLimiting()
+        services.AddWiaojRateLimiting().ValidateCounterPoliciesOnStart()
             .AddPolicy("login", p => p.UseFixedWindow(2, TimeSpan.FromMinutes(1)))
             .UseDefaultPolicy(p => p.UseGcra(2, TimeSpan.FromMinutes(1)));
         using ServiceProvider provider = services.BuildServiceProvider();
@@ -40,7 +40,10 @@ public sealed class CounterRegistrationTests {
         var builder = services.AddWiaojRateLimiting()
             .AddPolicy("login", p => p.UseFixedWindow(1, TimeSpan.FromMinutes(1)));
         if(fluent) Assert.Same(builder, builder.ConfigureCounters(c => c.UseInMemory()));
-        else services.AddDistributedCounter(c => c.UseInMemory());
+        else {
+            services.AddDistributedCounter(c => c.UseInMemory());
+            Assert.Same(builder, builder.ValidateCounterPoliciesOnStart());
+        }
         using ServiceProvider provider = services.BuildServiceProvider();
         ValidateStartup(provider);
 
@@ -55,7 +58,7 @@ public sealed class CounterRegistrationTests {
     public async Task Replaced_counter_policy_and_token_only_default_need_no_counter() {
         ServiceCollection services = new();
         services.AddWiaojRateLimiting().AddPolicy("x", p => p.UseFixedWindow(1, TimeSpan.FromMinutes(1)));
-        services.AddWiaojRateLimiting()
+        services.AddWiaojRateLimiting().ValidateCounterPoliciesOnStart()
             .AddPolicy("x", p => p.UseTokenBucket(1, TimeSpan.FromMinutes(1)))
             .UseDefaultPolicy(p => p.UseFixedWindow(1, TimeSpan.FromMinutes(1)))
             .UseDefaultPolicy(p => p.UseTokenBucket(1, TimeSpan.FromMinutes(1)));
@@ -70,7 +73,7 @@ public sealed class CounterRegistrationTests {
     public void External_factory_is_not_activated_or_required_to_use_stock_storage() {
         ServiceCollection services = new();
         services.AddDistributedCounter(); // The later custom registration wins for the factory interface.
-        services.AddWiaojRateLimiting().AddPolicy("external", p => p.UseFixedWindow(1, TimeSpan.FromMinutes(1)));
+        services.AddWiaojRateLimiting().ValidateCounterPoliciesOnStart().AddPolicy("external", p => p.UseFixedWindow(1, TimeSpan.FromMinutes(1)));
         int factoryCalls = 0;
         services.AddSingleton<IDistributedCounterFactory>(_ => {
             factoryCalls++;
@@ -119,7 +122,7 @@ public sealed class CounterRegistrationTests {
     [Fact]
     public void Startup_checks_each_provider_snapshot_after_collection_mutation() {
         ServiceCollection services = new();
-        services.AddWiaojRateLimiting().AddPolicy("snapshot", p => p.UseFixedWindow(1, TimeSpan.FromMinutes(1)));
+        services.AddWiaojRateLimiting().ValidateCounterPoliciesOnStart().AddPolicy("snapshot", p => p.UseFixedWindow(1, TimeSpan.FromMinutes(1)));
         using ServiceProvider missingFactory = services.BuildServiceProvider();
 
         services.AddWiaojRateLimiting().ConfigureCounters(_ => { });
@@ -154,11 +157,38 @@ public sealed class CounterRegistrationTests {
     public async Task Generic_host_fails_before_serving_a_counter_policy() {
         var hostBuilder = Host.CreateApplicationBuilder();
         hostBuilder.Services.AddWiaojRateLimiting(options =>
-            options.AddPolicy("hosted", policy => policy.UseFixedWindow(1, TimeSpan.FromMinutes(1))));
+            options.ValidateCounterPoliciesOnStart().AddPolicy("hosted", policy => policy.UseFixedWindow(1, TimeSpan.FromMinutes(1))));
         using IHost host = hostBuilder.Build();
         var error = await Assert.ThrowsAsync<OptionsValidationException>(
             () => host.StartAsync(TestContext.Current.CancellationToken));
         Assert.Contains("'hosted'", error.Message);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Generic_host_leaves_existing_custom_limiter_registrations_unchanged(bool registeredFirst) {
+        var hostBuilder = Host.CreateApplicationBuilder();
+        var limiter = new CustomLimiter();
+        if(registeredFirst) hostBuilder.Services.AddSingleton<IRateLimiter>(limiter);
+        hostBuilder.Services.AddWiaojRateLimiting(options =>
+            options.AddPolicy("unused", policy => policy.UseFixedWindow(1, TimeSpan.FromMinutes(1))));
+        if(!registeredFirst) hostBuilder.Services.AddSingleton<IRateLimiter>(limiter);
+
+        using IHost host = hostBuilder.Build();
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        await host.StartAsync(ct);
+        Assert.Same(limiter, host.Services.GetRequiredService<IRateLimiter>());
+        Assert.Null(host.Services.GetService<IDistributedCounterFactory>());
+        await host.StopAsync(ct);
+    }
+
+    private sealed class CustomLimiter : IRateLimiter {
+        public ValueTask<RateLimitDecision> TryAcquireAsync(string policyName, string key, int cost,
+            CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public ValueTask<RateLimitDecision> TryAcquireAsync(string key, int cost,
+            CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public IRateLimitAlgorithm GetPolicy(string policyName) => throw new NotSupportedException();
     }
 
     private static void ValidateStartup(ServiceProvider provider) =>
