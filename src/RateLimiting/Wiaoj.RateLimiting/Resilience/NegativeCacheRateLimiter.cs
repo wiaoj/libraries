@@ -15,7 +15,8 @@ public sealed class NegativeCacheRateLimiter : IRateLimitAlgorithm {
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<NegativeCacheRateLimiter> _logger;
     private readonly string _algorithmName;
-    private readonly ConcurrentDictionary<string, DateTimeOffset> _denialCache = new(StringComparer.Ordinal);
+    private readonly record struct CachedDenial(DateTimeOffset Until, int Cost, RateLimitDecision Decision);
+    private readonly ConcurrentDictionary<string, CachedDenial> _denialCache = new(StringComparer.Ordinal);
 
     /// <summary>
     /// Initializes a new instance of the <see cref="NegativeCacheRateLimiter"/> class.
@@ -62,23 +63,26 @@ public sealed class NegativeCacheRateLimiter : IRateLimitAlgorithm {
         Preca.ThrowIfNullOrEmpty(key);
         Preca.ThrowIfNegativeOrZero(cost);
 
+        cancellationToken.ThrowIfCancellationRequested();
         DateTimeOffset now = this._timeProvider.GetUtcNow();
 
-        if(this._denialCache.TryGetValue(key, out DateTimeOffset blockedUntil)) {
-            if(now < blockedUntil) {
-                TimeSpan retryAfter = blockedUntil - now;
+        if(this._denialCache.TryGetValue(key, out CachedDenial cached)) {
+            if(now < cached.Until && cost == cached.Cost) {
+                TimeSpan retryAfter = cached.Until - now;
                 this._logger.LogNegativeCacheHit(key, this._algorithmName, retryAfter.TotalSeconds);
-                return RateLimitDecision.Denied(retryAfter, remaining: 0);
+                return cached.Decision with { RetryAfter = retryAfter };
             }
 
-            this._denialCache.TryRemove(key, out _);
+            if(now >= cached.Until) {
+                this._denialCache.TryRemove(new KeyValuePair<string, CachedDenial>(key, cached));
+            }
         }
 
         RateLimitDecision decision = await this._inner.TryAcquireAsync(key, cost, cancellationToken).ConfigureAwait(false);
 
         if(!decision.IsAllowed && decision.RetryAfter is { } retryAfterSpan && retryAfterSpan > TimeSpan.Zero) {
             DateTimeOffset blockTarget = now.Add(retryAfterSpan);
-            this._denialCache[key] = blockTarget;
+            this._denialCache[key] = new(blockTarget, cost, decision);
         }
 
         return decision;

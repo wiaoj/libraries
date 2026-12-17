@@ -101,6 +101,12 @@ public sealed class SlidingWindowRateLimiter : IRateLimitAlgorithm, IRateLimitHe
 
         cancellationToken.ThrowIfCancellationRequested();
 
+        if(cost > this._limit) {
+            RateLimitDecision oversized = RateLimitDecision.DeniedFor(RateLimitRejectionReason.CostExceedsCapacity);
+            RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, oversized, this._policyName);
+            return oversized;
+        }
+
         long windowTicks = this._window.Ticks;
         long nowTicks = this._timeProvider.GetUtcNow().UtcTicks;
 
@@ -126,7 +132,7 @@ public sealed class SlidingWindowRateLimiter : IRateLimitAlgorithm, IRateLimitHe
             RateLimitingDiagnostics.RecordRollback(this._logger, AlgorithmName, key, cost, "EstimatedTotalExceededLimit");
 
             TimeSpan retryAfter = TimeSpan.FromTicks(windowTicks - elapsedTicks);
-            RateLimitDecision deniedDecision = RateLimitDecision.Denied(retryAfter, remaining: 0);
+            RateLimitDecision deniedDecision = RateLimitDecision.DeniedFor(RateLimitRejectionReason.QuotaExceeded, retryAfter, remaining: 0);
             RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, deniedDecision, this._policyName);
             return deniedDecision;
         }

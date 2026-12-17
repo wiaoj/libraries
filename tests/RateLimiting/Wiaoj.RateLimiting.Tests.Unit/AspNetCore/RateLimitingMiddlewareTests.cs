@@ -46,6 +46,28 @@ public sealed class RateLimitingMiddlewareTests {
     public sealed class TheRejectionAndRfcHeaders {
 
         [Theory]
+        [InlineData(RateLimitRejectionReason.Unspecified, "Rate limit exceeded.")]
+        [InlineData(RateLimitRejectionReason.CostExceedsCapacity, "Request cost exceeds policy capacity.")]
+        public async Task DeniedWithoutEstimate_OmitsRetryAdviceAndPreservesBalance(RateLimitRejectionReason reason, string detail) {
+            MockRateLimiter limiter = new(RateLimitDecision.DeniedFor(reason, remaining: 2));
+            RateLimitingMiddleware middleware = new(static _ => Task.CompletedTask, limiter,
+                new TestOptionsMonitor<RateLimiterAspNetCoreOptions>(new() { EnableIetfHeaders = true }));
+            DefaultHttpContext context = new();
+            context.Response.Body = new MemoryStream();
+            await middleware.InvokeAsync(context);
+            Assert.Equal(429, context.Response.StatusCode);
+            Assert.False(context.Response.Headers.ContainsKey(RateLimitConstants.Headers.RetryAfter));
+            Assert.False(context.Response.Headers.ContainsKey(RateLimitConstants.Headers.RateLimitReset));
+            Assert.Equal("2", context.Response.Headers[RateLimitConstants.Headers.RateLimitRemaining]);
+            context.Response.Body.Position = 0;
+            using var json = await JsonDocument.ParseAsync(context.Response.Body, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.False(json.RootElement.TryGetProperty("retryAfter", out _));
+            Assert.Equal(2, json.RootElement.GetProperty("remaining").GetInt64());
+            Assert.Equal(detail, json.RootElement.GetProperty("detail").GetString());
+            Assert.Equal(reason.ToString(), json.RootElement.GetProperty("rejectionReason").GetString());
+        }
+
+        [Theory]
         [InlineData(32_000_000, "4", 4)]
         [InlineData(0, "0", 0)]
         [InlineData(long.MaxValue, "2147483647", int.MaxValue)]

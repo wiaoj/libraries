@@ -21,8 +21,26 @@ dotnet add package Wiaoj.RateLimiting.Abstractions
 Represents the immutable result of a rate limit check:
 
 - `IsAllowed` (`bool`): Indicates whether the request is allowed to proceed.
-- `RetryAfter` (`TimeSpan?`): The mandatory backoff duration before retrying if the request was denied.
+- `RetryAfter` (`TimeSpan?`): An optional delay estimate. A missing estimate does not imply any particular cause.
+- `RejectionReason` identifies the cause independently of the delay. Allowed decisions return `None`. Legacy denials and a default decision return `Unspecified`.
 - `Remaining` (`long?`): The remaining capacity or token units for the key.
+
+Use `DeniedFor(reason, retryAfter: ..., remaining: ...)` to specify a cause. The distinct name preserves existing calls such as `Denied(default)`. The positional constructor and three-value deconstruction remain available. Equality includes the rejection reason. JSON adds `RejectionReason` and accepts existing three-field payloads.
+
+```csharp
+RateLimitDecision decision = RateLimitDecision.DeniedFor(
+    RateLimitRejectionReason.CostExceedsCapacity, remaining: 2);
+
+string message = decision.AsOutcome() switch {
+    RateLimitAdmission => "Accepted",
+    RateLimitRejection { Reason: RateLimitRejectionReason.CostExceedsCapacity } => "Reduce the cost",
+    RateLimitRejection { RetryAfter: { } delay } => $"Retry after {delay}",
+    _ => "No retry estimate"
+};
+```
+
+`AsOutcome()` provides a C# 15 union view. Keep `RateLimitDecision` as the serialization contract.
+The typed cases carry the remaining balance, with reason and optional delay on rejection.
 
 #### Static Factory Methods:
 - `RateLimitDecision.Allowed()`: Permitted with unknown remaining quota.

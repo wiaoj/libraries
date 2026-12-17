@@ -22,6 +22,25 @@ public sealed class NegativeCacheRateLimiterTests {
     }
 
     public sealed class TheNegativeCacheShortCircuiting {
+        [Fact]
+        public async Task CacheHit_PreservesReasonAndDoesNotApplyToAnotherCost() {
+            FakeTimeProvider clock = new();
+            MockRateLimitAlgorithm inner = new();
+            NegativeCacheRateLimiter cache = new(inner, clock);
+            var ct = TestContext.Current.CancellationToken;
+            inner.SetOutcome(RateLimitDecision.DeniedFor(RateLimitRejectionReason.QuotaExceeded, TimeSpan.FromSeconds(5), 1));
+            await cache.TryAcquireAsync("a", 2, ct);
+            clock.Advance(TimeSpan.FromSeconds(1));
+            inner.SetOutcome(RateLimitDecision.Allowed(0));
+            var hit = await cache.TryAcquireAsync("a", 2, ct);
+            Assert.Equal(RateLimitRejectionReason.QuotaExceeded, hit.RejectionReason);
+            Assert.Equal(TimeSpan.FromSeconds(4), hit.RetryAfter);
+            Assert.Equal(1, hit.Remaining);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                cache.TryAcquireAsync("a", 2, new CancellationToken(true)).AsTask());
+            Assert.True((await cache.TryAcquireAsync("a", 1, ct)).IsAllowed);
+        }
+
 
         [Fact]
         public async Task WhenInnerDeniesWithRetryAfter_CachesDenialAndShortCircuitsSubsequentRequests() {

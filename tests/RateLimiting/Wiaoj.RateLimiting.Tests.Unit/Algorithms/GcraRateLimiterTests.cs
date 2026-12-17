@@ -143,8 +143,10 @@ public sealed class GcraRateLimiterTests {
             RateLimitDecision decision = await limiter.TryAcquireAsync(key, cost: 6, ct);
 
             // Assert
+            Assert.Null(decision.RetryAfter);
             Assert.False(decision.IsAllowed);
-            Assert.Equal(5, decision.Remaining); // Full limit untouched
+            Assert.Equal(RateLimitRejectionReason.CostExceedsCapacity, decision.RejectionReason);
+            Assert.Null(decision.Remaining);
 
             // Counter in storage must not exist/be 0
             IDistributedCounter counter = context.Factory.Create("gcra_overflow", key);
@@ -260,10 +262,10 @@ public sealed class GcraRateLimiterTests {
             // Act
             RateLimitDecision decision = await limiter.TryAcquireAsync("client_cancel_midloop", cost: 1, cts.Token);
 
-            // Assert: falls through to the final fallback Denied(period, remaining:0) without throwing
+            Assert.Equal(RateLimitRejectionReason.AcquisitionCanceled, decision.RejectionReason);
             Assert.False(decision.IsAllowed);
-            Assert.Equal(0, decision.Remaining);
-            Assert.Equal(TimeSpan.FromSeconds(5), decision.RetryAfter);
+            Assert.Null(decision.RetryAfter);
+            Assert.Null(decision.Remaining);
         }
 
         private sealed class AlwaysContendedCounterStorage(CancellationTokenSource cts) : ICounterStorage {

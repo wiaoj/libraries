@@ -14,14 +14,14 @@ internal static class RateLimitingDiagnostics {
         RateLimitDecision decision,
         string policy = "Default") {
 
-        RateLimitingMetrics.RecordDecision(policy, algorithm, decision.IsAllowed, cost);
+        RateLimitingMetrics.RecordDecision(policy, algorithm, decision, cost);
 
         if(decision.IsAllowed) {
             logger.LogAcquireAllowed(key, algorithm, cost, decision.Remaining);
         }
         else {
             double? retryAfterSec = decision.RetryAfter?.TotalSeconds;
-            logger.LogAcquireDenied(key, algorithm, cost, retryAfterSec, decision.Remaining);
+            logger.LogAcquireDenied(key, algorithm, cost, decision.RejectionReason, retryAfterSec, decision.Remaining);
         }
     }
 

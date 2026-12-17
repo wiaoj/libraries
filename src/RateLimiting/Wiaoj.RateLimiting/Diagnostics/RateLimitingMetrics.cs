@@ -54,7 +54,7 @@ internal static class RateLimitingMetrics {
         }
     }
 
-    public static void RecordDecision(string policy, string algorithm, bool isAllowed, int cost) {
+    public static void RecordDecision(string policy, string algorithm, in RateLimitDecision decision, int cost) {
         if(!DecisionsCounter.Enabled && !CostCounter.Enabled) {
             return;
         }
@@ -62,12 +62,15 @@ internal static class RateLimitingMetrics {
         TagList tags = new() {
             { "rate_limit.policy", policy },
             { "rate_limit.algorithm", algorithm },
-            { "rate_limit.decision", isAllowed ? "allowed" : "denied" }
+            { "rate_limit.decision", decision.IsAllowed ? "allowed" : "denied" }
         };
 
+        if(!decision.IsAllowed) {
+            tags.Add("rate_limit.rejection_reason", decision.RejectionReason.ToString());
+        }
         DecisionsCounter.Add(1, tags);
 
-        if(isAllowed && CostCounter.Enabled) {
+        if(decision.IsAllowed && CostCounter.Enabled) {
             TagList costTags = new() {
                 { "rate_limit.policy", policy },
                 { "rate_limit.algorithm", algorithm }

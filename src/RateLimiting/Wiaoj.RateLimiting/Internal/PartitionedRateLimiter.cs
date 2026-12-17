@@ -16,7 +16,7 @@ internal sealed class PartitionedRateLimiter<TRequest>(string name, PartitionRul
         cancellationToken.ThrowIfCancellationRequested();
 
         RateLimitDecision decision = Evaluate(request, cost, cancellationToken);
-        RateLimitingMetrics.RecordDecision(name, "TokenBucket", decision.IsAllowed, cost);
+        RateLimitingMetrics.RecordDecision(name, "TokenBucket", decision, cost);
         return ValueTask.FromResult(decision);
     }
 

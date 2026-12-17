@@ -127,7 +127,9 @@ public sealed class LeakyBucketQueueRateLimiterTests {
 
             RateLimitDecision decision = await limiter.TryAcquireAsync("client_over", cost: 5, ct);
 
+            Assert.Null(decision.RetryAfter);
             Assert.False(decision.IsAllowed);
+            Assert.Equal(RateLimitRejectionReason.CostExceedsCapacity, decision.RejectionReason);
             Assert.Equal(3, decision.Remaining);
         }
     }

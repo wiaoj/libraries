@@ -2,6 +2,20 @@ namespace Wiaoj.RateLimiting.Tests.Unit;
 
 public sealed class LocalConcurrencyLimiterTests {
     [Fact]
+    public void TryAcquire_DistinguishesKeyAndPermitLimits() {
+        LocalConcurrencyLimiter limiter = new(1, 1);
+        var ct = TestContext.Current.CancellationToken;
+        Assert.True(limiter.TryAcquire("A", out var lease, out var allowed, ct));
+        using(lease) {
+            Assert.True(allowed.IsAllowed);
+            Assert.False(limiter.TryAcquire("A", out _, out var busy, ct));
+            Assert.Equal(RateLimitRejectionReason.ConcurrencyLimitReached, busy.RejectionReason);
+            Assert.False(limiter.TryAcquire("B", out _, out var full, ct));
+            Assert.Equal(RateLimitRejectionReason.PartitionLimitReached, full.RejectionReason);
+        }
+    }
+
+    [Fact]
     public void Isolates_keys_and_reclaims_last_lease() {
         LocalConcurrencyLimiter limiter = new(2, 2);
         Assert.True(limiter.TryAcquire("a", out var first, CancellationToken.None));
@@ -35,22 +49,27 @@ public sealed class LocalConcurrencyLimiterTests {
 
     [Fact]
     public async Task Concurrent_admissions_never_exceed_capacity_and_concurrent_disposal_is_idempotent() {
-        LocalConcurrencyLimiter limiter = new(3, 1);
-        TaskCompletionSource start = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        Task<LocalConcurrencyLimiter.Lease?>[] attempts = Enumerable.Range(0, 32).Select(_ => Task.Run(async () => {
-            await start.Task;
-            limiter.TryAcquire("a", out var lease, CancellationToken.None);
-            return lease;
-        }, TestContext.Current.CancellationToken)).ToArray();
-        start.SetResult();
-        LocalConcurrencyLimiter.Lease[] leases = (await Task.WhenAll(attempts)).OfType<LocalConcurrencyLimiter.Lease>().ToArray();
-        Assert.Equal(3, leases.Length);
-        await Task.WhenAll(Enumerable.Range(0, 32).Select(_ => Task.Run(leases[0].Dispose, TestContext.Current.CancellationToken)));
-        Assert.True(limiter.TryAcquire("a", out var replacement, CancellationToken.None));
-        Assert.False(limiter.TryAcquire("a", out _, CancellationToken.None));
-        replacement.Dispose();
-        leases[1].Dispose();
-        leases[2].Dispose();
+        for(int round = 0; round < 50; round++) {
+            LocalConcurrencyLimiter limiter = new(3, 1);
+            TaskCompletionSource start = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            Task<LocalConcurrencyLimiter.Lease?>[] attempts = Enumerable.Range(0, 32).Select(_ => Task.Run(async () => {
+                await start.Task;
+                bool granted = limiter.TryAcquire("a", out var lease, out var decision, CancellationToken.None);
+                Assert.Equal(granted, decision.IsAllowed);
+                Assert.Equal(granted ? RateLimitRejectionReason.None : RateLimitRejectionReason.ConcurrencyLimitReached,
+                    decision.RejectionReason);
+                return lease;
+            }, TestContext.Current.CancellationToken)).ToArray();
+            start.SetResult();
+            LocalConcurrencyLimiter.Lease[] leases = (await Task.WhenAll(attempts)).OfType<LocalConcurrencyLimiter.Lease>().ToArray();
+            Assert.Equal(3, leases.Length);
+            await Task.WhenAll(Enumerable.Range(0, 32).Select(_ => Task.Run(leases[0].Dispose, TestContext.Current.CancellationToken)));
+            Assert.True(limiter.TryAcquire("a", out var replacement, CancellationToken.None));
+            Assert.False(limiter.TryAcquire("a", out _, CancellationToken.None));
+            replacement.Dispose();
+            leases[1].Dispose();
+            leases[2].Dispose();
+        }
     }
 
     [Fact]

@@ -99,6 +99,25 @@ If the cost exceeds a token bucket's capacity, even a full refill cannot admit
 it. Both standalone and partitioned token buckets return the current whole-token
 balance and a null `RetryAfter` without debiting that bucket.
 
+## Rejection reasons
+
+Inspect `decision.RejectionReason` or match `decision.AsOutcome()`. A missing delay only means that no estimate was supplied.
+
+| Reason | Meaning |
+| --- | --- |
+| `QuotaExceeded` | Insufficient quota for this request at evaluation time |
+| `CostExceedsCapacity` | The cost exceeds the configured maximum. Reduce it or change the policy before retrying |
+| `PartitionLimitReached` | No free slot for a new active key |
+| `ConcurrencyLimitReached` | All permits for this key are in use |
+| `StoreUnavailable` | A provider explicitly denied admission because storage was unavailable. Existing fail-open decorators still allow |
+| `AcquisitionCanceled` | A token bucket, leaky bucket or GCRA update loop returned a denial on cancellation before committing. Cancellation exceptions still propagate on throwing paths |
+| `Unspecified` | Legacy or unclassified denial |
+
+All six built-in algorithms omit retry advice for oversized costs. Fixed window,
+sliding window, sliding log and GCRA skip storage in this case and report an unknown balance.
+The local concurrency overload `TryAcquire(key, out lease, out decision, cancellationToken)`
+reports permit and active-key limits separately. Dispose every acquired lease.
+
 ## Included Algorithms
 
 ### 1. `FixedWindowRateLimiter` (Distributed / Storage-Backed)
@@ -242,7 +261,7 @@ Decorators can be chained onto any policy in the builder:
 Catches exceptions from the underlying algorithm, not just storage or network exceptions, and allows the request through with `RateLimitDecision.Allowed()` while logging an error. `OperationCanceledException` propagates. Use this only if the policy explicitly allows traffic when admission is unknown. For a strict shared quota, see the [two-process Redis example](../../../tests/RateLimiting/Wiaoj.RateLimiting.Tests.RedisComposition/README.md): its host distinguishes a confirmed quota denial (429) from storage failure or uncertain spend (503, no `Retry-After`).
 
 ### `WithNegativeCaching()` (`NegativeCacheRateLimiter`)
-Remembers denied keys in an in-memory `ConcurrentDictionary` for the duration of their `RetryAfter` window. Subsequent requests during the penalty period are rejected immediately in local RAM without making network round-trips to remote storage.
+Remembers denied keys in an in-memory `ConcurrentDictionary` for the duration of their `RetryAfter` window. A cache hit requires the same key and cost. It preserves the original reason and balance snapshot and reduces the remaining delay. One cached decision is retained per key.
 
 ---
 

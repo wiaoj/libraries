@@ -129,8 +129,10 @@ public sealed class SlidingWindowRateLimiterTests {
             RateLimitDecision decision = await limiter.TryAcquireAsync(key, cost: 10, ct);
 
             // Assert
+            Assert.Null(decision.RetryAfter);
             Assert.False(decision.IsAllowed);
-            Assert.Equal(0, decision.Remaining);
+            Assert.Equal(RateLimitRejectionReason.CostExceedsCapacity, decision.RejectionReason);
+            Assert.Null(decision.Remaining);
         }
 
         [Fact]

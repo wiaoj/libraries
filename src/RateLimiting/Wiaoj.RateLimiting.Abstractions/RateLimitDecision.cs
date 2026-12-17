@@ -1,14 +1,44 @@
-﻿using Wiaoj.Preconditions;
+﻿using System.Text.Json.Serialization;
+using Wiaoj.Preconditions;
 
 namespace Wiaoj.RateLimiting;
 
 /// <summary>
-/// Represents the result of a rate limiting evaluation.
+/// Represents an admission or rejection. Legacy denials carry an unspecified reason.
 /// </summary>
 /// <param name="IsAllowed">Indicates whether the request is allowed to proceed.</param>
-/// <param name="RetryAfter">The duration to wait before retrying, if the request was denied.</param>
+/// <param name="RetryAfter">Optional retry estimate. Absence conveys no rejection reason.</param>
 /// <param name="Remaining">The remaining request capacity or tokens for the key, if available.</param>
 public readonly record struct RateLimitDecision(bool IsAllowed, TimeSpan? RetryAfter, long? Remaining) {
+    private readonly RateLimitRejectionReason _reason;
+
+    /// <summary>None on admission. Legacy and default denials are Unspecified.</summary>
+    public RateLimitRejectionReason RejectionReason => IsAllowed ? RateLimitRejectionReason.None
+        : this._reason == RateLimitRejectionReason.None ? RateLimitRejectionReason.Unspecified : this._reason;
+
+    /// <summary>Reads both legacy three-field payloads and explicit rejection causes.</summary>
+    [JsonConstructor]
+    public RateLimitDecision(bool isAllowed, TimeSpan? retryAfter, long? remaining, RateLimitRejectionReason rejectionReason)
+        : this(isAllowed, retryAfter, remaining) {
+        if(!Enum.IsDefined(rejectionReason) || (isAllowed && rejectionReason != RateLimitRejectionReason.None)) {
+            throw new ArgumentOutOfRangeException(nameof(rejectionReason));
+        }
+        if(retryAfter < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(retryAfter));
+        if(remaining < 0) throw new ArgumentOutOfRangeException(nameof(remaining));
+        if(rejectionReason == RateLimitRejectionReason.CostExceedsCapacity && retryAfter.HasValue) {
+            throw new ArgumentException("Waiting cannot make this cost fit.", nameof(retryAfter));
+        }
+        this._reason = rejectionReason == RateLimitRejectionReason.Unspecified ? default : rejectionReason;
+    }
+
+    /// <summary>Creates a rejection with an explicit cause and optional retry and balance estimates.</summary>
+    public static RateLimitDecision DeniedFor(RateLimitRejectionReason reason, TimeSpan? retryAfter = null, long? remaining = null) {
+        if(reason == RateLimitRejectionReason.None) throw new ArgumentOutOfRangeException(nameof(reason));
+        return new RateLimitDecision(false, retryAfter, remaining, reason);
+    }
+
+    /// <summary>Projects this decision into the admission or rejection case for pattern matching.</summary>
+    public RateLimitOutcome AsOutcome() => new(this);
 
     /// <summary>
     /// Creates a decision indicating the request was permitted with unknown remaining capacity.

@@ -7,7 +7,7 @@ public sealed class RateLimitTierExtensionsTests {
 
     [Fact]
     public async Task First_denial_identifies_policy_and_does_not_call_later_tiers() {
-        RateLimitDecision denied = RateLimitDecision.Denied(TimeSpan.FromSeconds(3), remaining: 0);
+        RateLimitDecision denied = RateLimitDecision.DeniedFor(RateLimitRejectionReason.QuotaExceeded, TimeSpan.FromSeconds(3), remaining: 0);
         RecordingLimiter limiter = new(policy => policy == "organization" ? denied : RateLimitDecision.Allowed(7));
 
         RateLimitTierDecision result = await limiter.TryAcquireTiersAsync(Tiers, 2, TestContext.Current.CancellationToken);

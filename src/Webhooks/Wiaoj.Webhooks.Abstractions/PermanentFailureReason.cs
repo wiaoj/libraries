@@ -49,5 +49,8 @@ public enum PermanentFailureReason {
     EndpointHealthUnavailable = 8,
 
     /// <summary>Delivery could not be confirmed; retries require reconciliation with the receiver.</summary>
-    DeliveryOutcomeUnknown = 9
+    DeliveryOutcomeUnknown = 9,
+
+    /// <summary>The delivery cost cannot fit the configured rate limit even after a full refill.</summary>
+    RateLimitCostExceedsCapacity = 10
 }

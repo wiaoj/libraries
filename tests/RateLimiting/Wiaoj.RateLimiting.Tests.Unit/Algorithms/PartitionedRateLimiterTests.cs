@@ -206,7 +206,7 @@ public sealed class PartitionedRateLimiterTests {
         var limiter = Resolve(provider);
         Assert.True((await limiter.TryAcquireAsync(new("A"), 2, Ct)).IsAllowed);
         clock.Advance(Window / 2);
-        Assert.Equal(RateLimitDecision.Denied(Window / 2), await limiter.TryAcquireAsync(new("B"), 1, Ct));
+        Assert.Equal(RateLimitDecision.DeniedFor(RateLimitRejectionReason.PartitionLimitReached, Window / 2), await limiter.TryAcquireAsync(new("B"), 1, Ct));
         Assert.True((await limiter.TryAcquireAsync(new("A"), 1, Ct)).IsAllowed);
         clock.Advance(Window);
         Assert.True((await limiter.TryAcquireAsync(new("B"), 2, Ct)).IsAllowed);
@@ -218,6 +218,8 @@ public sealed class PartitionedRateLimiterTests {
         Assert.Equal(1, events[("rate_limit.decisions", "allowed")]);
         Assert.Equal(2, events[("rate_limit.decisions", "denied")]);
         Assert.Equal(2, events[("rate_limit.cost.consumed", null)]);
+        Assert.Equal(1, events[("reason", "QuotaExceeded")]);
+        Assert.Equal(1, events[("reason", "PartitionLimitReached")]);
     }
 
     [Fact]
@@ -254,6 +256,13 @@ public sealed class PartitionedRateLimiterTests {
                 if(tag.Key is "rate_limit.outcome" or "rate_limit.decision") outcome = tag.Value as string;
             }
             if(owner != policy) return;
+            if(outcome == "denied") {
+                string? reason = null;
+                foreach(var tag in tags) {
+                    if(tag.Key == "rate_limit.rejection_reason") reason = tag.Value as string;
+                }
+                events[("reason", reason)] = 1;
+            }
             foreach(var tag in tags) {
                 Assert.DoesNotContain(secret, tag.Value?.ToString() ?? "");
             }
@@ -291,12 +300,12 @@ public sealed class PartitionedRateLimiterTests {
         FakeTimeProvider clock = new();
         using var provider = Create(p => p.PartitionBy(x => x.Tenant).UseTokenBucket(2, Window, 1), clock);
         var limiter = Resolve(provider);
-        Assert.Equal(new RateLimitDecision(false, null, 2), await limiter.TryAcquireAsync(new("B"), 3, Ct));
+        Assert.Equal(RateLimitDecision.DeniedFor(RateLimitRejectionReason.CostExceedsCapacity, remaining: 2), await limiter.TryAcquireAsync(new("B"), 3, Ct));
         Assert.True((await limiter.TryAcquireAsync(new("A"), 2, Ct)).IsAllowed);
-        Assert.Equal(new RateLimitDecision(false, null, 2), await limiter.TryAcquireAsync(new("B"), 3, Ct));
-        Assert.Equal(new RateLimitDecision(false, null, 0), await limiter.TryAcquireAsync(new("A"), 3, Ct));
+        Assert.Equal(RateLimitDecision.DeniedFor(RateLimitRejectionReason.CostExceedsCapacity, remaining: 2), await limiter.TryAcquireAsync(new("B"), 3, Ct));
+        Assert.Equal(RateLimitDecision.DeniedFor(RateLimitRejectionReason.CostExceedsCapacity, remaining: 0), await limiter.TryAcquireAsync(new("A"), 3, Ct));
         clock.Advance(Window / 2);
-        Assert.Equal(new RateLimitDecision(false, null, 1), await limiter.TryAcquireAsync(new("A"), 3, Ct));
+        Assert.Equal(RateLimitDecision.DeniedFor(RateLimitRejectionReason.CostExceedsCapacity, remaining: 1), await limiter.TryAcquireAsync(new("A"), 3, Ct));
         clock.Advance(Window / 2);
         Assert.Equal(1, limiter.PruneIdle());
     }

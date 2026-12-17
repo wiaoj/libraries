@@ -137,6 +137,19 @@ public sealed class WebhookRateLimitingMiddlewareTests {
         }
 
         [Fact]
+        public async Task OversizedDelivery_IsNotRequeued() {
+            SpyRateLimiter limiter = new() {
+                DecisionToReturn = RateLimitDecision.DeniedFor(RateLimitRejectionReason.CostExceedsCapacity)
+            };
+            WebhookRateLimitingMiddleware sut = new(limiter, new(), NullLogger<WebhookRateLimitingMiddleware>.Instance);
+            WebhookDeliveryContext context = WebhookTestFactory.CreateContext();
+            await sut.InvokeAsync(context, static (_, _) => throw new InvalidOperationException(), TestContext.Current.CancellationToken);
+            Assert.True(context.TryGetResult(out WebhookDeliveryResult? result));
+            var failure = Assert.IsType<WebhookDeliveryResult.PermanentFailure>(result);
+            Assert.Equal(PermanentFailureReason.RateLimitCostExceedsCapacity, failure.Reason);
+        }
+
+        [Fact]
         public async Task InvokeAsync_WhenDeniedWithoutExplicitRetryAfter_FallsBackToOneSecond() {
             SpyRateLimiter limiter = new() {
                 DecisionToReturn = RateLimitDecision.Denied(TimeSpan.Zero, remaining: 0)

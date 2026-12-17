@@ -105,7 +105,8 @@ public sealed class FixedWindowRateLimiterTests {
 
             // Assert
             Assert.False(decision.IsAllowed);
-            Assert.Equal(0, decision.Remaining);
+            Assert.Equal(RateLimitRejectionReason.CostExceedsCapacity, decision.RejectionReason);
+            Assert.Null(decision.Remaining);
 
             // Storage must still be at 0, unaffected by rejected request
             IDistributedCounter counter = context.Factory.Create("auth", key);
@@ -162,13 +163,7 @@ public sealed class FixedWindowRateLimiterTests {
         }
 
         [Fact]
-        public async Task TryAcquire_DeniedOnFreshKeyWithNoActiveTtl_FallsBackToFullWindowAsRetryAfter() {
-            // Arrange: on a brand-new key that alone exceeds the limit on the very first
-            // request, FakeCounterStorage reports a null Ttl (no prior entry to read an
-            // expiry from). FixedWindowRateLimiter must then fall back to using the full
-            // window as RetryAfter (see: `result.Ttl is { } ttl ... : this._window`).
-            // The existing CostGreaterThanLimit test hits this exact path but never
-            // asserted on RetryAfter — this closes that gap.
+        public async Task TryAcquire_OversizedCostHasNoRetryEstimate() {
             DistributedCounterTestContext context = new();
             TimeSpan window = TimeSpan.FromMinutes(1);
             FixedWindowRateLimiter limiter = new(context.Factory, "auth", limit: 5, window: window);
@@ -180,8 +175,7 @@ public sealed class FixedWindowRateLimiterTests {
 
             // Assert
             Assert.False(decision.IsAllowed);
-            Assert.NotNull(decision.RetryAfter);
-            Assert.Equal(window, decision.RetryAfter!.Value);
+            Assert.Null(decision.RetryAfter);
         }
 
         [Fact]

@@ -26,16 +26,24 @@ public sealed class LocalConcurrencyLimiter {
     /// <param name="lease">The reservation to dispose once the operation ends, or null on refusal.</param>
     /// <param name="cancellationToken">Cancellation before admission; cancellation after admission does not release the lease.</param>
     /// <returns>True when a reservation was acquired; false when either configured limit would be exceeded.</returns>
-    public bool TryAcquire(string key, [NotNullWhen(true)] out Lease? lease, CancellationToken cancellationToken) {
+    public bool TryAcquire(string key, [NotNullWhen(true)] out Lease? lease, CancellationToken cancellationToken) =>
+        TryAcquire(key, out lease, out _, cancellationToken);
+
+    /// <summary>Tries to reserve a lease and distinguishes key saturation from per-key permit exhaustion.</summary>
+    public bool TryAcquire(string key, [NotNullWhen(true)] out Lease? lease, out RateLimitDecision decision, CancellationToken cancellationToken) {
         Preca.ThrowIfNullOrEmpty(key);
         lock(this._gate) {
             cancellationToken.ThrowIfCancellationRequested();
             int active = this._active.GetValueOrDefault(key);
             if(active >= this._permitsPerKey || (active == 0 && this._active.Count >= this._maxActiveKeys)) {
+                decision = active == 0
+                    ? RateLimitDecision.DeniedFor(RateLimitRejectionReason.PartitionLimitReached)
+                    : RateLimitDecision.DeniedFor(RateLimitRejectionReason.ConcurrencyLimitReached, remaining: 0);
                 lease = null;
                 return false;
             }
 
+            decision = RateLimitDecision.Allowed(this._permitsPerKey - active - 1);
             lease = new Lease(this, key);
             this._active[key] = active + 1;
             return true;

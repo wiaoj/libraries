@@ -68,7 +68,7 @@ public sealed class CompositeRateLimiterTests {
 
         [Fact]
         public async Task DenialWithoutRetryEstimate_PreservesTierDecision() {
-            RateLimitDecision denial = new(false, null, 1);
+            RateLimitDecision denial = RateLimitDecision.DeniedFor(RateLimitRejectionReason.StoreUnavailable);
             CompositeRateLimiter limiter = new(new MockRateLimitAlgorithm(denial));
             Assert.Equal(denial, await limiter.TryAcquireAsync("A", 3, TestContext.Current.CancellationToken));
         }
