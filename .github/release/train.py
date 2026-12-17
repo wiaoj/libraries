@@ -174,17 +174,17 @@ def main():
         confirm(ids, version, sha)
     elif action in ("preflight", "record"):
         check_tag(tag, sha)
-        props, log, notes = update(PROPS.read_text(), LOG.read_text(), version,
+        props, log, notes = update(PROPS.read_text(encoding="utf-8"), LOG.read_text(encoding="utf-8"), version,
                                    os.environ.get("RELEASE_DATE", ""), url)
         if action == "preflight":
             preflight(ids, version, sha)
         else:
-            PROPS.write_text(props)
-            LOG.write_text(log)
+            PROPS.write_text(props, encoding="utf-8")
+            LOG.write_text(log, encoding="utf-8")
             links = [f"- [{p}](https://www.nuget.org/packages/{p}/{version})" for p in ids]
             Path("release-notes.md").write_text(
                 f"{notes}\n\nSource commit: {sha}\n\n<details><summary>{len(ids)} NuGet packages</summary>\n\n"
-                + "\n".join(links) + "\n</details>\n")
+                + "\n".join(links) + "\n</details>\n", encoding="utf-8")
     else:
         raise ValueError(action)
     print(f"{action}: {len(ids)} packages at {version} ({sha})")

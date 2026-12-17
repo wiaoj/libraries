@@ -10,12 +10,12 @@ Versions below are NuGet package versions. The release train publishes every pac
 
 ## Unreleased
 
-## 0.5.10-alpha — published 2026-12-17
+## 0.5.10-alpha â€” published 2026-12-17
 
 - Configure counter-backed rate limiting and validate provider registrations
   ([#566](https://github.com/wiaoj/libraries/pull/566)).
 
-## 0.5.9-alpha — published 2026-12-15
+## 0.5.9-alpha â€” published 2026-12-15
 
 ### Package IDs
 

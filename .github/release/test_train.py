@@ -14,6 +14,15 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn("wiaoj.identifiers", ids)
         self.assertNotIn("wiaoj.identifiers.generators", ids)
 
+    def test_repository_snapshot(self):
+        props = train.PROPS.read_text(encoding="utf-8")
+        log = train.LOG.read_text(encoding="utf-8")
+        old = train.ET.fromstring(props).findtext(".//Version")
+        next_version = f"{int(old.split('.')[0]) + 1}.0.0"
+        updated, history, _ = train.update(props, log, next_version, "2026-12-17", "url")
+        self.assertIn(f"<Version>{next_version}</Version>", updated)
+        self.assertIn(f"## {next_version} ", history)
+
     def test_versions(self):
         train.check_version("1.0.0-rc.10", "1.0.0-rc.2", [])
         train.check_version("1.0.0", "1.0.0-rc.10", [])
