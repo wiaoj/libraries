@@ -32,3 +32,33 @@ or accessing NuGet credentials:
 python3 .github/release/verify.py --version
 python3 .github/release/verify.py --scope
 ```
+
+## Publishing and reconciling a release
+
+Run **Publish to NuGet** from main with an explicit version. Manual runs default
+to a dry run. Check the inventory before clearing skip_push for a live run.
+Pushing a v-prefixed version tag still requests a real publish. NuGet discards
+build metadata, so use a distinct version without +metadata for live runs.
+
+- Run `python3 .github/release/test_train.py` for offline regression tests.
+  The inventory skips non-packable projects such as the embedded Identifiers
+  generator. It uses literal project PackageId and IsPackable values or SDK
+  defaults. Revisit this if a project introduces conditional package metadata.
+- The build checks each packed manifest against the selected source SHA.
+  Live runs also check version order against the recorded Version and the
+  Wiaoj.Primitives feed. Some Serialization packages have older independent
+  1.0.0 releases, so their individual maxima cannot order this train.
+- After upload, each public NuGet manifest must match the ID, version and SHA.
+  Missing entries are polled for about ten minutes. For partial uploads or
+  indexing delays, rerun the same workflow at the same SHA. A different commit
+  cannot take over an existing package version. Investigate any mismatch first.
+- Only then does a separate write job create or reuse vVERSION on that SHA
+  and a GitHub Release with generated notes and NuGet links. Prerelease
+  versions are marked accordingly. The repository GITHUB_TOKEN avoids a
+  recursive tag publish. No package binaries are uploaded to GitHub.
+- Review and merge the codex/release-VERSION PR before the next publication.
+  It snapshots Unreleased from the published commit and updates the local
+  Version only. Preserve newer entries if resolving conflicts. API validation
+  baselines are reviewed separately. The repo must allow Actions to create PRs.
+  If recording fails, rerun failed jobs. Existing tags and release branches
+  are checked for conflicts and never force-updated.

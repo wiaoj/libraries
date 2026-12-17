@@ -7,6 +7,8 @@ on:
       - '.github/workflows/publish.yml'
       - '.github/workflows/release-input-regression.yml'
       - 'src/**/*.csproj'
+      - 'src/Directory.Build.props'
+      - 'CHANGELOG.md'
       - 'Wiaoj.Libs.slnx'
       - 'Wiaoj.Publish.slnf'
 
@@ -24,3 +26,5 @@ jobs:
         run: |
           python3 .github/release/verify.py --version
           python3 .github/release/verify.py --scope
+          python3 .github/release/test_train.py
+          bash -n .github/release/record.sh

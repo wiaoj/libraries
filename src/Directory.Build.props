@@ -26,7 +26,7 @@
       local-development default only; a tag or workflow_dispatch input still overrides it.
       Bump it here when the release train moves, nowhere else.
     -->
-    <Version>0.5.8-alpha</Version>
+    <Version>0.5.10-alpha</Version>
     <!-- Projects opt into the shared released baseline explicitly. -->
     <WiaojDefaultPackageValidationBaselineVersion>0.3.0-alpha.1</WiaojDefaultPackageValidationBaselineVersion>
 

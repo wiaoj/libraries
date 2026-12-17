@@ -10,6 +10,12 @@ Versions below are NuGet package versions. The release train publishes every pac
 
 ## Unreleased
 
+## 0.5.10-alpha — published 2026-12-17
+
+- Configure counter-backed rate limiting and validate provider registrations
+  ([#566](https://github.com/wiaoj/libraries/pull/566)).
+
+## 0.5.9-alpha — published 2026-12-15
 
 ### Package IDs
 
@@ -18,6 +24,8 @@ Versions below are NuGet package versions. The release train publishes every pac
   a breaking package, assembly and adapter namespace change: replace the
   former .Redis reference, update imports, and rebuild. Existing legacy
   packages are not changed by this release filter.
+
+## Earlier changes through 0.5.8-alpha
 
 ### Public API boundary changes
 

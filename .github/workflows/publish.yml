@@ -7,26 +7,33 @@ on:
       package_version:
         description: 'Paket Versiyonu (Örn: 1.0.2 veya 1.0.2-beta)'
         required: true
-        default: '0.0.1-alpha.1'
       skip_push:
         description: 'Sadece build et, NuGet e atma (Dry Run)'
         type: boolean
         required: false
-        default: false
+        default: true
   push:
     tags:
       - 'v*'
 
+concurrency:
+  group: ${{ (github.event_name == 'push' || !inputs.skip_push) && 'nuget-release' || github.run_id }}
+  cancel-in-progress: false
+
 jobs:
   build-and-publish:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.versioning.outputs.VERSION }}
     permissions:
       contents: read
       id-token: write
 
     steps:
     - name: Checkout code
-      uses: actions/checkout@v4
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
 
     - name: Setup .NET
       uses: actions/setup-dotnet@v4
@@ -39,10 +46,19 @@ jobs:
       env:
         REQUESTED_VERSION: ${{ inputs.package_version }}
       run: |
-        bash .github/release/version.sh "$GITHUB_EVENT_NAME" "$REQUESTED_VERSION" "$GITHUB_REF" "$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+        bash .github/release/version.sh "$GITHUB_EVENT_NAME" "$REQUESTED_VERSION" "$GITHUB_REF" "$GITHUB_RUN_NUMBER" | tee -a "$GITHUB_ENV" >> "$GITHUB_OUTPUT"
 
     - name: Verify release scope
       run: python3 .github/release/verify.py --scope
+
+    - name: Exercise release checks
+      run: |
+        python3 .github/release/verify.py --version
+        python3 .github/release/test_train.py
+
+    - name: Check release order and existing package identities
+      if: ${{ github.event_name == 'push' || inputs.skip_push == false }}
+      run: python3 .github/release/train.py preflight
 
     - name: Restore Filtered Solution
       run: dotnet restore ./Wiaoj.Publish.slnf
@@ -65,9 +81,13 @@ jobs:
           --output ./nupkgs \
           -p:Version="$VERSION" \
           -p:PackageVersion="$VERSION" \
+          -p:RepositoryCommit="$GITHUB_SHA" \
           -p:AssemblyVersion="$BASE_VERSION" \
           -p:FileVersion="$FILE_VERSION" \
           -p:InformationalVersion="$VERSION"
+
+    - name: Verify exact package inventory, version and source commit
+      run: python3 .github/release/train.py pack
 
     - name: NuGet Login (OIDC)
       if: ${{ github.event_name == 'push' || inputs.skip_push == false }}
@@ -85,3 +105,24 @@ jobs:
           --api-key "$NUGET_API_KEY" \
           --source https://api.nuget.org/v3/index.json \
           --skip-duplicate
+
+    - name: Confirm every package on NuGet
+      if: ${{ github.event_name == 'push' || inputs.skip_push == false }}
+      run: python3 .github/release/train.py confirm
+
+  record-release:
+    needs: build-and-publish
+    if: ${{ github.event_name == 'push' || inputs.skip_push == false }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+      - name: Create tag, GitHub Release and version pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build-and-publish.outputs.version }}
+        run: bash .github/release/record.sh
