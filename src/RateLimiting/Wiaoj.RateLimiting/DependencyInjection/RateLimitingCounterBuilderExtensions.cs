@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Wiaoj.DistributedCounter;
 using Wiaoj.Preconditions;
+using Wiaoj.RateLimiting.Internal;
 
 namespace Wiaoj.RateLimiting;
 
@@ -21,6 +22,7 @@ public static class RateLimitingCounterBuilderExtensions {
         }
 
         services.AddDistributedCounter(configure);
+        services.AddSingleton(new ExplicitCounterConfiguration());
         return builder;
     }
 }

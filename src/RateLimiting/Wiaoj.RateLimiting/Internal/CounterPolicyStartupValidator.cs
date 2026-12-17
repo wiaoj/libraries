@@ -5,13 +5,11 @@ using Wiaoj.DistributedCounter;
 namespace Wiaoj.RateLimiting.Internal;
 
 internal sealed class CounterPolicyStartupOptions;
+internal sealed class ExplicitCounterConfiguration;
 
-internal sealed class CounterPolicyStartupValidator(IServiceCollection services, IServiceProvider provider)
+internal sealed class CounterPolicyStartupValidator(IServiceProvider provider)
     : IValidateOptions<CounterPolicyStartupOptions> {
     public ValidateOptionsResult Validate(string? name, CounterPolicyStartupOptions options) {
-        if(FindUnkeyed(typeof(IRateLimiter))?.ImplementationType != typeof(DefaultRateLimiter))
-            return ValidateOptionsResult.Success;
-
         var rules = provider.GetRequiredService<IOptions<RateLimitingOptions>>().Value;
         List<(string Name, string Label)> counterPolicies = [];
         foreach(var (policy, factory) in rules.CounterPolicies) {
@@ -24,16 +22,20 @@ internal sealed class CounterPolicyStartupValidator(IServiceCollection services,
 
         if(counterPolicies.Count == 0) return ValidateOptionsResult.Success;
 
-        ServiceDescriptor? counterFactory = FindUnkeyed(typeof(IDistributedCounterFactory));
+        var services = provider.GetService<IServiceProviderIsService>();
+        if(services is null) return ValidateOptionsResult.Success;
+
         string labels = string.Join(", ", counterPolicies.Select(static policy => policy.Label));
-        if(counterFactory is null)
+        if(!services.IsService(typeof(IDistributedCounterFactory)))
             return ValidateOptionsResult.Fail($"Rate limiting requires IDistributedCounterFactory for {labels}. " +
                 "Use ConfigureCounters(...) or register your own counter services.");
 
-        if(!DistributedCounterServiceCollectionExtensions.IsDefaultCounterFactory(counterFactory))
-            return ValidateOptionsResult.Success; // External factories supply their own storage contract.
+        // A factory registered outside ConfigureCounters can own its own storage.
+        // The DI provider's metadata does not identify the selected factory implementation.
+        if(!services.IsService(typeof(ExplicitCounterConfiguration)))
+            return ValidateOptionsResult.Success;
 
-        if(FindUnkeyed(typeof(ICounterStorage)) is null)
+        if(!services.IsService(typeof(ICounterStorage)))
             return ValidateOptionsResult.Fail($"Rate limiting requires default ICounterStorage for {labels}. " +
                 "Choose a counter storage in ConfigureCounters(...) or AddDistributedCounter(...).");
 
@@ -51,7 +53,4 @@ internal sealed class CounterPolicyStartupValidator(IServiceCollection services,
 
         return ValidateOptionsResult.Success;
     }
-
-    private ServiceDescriptor? FindUnkeyed(Type type) =>
-        services.LastOrDefault(service => !service.IsKeyedService && service.ServiceType == type);
 }

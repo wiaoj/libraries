@@ -115,8 +115,13 @@ not need counter registration.
 
 In a hosted app, startup checks dependencies for directly configured
 `UseFixedWindow`, `UseSlidingWindow` and `UseGcra` policies, including the default
-policy. It reports missing registrations without constructing storage,
-connecting to Redis or invoking custom algorithm or composite-tier callbacks.
+policy. That check requires a counter factory and, when you use the explicit
+builder helper, verifies that default and referenced keyed storage services were
+registered. Standalone factory registrations can provide their own storage;
+a missing stock default in that path is reported when the policy is used.
+Validation does not construct storage, connect to Redis or invoke custom
+algorithm or composite-tier callbacks. The helper rejects an existing counter
+setup; it does not intercept registrations added directly to DI afterward.
 
 By default, distributed algorithms (`FixedWindow`, `SlidingWindow`, `Gcra`) route counter operations to the global storage configured in `AddDistributedCounter`.
 

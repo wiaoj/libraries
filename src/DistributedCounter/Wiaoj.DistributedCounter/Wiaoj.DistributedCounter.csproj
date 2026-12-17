@@ -18,7 +18,6 @@
 
 	<ItemGroup>
 		<PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" />
-		<InternalsVisibleTo Include="Wiaoj.RateLimiting" />
 	</ItemGroup>
 
 	<ItemGroup>

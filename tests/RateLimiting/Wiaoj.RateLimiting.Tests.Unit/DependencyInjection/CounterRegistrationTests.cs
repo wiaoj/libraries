@@ -25,7 +25,7 @@ public sealed class CounterRegistrationTests {
         ServiceCollection services = new();
         services.AddWiaojRateLimiting()
             .AddPolicy("minute", p => p.UseSlidingWindow(2, TimeSpan.FromMinutes(1)));
-        services.AddDistributedCounter();
+        services.AddWiaojRateLimiting().ConfigureCounters(_ => { });
         using ServiceProvider provider = services.BuildServiceProvider();
         var error = Assert.Throws<OptionsValidationException>(() => ValidateStartup(provider));
         Assert.Contains("ICounterStorage", error.Message);
@@ -114,6 +114,40 @@ public sealed class CounterRegistrationTests {
         Assert.Throws<InvalidOperationException>(() => builder.ConfigureCounters(_ =>
             throw new Exception("Duplicate callback must not be called.")));
         Assert.Same(original, Assert.Single(services, static s => s.ServiceType == typeof(ICounterStorage)));
+    }
+
+    [Fact]
+    public void Startup_checks_each_provider_snapshot_after_collection_mutation() {
+        ServiceCollection services = new();
+        services.AddWiaojRateLimiting().AddPolicy("snapshot", p => p.UseFixedWindow(1, TimeSpan.FromMinutes(1)));
+        using ServiceProvider missingFactory = services.BuildServiceProvider();
+
+        services.AddWiaojRateLimiting().ConfigureCounters(_ => { });
+        using ServiceProvider missingStorage = services.BuildServiceProvider();
+
+        services.AddSingleton<ICounterStorage>(_ => throw new InvalidOperationException("Do not activate storage."));
+        using ServiceProvider configured = services.BuildServiceProvider();
+
+        Assert.Contains("IDistributedCounterFactory",
+            Assert.Throws<OptionsValidationException>(() => ValidateStartup(missingFactory)).Message);
+        Assert.Contains("ICounterStorage",
+            Assert.Throws<OptionsValidationException>(() => ValidateStartup(missingStorage)).Message);
+        services.Clear();
+        ValidateStartup(configured);
+    }
+
+    [Fact]
+    public async Task Standalone_stock_factory_reports_missing_storage_at_policy_activation() {
+        ServiceCollection services = new();
+        services.AddDistributedCounter();
+        services.AddWiaojRateLimiting().AddPolicy("stock", p => p.UseFixedWindow(1, TimeSpan.FromMinutes(1)));
+        using ServiceProvider provider = services.BuildServiceProvider();
+        ValidateStartup(provider);
+        var limiter = provider.GetRequiredService<IRateLimiter>();
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await limiter.TryAcquireAsync("stock", "client", TestContext.Current.CancellationToken));
+        Assert.Contains("ICounterStorage", error.Message);
+        Assert.Contains("AddDistributedCounter", error.Message);
     }
 
     [Fact]

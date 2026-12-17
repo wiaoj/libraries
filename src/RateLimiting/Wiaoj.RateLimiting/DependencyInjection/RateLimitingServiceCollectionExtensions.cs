@@ -24,8 +24,7 @@ public static class RateLimitingServiceCollectionExtensions {
         services.AddOptions<RateLimitingOptions>();
         if(!services.Any(static service => service.ServiceType == typeof(IValidateOptions<CounterPolicyStartupOptions>))) {
             services.AddOptions<CounterPolicyStartupOptions>().ValidateOnStart();
-            services.AddSingleton<IValidateOptions<CounterPolicyStartupOptions>>(sp =>
-                new CounterPolicyStartupValidator(services, sp));
+            services.AddSingleton<IValidateOptions<CounterPolicyStartupOptions>, CounterPolicyStartupValidator>();
         }
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<IRateLimiter, DefaultRateLimiter>();
