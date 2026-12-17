@@ -22,27 +22,22 @@ internal sealed class BoundedTokenBuckets(string policy, BucketSettings settings
             removed = Prune(now, 1);
             decision = ChargeUnderLock(key, cost, now, out saturated);
         }
-        RateLimitingMetrics.RecordDecision(policy, "TokenBucket", decision.IsAllowed, cost);
-        RateLimitingMetrics.RecordPartitions(removed, saturated);
+        RateLimitingMetrics.RecordPartitions(policy, removed, saturated);
         return decision;
     }
 
     private RateLimitDecision ChargeUnderLock(string key, int cost, MonotonicTimestamp now, out bool saturated) {
         saturated = false;
-        if(cost > settings.Capacity) {
-            return RateLimitDecision.Denied(settings.Window, settings.Capacity);
+        this._buckets.TryGetValue(key, out LinkedListNode<Entry>? node);
+        var result = TokenBucketRateLimiter.Charge(node?.Value.State, cost, settings.Capacity, this._refillPerSecond, now);
+        if(!result.Update) {
+            return result.Decision;
         }
 
-        this._buckets.TryGetValue(key, out LinkedListNode<Entry>? node);
         if(node is null && this._buckets.Count >= settings.MaxKeys) {
             saturated = true;
             TimeSpan idle = now - this._expiry.First!.Value.State.LastRefill;
             return RateLimitDecision.Denied(settings.Window - idle);
-        }
-
-        var result = TokenBucketRateLimiter.Charge(node?.Value.State, cost, settings.Capacity, this._refillPerSecond, now);
-        if(!result.Update) {
-            return result.Decision;
         }
 
         if(node is null) {
@@ -50,7 +45,7 @@ internal sealed class BoundedTokenBuckets(string policy, BucketSettings settings
         }
         else {
             this._expiry.Remove(node);
-            node.Value = new(key, result.Next);
+            node.Value = node.Value with { State = result.Next };
             this._expiry.AddLast(node);
         }
         return result.Decision;
@@ -61,7 +56,7 @@ internal sealed class BoundedTokenBuckets(string policy, BucketSettings settings
         lock(this._gate) {
             removed = Prune(clock.GetMonotonicTimestamp(), int.MaxValue);
         }
-        RateLimitingMetrics.RecordPartitions(removed, false);
+        RateLimitingMetrics.RecordPartitions(policy, removed, false);
         return removed;
     }
 

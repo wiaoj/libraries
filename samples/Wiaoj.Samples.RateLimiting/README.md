@@ -17,15 +17,15 @@ from three processes on Windows x64, .NET 11, Ryzen 5 7500F follow.
 
 | Levels below root | ns/call | Additional ns | Allocated B/call |
 | --- | ---: | ---: | ---: |
-| 0 | 108 | — | 0 |
-| 1 | 468 | 360 | 216 |
-| 2 | 777 | 309 | 400 |
-| 3 | 1,098 | 321 | 584 |
+| 0 | 109 | — | 0 |
+| 1 | 477 | 368 | 216 |
+| 2 | 803 | 326 | 400 |
+| 3 | 1,098 | 295 | 584 |
 
 The churn probe submitted 32,768 distinct device paths with caps of 16 tenants,
-512 users and 4,096 devices. It admitted 4,096 and allocated 19,932,784 bytes.
-At peak occupancy the managed heap grew by about 1,341,136 bytes. After advancing
-one full window, pruning all 4,624 entries took 1.389 ms and the heap remained
+512 users and 4,096 devices. It admitted 4,096 and allocated 19,935,392 bytes.
+At peak occupancy the managed heap grew by about 1,260,880 bytes. After advancing
+one full window, pruning all 4,624 entries took 1.451 ms and the heap remained
 about 262,096 bytes above baseline, including reusable dictionary storage.
 These are local smoke measurements. Heap deltas use forced collections and
 include process noise. They do not measure peak RSS or contention.

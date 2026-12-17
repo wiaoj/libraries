@@ -76,12 +76,6 @@ public sealed class TokenBucketRateLimiter : IRateLimitAlgorithm {
 
         cancellationToken.ThrowIfCancellationRequested();
 
-        if(cost > this._capacity) {
-            RateLimitDecision overCapacityDecision = RateLimitDecision.Denied(this._window, remaining: this._capacity);
-            RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, overCapacityDecision);
-            return ValueTask.FromResult(overCapacityDecision);
-        }
-
         MonotonicTimestamp now = this._timeProvider.GetMonotonicTimestamp();
         RateLimitDecision fallbackDenied = RateLimitDecision.Denied(this._window, remaining: 0);
 
@@ -102,6 +96,11 @@ public sealed class TokenBucketRateLimiter : IRateLimitAlgorithm {
         if(current is { } existing) {
             double elapsed = Math.Max(0, (now - existing.LastRefill).TotalSeconds);
             tokens = Math.Min(capacity, existing.Tokens + (elapsed * refillPerSecond));
+        }
+
+        // Waiting cannot make a request larger than a full bucket fit.
+        if(cost > capacity) {
+            return (default, new RateLimitDecision(false, null, (long)tokens), false);
         }
 
         if(tokens < cost) {

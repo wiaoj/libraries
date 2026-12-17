@@ -39,12 +39,12 @@ internal static class RateLimitingMetrics {
 
     private static readonly Counter<long> PartitionEvents = Meter.CreateCounter<long>("rate_limit.partition.events");
 
-    public static void RecordPartitions(int removed, bool saturated) {
+    public static void RecordPartitions(string policy, int removed, bool saturated) {
         if(removed > 0) {
-            PartitionEvents.Add(removed, new KeyValuePair<string, object?>("rate_limit.outcome", "pruned"));
+            PartitionEvents.Add(removed, new("rate_limit.policy", policy), new("rate_limit.outcome", "pruned"));
         }
         if(saturated) {
-            PartitionEvents.Add(1, new KeyValuePair<string, object?>("rate_limit.outcome", "saturated"));
+            PartitionEvents.Add(1, new("rate_limit.policy", policy), new("rate_limit.outcome", "saturated"));
         }
     }
 

@@ -1,3 +1,5 @@
+using Wiaoj.RateLimiting.Diagnostics;
+
 namespace Wiaoj.RateLimiting.Internal;
 
 internal sealed record PartitionRule<TRequest>(int Parent, Func<TRequest, object?>? Select, BucketSettings? Bucket);
@@ -13,8 +15,14 @@ internal sealed class PartitionedRateLimiter<TRequest>(string name, PartitionRul
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(cost);
         cancellationToken.ThrowIfCancellationRequested();
 
+        RateLimitDecision decision = Evaluate(request, cost, cancellationToken);
+        RateLimitingMetrics.RecordDecision(name, "TokenBucket", decision.IsAllowed, cost);
+        return ValueTask.FromResult(decision);
+    }
+
+    private RateLimitDecision Evaluate(TRequest request, int cost, CancellationToken cancellationToken) {
         if(rules.Length == 1) {
-            return ValueTask.FromResult(this._buckets[0]!.Charge(this._root, cost));
+            return this._buckets[0]!.Charge(this._root, cost);
         }
 
         string[] keys = PartitionKey.Resolve(this._root, rules, request);
@@ -26,11 +34,11 @@ internal sealed class PartitionedRateLimiter<TRequest>(string name, PartitionRul
             cancellationToken.ThrowIfCancellationRequested();
             RateLimitDecision decision = buckets.Charge(keys[i], cost);
             if(!decision.IsAllowed) {
-                return ValueTask.FromResult(decision);
+                return decision;
             }
             remaining = Math.Min(remaining, decision.Remaining!.Value);
         }
-        return ValueTask.FromResult(RateLimitDecision.Allowed(remaining));
+        return RateLimitDecision.Allowed(remaining);
     }
 
     public int PruneIdle() {

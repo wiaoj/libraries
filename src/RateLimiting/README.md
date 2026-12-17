@@ -283,7 +283,8 @@ app.MapGet("/health", () => Results.Ok("Healthy"))
 
 ### OpenTelemetry Metrics (`Wiaoj.RateLimiting`):
 - `rate_limit.decisions` (`Counter<long>`): Total count of rate limit evaluations partitioned by `rate_limit.policy`, `rate_limit.algorithm` and `rate_limit.decision` (`allowed` / `denied`).
-- `rate_limit.cost.consumed` (`Counter<long>`): Total units consumed by permitted requests.
+- `rate_limit.cost.consumed` (`Counter<long>`): Total units consumed by permitted requests. Partitioned policies report one final decision per request and count accepted cost once across all levels.
+- `rate_limit.partition.events` counts pruned entries and saturation denials by `rate_limit.policy` and `rate_limit.outcome`.
 - `rate_limit.queue.wait_duration` (`Histogram<double>` in `ms`): Duration requests waited in `LeakyBucketQueueRateLimiter`.
 
 `rate_limit.policy` on the metrics is the policy name the algorithm was built with (`FixedWindowRateLimiter`,

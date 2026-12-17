@@ -213,17 +213,33 @@ public sealed class PartitionedRateLimiterTests {
     }
 
     [Fact]
-    public async Task Metrics_IdentifyPolicyWithoutExposingSelectorValues() {
+    public async Task Metrics_CountFinalDecisionsAndAcceptedCostOnce() {
+        var events = await CaptureMetrics("metrics-partition-decisions");
+        Assert.Equal(1, events[("rate_limit.decisions", "allowed")]);
+        Assert.Equal(2, events[("rate_limit.decisions", "denied")]);
+        Assert.Equal(2, events[("rate_limit.cost.consumed", null)]);
+    }
+
+    [Fact]
+    public async Task Metrics_TagPartitionEventsWithPolicy() {
+        var events = await CaptureMetrics("metrics-partition-events");
+        Assert.Equal(1, events[("rate_limit.partition.events", "saturated")]);
+        Assert.Equal(3, events[("rate_limit.partition.events", "pruned")]);
+    }
+
+    private static async Task<Dictionary<(string Name, string? Outcome), long>> CaptureMetrics(string policy) {
         const string secret = "private-tenant-id";
-        const string policy = "metrics-partition-test";
         FakeTimeProvider clock = new();
         ServiceCollection services = new();
         services.AddSingleton<TimeProvider>(clock);
-        services.AddWiaojRateLimiting().AddPartitionedPolicy<Request>(policy)
-            .PartitionBy(x => x.Tenant).UseTokenBucket(1, Window, 1);
+        services.AddWiaojRateLimiting().AddPartitionedPolicy<Request>(policy, root => {
+            root.UseTokenBucket(12, Window);
+            root.PartitionBy(x => x.Tenant).UseTokenBucket(6, Window, 1)
+                .PartitionBy(x => x.User).UseTokenBucket(2, Window);
+        });
         using var provider = services.BuildServiceProvider();
         var limiter = Resolve(provider, policy);
-        System.Collections.Concurrent.ConcurrentBag<string> tags = [];
+        Dictionary<(string Name, string? Outcome), long> events = [];
         using MeterListener listener = new() {
             InstrumentPublished = (instrument, l) => {
                 if(instrument.Meter.Name == "Wiaoj.RateLimiting") {
@@ -231,20 +247,58 @@ public sealed class PartitionedRateLimiterTests {
                 }
             }
         };
-        listener.SetMeasurementEventCallback<long>((_, _, values, _) => {
-            foreach(var tag in values) {
-                tags.Add($"{tag.Key}={tag.Value}");
+        listener.SetMeasurementEventCallback<long>((instrument, value, tags, _) => {
+            string? owner = null, outcome = null;
+            foreach(var tag in tags) {
+                if(tag.Key == "rate_limit.policy") owner = tag.Value as string;
+                if(tag.Key is "rate_limit.outcome" or "rate_limit.decision") outcome = tag.Value as string;
             }
+            if(owner != policy) return;
+            foreach(var tag in tags) {
+                Assert.DoesNotContain(secret, tag.Value?.ToString() ?? "");
+            }
+            var key = (instrument.Name, outcome);
+            events[key] = events.GetValueOrDefault(key) + value;
         });
         listener.Start();
-        await limiter.TryAcquireAsync(new(secret), 1, Ct);
-        await limiter.TryAcquireAsync(new("other"), 1, Ct);
+        Assert.True((await limiter.TryAcquireAsync(new(secret), 2, Ct)).IsAllowed);
+        Assert.False((await limiter.TryAcquireAsync(new(secret), 2, Ct)).IsAllowed);
+        Assert.False((await limiter.TryAcquireAsync(new("other"), 2, Ct)).IsAllowed);
         clock.Advance(Window);
-        limiter.PruneIdle();
-        Assert.Contains($"rate_limit.policy={policy}", tags);
-        Assert.Contains("rate_limit.outcome=saturated", tags);
-        Assert.Contains("rate_limit.outcome=pruned", tags);
-        Assert.DoesNotContain(tags, value => value.Contains(secret, StringComparison.Ordinal));
+        Assert.Equal(3, limiter.PruneIdle());
+        return events;
+    }
+
+    [Fact]
+    public void Recharge_DoesNotRetainSecondEqualKey() {
+        BoundedTokenBuckets buckets = new("recharge", new(2, Window, 1), new FakeTimeProvider());
+        WeakReference duplicate = Recharge(buckets);
+        GC.Collect();
+        Assert.False(duplicate.IsAlive);
+        GC.KeepAlive(buckets);
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static WeakReference Recharge(BoundedTokenBuckets buckets) {
+            string key = new('a', 64);
+            Assert.True(buckets.Charge(new string('a', 64), 1).IsAllowed);
+            Assert.True(buckets.Charge(key, 1).IsAllowed);
+            return new WeakReference(key);
+        }
+    }
+
+    [Fact]
+    public async Task OversizedCost_ReportsRefillWithoutReservingOrRefreshingKeys() {
+        FakeTimeProvider clock = new();
+        using var provider = Create(p => p.PartitionBy(x => x.Tenant).UseTokenBucket(2, Window, 1), clock);
+        var limiter = Resolve(provider);
+        Assert.Equal(new RateLimitDecision(false, null, 2), await limiter.TryAcquireAsync(new("B"), 3, Ct));
+        Assert.True((await limiter.TryAcquireAsync(new("A"), 2, Ct)).IsAllowed);
+        Assert.Equal(new RateLimitDecision(false, null, 2), await limiter.TryAcquireAsync(new("B"), 3, Ct));
+        Assert.Equal(new RateLimitDecision(false, null, 0), await limiter.TryAcquireAsync(new("A"), 3, Ct));
+        clock.Advance(Window / 2);
+        Assert.Equal(new RateLimitDecision(false, null, 1), await limiter.TryAcquireAsync(new("A"), 3, Ct));
+        clock.Advance(Window / 2);
+        Assert.Equal(1, limiter.PruneIdle());
     }
 
     [Fact]

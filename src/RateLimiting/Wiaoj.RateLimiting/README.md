@@ -88,8 +88,16 @@ to remove. Live paths can still spend. Each acquisition reclaims at most one
 idle entry per visited rule after a full refill window since the last successful
 charge. Call `limiter.PruneIdle()` to drain all eligible entries during quiet
 periods. Cleanup and charging share a per-rule lock. No timer is required.
-Metrics report decisions by configured policy and count `pruned` and `saturated`
-events under `rate_limit.partition.events`. Selector values stay out of telemetry.
+Each completed partitioned request records one `rate_limit.decisions` measurement.
+Only accepted requests contribute their cost once to `rate_limit.cost.consumed`.
+A later denial still leaves earlier bucket charges in place. The counter measures
+accepted request cost, so it cannot be used to reconstruct individual balances.
+The `rate_limit.partition.events` counter tags each `pruned` or `saturated` outcome
+with `rate_limit.policy`. Selector values stay out of telemetry.
+
+If the cost exceeds a token bucket's capacity, even a full refill cannot admit
+it. Both standalone and partitioned token buckets return the current whole-token
+balance and a null `RetryAfter` without debiting that bucket.
 
 ## Included Algorithms
 
