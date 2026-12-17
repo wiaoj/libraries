@@ -1,0 +1,132 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
+using Wiaoj.RateLimiting.Internal;
+using Wiaoj.DistributedCounter;
+
+namespace Wiaoj.RateLimiting.Tests.Unit.DependencyInjection;
+
+public sealed class CounterRegistrationTests {
+    [Fact]
+    public void Startup_names_named_and_default_policies_missing_a_factory() {
+        ServiceCollection services = new();
+        services.AddWiaojRateLimiting()
+            .AddPolicy("login", p => p.UseFixedWindow(2, TimeSpan.FromMinutes(1)))
+            .UseDefaultPolicy(p => p.UseGcra(2, TimeSpan.FromMinutes(1)));
+        using ServiceProvider provider = services.BuildServiceProvider();
+        var error = Assert.Throws<OptionsValidationException>(() => ValidateStartup(provider));
+        Assert.Contains("IDistributedCounterFactory", error.Message);
+        Assert.Contains("'login'", error.Message);
+        Assert.Contains("the default policy", error.Message);
+    }
+
+    [Fact]
+    public void Startup_names_policy_missing_stock_factory_storage() {
+        ServiceCollection services = new();
+        services.AddWiaojRateLimiting()
+            .AddPolicy("minute", p => p.UseSlidingWindow(2, TimeSpan.FromMinutes(1)));
+        services.AddDistributedCounter();
+        using ServiceProvider provider = services.BuildServiceProvider();
+        var error = Assert.Throws<OptionsValidationException>(() => ValidateStartup(provider));
+        Assert.Contains("ICounterStorage", error.Message);
+        Assert.Contains("'minute'", error.Message);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Counter_configuration_uses_the_same_existing_in_process_pipeline(bool fluent) {
+        ServiceCollection services = new();
+        var builder = services.AddWiaojRateLimiting()
+            .AddPolicy("login", p => p.UseFixedWindow(1, TimeSpan.FromMinutes(1)));
+        if(fluent) Assert.Same(builder, builder.ConfigureCounters(c => c.UseInMemory()));
+        else services.AddDistributedCounter(c => c.UseInMemory());
+        using ServiceProvider provider = services.BuildServiceProvider();
+        ValidateStartup(provider);
+
+        IRateLimiter limiter = provider.GetRequiredService<IRateLimiter>();
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        Assert.True((await limiter.TryAcquireAsync("login", "x", ct)).IsAllowed);
+        Assert.False((await limiter.TryAcquireAsync("login", "x", ct)).IsAllowed);
+        Assert.Single(services, static s => s.ServiceType == typeof(ICounterStorage));
+    }
+
+    [Fact]
+    public async Task Replaced_counter_policy_and_token_only_default_need_no_counter() {
+        ServiceCollection services = new();
+        services.AddWiaojRateLimiting().AddPolicy("x", p => p.UseFixedWindow(1, TimeSpan.FromMinutes(1)));
+        services.AddWiaojRateLimiting()
+            .AddPolicy("x", p => p.UseTokenBucket(1, TimeSpan.FromMinutes(1)))
+            .UseDefaultPolicy(p => p.UseFixedWindow(1, TimeSpan.FromMinutes(1)))
+            .UseDefaultPolicy(p => p.UseTokenBucket(1, TimeSpan.FromMinutes(1)));
+        using ServiceProvider provider = services.BuildServiceProvider();
+        ValidateStartup(provider);
+        Assert.Null(provider.GetService<IDistributedCounterFactory>());
+        IRateLimiter limiter = provider.GetRequiredService<IRateLimiter>();
+        Assert.True((await limiter.TryAcquireAsync("x", "client", TestContext.Current.CancellationToken)).IsAllowed);
+    }
+
+    [Fact]
+    public void External_factory_is_not_activated_or_required_to_use_stock_storage() {
+        ServiceCollection services = new();
+        services.AddDistributedCounter(); // The later custom registration wins for the factory interface.
+        services.AddWiaojRateLimiting().AddPolicy("external", p => p.UseFixedWindow(1, TimeSpan.FromMinutes(1)));
+        int factoryCalls = 0;
+        services.AddSingleton<IDistributedCounterFactory>(_ => {
+            factoryCalls++;
+            throw new InvalidOperationException("Factory must not be activated at startup.");
+        });
+        using ServiceProvider provider = services.BuildServiceProvider();
+        ValidateStartup(provider);
+        Assert.Equal(0, factoryCalls);
+        Assert.Null(provider.GetService<ICounterStorage>());
+    }
+
+    [Fact]
+    public void Keyed_registration_is_checked_without_activating_storage_or_echoing_key() {
+        const string key = "named-storage";
+        ServiceCollection services = new();
+        services.AddWiaojRateLimiting().ConfigureCounters(c => c.UseInMemory())
+            .AddPolicy("keyed", p => p.UseFixedWindow(1, TimeSpan.FromMinutes(1)).UseKeyedStorage(key));
+        using(ServiceProvider missing = services.BuildServiceProvider()) {
+            var error = Assert.Throws<OptionsValidationException>(() => ValidateStartup(missing));
+            Assert.Contains("'keyed'", error.Message);
+            Assert.Contains("keyed ICounterStorage", error.Message);
+            Assert.DoesNotContain(key, error.Message);
+        }
+
+        services.AddKeyedSingleton<ICounterStorage>(key, static (_, _) =>
+            throw new InvalidOperationException("Storage must not be activated at startup."));
+        using ServiceProvider registered = services.BuildServiceProvider();
+        ValidateStartup(registered);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Repeated_or_overlapping_configuration_fails_without_overwriting_storage(bool external) {
+        ServiceCollection services = new();
+        IRateLimitingBuilder builder = services.AddWiaojRateLimiting();
+        if(external) services.AddDistributedCounter(c => c.UseInMemory());
+        else builder.ConfigureCounters(c => c.UseInMemory());
+
+        var original = Assert.Single(services, static s => s.ServiceType == typeof(ICounterStorage));
+        Assert.Throws<InvalidOperationException>(() => builder.ConfigureCounters(_ =>
+            throw new Exception("Duplicate callback must not be called.")));
+        Assert.Same(original, Assert.Single(services, static s => s.ServiceType == typeof(ICounterStorage)));
+    }
+
+    [Fact]
+    public async Task Generic_host_fails_before_serving_a_counter_policy() {
+        var hostBuilder = Host.CreateApplicationBuilder();
+        hostBuilder.Services.AddWiaojRateLimiting(options =>
+            options.AddPolicy("hosted", policy => policy.UseFixedWindow(1, TimeSpan.FromMinutes(1))));
+        using IHost host = hostBuilder.Build();
+        var error = await Assert.ThrowsAsync<OptionsValidationException>(
+            () => host.StartAsync(TestContext.Current.CancellationToken));
+        Assert.Contains("'hosted'", error.Message);
+    }
+
+    private static void ValidateStartup(ServiceProvider provider) =>
+        _ = provider.GetRequiredService<IOptions<CounterPolicyStartupOptions>>().Value;
+}

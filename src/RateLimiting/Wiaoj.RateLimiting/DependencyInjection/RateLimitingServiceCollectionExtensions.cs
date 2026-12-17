@@ -3,6 +3,7 @@ using Wiaoj.Preconditions;
 using Wiaoj.RateLimiting;
 using Wiaoj.RateLimiting.DependencyInjection;
 using Wiaoj.RateLimiting.Internal;
+using Microsoft.Extensions.Options;
 
 #pragma warning disable IDE0130
 namespace Microsoft.Extensions.DependencyInjection;
@@ -21,6 +22,11 @@ public static class RateLimitingServiceCollectionExtensions {
         Preca.ThrowIfNull(services);
 
         services.AddOptions<RateLimitingOptions>();
+        if(!services.Any(static service => service.ServiceType == typeof(IValidateOptions<CounterPolicyStartupOptions>))) {
+            services.AddOptions<CounterPolicyStartupOptions>().ValidateOnStart();
+            services.AddSingleton<IValidateOptions<CounterPolicyStartupOptions>>(sp =>
+                new CounterPolicyStartupValidator(services, sp));
+        }
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<IRateLimiter, DefaultRateLimiter>();
         services.TryAddTransient(typeof(IRateLimiter<>), typeof(TypedRateLimiterWrapper<>));

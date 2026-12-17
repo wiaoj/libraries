@@ -4,6 +4,9 @@
 /// Root configuration options containing policy registrations and default policy settings.
 /// </summary>
 public sealed class RateLimitingOptions {
+    internal Dictionary<string, Func<IServiceProvider, IRateLimitAlgorithm>> CounterPolicies { get; } = new(StringComparer.Ordinal);
+    internal Func<IServiceProvider, IRateLimitAlgorithm>? DefaultCounterPolicy { get; set; }
+
     /// <summary>
     /// Gets the registered policy factories indexed by policy name.
     /// </summary>

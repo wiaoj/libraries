@@ -13,6 +13,12 @@ namespace Microsoft.Extensions.DependencyInjection;
 /// Extension methods for setting up distributed counter services in an <see cref="IServiceCollection"/>.
 /// </summary>
 public static class DistributedCounterServiceCollectionExtensions {
+    private static readonly Func<IServiceProvider, IDistributedCounterFactory> DefaultFactory =
+        static sp => sp.GetRequiredService<DistributedCounterFactory>();
+
+    internal static bool IsDefaultCounterFactory(ServiceDescriptor descriptor) =>
+        !descriptor.IsKeyedService && ReferenceEquals(descriptor.ImplementationFactory, DefaultFactory);
+
     /// <summary>
     /// Adds core distributed counter infrastructure and returns a builder for fluent configuration.
     /// </summary>
@@ -33,7 +39,7 @@ public static class DistributedCounterServiceCollectionExtensions {
             sp.GetRequiredService<IOptions<DistributedCounterOptions>>(),
             sp));
 
-        services.TryAddSingleton<IDistributedCounterFactory>(static sp => sp.GetRequiredService<DistributedCounterFactory>());
+        services.TryAddSingleton<IDistributedCounterFactory>(DefaultFactory);
 
         services.TryAddSingleton<IDistributedCounterService>(static sp => new DistributedCounterService(
             sp.GetRequiredService<ICounterStorage>(),

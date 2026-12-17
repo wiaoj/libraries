@@ -99,6 +99,25 @@ builder.Services.AddWiaojRateLimiting(limiter => {
 
 ## Per-Policy Storage Routing
 
+Choose counter storage explicitly when the policy uses a counter-backed algorithm:
+
+```csharp
+services.AddWiaojRateLimiting()
+    .ConfigureCounters(counters => counters.UseInMemory())
+    .AddPolicy("login", policy => policy.UseFixedWindow(10, TimeSpan.FromMinutes(1)));
+```
+
+Alternatively, keep an existing standalone `AddDistributedCounter(...)` setup or
+supply your own `IDistributedCounterFactory`. Do not combine the two setup
+entry points. In-memory counters live in one service provider and do not enforce
+a shared quota across replicas. `UseTokenBucket` stores its own state and does
+not need counter registration.
+
+In a hosted app, startup checks dependencies for directly configured
+`UseFixedWindow`, `UseSlidingWindow` and `UseGcra` policies, including the default
+policy. It reports missing registrations without constructing storage,
+connecting to Redis or invoking custom algorithm or composite-tier callbacks.
+
 By default, distributed algorithms (`FixedWindow`, `SlidingWindow`, `Gcra`) route counter operations to the global storage configured in `AddDistributedCounter`.
 
 Specific policies can be routed to dedicated storage instances, keyed Redis multiplexers, or custom database backends directly within the policy builder:

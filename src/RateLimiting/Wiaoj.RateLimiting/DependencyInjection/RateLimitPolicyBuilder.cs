@@ -9,6 +9,7 @@ internal sealed class RateLimitPolicyBuilder : IRateLimitPolicyBuilder {
 
     public IServiceCollection Services { get; }
     public string PolicyName { get; }
+    internal bool RequiresCounterFactory { get; private set; }
 
     public RateLimitPolicyBuilder(IServiceCollection services, string policyName) {
         Preca.ThrowIfNull(services);
@@ -20,7 +21,14 @@ internal sealed class RateLimitPolicyBuilder : IRateLimitPolicyBuilder {
 
     public IRateLimitPolicyBuilder UseAlgorithm(Func<IServiceProvider, IRateLimitAlgorithm> factory) {
         Preca.ThrowIfNull(factory);
+        this.RequiresCounterFactory = false;
         this._algorithmFactory = factory;
+        return this;
+    }
+
+    internal IRateLimitPolicyBuilder UseCounterAlgorithm(Func<IServiceProvider, IRateLimitAlgorithm> factory) {
+        this.UseAlgorithm(factory);
+        this.RequiresCounterFactory = true;
         return this;
     }
 
