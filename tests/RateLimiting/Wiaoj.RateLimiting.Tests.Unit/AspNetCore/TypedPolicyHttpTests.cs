@@ -153,7 +153,8 @@ public sealed class TypedPolicyHttpTests {
             rate.ConfigureCounters(c => c.Services.AddSingleton<ICounterStorage>(storage));
             rate.AddPolicy("quota", p => p.UseTokenBucket(1, Window));
             rate.AddPolicy("named-outage", p => p.UseAlgorithm(_ => new UnavailableRateRule()));
-            rate.AddPolicy<Outage>(p => p.UseFixedWindow(1, Window)
+            // Sliding window uses AtomicIncrementAsync; fixed window uses the independent bounded TryIncrementAsync path.
+            rate.AddPolicy<Outage>(p => p.UseSlidingWindow(1, Window)
                 .OnStoreFailure(StoreFailureBehavior.FailClosed, ex => ex is TimeoutException));
             rate.WithAspNetCore(_ => { });
         });
@@ -178,6 +179,7 @@ public sealed class TypedPolicyHttpTests {
         Assert.Equal(HttpStatusCode.ServiceUnavailable, unavailable.StatusCode);
         Assert.Null(unavailable.Headers.RetryAfter);
         Assert.Equal("StoreUnavailable", await RejectionAsync(unavailable));
+        Assert.Equal(1, storage.AtomicIncrementCallCount);
         Assert.Equal(HttpStatusCode.TooManyRequests, legacyUnavailable.StatusCode);
         Assert.Equal("StoreUnavailable", await RejectionAsync(legacyUnavailable));
         Assert.Equal(HttpStatusCode.OK, exempt.StatusCode);
