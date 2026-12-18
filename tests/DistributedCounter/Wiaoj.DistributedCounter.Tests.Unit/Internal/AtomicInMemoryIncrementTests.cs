@@ -59,7 +59,7 @@ public sealed class AtomicInMemoryIncrementTests {
     }
 
     [Fact]
-    public async Task LateUnderflowOrExactExpirySentinelDoesNotPublishEarlierKeys() {
+    public async Task LateUnderflowDoesNotPublishEarlierKeys() {
         FakeTimeProvider clock = new(Beginning);
         using var provider = Provider(clock);
         var storage = GetStorage(provider);
@@ -69,11 +69,8 @@ public sealed class AtomicInMemoryIncrementTests {
         CounterUpdate[] validBoundary = [new(Second, -1, CounterExpiry.Infinite)];
         await storage.IncrementAtomicallyAsync(validBoundary, new CounterValue[1], Ct);
         CounterUpdate[] underflow = [new(First, -3, CounterExpiry.Infinite), new(Second, -1, CounterExpiry.Infinite)];
-        CounterUpdate[] sentinel = [new(First, -3, CounterExpiry.Infinite),
-            new(Third, 1, CounterExpiry.From(DateTimeOffset.MaxValue - Beginning))];
 
         await Assert.ThrowsAsync<OverflowException>(() => storage.IncrementAtomicallyAsync(underflow, output, Ct).AsTask());
-        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => storage.IncrementAtomicallyAsync(sentinel, output, Ct).AsTask());
 
         Assert.Equal(4, (await storage.GetAsync(First, Ct)).Value);
         Assert.Equal(Beginning + Window, clock.GetUtcNow() + (await storage.GetTtlAsync(First, Ct))!.Value);
@@ -230,38 +227,52 @@ public sealed class AtomicInMemoryIncrementTests {
     }
 
     [Fact]
-    public async Task ReservedFiniteDeadlineIsRejectedOnlyWhenInstallingThatDeadline() {
-        using var provider = Provider(new FakeTimeProvider(Beginning));
+    public async Task FinalRepresentableInstantIsFiniteAcrossEveryWritePath() {
+        var clock = new FakeTimeProvider(DateTimeOffset.MaxValue - Window);
+        using var provider = Provider(clock);
         var storage = GetStorage(provider);
-        CounterExpiry reserved = CounterExpiry.From(DateTimeOffset.MaxValue - Beginning);
-        CounterUpdate[] updates = [new(First, 1, reserved)];
-        long[] legacyResult = [99];
+        CounterKey[] keys = Enumerable.Range(0, 7).Select(i => new CounterKey($"finite-{i}")).ToArray();
+        CounterExpiry finite = CounterExpiry.From(Window);
+        await storage.SetAsync(keys[0], 1, finite, Ct);
+        await storage.AtomicIncrementAsync(keys[1], 1, finite, Ct);
+        await storage.BatchIncrementAsync(new CounterUpdate[] { new(keys[2], 1, finite) }, new long[1], Ct);
+        Assert.True((await storage.TryIncrementAsync(keys[3], 1, 10, finite, Ct)).IsAllowed);
+        Assert.True((await storage.TryDecrementAsync(keys[4], 1, -10, finite, Ct)).IsAllowed);
+        Assert.True(await storage.TryCompareExchangeAsync(keys[5], 0, 1, finite, Ct));
+        await storage.IncrementAtomicallyAsync(new CounterUpdate[] { new(keys[6], 1, finite) }, new CounterValue[1], Ct);
+        await storage.SetAsync(Third, 5, CounterExpiry.Infinite, Ct);
 
-        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => storage.SetAsync(First, 1, reserved, Ct).AsTask());
-        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => storage.AtomicIncrementAsync(First, 1, reserved, Ct).AsTask());
-        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => storage.BatchIncrementAsync(updates, legacyResult, Ct).AsTask());
-        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => storage.TryIncrementAsync(First, 1, 10, reserved, Ct).AsTask());
-        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => storage.TryDecrementAsync(First, 1, -10, reserved, Ct).AsTask());
-        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => storage.TryCompareExchangeAsync(First, 0, 1, reserved, Ct).AsTask());
-        Assert.Equal(99, legacyResult[0]);
-        Assert.Equal(0, (await storage.GetAsync(First, Ct)).Value);
-
-        await storage.SetAsync(Second, 3, CounterExpiry.From(Window), Ct);
-        Assert.Equal(4, (await storage.AtomicIncrementAsync(Second, 1, reserved, Ct)).Value);
-        Assert.True((await storage.TryIncrementAsync(Second, 1, 10, reserved, Ct)).IsAllowed);
-        Assert.True((await storage.TryDecrementAsync(Second, 1, 0, reserved, Ct)).IsAllowed);
-        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => storage.TryCompareExchangeAsync(Second, 4, 5, reserved, Ct).AsTask());
-        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => storage.SetAsync(Second, 5, reserved, Ct).AsTask());
-        Assert.Equal(4, (await storage.GetAsync(Second, Ct)).Value);
-        Assert.Equal(Window, await storage.GetTtlAsync(Second, Ct));
-
-        CounterBatchOutcome[] outcomes = new CounterBatchOutcome[2];
-        await Assert.IsAssignableFrom<ICounterBatchOutcomeStorage>(storage).BatchIncrementWithOutcomesAsync(
-            new CounterUpdate[] { new(First, 1, reserved), new(Third, 1, CounterExpiry.Infinite) }, outcomes, Ct);
-        Assert.Equal(new CounterBatchOutcome(CounterBatchOutcomeStatus.NotApplied, 0), outcomes[0]);
-        Assert.Equal(new CounterBatchOutcome(CounterBatchOutcomeStatus.Applied, 1), outcomes[1]);
-        Assert.Equal(0, (await storage.GetAsync(First, Ct)).Value);
+        clock.Advance(Window - TimeSpan.FromTicks(1));
+        foreach(var key in keys) {
+            Assert.NotEqual(0, (await storage.GetAsync(key, Ct)).Value);
+            Assert.Equal(TimeSpan.FromTicks(1), await storage.GetTtlAsync(key, Ct));
+        }
+        await storage.AtomicIncrementAsync(keys[1], 1, CounterExpiry.Infinite, Ct);
+        clock.Advance(TimeSpan.FromTicks(1));
+        foreach(var key in keys) Assert.Equal(0, (await storage.GetAsync(key, Ct)).Value);
+        Assert.Equal(5, (await storage.GetAsync(Third, Ct)).Value);
         Assert.Null(await storage.GetTtlAsync(Third, Ct));
+    }
+
+    [Fact]
+    public async Task BufferedFiniteDeadlineAtMaximumFlushesOnceAndAllowsSubsequentAdmission() {
+        var clock = new FakeTimeProvider(Beginning);
+        using var provider = Provider(clock);
+        var storage = GetStorage(provider);
+        var buffered = provider.GetRequiredService<IDistributedCounterFactory>().Create("finite-buffer");
+        var service = provider.GetRequiredService<IDistributedCounterService>();
+        TimeSpan ttl = DateTimeOffset.MaxValue - Beginning;
+        Assert.Equal(CounterStrategy.Buffered, buffered.Strategy);
+        await buffered.IncrementAsync(2, CounterExpiry.From(ttl), Ct);
+        await service.FlushAllAsync(Ct);
+        Assert.Equal(2, (await storage.GetAsync(buffered.Key, Ct)).Value);
+        Assert.Equal(ttl, await storage.GetTtlAsync(buffered.Key, Ct));
+        var admission = await buffered.TryIncrementAsync(1, 3, CounterExpiry.Infinite, Ct);
+        Assert.True(admission.IsAllowed);
+        Assert.Equal(3, admission.CurrentValue);
+        await service.FlushAllAsync(Ct);
+        Assert.Equal(3, (await storage.GetAsync(buffered.Key, Ct)).Value);
+        Assert.Equal(ttl, await storage.GetTtlAsync(buffered.Key, Ct));
     }
 
     [Fact]
