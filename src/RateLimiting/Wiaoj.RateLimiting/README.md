@@ -102,6 +102,33 @@ switch (result) {
 }
 ```
 
+### Explicit store decisions for named rules
+
+A named rate-only rule propagates exceptions unless you opt in at the
+store-backed algorithm boundary (fixed/sliding windows and GCRA):
+
+```csharp
+rate.AddPolicy("strict-tenant", rule => rule
+    .UseFixedWindow(100, TimeSpan.FromMinutes(1))
+    .OnStoreFailure(StoreFailureBehavior.FailClosed, error => error is TimeoutException));
+```
+
+`FailClosed` reports `StoreUnavailable` without guessing a retry time.
+`FailOpen` allows the operation with unknown balance.
+`Propagate` leaves the original exception unchanged. A confirmed limit
+decision is not classified. Caller cancellation and fatal errors propagate.
+The hook never retries or refunds an uncertain debit and does not turn a
+hard shared quota into a local one. An approximate local rule can be
+configured explicitly where approximation is acceptable.
+
+Apply `OnStoreFailure` immediately after choosing the store-backed algorithm,
+before any decorator that does not expose its store calls. Choose this hook
+or the older shared `RateLimitStoreGuard` for an individual rule, not both.
+The existing guard is deliberately permissive, bounds the asynchronous wait,
+skips the store during cooldown and retains its single recovery probe until the
+in-flight operation settles; it is not a strict admission guarantee. Its default
+behavior and the broader `WithFailOpen()` decorator remain unchanged.
+
 ### Evaluation and ownership
 
 1. Resolve active `When` predicates and partition keys once. Invalid keys and

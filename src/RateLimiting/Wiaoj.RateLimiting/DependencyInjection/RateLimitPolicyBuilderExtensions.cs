@@ -12,6 +12,22 @@ namespace Wiaoj.RateLimiting;
 /// </summary>
 public static class RateLimitPolicyBuilderExtensions {
 
+    /// <summary>Chooses how the policy handles a classified counter-store failure. Unguarded policies propagate it.</summary>
+    /// <remarks>For fail-open or fail-closed, call after selecting a store-backed algorithm and before adding
+    /// decorators that do not expose its store boundary. Does not retry a debit or use a local quota.</remarks>
+    public static IRateLimitPolicyBuilder OnStoreFailure(this IRateLimitPolicyBuilder builder,
+        StoreFailureBehavior behavior, Predicate<Exception> isStoreFailure) {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentNullException.ThrowIfNull(isStoreFailure);
+        if(behavior == StoreFailureBehavior.Propagate) return builder;
+        if(behavior is not (StoreFailureBehavior.FailOpen or StoreFailureBehavior.FailClosed))
+            throw new ArgumentOutOfRangeException(nameof(behavior));
+
+        string policyName = builder.PolicyName;
+        var decideFailure = StoreFailureDecisions.Create(policyName, null, behavior, isStoreFailure);
+        return builder.AddDecorator((_, inner) => StoreFailurePolicyRateLimiter.Create(inner, policyName, decideFailure));
+    }
+
     /// <summary>
     /// Enables Fail-Open resilience on this policy. If the underlying storage fails, requests are allowed through.
     /// </summary>

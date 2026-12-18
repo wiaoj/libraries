@@ -103,10 +103,13 @@ internal sealed class RateLimitingMiddleware {
             return;
         }
 
+        if(named is not null) context.RequestAborted.ThrowIfCancellationRequested();
         RateLimitDecision decision = (named is not null
             ? await this._rateLimiter.TryAcquireAsync(named.Name, options.KeySelector.GetKey(context), cost, context.RequestAborted)
                 .ConfigureAwait(false)
             : await this.AcquireAsync(context, options, metadata, cost).ConfigureAwait(false));
+
+        if(named is not null) context.RequestAborted.ThrowIfCancellationRequested();
 
         if(decision.IsAllowed) {
             if(options.EnableIetfHeaders && decision.Remaining.HasValue) {
@@ -117,7 +120,9 @@ internal sealed class RateLimitingMiddleware {
             return;
         }
 
-        await RejectAsync(context, options, decision, options.StatusCode).ConfigureAwait(false);
+        bool namedStoreUnavailable = named is not null && decision.RejectionReason == RateLimitRejectionReason.StoreUnavailable;
+        await RejectAsync(context, options, decision, namedStoreUnavailable ? StatusCodes.Status503ServiceUnavailable : options.StatusCode,
+            namedStoreUnavailable).ConfigureAwait(false);
     }
 
     private static void RecordAdmission(string kind, string outcome, int? depth = null) =>

@@ -161,6 +161,7 @@ public sealed class TypedPolicyHttpTests {
         UseFixtureContext(app);
         app.MapGet("/quota", static () => "ok").RequireNamedRateLimit("quota");
         app.MapGet("/named-outage", static () => "never").RequireNamedRateLimit("named-outage");
+        app.MapGet("/legacy-outage", static () => "never").WithMetadata(new RateLimitMetadata { PolicyName = "named-outage" });
         app.MapGet("/outage", static () => "never").RequireRequestPolicy(c => new Outage(TrustedWork(c).Tenant));
         RateLimitEndpointConventionBuilderExtensions.DisableRateLimiting(app.MapGet("/exempt", static () => "ok"))
             .WithRateLimitCost(2).RequireNamedRateLimit("quota");
@@ -170,7 +171,8 @@ public sealed class TypedPolicyHttpTests {
         using var allowed = await client.GetAsync("/quota", Ct);
         using var denied = await client.GetAsync("/quota", Ct);
         using var unavailable = await client.GetAsync("/outage", Ct);
-        using var legacyUnavailable = await client.GetAsync("/named-outage", Ct);
+        using var namedUnavailable = await client.GetAsync("/named-outage", Ct);
+        using var legacyUnavailable = await client.GetAsync("/legacy-outage", Ct);
         using var exempt = await client.GetAsync("/exempt", Ct);
         Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
         Assert.Equal(HttpStatusCode.TooManyRequests, denied.StatusCode);
@@ -179,6 +181,9 @@ public sealed class TypedPolicyHttpTests {
         Assert.Null(unavailable.Headers.RetryAfter);
         Assert.Equal("StoreUnavailable", await RejectionAsync(unavailable));
         Assert.Equal(1, storage.TryIncrementCallCount);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, namedUnavailable.StatusCode);
+        Assert.Null(namedUnavailable.Headers.RetryAfter);
+        Assert.Equal("StoreUnavailable", await RejectionAsync(namedUnavailable));
         Assert.Equal(HttpStatusCode.TooManyRequests, legacyUnavailable.StatusCode);
         Assert.Equal("StoreUnavailable", await RejectionAsync(legacyUnavailable));
         Assert.Equal(HttpStatusCode.OK, exempt.StatusCode);
