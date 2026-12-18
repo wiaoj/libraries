@@ -37,6 +37,11 @@ internal static class RateLimitingMetrics {
         unit: "{decision}",
         description: "Rate limit decisions allowed without a confirmed counter result.");
 
+    private static readonly Counter<long> StoreRejectionCounter = Meter.CreateCounter<long>(
+        name: "rate_limit.store.fail_closed",
+        unit: "{decision}",
+        description: "Rate limit decisions rejected because the backing store was unavailable.");
+
     private static readonly Counter<long> PartitionEvents = Meter.CreateCounter<long>("rate_limit.partition.events");
 
     public static void RecordPartitions(string policy, int removed, bool saturated) {
@@ -51,6 +56,12 @@ internal static class RateLimitingMetrics {
     public static void RecordStoreFallback(string policy, string reason) {
         if(StoreFallbackCounter.Enabled) {
             StoreFallbackCounter.Add(1, new("rate_limit.policy", policy), new("rate_limit.failure", reason));
+        }
+    }
+
+    public static void RecordStoreRejection(string policy, string reason) {
+        if(StoreRejectionCounter.Enabled) {
+            StoreRejectionCounter.Add(1, new("rate_limit.policy", policy), new("rate_limit.failure", reason));
         }
     }
 

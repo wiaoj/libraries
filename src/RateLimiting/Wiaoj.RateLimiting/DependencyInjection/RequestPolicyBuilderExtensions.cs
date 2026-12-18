@@ -85,13 +85,27 @@ public static class RequestPolicyBuilderExtensions {
 
     private static string DefaultName<TRequest>(IRateLimitingBuilder builder) where TRequest : notnull {
         ArgumentNullException.ThrowIfNull(builder);
-        var type = typeof(TRequest);
-        string identity = $"{type.Assembly.GetName().Name}:{type}";
+        string identity = TypeIdentity(typeof(TRequest));
         string name = DefaultPrefix + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
         if(builder.Services.Any(d => (!d.IsKeyedService && d.ServiceType == typeof(IRequestLimiter<TRequest>))
             || (d.ServiceType == typeof(PendingRequestPolicy) && name.Equals(d.ServiceKey))))
             throw new InvalidOperationException("A default request policy already exists. Give additional policies a name.");
         return name;
+    }
+
+    // Type.ToString() omits the assembly of closed generic arguments. Include it recursively
+    // without binding counter keys to assembly versions, cultures or public key tokens.
+    private static string TypeIdentity(Type type) {
+        if(type.IsArray)
+            return TypeIdentity(type.GetElementType()!) + (type.IsSZArray ? "[]" : $"[rank={type.GetArrayRank()}]");
+        if(!type.IsGenericType) return $"{type.Assembly.GetName().Name}:{type}";
+
+        StringBuilder identity = new($"{type.Assembly.GetName().Name}:{type.GetGenericTypeDefinition().FullName}");
+        foreach(Type argument in type.GetGenericArguments()) {
+            string part = TypeIdentity(argument);
+            identity.Append('[').Append(part.Length).Append(':').Append(part).Append(']');
+        }
+        return identity.ToString();
     }
 
     private sealed class PendingRequestPolicy;

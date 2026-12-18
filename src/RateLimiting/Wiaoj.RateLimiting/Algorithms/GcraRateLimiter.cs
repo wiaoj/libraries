@@ -130,7 +130,7 @@ public sealed class GcraRateLimiter : IStoreBackedRateLimitAlgorithm {
             try {
                 currentCounterVal = await counter.GetValueAsync(cancellationToken).ConfigureAwait(false);
             }
-            catch(Exception error) when(onStoreFailure is not null && error is not OperationCanceledException) {
+            catch(Exception error) when(onStoreFailure is not null && error is not (OperationCanceledException or OutOfMemoryException)) {
                 cancellationToken.ThrowIfCancellationRequested();
                 if(onStoreFailure(error) is { } fallback) return fallback;
                 throw;
@@ -157,7 +157,7 @@ public sealed class GcraRateLimiter : IStoreBackedRateLimitAlgorithm {
                     expiry: expiry,
                     cancellationToken: cancellationToken).ConfigureAwait(false);
             }
-            catch(Exception error) when(onStoreFailure is not null && error is not OperationCanceledException) {
+            catch(Exception error) when(onStoreFailure is not null && error is not (OperationCanceledException or OutOfMemoryException)) {
                 cancellationToken.ThrowIfCancellationRequested();
                 if(onStoreFailure(error) is { } fallback) return fallback;
                 throw;

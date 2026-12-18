@@ -13,6 +13,7 @@ public sealed class SlidingWindowRateLimiter : IStoreBackedRateLimitAlgorithm, I
     private const string AlgorithmName = "SlidingWindowWeighted";
     private readonly IDistributedCounterFactory _counterFactory;
     private readonly string _policyName;
+    private readonly string _counterName;
     private readonly int _limit;
     private readonly TimeSpan _window;
     private readonly TimeProvider _timeProvider;
@@ -75,6 +76,16 @@ public sealed class SlidingWindowRateLimiter : IStoreBackedRateLimitAlgorithm, I
         int limit,
         TimeSpan window,
         TimeProvider timeProvider,
+        ILogger<SlidingWindowRateLimiter> logger)
+        : this(counterFactory, policyName, policyName, limit, window, timeProvider, logger) { }
+
+    internal SlidingWindowRateLimiter(
+        IDistributedCounterFactory counterFactory,
+        string policyName,
+        string counterName,
+        int limit,
+        TimeSpan window,
+        TimeProvider timeProvider,
         ILogger<SlidingWindowRateLimiter> logger) {
         Preca.ThrowIfNull(counterFactory);
         Preca.ThrowIfNullOrWhiteSpace(policyName);
@@ -85,6 +96,7 @@ public sealed class SlidingWindowRateLimiter : IStoreBackedRateLimitAlgorithm, I
 
         this._counterFactory = counterFactory;
         this._policyName = policyName;
+        this._counterName = counterName;
         this._limit = limit;
         this._window = window;
         this._timeProvider = timeProvider;
@@ -119,8 +131,8 @@ public sealed class SlidingWindowRateLimiter : IStoreBackedRateLimitAlgorithm, I
         long elapsedTicks = nowTicks - (currentWindowId * windowTicks);
         double previousWeight = 1.0 - ((double)elapsedTicks / windowTicks);
 
-        IDistributedCounter currentCounter = this._counterFactory.Create(this._policyName, $"{key}:{currentWindowId}");
-        IDistributedCounter previousCounter = this._counterFactory.Create(this._policyName, $"{key}:{currentWindowId - 1}");
+        IDistributedCounter currentCounter = this._counterFactory.Create(this._counterName, $"{key}:{currentWindowId}");
+        IDistributedCounter previousCounter = this._counterFactory.Create(this._counterName, $"{key}:{currentWindowId - 1}");
 
         CounterExpiry expiry = CounterExpiry.From(this._window * 2);
 
@@ -133,7 +145,7 @@ public sealed class SlidingWindowRateLimiter : IStoreBackedRateLimitAlgorithm, I
                 .IncrementAsync(cost, expiry, cancellationToken)
                 .ConfigureAwait(false);
         }
-        catch(Exception error) when(onStoreFailure is not null && error is not OperationCanceledException) {
+        catch(Exception error) when(onStoreFailure is not null && error is not (OperationCanceledException or OutOfMemoryException)) {
             cancellationToken.ThrowIfCancellationRequested();
             if(onStoreFailure(error) is { } fallback) return fallback;
             throw;
@@ -174,8 +186,8 @@ public sealed class SlidingWindowRateLimiter : IStoreBackedRateLimitAlgorithm, I
         long elapsedTicks = nowTicks - (currentWindowId * windowTicks);
         double previousWeight = 1.0 - ((double)elapsedTicks / windowTicks);
 
-        IDistributedCounter currentCounter = this._counterFactory.Create(this._policyName, $"{key}:{currentWindowId}");
-        IDistributedCounter previousCounter = this._counterFactory.Create(this._policyName, $"{key}:{currentWindowId - 1}");
+        IDistributedCounter currentCounter = this._counterFactory.Create(this._counterName, $"{key}:{currentWindowId}");
+        IDistributedCounter previousCounter = this._counterFactory.Create(this._counterName, $"{key}:{currentWindowId - 1}");
 
         long previousCount = (await previousCounter.GetValueAsync(cancellationToken).ConfigureAwait(false)).Value;
         long currentCount = (await currentCounter.GetValueAsync(cancellationToken).ConfigureAwait(false)).Value;

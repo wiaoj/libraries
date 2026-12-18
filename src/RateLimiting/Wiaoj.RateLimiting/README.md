@@ -31,7 +31,9 @@ reuse a no-op permit. Disposal never restores spent quota.
 
 `Upload` supplies the data for selectors. The DI key chooses the policy.
 `PartitionBy` chooses the balance within it. A default request policy derives
-its storage identity from the assembly name and request type. Use stable explicit
+its storage identity from the assembly name and request type. Closed generic
+arguments include their assembly names recursively, excluding assembly versions.
+Changing this identity starts a new counter balance for generic defaults. Use stable explicit
 names for shared quotas across deployments. The prefix `__request:` is reserved.
 
 ```csharp
@@ -115,7 +117,9 @@ switch (result) {
    `RejectedScope` is the zero-based preorder index, including skipped branches
    in the numbering. In the example, total is 0, tenant is 1 and user is 2.
    A quota refusal preserves its reason, remaining balance and retry advice.
-   Permit saturation has no retry estimate.
+   Permit saturation has no retry estimate. Two rejected acquisitions with
+   different scopes compare unequal. Compare their extracted `RateLimitRejection`
+   values to ignore the scope.
 4. On refusal, exception or cancellation before ownership transfer, the limiter
    disposes the reservation. If a provider ignores cancellation, the reservation
    stays held until its call settles. Once admitted, only disposal returns the
@@ -147,9 +151,11 @@ By default exceptions propagate. Use `OnStoreFailure` on the same scope as
 `UsePolicy`, `UseFixedWindow` or `UseSlidingWindow` to classify provider exceptions explicitly. Choose a narrow predicate.
 Fixed window, sliding window and GCRA consult the predicate only around counter
 operations before a decision. Rate-limit logging, metrics and rollback errors
-propagate. Custom algorithms and decorators must implement
-`IStoreBackedRateLimitAlgorithm` to participate. Other algorithms propagate
-their own exceptions even with `FailOpen`.
+propagate. When `OnStoreFailure` is configured, the outermost resolved algorithm
+must implement `IStoreBackedRateLimitAlgorithm`. The first resolution throws
+`InvalidOperationException` for unsupported combinations, including a named
+token bucket, `WithFailOpen()` and `WithNegativeCaching()`. Omit the setting
+to retain an algorithm's own behavior.
 
 | Behavior | Classified provider exception |
 | --- | --- |
@@ -157,7 +163,13 @@ their own exceptions even with `FailOpen`.
 | `FailClosed` | Reject with `StoreUnavailable` and no retry estimate |
 | `FailOpen` | Record the fallback and continue to subsequent rules |
 
-Cancellation exceptions and unclassified errors propagate. Confirmed denials
+Inline fixed and sliding windows emit the request policy name in
+`rate_limit.policy` for decisions and cost. The isolated `rq1_` counter name is
+used for storage. A classified fallback increments exactly one of
+`rate_limit.store.fail_open` and `rate_limit.store.fail_closed`, tagged with
+the request policy and `rate_limit.failure=classified_failure`.
+
+Cancellation, out-of-memory and unclassified errors propagate. Confirmed denials
 always stop evaluation. A decorator that already swallowed an error cannot be
 overridden here. Avoid fail-open decorators on strict quotas. A lost response
 can mean a debit already happened. The limiter never retries or compensates such

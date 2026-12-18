@@ -212,9 +212,11 @@ public sealed class RequestPolicyTests {
         TimeoutException application = new("application");
         using var provider = Build(new(), rate => {
             rate.AddPolicy("custom", p => p.UseAlgorithm(_ => new Probe((_, _, _) => throw application)));
-            rate.AddPolicy<Upload>("uploads", p => p.MaxConcurrency(1).UsePolicy("custom")
+            rate.AddPolicy<Upload>("uploads", p => p.MaxConcurrency(1).UsePolicy("custom"));
+            rate.AddPolicy<Upload>("unsupported", p => p.MaxConcurrency(1).UsePolicy("custom")
                 .OnStoreFailure(StoreFailureBehavior.FailOpen, _ => true));
         });
+        Assert.Throws<InvalidOperationException>(() => Resolve(provider, "unsupported"));
         var limiter = Resolve(provider);
         for(int i = 0; i < 2; i++)
             Assert.Same(application, await Assert.ThrowsAsync<TimeoutException>(() => limiter.TryAcquireAsync(new("A"), 1, Ct).AsTask()));

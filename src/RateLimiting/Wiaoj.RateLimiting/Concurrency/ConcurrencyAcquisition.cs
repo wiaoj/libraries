@@ -7,6 +7,7 @@ namespace Wiaoj.RateLimiting;
 public interface IConcurrencyPermit : IDisposable;
 
 /// <summary>Returns an owned permit or a rejection. A default result is an unspecified rejection.</summary>
+/// <remarks>Rejection equality includes the scope. Compare the extracted rejection alone to ignore scope.</remarks>
 [Union]
 public readonly struct ConcurrencyAcquisition : IUnion {
     private readonly IConcurrencyPermit? _permit;

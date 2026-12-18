@@ -13,6 +13,7 @@ public sealed class FixedWindowRateLimiter : IStoreBackedRateLimitAlgorithm {
     private const string AlgorithmName = "FixedWindow";
     private readonly IDistributedCounterFactory _counterFactory;
     private readonly string _policyName;
+    private readonly string _counterName;
     private readonly int _limit;
     private readonly TimeSpan _window;
     private readonly ILogger<FixedWindowRateLimiter> _logger;
@@ -56,6 +57,15 @@ public sealed class FixedWindowRateLimiter : IStoreBackedRateLimitAlgorithm {
         string policyName,
         int limit,
         TimeSpan window,
+        ILogger<FixedWindowRateLimiter> logger)
+        : this(counterFactory, policyName, policyName, limit, window, logger) { }
+
+    internal FixedWindowRateLimiter(
+        IDistributedCounterFactory counterFactory,
+        string policyName,
+        string counterName,
+        int limit,
+        TimeSpan window,
         ILogger<FixedWindowRateLimiter> logger) {
         Preca.ThrowIfNull(counterFactory);
         Preca.ThrowIfNullOrWhiteSpace(policyName);
@@ -65,6 +75,7 @@ public sealed class FixedWindowRateLimiter : IStoreBackedRateLimitAlgorithm {
 
         this._counterFactory = counterFactory;
         this._policyName = policyName;
+        this._counterName = counterName;
         this._limit = limit;
         this._window = window;
         this._logger = logger;
@@ -91,7 +102,7 @@ public sealed class FixedWindowRateLimiter : IStoreBackedRateLimitAlgorithm {
             return oversized;
         }
 
-        IDistributedCounter counter = this._counterFactory.Create(this._policyName, key);
+        IDistributedCounter counter = this._counterFactory.Create(this._counterName, key);
 
         CounterLimitResult result;
         try {
@@ -99,7 +110,7 @@ public sealed class FixedWindowRateLimiter : IStoreBackedRateLimitAlgorithm {
                 .TryIncrementAsync(cost, this._limit, CounterExpiry.From(this._window), cancellationToken)
                 .ConfigureAwait(false);
         }
-        catch(Exception error) when(onStoreFailure is not null && error is not OperationCanceledException) {
+        catch(Exception error) when(onStoreFailure is not null && error is not (OperationCanceledException or OutOfMemoryException)) {
             cancellationToken.ThrowIfCancellationRequested();
             if(onStoreFailure(error) is { } fallback) return fallback;
             throw;

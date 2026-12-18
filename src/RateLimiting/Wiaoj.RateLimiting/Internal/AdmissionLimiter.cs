@@ -32,14 +32,20 @@ internal sealed class AdmissionLimiter<TRequest> : IRequestLimiter<TRequest> whe
         for(int index = 0; index < rules.Length; index++) {
             var settings = rules[index].Settings!;
             if(settings.Policy is { } policy) {
-                quotas.Add(new(index, provider.GetRequiredService<IRateLimiter>().GetPolicy(policy), null, CreateFallback(settings.Failure)));
+                var algorithm = provider.GetRequiredService<IRateLimiter>().GetPolicy(policy);
+                if(settings.Failure is not null && algorithm is not IStoreBackedRateLimitAlgorithm) {
+                    throw new InvalidOperationException(
+                        $"OnStoreFailure in request policy '{name}' at scope {index} requires '{policy}' to implement " +
+                        $"{nameof(IStoreBackedRateLimitAlgorithm)}. Resolved {algorithm.GetType().Name}.");
+                }
+                quotas.Add(new(index, algorithm, null, CreateFallback(settings.Failure)));
             }
             else if(settings.Window is { } window) {
                 var factory = provider.GetRequiredService<IDistributedCounterFactory>();
                 IRateLimitAlgorithm algorithm = window.Sliding
-                    ? new SlidingWindowRateLimiter(factory, counterName, window.Limit, window.Window, clock,
+                    ? new SlidingWindowRateLimiter(factory, name, counterName, window.Limit, window.Window, clock,
                         provider.GetService<ILogger<SlidingWindowRateLimiter>>() ?? NullLogger<SlidingWindowRateLimiter>.Instance)
-                    : new FixedWindowRateLimiter(factory, counterName, window.Limit, window.Window,
+                    : new FixedWindowRateLimiter(factory, name, counterName, window.Limit, window.Window,
                         provider.GetService<ILogger<FixedWindowRateLimiter>>() ?? NullLogger<FixedWindowRateLimiter>.Instance);
                 quotas.Add(new(index, algorithm, null, CreateFallback(settings.Failure)));
             }
@@ -89,8 +95,8 @@ internal sealed class AdmissionLimiter<TRequest> : IRequestLimiter<TRequest> whe
     private static ValueTask<RateLimitDecision> ChargeNamedAsync(Quota quota, string key, int cost, CancellationToken token) {
         // Conditions inherit the parent digest. Include the static rule index so siblings never share a debit.
         string scopedKey = $"ad1:{quota.Index:X2}:{key}";
-        return quota.Fallback is not null && quota.Algorithm is IStoreBackedRateLimitAlgorithm store
-            ? store.TryAcquireWithStoreFallbackAsync(scopedKey, cost, quota.Fallback, token)
+        return quota.Fallback is not null
+            ? ((IStoreBackedRateLimitAlgorithm)quota.Algorithm!).TryAcquireWithStoreFallbackAsync(scopedKey, cost, quota.Fallback, token)
             : quota.Algorithm!.TryAcquireAsync(scopedKey, cost, token);
     }
 
@@ -98,8 +104,10 @@ internal sealed class AdmissionLimiter<TRequest> : IRequestLimiter<TRequest> whe
         if(failure is null || failure.Behavior == StoreFailureBehavior.Propagate) return null;
         return error => {
             if(error is OperationCanceledException or OutOfMemoryException || !failure.IsStoreFailure(error)) return null;
-            if(failure.Behavior == StoreFailureBehavior.FailClosed)
+            if(failure.Behavior == StoreFailureBehavior.FailClosed) {
+                RateLimitingMetrics.RecordStoreRejection(this._name, "classified_failure");
                 return RateLimitDecision.Denied(RateLimitRejectionReason.StoreUnavailable);
+            }
             RateLimitingMetrics.RecordStoreFallback(this._name, "classified_failure");
             return RateLimitDecision.Allowed();
         };

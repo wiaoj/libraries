@@ -18,6 +18,7 @@ public interface IRequestPolicyBuilder<TRequest> where TRequest : notnull {
     IRequestPolicyBuilder<TRequest> UseTokenBucket(int capacity, TimeSpan window, int maxKeys = 4096);
 
     /// <summary>Handles classified counter errors reported by an <see cref="IStoreBackedRateLimitAlgorithm"/> at this scope.</summary>
+    /// <remarks>First resolution fails if the outermost named algorithm does not support this contract.</remarks>
     IRequestPolicyBuilder<TRequest> OnStoreFailure(StoreFailureBehavior behavior, Predicate<Exception> isStoreFailure);
 
     /// <summary>Returns a child scope partitioned by the selected key.</summary>
