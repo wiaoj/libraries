@@ -28,3 +28,5 @@ internal sealed class ConcurrencyPolicyMetadata<TRequest>(Func<HttpContext, TReq
 }
 
 internal sealed record NamedEndpointPolicy(string Name);
+
+internal sealed class ExplicitRateLimitExemption;

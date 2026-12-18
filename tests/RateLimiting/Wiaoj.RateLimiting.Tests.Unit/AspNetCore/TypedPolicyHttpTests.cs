@@ -166,6 +166,36 @@ public sealed class TypedPolicyHttpTests {
         Assert.Equal(HttpStatusCode.OK, exempt.StatusCode);
     }
 
+    [Fact]
+    public async Task LegacyMetadataUsesLastValue_WhileExplicitExemptionSurvivesLaterCostMetadata() {
+        WebApplicationBuilder builder = Builder();
+        builder.Services.AddWiaojRateLimiting(rate => {
+            rate.AddPolicy("legacy", p => p.UseTokenBucket(1, Window));
+            rate.WithAspNetCore(_ => { });
+        });
+        await using WebApplication app = builder.Build();
+        UseFixtureContext(app);
+        RouteGroupBuilder group = app.MapGroup("/group").WithMetadata(new RateLimitMetadata { IsDisabled = true });
+        group.MapGet("/protected", static () => "ok")
+            .WithMetadata(new RateLimitMetadata { PolicyName = "legacy" });
+        group.MapGet("/legacy-exempt", static () => "ok");
+        group.MapGet("/explicit-exempt", static () => "ok")
+            .DisableRateLimiting()
+            .WithMetadata(new RateLimitMetadata { PolicyName = "legacy" })
+            .WithRateLimitCost(2);
+        await app.StartAsync(Ct);
+        using var client = Client(app, "fixture-a");
+
+        using var allowed = await client.GetAsync("/group/protected", Ct);
+        using var denied = await client.GetAsync("/group/protected", Ct);
+        using var legacyExempt = await client.GetAsync("/group/legacy-exempt", Ct);
+        using var explicitExempt = await client.GetAsync("/group/explicit-exempt", Ct);
+        Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, denied.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, legacyExempt.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, explicitExempt.StatusCode);
+    }
+
     private static WebApplicationBuilder Builder() {
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");

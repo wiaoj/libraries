@@ -46,7 +46,8 @@ internal sealed class RateLimitingMiddleware {
         RateLimitMetadata? metadata = endpoint?.Metadata.GetMetadata<RateLimitMetadata>();
         DisableRateLimitingAttribute? disabledAttr = endpoint?.Metadata.GetMetadata<DisableRateLimitingAttribute>();
 
-        if(endpoint?.Metadata.GetOrderedMetadata<RateLimitMetadata>().Any(m => m.IsDisabled) == true || disabledAttr is not null) {
+        if(metadata?.IsDisabled == true || disabledAttr is not null
+            || endpoint?.Metadata.GetMetadata<ExplicitRateLimitExemption>() is not null) {
             await this._next(context).ConfigureAwait(false);
             return;
         }
