@@ -4,8 +4,8 @@ using Wiaoj.DistributedCounter;
 using Wiaoj.RateLimiting;
 using Wiaoj.RateLimiting.AspNetCore;
 
-if(args.FirstOrDefault() == "--admission") {
-    await AdmissionSample.RunAsync();
+if(args.FirstOrDefault() == "--request-policy") {
+    await RequestPolicySample.RunAsync();
     return;
 }
 

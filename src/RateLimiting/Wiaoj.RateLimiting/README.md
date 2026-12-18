@@ -16,9 +16,38 @@ dotnet add package Wiaoj.RateLimiting
 
 ## Mixing time quotas and concurrency
 
-Choose the API by the resource you need to manage. The three registrations
-below are independent examples. A time quota is spent when a rule accepts.
-A permit belongs to the caller until the work ends.
+Choose a request policy for time limits, concurrency or both. Its asynchronous
+result always gives you a disposable permit or a rejection. Time-only requests
+reuse a no-op permit. Disposal never restores spent quota.
+
+| Registration | Meaning | Resolve |
+| --- | --- | --- |
+| `AddPolicy("total", p => ...)` | Named algorithm with a caller-supplied string key | `IRateLimiter` |
+| `AddPolicy<UploadPolicy>(p => ...)` | Marker type supplies the algorithm name | `IRateLimiter<UploadPolicy>` |
+| `AddPolicy<Upload>()` | Default request policy, one per request type | `IRequestLimiter<Upload>` |
+| `AddPolicy<Upload>("uploads", p => ...)` | Named request policy | Keyed `IRequestLimiter<Upload>` |
+| `AddPartitionedPolicy<Upload>("quota", ...)` | Standalone time rules returning `RateLimitDecision` | Keyed `IPartitionedRateLimiter<Upload>` |
+| `AddConcurrencyPolicy<Upload>("slots", ...)` | Standalone synchronous permits | Keyed `IConcurrencyLimiter<Upload>` |
+
+`Upload` supplies the data for selectors. The DI key chooses the policy.
+`PartitionBy` chooses the balance within it. A default request policy derives
+its storage identity from the assembly name and request type. Use stable explicit
+names for shared quotas across deployments. The prefix `__request:` is reserved.
+
+```csharp
+services.AddWiaojRateLimiting(rate => {
+    rate.ConfigureCounters(c => c.UseInMemory());
+    rate.AddPolicy<Upload>().MaxConcurrency(8).UseFixedWindow(100, TimeSpan.FromMinutes(1));
+    rate.AddPolicy<Upload>("preview", p => p.MaxConcurrency(2));
+    rate.AddPolicy<Upload>("daily", p => p.UseTokenBucket(50, TimeSpan.FromDays(1)));
+});
+var standard = provider.GetRequiredService<IRequestLimiter<Upload>>();
+var preview = provider.GetRequiredKeyedService<IRequestLimiter<Upload>>("preview");
+```
+
+The default also supports `rate.AddPolicy<Upload>((sp, p) => p.MaxConcurrency(sp.GetRequiredService<Limits>().Capacity))`.
+The one-argument callback `AddPolicy<Upload>(p => ...)` remains the marker overload.
+Use a separate registration block like the following to mix standalone and nested policies.
 
 ```csharp
 var minute = TimeSpan.FromMinutes(1);
@@ -32,12 +61,11 @@ services.AddWiaojRateLimiting(rate => {
     // Mixed. Register existing counter algorithms and reference them by name.
     rate.ConfigureCounters(c => c.UseInMemory());
     rate.AddPolicy("total", p => p.UseFixedWindow(100, minute));
-    rate.AddPolicy("tenant", p => p.UseSlidingWindow(10, minute));
-    rate.AddAdmissionPolicy<Upload>("uploads", root => {
+    rate.AddPolicy<Upload>("uploads", root => {
         root.MaxConcurrency(8).UsePolicy("total")
             .OnStoreFailure(StoreFailureBehavior.FailClosed, ex => ex is TimeoutException);
         root.PartitionBy(x => x.Tenant, tenant => {
-            tenant.MaxConcurrency(2).UsePolicy("tenant");
+            tenant.MaxConcurrency(2).UseSlidingWindow(10, minute);
             tenant.PartitionBy(x => x.User).UseTokenBucket(1, minute).MaxConcurrency(1);
         });
     });
@@ -47,7 +75,7 @@ public sealed record Upload(string Tenant, int User);
 ```
 
 ```csharp
-var limiter = provider.GetRequiredKeyedService<IAdmissionLimiter<Upload>>("uploads");
+var limiter = provider.GetRequiredKeyedService<IRequestLimiter<Upload>>("uploads");
 var result = await limiter.TryAcquireAsync(request, cost: 1, cancellationToken);
 switch (result) {
     case IConcurrencyPermit permit:
@@ -83,9 +111,9 @@ switch (result) {
 ### Storage and failure behavior
 
 `UsePolicy` resolves an existing named algorithm at singleton activation. Each
-named algorithm receives a separate key containing the admission policy digest,
+named algorithm receives a separate key containing the request policy digest,
 rule index and full partition path. The same named algorithm can serve multiple
-scopes without pooling their balances. Keep admission names unique across request
+scopes without pooling their balances. Keep request policy names unique across request
 types and version them when changing the rule tree. Hosts sharing storage and
 the same names, rule order and selectors share counter quotas only. Local slots
 and inline buckets remain independent per service provider. The sample uses
@@ -96,14 +124,13 @@ Chaining `MaxConcurrency(8).UsePolicy("total")` configures the same scope.
 the selector-only overload returns the child for chaining. The example allows
 eight active requests overall, two per tenant and one per tenant/user pair.
 
-Each scope accepts one time rule and one concurrency rule. The tree must contain
-both kinds. A plain callback validates the tree immediately. The fluent and
+Each scope accepts up to one time rule and one concurrency rule. Every leaf needs at least one rule. A plain callback validates the tree immediately. The fluent and
 `(sp, policy)` overloads finalize on first resolution. Use only singleton-safe
 dependencies in the provider callback. Inline buckets support `maxKeys` and
 `PruneIdle()`. Named algorithms retain their own storage and cleanup behavior.
 
 By default exceptions propagate. Use `OnStoreFailure` on the same scope as
-`UsePolicy` to classify provider exceptions explicitly. Choose a narrow predicate.
+`UsePolicy`, `UseFixedWindow` or `UseSlidingWindow` to classify provider exceptions explicitly. Choose a narrow predicate.
 Fixed window, sliding window and GCRA consult the predicate only around counter
 operations before a decision. Rate-limit logging, metrics and rollback errors
 propagate. Custom algorithms and decorators must implement
@@ -119,7 +146,7 @@ their own exceptions even with `FailOpen`.
 Cancellation exceptions and unclassified errors propagate. Confirmed denials
 always stop evaluation. A decorator that already swallowed an error cannot be
 overridden here. Avoid fail-open decorators on strict quotas. A lost response
-can mean a debit already happened. Admission never retries or compensates such
+can mean a debit already happened. The limiter never retries or compensates such
 a debit. Metrics describe algorithm calls, including earlier successful debits.
 
 ## Typed local concurrency

@@ -2,15 +2,16 @@ using Wiaoj.RateLimiting.Internal;
 
 namespace Wiaoj.RateLimiting.DependencyInjection;
 
-internal sealed class AdmissionPolicyBuilder<TRequest>(int depth = 0) : IAdmissionPolicyBuilder<TRequest> where TRequest : notnull {
-    private readonly List<(Func<TRequest, object?>? Select, Func<TRequest, bool>? Condition, AdmissionPolicyBuilder<TRequest> Child)> _children = [];
+internal sealed class RequestPolicyBuilder<TRequest>(int depth = 0) : IRequestPolicyBuilder<TRequest> where TRequest : notnull {
+    private readonly List<(Func<TRequest, object?>? Select, Func<TRequest, bool>? Condition, RequestPolicyBuilder<TRequest> Child)> _children = [];
     private ConcurrencySettings? _limit;
+    private WindowSettings? _window;
     private BucketSettings? _bucket;
     private string? _policy;
     private FailureSettings? _failure;
     private bool _sealed;
 
-    public IAdmissionPolicyBuilder<TRequest> MaxConcurrency(int permits, int maxActiveKeys = 4096) {
+    public IRequestPolicyBuilder<TRequest> MaxConcurrency(int permits, int maxActiveKeys = 4096) {
         EnsureMutable();
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(permits);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxActiveKeys);
@@ -19,14 +20,28 @@ internal sealed class AdmissionPolicyBuilder<TRequest>(int depth = 0) : IAdmissi
         return this;
     }
 
-    public IAdmissionPolicyBuilder<TRequest> UsePolicy(string policyName) {
+    public IRequestPolicyBuilder<TRequest> UsePolicy(string policyName) {
         EnsureQuotaAvailable();
         ArgumentException.ThrowIfNullOrWhiteSpace(policyName);
         this._policy = policyName;
         return this;
     }
 
-    public IAdmissionPolicyBuilder<TRequest> UseTokenBucket(int capacity, TimeSpan window, int maxKeys = 4096) {
+    public IRequestPolicyBuilder<TRequest> UseFixedWindow(int limit, TimeSpan window) =>
+        SetWindow(limit, window, sliding: false);
+
+    public IRequestPolicyBuilder<TRequest> UseSlidingWindow(int limit, TimeSpan window) =>
+        SetWindow(limit, window, sliding: true);
+
+    private IRequestPolicyBuilder<TRequest> SetWindow(int limit, TimeSpan window, bool sliding) {
+        EnsureQuotaAvailable();
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(window, TimeSpan.Zero);
+        this._window = new(limit, window, sliding);
+        return this;
+    }
+
+    public IRequestPolicyBuilder<TRequest> UseTokenBucket(int capacity, TimeSpan window, int maxKeys = 4096) {
         EnsureQuotaAvailable();
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(capacity);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(window, TimeSpan.Zero);
@@ -35,7 +50,7 @@ internal sealed class AdmissionPolicyBuilder<TRequest>(int depth = 0) : IAdmissi
         return this;
     }
 
-    public IAdmissionPolicyBuilder<TRequest> OnStoreFailure(StoreFailureBehavior behavior, Predicate<Exception> isStoreFailure) {
+    public IRequestPolicyBuilder<TRequest> OnStoreFailure(StoreFailureBehavior behavior, Predicate<Exception> isStoreFailure) {
         EnsureMutable();
         ArgumentNullException.ThrowIfNull(isStoreFailure);
         if(!Enum.IsDefined(behavior)) throw new ArgumentOutOfRangeException(nameof(behavior));
@@ -44,29 +59,29 @@ internal sealed class AdmissionPolicyBuilder<TRequest>(int depth = 0) : IAdmissi
         return this;
     }
 
-    public IAdmissionPolicyBuilder<TRequest> PartitionBy<TKey>(Func<TRequest, TKey> selector) {
+    public IRequestPolicyBuilder<TRequest> PartitionBy<TKey>(Func<TRequest, TKey> selector) {
         ArgumentNullException.ThrowIfNull(selector);
         PartitionKey.ValidateType(typeof(TKey));
         return AddChild(request => selector(request), null);
     }
 
-    public IAdmissionPolicyBuilder<TRequest> PartitionBy<TKey>(Func<TRequest, TKey> selector, Action<IAdmissionPolicyBuilder<TRequest>> configure) {
+    public IRequestPolicyBuilder<TRequest> PartitionBy<TKey>(Func<TRequest, TKey> selector, Action<IRequestPolicyBuilder<TRequest>> configure) {
         ArgumentNullException.ThrowIfNull(configure);
         configure(PartitionBy(selector));
         return this;
     }
 
-    public IAdmissionPolicyBuilder<TRequest> When(Func<TRequest, bool> predicate, Action<IAdmissionPolicyBuilder<TRequest>> configure) {
+    public IRequestPolicyBuilder<TRequest> When(Func<TRequest, bool> predicate, Action<IRequestPolicyBuilder<TRequest>> configure) {
         ArgumentNullException.ThrowIfNull(predicate);
         ArgumentNullException.ThrowIfNull(configure);
         configure(AddChild(null, predicate));
         return this;
     }
 
-    private AdmissionPolicyBuilder<TRequest> AddChild(Func<TRequest, object?>? select, Func<TRequest, bool>? condition) {
+    private RequestPolicyBuilder<TRequest> AddChild(Func<TRequest, object?>? select, Func<TRequest, bool>? condition) {
         EnsureMutable();
         if(depth >= 8) throw new InvalidOperationException("At most eight partition or condition levels are supported.");
-        AdmissionPolicyBuilder<TRequest> child = new(depth + 1);
+        RequestPolicyBuilder<TRequest> child = new(depth + 1);
         this._children.Add((select, condition, child));
         return child;
     }
@@ -77,28 +92,25 @@ internal sealed class AdmissionPolicyBuilder<TRequest>(int depth = 0) : IAdmissi
 
     private void EnsureQuotaAvailable() {
         EnsureMutable();
-        if(this._policy is not null || this._bucket is not null) throw new InvalidOperationException("Only one time quota is allowed per scope.");
+        if(this._policy is not null || this._window is not null || this._bucket is not null) throw new InvalidOperationException("Only one time quota is allowed per scope.");
     }
 
     internal PartitionRule<TRequest, AdmissionSettings>[] Compile() {
         List<PartitionRule<TRequest, AdmissionSettings>> rules = [];
         Flatten(rules, -1, null, null);
-        if(!rules.Any(r => r.Settings?.Limit is not null) || !rules.Any(r => r.Settings is { Policy: not null } or { Bucket: not null })) {
-            throw new InvalidOperationException("An admission policy requires both concurrency and time rules.");
-        }
         return [.. rules];
     }
 
     private void Flatten(List<PartitionRule<TRequest, AdmissionSettings>> rules, int parent,
         Func<TRequest, object?>? select, Func<TRequest, bool>? condition) {
         if(rules.Count >= 64) throw new InvalidOperationException("At most 64 scopes including the root are supported.");
-        if(this._failure is not null && this._policy is null) throw new InvalidOperationException("OnStoreFailure requires UsePolicy in the same scope.");
-        if(this._children.Count == 0 && this._limit is null && this._bucket is null && this._policy is null) {
+        if(this._failure is not null && this._policy is null && this._window is null) throw new InvalidOperationException("OnStoreFailure requires a named policy or a counter window in the same scope.");
+        if(this._children.Count == 0 && this._limit is null && this._bucket is null && this._policy is null && this._window is null) {
             throw new InvalidOperationException("Every leaf requires a limit or quota.");
         }
         this._sealed = true;
         int index = rules.Count;
-        rules.Add(new(parent, select, new(this._limit, this._policy, this._bucket, this._failure), condition));
+        rules.Add(new(parent, select, new(this._limit, this._policy, this._bucket, this._window, this._failure), condition));
         foreach(var child in this._children) child.Child.Flatten(rules, index, child.Select, child.Condition);
         if(condition is not null) rules[index] = rules[index] with { SubtreeEnd = rules.Count };
     }

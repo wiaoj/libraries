@@ -1,27 +1,47 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Wiaoj.DistributedCounter;
 using Wiaoj.RateLimiting.Diagnostics;
 
 namespace Wiaoj.RateLimiting.Internal;
 
 internal sealed record FailureSettings(StoreFailureBehavior Behavior, Predicate<Exception> IsStoreFailure);
-internal sealed record AdmissionSettings(ConcurrencySettings? Limit, string? Policy, BucketSettings? Bucket, FailureSettings? Failure);
+internal sealed record WindowSettings(int Limit, TimeSpan Window, bool Sliding);
+internal sealed record AdmissionSettings(ConcurrencySettings? Limit, string? Policy, BucketSettings? Bucket, WindowSettings? Window, FailureSettings? Failure);
 
-internal sealed class AdmissionLimiter<TRequest> : IAdmissionLimiter<TRequest> where TRequest : notnull {
+internal sealed class AdmissionLimiter<TRequest> : IRequestLimiter<TRequest> where TRequest : notnull {
     private readonly string _name;
     private readonly string _root;
     private readonly PartitionRule<TRequest, AdmissionSettings>[] _rules;
-    private readonly ConcurrencyReservations _reservations;
+    private readonly ConcurrencyReservations? _reservations;
+    private static readonly ConcurrencyAcquisition TimeOnly = new(new NoopPermit());
+    private sealed class NoopPermit : IConcurrencyPermit {
+        public void Dispose() { }
+    }
     private readonly Quota[] _quotas;
 
-    internal AdmissionLimiter(string name, PartitionRule<TRequest, AdmissionSettings>[] rules, IRateLimiter limiter, TimeProvider clock) {
+    internal AdmissionLimiter(string name, PartitionRule<TRequest, AdmissionSettings>[] rules, IServiceProvider provider, string counterName) {
+        var clock = provider.GetRequiredService<TimeProvider>();
         this._name = name;
         this._root = PartitionKey.Root(name);
         this._rules = rules;
-        this._reservations = new(rules.Select(rule => rule.Settings!.Limit));
+        if(rules.Any(rule => rule.Settings!.Limit is not null))
+            this._reservations = new(rules.Select(rule => rule.Settings!.Limit));
         List<Quota> quotas = [];
         for(int index = 0; index < rules.Length; index++) {
             var settings = rules[index].Settings!;
             if(settings.Policy is { } policy) {
-                quotas.Add(new(index, limiter.GetPolicy(policy), null, CreateFallback(settings.Failure)));
+                quotas.Add(new(index, provider.GetRequiredService<IRateLimiter>().GetPolicy(policy), null, CreateFallback(settings.Failure)));
+            }
+            else if(settings.Window is { } window) {
+                var factory = provider.GetRequiredService<IDistributedCounterFactory>();
+                IRateLimitAlgorithm algorithm = window.Sliding
+                    ? new SlidingWindowRateLimiter(factory, counterName, window.Limit, window.Window, clock,
+                        provider.GetService<ILogger<SlidingWindowRateLimiter>>() ?? NullLogger<SlidingWindowRateLimiter>.Instance)
+                    : new FixedWindowRateLimiter(factory, counterName, window.Limit, window.Window,
+                        provider.GetService<ILogger<FixedWindowRateLimiter>>() ?? NullLogger<FixedWindowRateLimiter>.Instance);
+                quotas.Add(new(index, algorithm, null, CreateFallback(settings.Failure)));
             }
             else if(settings.Bucket is { } bucket) {
                 quotas.Add(new(index, null, new BoundedTokenBuckets(name, bucket, clock), null));
@@ -38,7 +58,7 @@ internal sealed class AdmissionLimiter<TRequest> : IAdmissionLimiter<TRequest> w
 
         // Evaluate each predicate and selector once. No user code or provider I/O runs under the reservation lock.
         string?[] keys = PartitionKey.Resolve(this._root, this._rules, request);
-        var acquisition = this._reservations.TryAcquire(keys, cancellationToken);
+        var acquisition = this._reservations?.TryAcquire(keys, cancellationToken) ?? TimeOnly;
         if(acquisition is not IConcurrencyPermit permit) return acquisition;
 
         bool transferred = false;

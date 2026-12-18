@@ -1,14 +1,19 @@
 # Rate limiting samples
 
-## Mixed admission
+## Request policies
 
 Run the console consumer with local counter storage. No server is required.
 
 ```powershell
-dotnet run --project samples/Wiaoj.Samples.RateLimiting -c Release --no-launch-profile -- --admission
+dotnet run --project samples/Wiaoj.Samples.RateLimiting -c Release --no-launch-profile -- --request-policy
 ```
 
-`AdmissionSample.cs` combines a root fixed window and concurrent limit, a
+`AddPolicy<Upload>()` registers a default policy resolved with
+`GetRequiredService<IRequestLimiter<Upload>>()`. The named overload
+`AddPolicy<Upload>("uploads", ...)` also registers an independent policy.
+Resolve it with `GetRequiredKeyedService<IRequestLimiter<Upload>>("uploads")`.
+
+`RequestPolicySample.cs` combines a root fixed window and concurrent limit, a
 tenant sliding window with two slots per tenant, and a user token bucket with one slot per tenant/user pair.
 While A/1 owns a permit, a second A/1 stops before spending quota. B/1 can
 proceed. Disposing the first permit frees the slot but does not restore tokens.

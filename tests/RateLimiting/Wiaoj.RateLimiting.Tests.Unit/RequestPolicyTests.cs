@@ -8,15 +8,15 @@ namespace Wiaoj.RateLimiting.Tests.Unit;
 
 [Trait("Category", "Unit")]
 [Trait("Component", "RateLimiting")]
-[Trait("Feature", "AdmissionPolicy")]
-public sealed class AdmissionPolicyTests {
+[Trait("Feature", "RequestPolicy")]
+public sealed class RequestPolicyTests {
     private sealed record Upload(string Tenant, int User = 1, bool Extra = false);
     private sealed record Limits(int Capacity);
     private static readonly TimeSpan Minute = TimeSpan.FromMinutes(1);
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static IAdmissionLimiter<Upload> Resolve(IServiceProvider provider, string name = "uploads") =>
-        provider.GetRequiredKeyedService<IAdmissionLimiter<Upload>>(name);
+    private static IRequestLimiter<Upload> Resolve(IServiceProvider provider, string name = "uploads") =>
+        provider.GetRequiredKeyedService<IRequestLimiter<Upload>>(name);
 
     private static IConcurrencyPermit Grant(ConcurrencyAcquisition result) {
         Assert.Null(result.RejectedScope);
@@ -68,7 +68,7 @@ public sealed class AdmissionPolicyTests {
             rate.ConfigureCounters(c => c.Services.AddSingleton<ICounterStorage>(storage));
             rate.AddPolicy("total", p => p.UseFixedWindow(4, Minute));
             rate.AddPolicy("tenant", p => p.UseSlidingWindow(2, Minute));
-            rate.AddAdmissionPolicy<Upload>("uploads", root => {
+            rate.AddPolicy<Upload>("uploads", root => {
                 root.MaxConcurrency(2).UsePolicy("total");
                 root.PartitionBy(x => x.Tenant, t => {
                     t.UsePolicy("tenant");
@@ -117,7 +117,7 @@ public sealed class AdmissionPolicyTests {
                         return RateLimitDecision.Allowed();
                     })));
                 }
-                rate.AddAdmissionPolicy<Upload>("uploads", root => {
+                rate.AddPolicy<Upload>("uploads", root => {
                     root.MaxConcurrency(1).UsePolicy("q0");
                     var tenant = root.PartitionBy(x => x.Tenant).MaxConcurrency(1, 1).UsePolicy("q1");
                     tenant.PartitionBy(x => x.User).MaxConcurrency(1, 1).UsePolicy("q2");
@@ -150,7 +150,7 @@ public sealed class AdmissionPolicyTests {
                 if(error is not null) throw error;
                 return ValueTask.FromResult(RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, Minute));
             })));
-            rate.AddAdmissionPolicy<Upload>("uploads", p => p.MaxConcurrency(1).UsePolicy("store")
+            rate.AddPolicy<Upload>("uploads", p => p.MaxConcurrency(1).UsePolicy("store")
                 .OnStoreFailure(behavior, ex => ex is TimeoutException or OperationCanceledException)
                 .PartitionBy(x => x.Tenant).UseTokenBucket(1, Minute));
         });
@@ -181,7 +181,7 @@ public sealed class AdmissionPolicyTests {
         using var provider = Build(new(), rate => {
             rate.ConfigureCounters(c => c.UseInMemory());
             rate.AddPolicy(name, p => p.UseFixedWindow(1, Minute));
-            rate.AddAdmissionPolicy<Upload>("uploads", p => p.MaxConcurrency(1).UsePolicy(name)
+            rate.AddPolicy<Upload>("uploads", p => p.MaxConcurrency(1).UsePolicy(name)
                 .OnStoreFailure(behavior, ex => ex is TimeoutException));
         });
         var limiter = Resolve(provider);
@@ -212,7 +212,7 @@ public sealed class AdmissionPolicyTests {
         TimeoutException application = new("application");
         using var provider = Build(new(), rate => {
             rate.AddPolicy("custom", p => p.UseAlgorithm(_ => new Probe((_, _, _) => throw application)));
-            rate.AddAdmissionPolicy<Upload>("uploads", p => p.MaxConcurrency(1).UsePolicy("custom")
+            rate.AddPolicy<Upload>("uploads", p => p.MaxConcurrency(1).UsePolicy("custom")
                 .OnStoreFailure(StoreFailureBehavior.FailOpen, _ => true));
         });
         var limiter = Resolve(provider);
@@ -225,15 +225,15 @@ public sealed class AdmissionPolicyTests {
     [InlineData(false)]
     public void ReentrantDuplicate_DoesNotLeavePartialRegistration(bool sameType) {
         using var provider = Build(new(), rate => {
-            Assert.Throws<InvalidOperationException>(() => rate.AddAdmissionPolicy<Upload>("uploads", outer => {
-                if(sameType) rate.AddAdmissionPolicy<Upload>("uploads").MaxConcurrency(1).UsePolicy("q");
-                else rate.AddAdmissionPolicy<int>("uploads", inner => inner.MaxConcurrency(1).UsePolicy("q"));
+            Assert.Throws<InvalidOperationException>(() => rate.AddPolicy<Upload>("uploads", outer => {
+                if(sameType) rate.AddPolicy<Upload>("uploads").MaxConcurrency(1).UsePolicy("q");
+                else rate.AddPolicy<int>("uploads", inner => inner.MaxConcurrency(1).UsePolicy("q"));
                 outer.MaxConcurrency(1).UsePolicy("q");
             }));
-            rate.AddAdmissionPolicy<Upload>("uploads", p => p.MaxConcurrency(1).UseTokenBucket(1, Minute));
+            rate.AddPolicy<Upload>("uploads", p => p.MaxConcurrency(1).UseTokenBucket(1, Minute));
         });
         Assert.NotNull(Resolve(provider));
-        Assert.Null(provider.GetKeyedService<IAdmissionLimiter<int>>("uploads"));
+        Assert.Null(provider.GetKeyedService<IRequestLimiter<int>>("uploads"));
     }
 
     [Fact]
@@ -244,7 +244,7 @@ public sealed class AdmissionPolicyTests {
         using var provider = Build(clock, rate => {
             rate.ConfigureCounters(c => c.Services.AddSingleton<ICounterStorage>(storage));
             rate.AddPolicy(name, p => p.UseSlidingWindow(1, Minute));
-            rate.AddAdmissionPolicy<Upload>("uploads", p => p.MaxConcurrency(1).UsePolicy(name)
+            rate.AddPolicy<Upload>("uploads", p => p.MaxConcurrency(1).UsePolicy(name)
                 .OnStoreFailure(StoreFailureBehavior.FailOpen, _ => true));
         });
         using MeterListener listener = new();
@@ -277,7 +277,7 @@ public sealed class AdmissionPolicyTests {
         using var provider = Build(clock, rate => {
             rate.ConfigureCounters(c => c.Services.AddSingleton<ICounterStorage>(storage));
             rate.AddPolicy("window", p => p.UseSlidingWindow(1, Minute));
-            rate.AddAdmissionPolicy<Upload>("uploads", p => p.MaxConcurrency(1).UsePolicy("window")
+            rate.AddPolicy<Upload>("uploads", p => p.MaxConcurrency(1).UsePolicy("window")
                 .OnStoreFailure(StoreFailureBehavior.FailClosed, ex => ex is TimeoutException));
         });
         Refused(await Resolve(provider).TryAcquireAsync(new("A"), 1, Ct), 0, RateLimitRejectionReason.StoreUnavailable);
@@ -293,7 +293,7 @@ public sealed class AdmissionPolicyTests {
                 return ValueTask.FromResult(RateLimitDecision.Allowed());
             })));
             foreach(string name in new[] { "mixed-metrics-one", "mixed-metrics-two" }) {
-                rate.AddAdmissionPolicy<Upload>(name, root => {
+                rate.AddPolicy<Upload>(name, root => {
                     root.MaxConcurrency(1).UsePolicy("probe");
                     root.When(x => { matched++; return x.Extra; }, p => p.UsePolicy("probe"));
                     root.PartitionBy(x => { selected++; return x.Tenant; }).MaxConcurrency(1).UseTokenBucket(1, Minute);
@@ -339,7 +339,7 @@ public sealed class AdmissionPolicyTests {
                     Interlocked.Increment(ref calls);
                     return new(response.Task);
                 })));
-                rate.AddAdmissionPolicy<Upload>("uploads").MaxConcurrency(1).UsePolicy("remote");
+                rate.AddPolicy<Upload>("uploads").MaxConcurrency(1).UsePolicy("remote");
             });
             var limiter = Resolve(provider);
             using CancellationTokenSource canceled = new();
@@ -361,18 +361,19 @@ public sealed class AdmissionPolicyTests {
         int calls = 0;
         using var provider = Build(new(), rate => {
             rate.Services.AddSingleton(new Limits(1));
-            void Add(Action<IAdmissionPolicyBuilder<Upload>> configure) => rate.AddAdmissionPolicy("uploads", configure);
-            Assert.Throws<InvalidOperationException>(() => Add(p => p.MaxConcurrency(1)));
-            Assert.Throws<InvalidOperationException>(() => Add(p => p.UseTokenBucket(1, Minute)));
+            void Add(Action<IRequestPolicyBuilder<Upload>> configure) => rate.AddPolicy("uploads", configure);
+            Assert.Throws<InvalidOperationException>(() => Add(p => p.UseFixedWindow(1, Minute).UseSlidingWindow(1, Minute)));
+            Assert.Throws<ArgumentOutOfRangeException>(() => Add(p => p.UseSlidingWindow(0, Minute)));
+            Assert.Throws<ArgumentOutOfRangeException>(() => Add(p => p.UseFixedWindow(1, TimeSpan.Zero)));
             Assert.Throws<InvalidOperationException>(() => Add(p => p.MaxConcurrency(1).UsePolicy("a").UseTokenBucket(1, Minute)));
             Assert.Throws<InvalidOperationException>(() => Add(p => p.MaxConcurrency(1).UseTokenBucket(1, Minute)
                 .OnStoreFailure(StoreFailureBehavior.FailOpen, _ => true)));
-            rate.AddAdmissionPolicy<Upload>("missing", p => p.MaxConcurrency(1).UsePolicy("unknown"));
-            rate.AddAdmissionPolicy<Upload>("uploads", (sp, p) => {
+            rate.AddPolicy<Upload>("missing", p => p.MaxConcurrency(1).UsePolicy("unknown"));
+            rate.AddPolicy<Upload>("uploads", (sp, p) => {
                 calls++;
                 p.MaxConcurrency(sp.GetRequiredService<Limits>().Capacity).UseTokenBucket(2, Minute);
             });
-            Assert.Throws<InvalidOperationException>(() => rate.AddAdmissionPolicy<string>("uploads"));
+            Assert.Throws<InvalidOperationException>(() => rate.AddPolicy<string>("uploads"));
         });
         Assert.Throws<KeyNotFoundException>(() => Resolve(provider, "missing"));
         Assert.Equal(0, calls);
@@ -392,7 +393,7 @@ public sealed class AdmissionPolicyTests {
             rate.ConfigureCounters(c => c.Services.AddSingleton<ICounterStorage>(storage));
             rate.AddPolicy("shared-window", p => p.UseFixedWindow(2, Minute));
             foreach(string policy in new[] { "uploads", "downloads" }) {
-                rate.AddAdmissionPolicy<Upload>(policy, p => p.MaxConcurrency(1).UsePolicy("shared-window"));
+                rate.AddPolicy<Upload>(policy, p => p.MaxConcurrency(1).UsePolicy("shared-window"));
             }
         });
         using var first = Host();
@@ -419,7 +420,7 @@ public sealed class AdmissionPolicyTests {
                 if(loseResponse) throw new TimeoutException();
                 return decision;
             })));
-            rate.AddAdmissionPolicy<Upload>("uploads", p => p.MaxConcurrency(1).UsePolicy("strict")
+            rate.AddPolicy<Upload>("uploads", p => p.MaxConcurrency(1).UsePolicy("strict")
                 .OnStoreFailure(StoreFailureBehavior.FailClosed, ex => ex is TimeoutException));
         });
         var limiter = Resolve(provider);
@@ -441,7 +442,7 @@ public sealed class AdmissionPolicyTests {
                 calls++;
                 return ValueTask.FromResult(RateLimitDecision.Allowed());
             })));
-            rate.AddAdmissionPolicy<Upload>("uploads", p => {
+            rate.AddPolicy<Upload>("uploads", p => {
                 p.UsePolicy("count");
                 p.PartitionBy(x => x.Tenant).MaxConcurrency(2, 1);
                 p.When(x => x.Extra ? throw new FormatException() : false, child => child.MaxConcurrency(1));
@@ -461,7 +462,7 @@ public sealed class AdmissionPolicyTests {
             rate.ConfigureCounters(c => c.UseInMemory());
             rate.AddPolicy("total", p => p.UseFixedWindow(8, Minute));
             rate.AddPolicy("tenant", p => p.UseSlidingWindow(2, Minute));
-            rate.AddAdmissionPolicy<Upload>("uploads", root => {
+            rate.AddPolicy<Upload>("uploads", root => {
                 root.MaxConcurrency(8).UsePolicy("total");
                 root.PartitionBy(x => x.Tenant, t => {
                     t.MaxConcurrency(2).UsePolicy("tenant");
@@ -484,5 +485,76 @@ public sealed class AdmissionPolicyTests {
             Refused(await limiter.TryAcquireAsync(new("E"), 1, Ct), 0, RateLimitRejectionReason.ConcurrencyLimitReached);
             clock.Advance(Minute * 3);
         }
+    }
+
+    [Fact]
+    public async Task DefaultAndNamedRequestPolicies_CoexistWithMarkerAndStandaloneRegistrations() {
+        using var provider = Build(new(), rate => {
+            rate.AddPolicy<Upload>(p => p.UseTokenBucket(1, Minute));
+            rate.AddPolicy<Upload>().UseTokenBucket(1, Minute);
+            rate.AddPolicy<Upload>("slots", p => p.MaxConcurrency(1));
+            rate.AddPolicy<Upload>("other", p => p.UseTokenBucket(1, Minute));
+            rate.AddConcurrencyPolicy<Upload>("slots", p => p.MaxConcurrency(1));
+            rate.AddPartitionedPolicy<Upload>("other", p => p.UseTokenBucket(1, Minute));
+            Assert.Throws<InvalidOperationException>(() => rate.AddPolicy<Upload>());
+            Assert.Throws<InvalidOperationException>(() => rate.AddPolicy<Upload>("empty", _ => { }));
+        });
+        var request = new Upload("A");
+        var limiter = provider.GetRequiredService<IRequestLimiter<Upload>>();
+        Grant(await limiter.TryAcquireAsync(request, 1, Ct)).Dispose();
+        Refused(await limiter.TryAcquireAsync(request, 1, Ct), 0, RateLimitRejectionReason.QuotaExceeded, Minute);
+        using var other = Grant(await Resolve(provider, "other").TryAcquireAsync(request, 1, Ct));
+        var slots = Resolve(provider, "slots");
+        var first = Grant(await slots.TryAcquireAsync(request, 1, Ct));
+        Refused(await slots.TryAcquireAsync(request, 1, Ct), 0, RateLimitRejectionReason.ConcurrencyLimitReached);
+        first.Dispose();
+        using var second = Grant(await slots.TryAcquireAsync(request, 1, Ct));
+        Assert.True((await provider.GetRequiredService<IRateLimiter>().GetPolicy(nameof(Upload)).TryAcquireAsync("a", 1, Ct)).IsAllowed);
+        Assert.NotNull(provider.GetRequiredKeyedService<IConcurrencyLimiter<Upload>>("slots"));
+        Assert.NotNull(provider.GetRequiredKeyedService<IPartitionedRateLimiter<Upload>>("other"));
+    }
+
+    [Fact]
+    public async Task InlineWindows_ChargeSharedCountersAndKeepNestedPathsIndependent() {
+        FakeTimeProvider clock = new();
+        FakeCounterStorage storage = new(clock);
+        ServiceProvider Host() => Build(clock, rate => {
+            rate.ConfigureCounters(c => c.Services.AddSingleton<ICounterStorage>(storage));
+            rate.AddPolicy<Upload>("uploads", root => {
+                root.MaxConcurrency(1).UseFixedWindow(3, Minute);
+                root.PartitionBy(x => x.Tenant).UseSlidingWindow(1, Minute);
+            });
+        });
+        using var a = Host();
+        using var b = Host();
+        using var held = Grant(await Resolve(a).TryAcquireAsync(new("A"), 1, Ct));
+        Refused(await Resolve(a).TryAcquireAsync(new("B"), 1, Ct), 0, RateLimitRejectionReason.ConcurrencyLimitReached);
+        Refused(await Resolve(b).TryAcquireAsync(new("A"), 1, Ct), 1, RateLimitRejectionReason.QuotaExceeded, Minute);
+        Grant(await Resolve(b).TryAcquireAsync(new("B"), 1, Ct)).Dispose();
+        Refused(await Resolve(b).TryAcquireAsync(new("C"), 1, Ct), 0, RateLimitRejectionReason.QuotaExceeded, Minute);
+        Assert.Equal(4, storage.TryIncrementCallCount);
+    }
+
+    [Fact]
+    public async Task UnkeyedProviderPolicy_ResolvesOnceAndIsolatesCounterNames() {
+        int calls = 0;
+        using var provider = Build(new(), rate => {
+            rate.ConfigureCounters(c => c.UseInMemory());
+            rate.Services.AddSingleton(new Limits(1));
+            rate.AddPolicy<Upload>((sp, root) => {
+                calls++;
+                root.UseFixedWindow(sp.GetRequiredService<Limits>().Capacity, Minute);
+            });
+            rate.AddPolicy<string>().UseFixedWindow(1, Minute);
+            rate.AddPolicy<Upload>("uploads").UseFixedWindow(1, Minute);
+        });
+        Assert.Equal(0, calls);
+        var limiter = provider.GetRequiredService<IRequestLimiter<Upload>>();
+        Assert.Same(limiter, provider.GetRequiredService<IRequestLimiter<Upload>>());
+        Assert.Equal(1, calls);
+        Grant(await limiter.TryAcquireAsync(new("a"), 1, Ct)).Dispose();
+        Refused(await limiter.TryAcquireAsync(new("a"), 1, Ct), 0, RateLimitRejectionReason.QuotaExceeded, Minute);
+        Grant(await provider.GetRequiredService<IRequestLimiter<string>>().TryAcquireAsync("a", 1, Ct)).Dispose();
+        Grant(await Resolve(provider).TryAcquireAsync(new("a"), 1, Ct)).Dispose();
     }
 }

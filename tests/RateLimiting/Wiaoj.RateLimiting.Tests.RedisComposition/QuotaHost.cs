@@ -59,13 +59,12 @@ public sealed class QuotaHost {
         builder.Services.AddWiaojRateLimiting(limiter => {
             limiter.AddPolicy(Local, policy => policy.UseTokenBucket(capacity: 2, window: Window));
             limiter.AddPolicy(Shared, policy => policy.UseFixedWindow(limit: 2, window: Window));
-            limiter.AddPolicy("single", policy => policy.UseFixedWindow(1, Window));
-            limiter.AddAdmissionPolicy<Work>("race", root => {
+            limiter.AddPolicy<Work>("race", root => {
                 root.MaxConcurrency(1);
-                root.PartitionBy(x => x.Tenant).PartitionBy(x => x.User).UsePolicy("single");
+                root.PartitionBy(x => x.Tenant).PartitionBy(x => x.User).UseFixedWindow(1, Window);
             });
             foreach(var behavior in new[] { StoreFailureBehavior.FailClosed, StoreFailureBehavior.FailOpen }) {
-                limiter.AddAdmissionPolicy<Work>(behavior.ToString(), root => {
+                limiter.AddPolicy<Work>(behavior.ToString(), root => {
                     root.MaxConcurrency(8);
                     var tenant = root.PartitionBy(x => x.Tenant).MaxConcurrency(2);
                     var user = tenant.PartitionBy(x => x.User).MaxConcurrency(1).UsePolicy(Shared)
@@ -97,7 +96,7 @@ public sealed class QuotaHost {
                 Interlocked.Exchange(ref held, null)?.Dispose();
                 return Results.Text("released");
             }
-            var limiter = context.RequestServices.GetRequiredKeyedService<IAdmissionLimiter<Work>>(policy);
+            var limiter = context.RequestServices.GetRequiredKeyedService<IRequestLimiter<Work>>(policy);
             var result = await limiter.TryAcquireAsync(new Work(tenant, user), cancellationToken: context.RequestAborted);
             if(result is RateLimitRejection denial)
                 return Results.Text($"{denial.Reason}:{result.RejectedScope}");
