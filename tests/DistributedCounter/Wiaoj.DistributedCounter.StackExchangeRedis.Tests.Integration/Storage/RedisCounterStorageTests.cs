@@ -17,9 +17,10 @@ public sealed class RedisCounterStorageTests {
         }
 
         [Fact]
-        public void RedisDoesNotAdvertiseAtomicMultiKeyIncrement() {
+        public void RedisDoesNotAdvertiseAtomicMultiKeyCapabilities() {
             ICounterStorage storage = this._storage;
             Assert.False(storage is IAtomicCounterIncrementStorage);
+            Assert.False(storage is IAtomicCounterLimitStorage);
         }
 
         [Fact]
