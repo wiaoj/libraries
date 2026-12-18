@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -110,11 +111,12 @@ public sealed class TypedPolicyHttpTests {
             }
         });
         UseFixtureContext(app);
-        app.MapGet("/ignore", async (HttpContext context) => {
+        Func<HttpContext, Task> ignoreCancellation = async context => {
             using var subscription = context.RequestAborted.Register(() => aborted.TrySetResult(true));
             running.TrySetResult(true);
             await release.Task.WaitAsync(Ct);
-        }).RequireConcurrencyPolicy(TrustedWork);
+        };
+        app.MapGet("/ignore", ignoreCancellation).RequireConcurrencyPolicy(TrustedWork);
         app.MapGet("/throw", static () => Throw()).RequireConcurrencyPolicy(TrustedWork);
         app.MapGet("/ok", static () => "ok").RequireConcurrencyPolicy(TrustedWork);
         await app.StartAsync(Ct);
@@ -160,7 +162,8 @@ public sealed class TypedPolicyHttpTests {
         app.MapGet("/quota", static () => "ok").RequireNamedRateLimit("quota");
         app.MapGet("/named-outage", static () => "never").RequireNamedRateLimit("named-outage");
         app.MapGet("/outage", static () => "never").RequireRequestPolicy(c => new Outage(TrustedWork(c).Tenant));
-        app.MapGet("/exempt", static () => "ok").DisableRateLimiting().WithRateLimitCost(2).RequireNamedRateLimit("quota");
+        RateLimitEndpointConventionBuilderExtensions.DisableRateLimiting(app.MapGet("/exempt", static () => "ok"))
+            .WithRateLimitCost(2).RequireNamedRateLimit("quota");
         await app.StartAsync(Ct);
         using var client = Client(app, "fixture-a");
 
@@ -194,7 +197,7 @@ public sealed class TypedPolicyHttpTests {
         group.MapGet("/protected", static () => "ok")
             .WithMetadata(new RateLimitMetadata { PolicyName = "legacy" });
         group.MapGet("/legacy-exempt", static () => "ok");
-        RouteGroupBuilder helperGroup = app.MapGroup("/helper").DisableRateLimiting();
+        RouteGroupBuilder helperGroup = RateLimitEndpointConventionBuilderExtensions.DisableRateLimiting(app.MapGroup("/helper"));
         helperGroup.MapGet("/protected", static () => "ok")
             .WithMetadata(new RateLimitMetadata { PolicyName = "legacy-helper" });
         helperGroup.MapGet("/legacy-exempt", static () => "ok");

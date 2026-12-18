@@ -250,8 +250,9 @@ does not authenticate or validate claims. For a concurrency-only registration,
 bind it with `RequireConcurrencyPolicy`. For an explicit rate-only rule, use
 `RequireNamedRateLimit("rule")` with the configured key selector. An explicit binding
 replaces the global default or tiers on that endpoint; existing rate-only metadata
-and tier resolution remain unchanged on other endpoints. Use `DisableRateLimiting()`
-for exemptions. A typed and named binding together is an invalid configuration.
+and tier resolution remain unchanged on other endpoints. For exemptions, call Wiaoj's
+`RateLimitEndpointConventionBuilderExtensions.DisableRateLimiting(endpoint)` explicitly
+to distinguish it from the built-in ASP.NET Core rate limiter extension. A typed and named binding together is an invalid configuration.
 
 The middleware owns the permit until the awaited downstream pipeline returns or
 throws. A response that streams through that pipeline keeps the permit while it
