@@ -3,10 +3,14 @@ using System.Diagnostics.Metrics;
 using System.Collections.Concurrent;
 using System.Security.Claims;
 using System.Text.Json;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using System.Text.Encodings.Web;
 using Wiaoj.DistributedCounter;
 using Wiaoj.DistributedCounter.Testing;
 using Wiaoj.RateLimiting.AspNetCore;
@@ -27,6 +31,7 @@ public sealed class TypedPolicyHttpTests {
             rate.WithAspNetCore(_ => { });
         });
         ConcurrentBag<(string? Kind, string? Outcome, object? Depth)> measurements = [];
+        ConcurrentBag<(string Key, object? Value)> dimensions = [];
         using MeterListener listener = new();
         listener.InstrumentPublished = (instrument, source) => {
             if(instrument.Meter.Name == "Wiaoj.RateLimiting.AspNetCore")
@@ -36,6 +41,7 @@ public sealed class TypedPolicyHttpTests {
             string? kind = null, outcome = null;
             object? depth = null;
             foreach(var tag in tags) {
+                dimensions.Add((tag.Key, tag.Value));
                 if(tag.Key == "rule.kind") kind = tag.Value as string;
                 if(tag.Key == "outcome") outcome = tag.Value as string;
                 if(tag.Key == "rule.depth") depth = tag.Value;
@@ -81,6 +87,9 @@ public sealed class TypedPolicyHttpTests {
             Assert.Equal("beginend", await stream.Content.ReadAsStringAsync(Ct));
         }
         Assert.Equal(100, measurements.Count(m => m is ("request", "rejected", 1)));
+        Assert.Equal(new[] { "outcome", "rule.depth", "rule.kind" },
+            dimensions.Select(d => d.Key).Distinct().Order(StringComparer.Ordinal));
+        Assert.DoesNotContain(dimensions, d => d.Value is "private-a" or "private-b");
     }
 
     [Fact]
@@ -141,6 +150,7 @@ public sealed class TypedPolicyHttpTests {
         builder.Services.AddWiaojRateLimiting(rate => {
             rate.ConfigureCounters(c => c.Services.AddSingleton<ICounterStorage>(storage));
             rate.AddPolicy("quota", p => p.UseTokenBucket(1, Window));
+            rate.AddPolicy("named-outage", p => p.UseAlgorithm(_ => new UnavailableRateRule()));
             rate.AddPolicy<Outage>(p => p.UseFixedWindow(1, Window)
                 .OnStoreFailure(StoreFailureBehavior.FailClosed, ex => ex is TimeoutException));
             rate.WithAspNetCore(_ => { });
@@ -148,6 +158,7 @@ public sealed class TypedPolicyHttpTests {
         await using WebApplication app = builder.Build();
         UseFixtureContext(app);
         app.MapGet("/quota", static () => "ok").RequireNamedRateLimit("quota");
+        app.MapGet("/named-outage", static () => "never").RequireNamedRateLimit("named-outage");
         app.MapGet("/outage", static () => "never").RequireRequestPolicy(c => new Outage(TrustedWork(c).Tenant));
         app.MapGet("/exempt", static () => "ok").DisableRateLimiting().WithRateLimitCost(2).RequireNamedRateLimit("quota");
         await app.StartAsync(Ct);
@@ -156,6 +167,7 @@ public sealed class TypedPolicyHttpTests {
         using var allowed = await client.GetAsync("/quota", Ct);
         using var denied = await client.GetAsync("/quota", Ct);
         using var unavailable = await client.GetAsync("/outage", Ct);
+        using var legacyUnavailable = await client.GetAsync("/named-outage", Ct);
         using var exempt = await client.GetAsync("/exempt", Ct);
         Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
         Assert.Equal(HttpStatusCode.TooManyRequests, denied.StatusCode);
@@ -163,6 +175,8 @@ public sealed class TypedPolicyHttpTests {
         Assert.Equal(HttpStatusCode.ServiceUnavailable, unavailable.StatusCode);
         Assert.Null(unavailable.Headers.RetryAfter);
         Assert.Equal("StoreUnavailable", await RejectionAsync(unavailable));
+        Assert.Equal(HttpStatusCode.TooManyRequests, legacyUnavailable.StatusCode);
+        Assert.Equal("StoreUnavailable", await RejectionAsync(legacyUnavailable));
         Assert.Equal(HttpStatusCode.OK, exempt.StatusCode);
     }
 
@@ -196,28 +210,66 @@ public sealed class TypedPolicyHttpTests {
         Assert.Equal(HttpStatusCode.OK, explicitExempt.StatusCode);
     }
 
+    [Fact]
+    public async Task AuthenticationOwnsTenantPartition_AndLegacyTiersRetainTheirPrecedence() {
+        WebApplicationBuilder builder = Builder();
+        builder.Services.AddWiaojRateLimiting(rate => {
+            rate.AddPolicy<Work>(policy => policy.PartitionBy(x => x.Tenant).UseTokenBucket(1, Window));
+            rate.AddPolicy("legacy", policy => policy.UseTokenBucket(2, Window));
+            rate.AddPolicy("tier", policy => policy.UseTokenBucket(1, Window));
+            rate.UseDefaultPolicy(policy => policy.UseTokenBucket(1, Window));
+            rate.WithAspNetCore(options => options.ResolveTiers = context =>
+                context.Request.Path == "/tier" ? [new("tier", "fixture")] : null);
+        });
+        await using WebApplication app = builder.Build();
+        UseFixtureContext(app);
+        app.MapGet("/typed", static () => "ok").RequireRequestPolicy(TrustedWork);
+        app.MapGet("/tier", static () => "ok").WithMetadata(new RateLimitMetadata { PolicyName = "legacy" });
+        app.MapGet("/legacy", static () => "ok").WithMetadata(new RateLimitMetadata { PolicyName = "legacy" });
+        app.MapGet("/default", static () => "ok");
+        await app.StartAsync(Ct);
+        using HttpClient tenantA = Client(app, "fixture-a");
+        using HttpClient tenantB = Client(app, "fixture-b");
+        using HttpClient anonymous = Client(app, "invalid");
+
+        using var forged = new HttpRequestMessage(HttpMethod.Get, "/typed");
+        forged.Headers.Add("X-Tenant", "private-b");
+        using var first = await tenantA.GetAsync("/typed", Ct);
+        using var tenantDenied = await tenantA.SendAsync(forged, Ct);
+        using var otherTenant = await tenantB.GetAsync("/typed", Ct);
+        using var unauthorized = await anonymous.GetAsync("/typed", Ct);
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, tenantDenied.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, otherTenant.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthorized.StatusCode);
+
+        using var tierAllowed = await tenantA.GetAsync("/tier", Ct);
+        using var tierDenied = await tenantA.GetAsync("/tier", Ct);
+        using var namedFirst = await tenantA.GetAsync("/legacy", Ct);
+        using var namedSecond = await tenantA.GetAsync("/legacy", Ct);
+        using var defaultAllowed = await tenantA.GetAsync("/default", Ct);
+        using var defaultDenied = await tenantA.GetAsync("/default", Ct);
+        Assert.Equal(HttpStatusCode.OK, tierAllowed.StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, tierDenied.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, namedFirst.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, namedSecond.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, defaultAllowed.StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, defaultDenied.StatusCode);
+    }
+
     private static WebApplicationBuilder Builder() {
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Services.AddAuthentication("fixture").AddScheme<AuthenticationSchemeOptions, FixtureAuthentication>("fixture", _ => { });
+        builder.Services.AddAuthorizationBuilder().SetFallbackPolicy(
+            new Microsoft.AspNetCore.Authorization.AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
         return builder;
     }
 
     private static void UseFixtureContext(WebApplication app) {
         app.UseRouting();
-        app.Use(async (context, next) => {
-            // Fixed fixture credentials stand in for authentication; the policy does not read raw headers.
-            string? tenant = context.Request.Headers.Authorization.ToString() switch {
-                "fixture-a" => "private-a",
-                "fixture-b" => "private-b",
-                _ => null
-            };
-            if(tenant is null) {
-                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-                return;
-            }
-            context.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("tenant", tenant)], "fixture"));
-            await next(context);
-        });
+        app.UseAuthentication();
+        app.UseAuthorization();
         app.UseWiaojRateLimiting();
     }
 
@@ -238,4 +290,23 @@ public sealed class TypedPolicyHttpTests {
     }
 
     private static TaskCompletionSource<bool> Signal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private sealed class FixtureAuthentication(IOptionsMonitor<AuthenticationSchemeOptions> options,
+        ILoggerFactory logger, UrlEncoder encoder) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder) {
+        protected override Task<AuthenticateResult> HandleAuthenticateAsync() {
+            string? tenant = Request.Headers.Authorization.ToString() switch {
+                "fixture-a" => "private-a",
+                "fixture-b" => "private-b",
+                _ => null
+            };
+            if(tenant is null) return Task.FromResult(AuthenticateResult.NoResult());
+            ClaimsPrincipal principal = new(new ClaimsIdentity([new Claim("tenant", tenant)], Scheme.Name));
+            return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(principal, Scheme.Name)));
+        }
+    }
+
+    private sealed class UnavailableRateRule : IRateLimitAlgorithm {
+        public ValueTask<RateLimitDecision> TryAcquireAsync(string key, int cost, CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult(new RateLimitDecision(new RateLimitRejection(RateLimitRejectionReason.StoreUnavailable)));
+    }
 }
