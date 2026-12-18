@@ -601,6 +601,10 @@ underneath. In particular, DistributedCounter's tracked handles are owned by the
 factory for `ResetAllAsync` and by the buffered flush lifecycle; this cache does
 not alter them (#629).
 
+---
+
+## Observability
+
 ### OpenTelemetry Metrics (`Wiaoj.RateLimiting`)
 
 Subscribe to the meter in OpenTelemetry configuration:
