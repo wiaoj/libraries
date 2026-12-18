@@ -11,10 +11,11 @@ namespace Wiaoj.RateLimiting;
 /// <summary>
 /// An in-memory token-bucket <see cref="IRateLimitAlgorithm"/> that allows bursts up to capacity and refills at a steady rate.
 /// </summary>
-public sealed class TokenBucketRateLimiter : IRateLimitAlgorithm {
+public sealed class TokenBucketRateLimiter : IRateLimitAlgorithm, IRateLimitHeadroom {
     private const string AlgorithmName = "TokenBucket";
     private readonly int _capacity;
     private readonly double _refillPerSecond;
+    private readonly TimeSpan _window;
     private static readonly RateLimitDecision Canceled = RateLimitDecision.Denied(RateLimitRejectionReason.AcquisitionCanceled);
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<TokenBucketRateLimiter> _logger;
@@ -60,6 +61,7 @@ public sealed class TokenBucketRateLimiter : IRateLimitAlgorithm {
         Preca.ThrowIfNull(logger);
 
         this._capacity = capacity;
+        this._window = window;
         this._refillPerSecond = capacity / window.TotalSeconds;
         this._timeProvider = timeProvider;
         this._logger = logger;
@@ -90,11 +92,7 @@ public sealed class TokenBucketRateLimiter : IRateLimitAlgorithm {
 
     internal static (BucketState Next, RateLimitDecision Decision, bool Update) Charge(
         BucketState? current, int cost, int capacity, double refillPerSecond, MonotonicTimestamp now) {
-        double tokens = capacity;
-        if(current is { } existing) {
-            double elapsed = Math.Max(0, (now - existing.LastRefill).TotalSeconds);
-            tokens = Math.Min(capacity, existing.Tokens + (elapsed * refillPerSecond));
-        }
+        double tokens = AvailableTokens(current, capacity, refillPerSecond, now);
 
         // Waiting cannot make a request larger than a full bucket fit.
         if(cost > capacity) {
@@ -109,6 +107,29 @@ public sealed class TokenBucketRateLimiter : IRateLimitAlgorithm {
         BucketState next = new(tokens - cost, now);
         return (next, RateLimitDecision.Allowed((long)next.Tokens), true);
     }
+
+    /// <inheritdoc/>
+    /// <remarks>ResetAfter is the projected time until a full refill with no additional spend.</remarks>
+    public ValueTask<RateLimitHeadroom> PeekAsync(string key, CancellationToken cancellationToken = default) {
+        Preca.ThrowIfNullOrEmpty(key);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        BucketState? current = this._state.TryGetValue(key, out var snapshot) ? snapshot : null;
+        MonotonicTimestamp now = this._timeProvider.GetMonotonicTimestamp();
+        double available = AvailableTokens(current, this._capacity, this._refillPerSecond, now);
+        double fractionToRefill = (this._capacity - available) / this._capacity;
+        long ticks = long.CreateSaturating(Math.Ceiling(fractionToRefill * this._window.Ticks));
+        return ValueTask.FromResult(RateLimitHeadroom.Of(this._capacity, (long)available, TimeSpan.FromTicks(ticks)));
+    }
+
+    private static double AvailableTokens(BucketState? current, int capacity, double refillPerSecond,
+        MonotonicTimestamp now) {
+        if(current is not { } existing) return capacity;
+        double elapsed = Math.Max(0, (now - existing.LastRefill).TotalSeconds);
+        return Math.Min(capacity, existing.Tokens + (elapsed * refillPerSecond));
+    }
+
+    internal int RetainedEntryCount => this._state.Count;
 
     /// <summary>
     /// Clears all tracked in-memory bucket state.

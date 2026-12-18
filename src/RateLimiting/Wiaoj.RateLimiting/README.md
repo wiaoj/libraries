@@ -416,6 +416,28 @@ sliding window, sliding log and GCRA skip storage in this case and report an unk
 The local concurrency overload `TryAcquire(key, out lease, out decision, cancellationToken)`
 reports permit and active-key limits separately. Dispose every acquired lease.
 
+## Non-consuming headroom
+
+Check a named algorithm for `IRateLimitHeadroom` before calling `PeekAsync`.
+The answer is a snapshot, never a permit or a promise that a subsequent
+acquisition will succeed. Cancellation and provider read failures propagate.
+
+| Algorithm | Remaining | ResetAfter |
+| --- | --- | --- |
+| Named local token bucket | Whole tokens available at the current monotonic time | Time to a full refill assuming no further spend; zero if full |
+| Weighted sliding window | Whole units left under the current weighted estimate | Time until the next window boundary, when the estimate is reevaluated; not necessarily full quota |
+
+The token bucket reads one in-memory key in constant time. It does not create
+unknown keys, store refill updates, extend a lifetime or emit admission metrics.
+A sliding-window snapshot reads two counters without spending; the currently
+tracked counter factory may retain handles for those reads.
+
+Fixed window, GCRA, exact sliding log, leaky queue, composite and typed trees
+do not currently expose this capability. Fixed-window expiry is stored by the
+provider on the first confirmed charge; a useful snapshot would need its actual
+TTL and a read that does not create a counter handle. Decorators can choose
+whether to preserve the capability.
+
 ## Included Algorithms
 
 ### 1. `FixedWindowRateLimiter` (Distributed / Storage-Backed)
