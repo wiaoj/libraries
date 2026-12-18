@@ -218,6 +218,7 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
         await CounterParityScenario.VerifyAsync(
             command => CounterParityScenario.ExecuteAsync(first, "fixture", command, ct),
             command => CounterParityScenario.ExecuteAsync(second, "fixture", command, ct));
+        output.WriteLine("In-memory parity: 50 fixed-window and 50 GCRA races, with exact stored values and unchanged frozen-clock TTL.");
 
         static ServiceProvider Provider(ICounterStorage storage) {
             ServiceCollection services = new();
@@ -247,7 +248,8 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
         using HttpClient right = await b.ConnectAsync(port, control, sessions, ct);
         Assert.NotEqual(a.ProcessId, b.ProcessId);
 
-        await CounterParityScenario.VerifyAsync(command => Send(left, command), command => Send(right, command));
+        await CounterParityScenario.VerifyAsync(command => Send(left, command), command => Send(right, command), hasAbsoluteExpiry: true);
+        output.WriteLine("Redis parity: 50 fixed-window and 50 GCRA races, with exact stored values and unchanged absolute expiry.");
 
         await redis.StopAsync(ct);
         foreach(var algorithm in Enum.GetValues<CounterParityScenario.Algorithm>()) {

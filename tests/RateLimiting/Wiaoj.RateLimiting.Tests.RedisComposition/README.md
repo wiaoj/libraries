@@ -11,7 +11,7 @@ On Linux with the repository's .NET SDK and a local Docker daemon at `/var/run/d
 ```sh
 project=tests/RateLimiting/Wiaoj.RateLimiting.Tests.RedisComposition/Wiaoj.RateLimiting.Tests.RedisComposition.csproj
 dotnet build "$project" -c Release -p:GeneratePackageOnBuild=false
-dotnet test --project "$project" -c Release --no-build --no-restore --filter-class Wiaoj.RateLimiting.Tests.RedisComposition.QuotaCompositionTests --minimum-expected-tests 2 --output Detailed
+dotnet test --project "$project" -c Release --no-build --no-restore --filter-class Wiaoj.RateLimiting.Tests.RedisComposition.QuotaCompositionTests --minimum-expected-tests 5 --output Detailed
 ```
 
 This is an opt-in Docker suite, not part of the normal combined filter. Do not aim it at an existing
@@ -75,8 +75,7 @@ the actual server version. Stored counter readbacks use the immediate strategy.
 
 The algorithm clocks are frozen for determinism. The in-memory backend measures
 expiry with its configured clock; real Redis has its own clock and a
-millisecond TTL. The checks compare positive bounds and non-increasing TTL, not
-identical durations. Losing requests do not overwrite the winning stored value.
+millisecond TTL. The checks compare positive bounds, not identical durations between providers. Within Redis, a denial preserves the absolute expiration; within memory, the frozen-clock TTL remains unchanged. Fixed window and GCRA each run 50 gated pairs per provider. Losing requests do not overwrite the winning stored value.
 Independent process-local concurrency permits are exercised by the existing
 mixed-policy test and are not made distributed by Redis.
 
@@ -84,7 +83,7 @@ Redis is stopped deliberately at the end of the parity scenario to verify an
 explicit unavailable decision for the three named algorithms. Pre-cancel is
 injected before dispatch. The existing composition scenario separately models a
 lost acknowledgement after an actual commit, not a real network failure. The
-parity test checks explicit per-key reset and recovery; it does not claim Redis
+parity test checks explicit per-key reset and recovery after contention, not a concurrent reset; it does not claim Redis
 reconnection or persistence across a restart. Docker startup/run failures are
 test failures, not passing or skipped provider tests.
 

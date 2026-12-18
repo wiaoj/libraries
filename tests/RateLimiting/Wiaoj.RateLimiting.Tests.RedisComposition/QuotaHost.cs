@@ -122,7 +122,8 @@ public sealed class QuotaHost {
         app.MapPost("/fixture/provider-parity", async (HttpContext context, CounterParityScenario.Command command) => {
             if(!HasControl(context) || context.User.FindFirstValue(Tenant) is not string tenant)
                 return Results.NotFound();
-            return Results.Json(await CounterParityScenario.ExecuteAsync(context.RequestServices, tenant, command, context.RequestAborted));
+            return Results.Json(await CounterParityScenario.ExecuteAsync(context.RequestServices, tenant, command, context.RequestAborted,
+                (key, token) => connection.GetDatabase().KeyExpireTimeAsync(key.Value).WaitAsync(token)));
         });
         app.MapPost("/fixture/next-fault/{mode}", (HttpContext context, string mode) => {
             if(!HasControl(context))

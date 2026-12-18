@@ -13,7 +13,7 @@ internal static class CounterParityScenario {
     internal enum Operation { Acquire, PreCancel, Read, Reset }
     internal sealed record Command(Algorithm Algorithm, Operation Operation, string Key, int Cost);
     internal sealed record Observation(bool? Allowed = null, RateLimitRejectionReason? Reason = null,
-        long? Value = null, TimeSpan? Ttl = null, bool Canceled = false);
+        long? Value = null, TimeSpan? Ttl = null, bool Canceled = false, DateTime? ExpiresAt = null);
 
     internal sealed class Clock : TimeProvider {
         public override DateTimeOffset GetUtcNow() => Now;
@@ -33,7 +33,8 @@ internal static class CounterParityScenario {
         }
     }
 
-    internal static async Task<Observation> ExecuteAsync(IServiceProvider services, string tenant, Command command, CancellationToken ct) {
+    internal static async Task<Observation> ExecuteAsync(IServiceProvider services, string tenant, Command command, CancellationToken ct,
+        Func<CounterKey, CancellationToken, Task<DateTime?>>? readAbsoluteExpiry = null) {
         string policy = Policy(command.Algorithm);
         string key = $"{tenant}:{command.Key}";
         if(command.Operation is Operation.Read or Operation.Reset) {
@@ -47,7 +48,8 @@ internal static class CounterParityScenario {
 
             CounterValue value = await counter.GetValueAsync(ct);
             TimeSpan? ttl = await services.GetRequiredService<ICounterStorage>().GetTtlAsync(counter.Key, ct);
-            return new(Value: value.Value, Ttl: ttl);
+            DateTime? expires = readAbsoluteExpiry is null ? null : await readAbsoluteExpiry(counter.Key, ct);
+            return new(Value: value.Value, Ttl: ttl, ExpiresAt: expires);
         }
 
         var token = command.Operation == Operation.PreCancel ? new CancellationToken(canceled: true) : ct;
@@ -60,7 +62,8 @@ internal static class CounterParityScenario {
         }
     }
 
-    internal static async Task VerifyAsync(Func<Command, Task<Observation>> first, Func<Command, Task<Observation>> second) {
+    internal static async Task VerifyAsync(Func<Command, Task<Observation>> first, Func<Command, Task<Observation>> second,
+        bool hasAbsoluteExpiry = false) {
         foreach(Algorithm algorithm in Enum.GetValues<Algorithm>()) {
             const string key = "shared";
             var oversized = await first(new(algorithm, Operation.Acquire, key, Limit + 1));
@@ -70,23 +73,36 @@ internal static class CounterParityScenario {
             Assert.Equal(0, uncharged.Value);
             Assert.Null(uncharged.Ttl);
 
-            Command fullCost = new(algorithm, Operation.Acquire, key, Limit);
-            TaskCompletionSource<bool> start = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            Task<Observation> left = Compete(first), right = Compete(second);
-            start.SetResult(true);
-            var competing = await Task.WhenAll(left, right);
-            Assert.Single(competing, value => value.Allowed == true);
-            Assert.Single(competing, value => value.Reason == RateLimitRejectionReason.QuotaExceeded);
-
             long authoritativeValue = algorithm == Algorithm.Gcra ? Now.UtcTicks + Window.Ticks : Limit;
-            var snapshot = await second(new(algorithm, Operation.Read, key, 0));
-            Assert.Equal(authoritativeValue, snapshot.Value);
-            Assert.True(snapshot.Ttl > TimeSpan.Zero && snapshot.Ttl <= Window * 2);
-            Assert.Equal(RateLimitRejectionReason.QuotaExceeded, (await first(fullCost)).Reason);
-            var deniedSnapshot = await second(new(algorithm, Operation.Read, key, 0));
-            Assert.Equal(authoritativeValue, deniedSnapshot.Value);
-            Assert.True(deniedSnapshot.Ttl > TimeSpan.Zero && deniedSnapshot.Ttl <= snapshot.Ttl);
+            int rounds = algorithm == Algorithm.Weighted ? 1 : 50; // Weighted has its own 50-round rollover scenario.
+            for(int round = 0; round < rounds; round++) {
+                string raceKey = round == 0 ? key : $"race-{round}";
+                Command attempt = new(algorithm, Operation.Acquire, raceKey, Limit);
+                TaskCompletionSource<bool> start = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                Task<Observation> left = Compete(first), right = Compete(second);
+                start.SetResult(true);
+                var competing = await Task.WhenAll(left, right);
+                Assert.Single(competing, value => value.Allowed == true);
+                Assert.Single(competing, value => value.Reason == RateLimitRejectionReason.QuotaExceeded);
 
+                var snapshot = await second(new(algorithm, Operation.Read, raceKey, 0));
+                Assert.Equal(authoritativeValue, snapshot.Value);
+                Assert.True(snapshot.Ttl > TimeSpan.Zero && snapshot.Ttl <= Window * 2);
+                if(hasAbsoluteExpiry) Assert.NotNull(snapshot.ExpiresAt);
+                Assert.Equal(RateLimitRejectionReason.QuotaExceeded, (await first(attempt)).Reason);
+                var deniedSnapshot = await second(new(algorithm, Operation.Read, raceKey, 0));
+                Assert.Equal(authoritativeValue, deniedSnapshot.Value);
+                Assert.True(deniedSnapshot.Ttl > TimeSpan.Zero && deniedSnapshot.Ttl <= snapshot.Ttl);
+                if(hasAbsoluteExpiry) Assert.Equal(snapshot.ExpiresAt, deniedSnapshot.ExpiresAt);
+                else Assert.Equal(snapshot.Ttl, deniedSnapshot.Ttl); // The real in-memory backend uses the frozen clock.
+
+                async Task<Observation> Compete(Func<Command, Task<Observation>> request) {
+                    await start.Task;
+                    return await request(attempt);
+                }
+            }
+
+            Command fullCost = new(algorithm, Operation.Acquire, key, Limit);
             Assert.True((await second(fullCost with { Key = "other" })).Allowed == true);
             await first(new(algorithm, Operation.Reset, key, 0));
             var removed = await second(new(algorithm, Operation.Read, key, 0));
@@ -96,10 +112,6 @@ internal static class CounterParityScenario {
             Assert.True((await second(fullCost)).Allowed == true);
             Assert.Equal(authoritativeValue, (await first(new(algorithm, Operation.Read, key, 0))).Value);
 
-            async Task<Observation> Compete(Func<Command, Task<Observation>> attempt) {
-                await start.Task;
-                return await attempt(fullCost);
-            }
         }
     }
 
