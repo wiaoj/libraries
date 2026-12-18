@@ -1,5 +1,5 @@
-using Microsoft.Extensions.DependencyInjection;
-﻿using Microsoft.Extensions.Time.Testing;
+﻿using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
 using Wiaoj.DistributedCounter;
 using Wiaoj.DistributedCounter.Testing;
 using Xunit;
