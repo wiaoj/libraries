@@ -14,6 +14,104 @@ dotnet add package Wiaoj.RateLimiting
 
 ---
 
+## Mixing time quotas and concurrency
+
+Choose the API by the resource you need to manage. The three registrations
+below are independent examples. A time quota is spent when a rule accepts.
+A permit belongs to the caller until the work ends.
+
+```csharp
+var minute = TimeSpan.FromMinutes(1);
+services.AddWiaojRateLimiting(rate => {
+    // Time only. Resolve IPartitionedRateLimiter<Upload>.
+    rate.AddPartitionedPolicy<Upload>("quota", p => p.UseTokenBucket(60, minute));
+
+    // Concurrency only. Resolve IConcurrencyLimiter<Upload>.
+    rate.AddConcurrencyPolicy<Upload>("slots", p => p.MaxConcurrency(8));
+
+    // Mixed. Register existing counter algorithms and reference them by name.
+    rate.ConfigureCounters(c => c.UseInMemory());
+    rate.AddPolicy("total", p => p.UseFixedWindow(100, minute));
+    rate.AddPolicy("tenant", p => p.UseSlidingWindow(10, minute));
+    rate.AddAdmissionPolicy<Upload>("uploads", root => {
+        root.MaxConcurrency(8).UsePolicy("total")
+            .OnStoreFailure(StoreFailureBehavior.FailClosed, ex => ex is TimeoutException);
+        root.PartitionBy(x => x.Tenant, tenant => {
+            tenant.UsePolicy("tenant");
+            tenant.PartitionBy(x => x.User).UseTokenBucket(1, minute).MaxConcurrency(1);
+        });
+    });
+});
+
+public sealed record Upload(string Tenant, int User);
+```
+
+```csharp
+var limiter = provider.GetRequiredKeyedService<IAdmissionLimiter<Upload>>("uploads");
+var result = await limiter.TryAcquireAsync(request, cost: 1, cancellationToken);
+switch (result) {
+    case IConcurrencyPermit permit:
+        using (permit) {
+            await UploadAsync(request, cancellationToken);
+        }
+        break;
+    case RateLimitRejection rejection:
+        Console.WriteLine($"Rule {result.RejectedScope} refused: {rejection.Reason}");
+        break;
+}
+```
+
+### Evaluation and ownership
+
+1. Resolve active `When` predicates and partition keys once. Invalid keys and
+   selector exceptions fail before state changes. The limits are eight levels
+   below the root and 64 scopes including conditions and structural nodes.
+2. Reserve one local slot at every matching concurrency rule together. The
+   positive `cost` applies only to time quotas. A busy scope consumes no quota.
+3. With those permits held, charge time rules in preorder, parent first, then
+   sibling branches in declaration order. No policy lock is held during I/O.
+   `RejectedScope` is the zero-based preorder index, including skipped branches
+   in the numbering. In the example, total is 0, tenant is 1 and user is 2.
+   A quota refusal preserves its reason, remaining balance and retry advice.
+   Permit saturation has no retry estimate.
+4. On refusal, exception or cancellation before ownership transfer, the limiter
+   disposes the reservation. If a provider ignores cancellation, the reservation
+   stays held until its call settles. Once admitted, only disposal returns the
+   slots. Copies share the same idempotent permit. Earlier debits remain spent,
+   including when a later scope fails. There is no atomic multi-counter debit.
+
+### Storage and failure behavior
+
+`UsePolicy` resolves an existing named algorithm at singleton activation. Each
+named algorithm receives a separate key containing the admission policy digest,
+rule index and full partition path. The same named algorithm can serve multiple
+scopes without pooling their balances. Keep admission names unique across request
+types and version them when changing the rule tree. Hosts sharing storage and
+the same names, rule order and selectors share counter quotas only. Local slots
+and inline buckets remain independent per service provider. The sample uses
+in-memory counters. Configure counters once if the application already owns them.
+
+Each scope accepts one time rule and one concurrency rule. The tree must contain
+both kinds. A plain callback validates the tree immediately. The fluent and
+`(sp, policy)` overloads finalize on first resolution. Use only singleton-safe
+dependencies in the provider callback. Inline buckets support `maxKeys` and
+`PruneIdle()`. Named algorithms retain their own storage and cleanup behavior.
+
+By default exceptions propagate. Use `OnStoreFailure` on the same scope as
+`UsePolicy` to classify provider exceptions explicitly. Choose a narrow predicate.
+
+| Behavior | Classified provider exception |
+| --- | --- |
+| `Propagate` | Rethrow after releasing permits |
+| `FailClosed` | Reject with `StoreUnavailable` and no retry estimate |
+| `FailOpen` | Record the fallback and continue to subsequent rules |
+
+Cancellation exceptions and unclassified errors propagate. Confirmed denials
+always stop evaluation. A decorator that already swallowed an error cannot be
+overridden here. Avoid fail-open decorators on strict quotas. A lost response
+can mean a debit already happened. Admission never retries or compensates such
+a debit. Metrics describe algorithm calls, including earlier successful debits.
+
 ## Typed local concurrency
 
 Use a concurrency policy to limit work that is currently running. Each named

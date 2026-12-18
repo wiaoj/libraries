@@ -1,5 +1,28 @@
 # Rate limiting samples
 
+## Mixed admission
+
+Run the console consumer with local counter storage. No server is required.
+
+```powershell
+dotnet run --project samples/Wiaoj.Samples.RateLimiting -c Release --no-launch-profile -- --admission
+```
+
+`AdmissionSample.cs` combines a root fixed window and concurrent limit, a
+tenant sliding window, and a user token bucket with its own concurrent limit.
+While A/1 owns a permit, a second A/1 stops before spending quota. B/1 can
+proceed. Disposing the first permit frees the slot but does not restore tokens.
+
+```text
+ConcurrencyLimitReached at scope 2
+Accepted B/1
+QuotaExceeded at scope 2
+```
+
+The root treats a timeout as `StoreUnavailable` and never retries a possible
+debit. The tenant policy propagates exceptions. Use `--concurrency` for permits
+alone and `--partitions` for time quotas alone.
+
 ## Typed concurrency
 
 Run the console consumer without a server or external store. The sample holds
