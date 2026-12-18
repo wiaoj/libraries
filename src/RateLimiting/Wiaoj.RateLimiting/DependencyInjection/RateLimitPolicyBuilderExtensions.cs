@@ -52,13 +52,18 @@ public static class RateLimitPolicyBuilderExtensions {
     /// <summary>
     /// Enables in-memory L1 negative caching to short-circuit denied requests without querying remote storage.
     /// </summary>
-    public static IRateLimitPolicyBuilder WithNegativeCaching(this IRateLimitPolicyBuilder builder) {
+    public static IRateLimitPolicyBuilder WithNegativeCaching(this IRateLimitPolicyBuilder builder) =>
+        builder.WithNegativeCaching(NegativeCacheRateLimiter.DefaultMaxEntries);
+
+    /// <summary>Enables L1 denial caching with a fixed maximum number of entries per limiter.</summary>
+    public static IRateLimitPolicyBuilder WithNegativeCaching(this IRateLimitPolicyBuilder builder, int maxEntries) {
         Preca.ThrowIfNull(builder);
-        return builder.AddDecorator(static (sp, inner) => {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxEntries);
+        return builder.AddDecorator((sp, inner) => {
             TimeProvider timeProvider = sp.GetRequiredService<TimeProvider>();
             ILogger<NegativeCacheRateLimiter> logger = sp.GetService<ILogger<NegativeCacheRateLimiter>>()
                 ?? NullLogger<NegativeCacheRateLimiter>.Instance;
-            return new NegativeCacheRateLimiter(inner, timeProvider, logger);
+            return new NegativeCacheRateLimiter(inner, timeProvider, logger, maxEntries);
         });
     }
 
