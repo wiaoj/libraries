@@ -63,13 +63,15 @@ public sealed class AtomicInMemoryLimitTests {
         Assert.Equal(Window, await storage.GetTtlAsync(Tenant, Ct));
     }
 
-    [Fact]
-    public async Task LateOverflowIsDifferentFromCeilingDenialAndCommitsNothing() {
+    [Theory]
+    [InlineData(long.MaxValue, 1)]
+    [InlineData(long.MinValue, -1)]
+    public async Task LateOverflowIsDifferentFromCeilingDenialAndCommitsNothing(long startingValue, long amount) {
         using var provider = Provider(new FakeTimeProvider());
         var storage = GetStorage(provider);
         await storage.SetAsync(Root, 2, CounterExpiry.From(Window), Ct);
-        await storage.SetAsync(User, long.MaxValue, CounterExpiry.From(Window * 2), Ct);
-        CounterLimitUpdate[] updates = [new(Root, 1, 5, CounterExpiry.Infinite), new(User, 1, long.MaxValue, CounterExpiry.Infinite)];
+        await storage.SetAsync(User, startingValue, CounterExpiry.From(Window * 2), Ct);
+        CounterLimitUpdate[] updates = [new(Root, 1, 5, CounterExpiry.Infinite), new(User, amount, long.MaxValue, CounterExpiry.Infinite)];
         CounterValue[] output = [new(111), new(222)];
 
         var decision = await storage.TryIncrementAtomicallyAsync(updates, output, Ct);
@@ -77,7 +79,7 @@ public sealed class AtomicInMemoryLimitTests {
         Assert.Equal(new CounterGroupLimitRejection(User, CounterGroupLimitRejectionReason.Int64Overflow), decision.Rejection);
         Assert.Equal(new long[] { 111, 222 }, output.Select(value => value.Value));
         Assert.Equal(2, (await storage.GetAsync(Root, Ct)).Value);
-        Assert.Equal(long.MaxValue, (await storage.GetAsync(User, Ct)).Value);
+        Assert.Equal(startingValue, (await storage.GetAsync(User, Ct)).Value);
         Assert.Equal(Window, await storage.GetTtlAsync(Root, Ct));
         Assert.Equal(Window * 2, await storage.GetTtlAsync(User, Ct));
     }
@@ -106,6 +108,25 @@ public sealed class AtomicInMemoryLimitTests {
     }
 
     [Fact]
+    public async Task All64CeilingsCanBeAdmittedInOneGroup() {
+        using var provider = Provider(new FakeTimeProvider());
+        var storage = GetStorage(provider);
+        var updates = Enumerable.Range(1, 64)
+            .Select(i => new CounterLimitUpdate(new CounterKey($"boundary-{i}"), i, i, CounterExpiry.From(Window))).ToArray();
+        CounterValue[] output = new CounterValue[updates.Length];
+
+        Assert.True((await storage.TryIncrementAtomicallyAsync(updates, output, Ct)).IsAllowed);
+
+        var snapshot = await storage.GetManyAsync(updates.Select(update => update.Key), Ct);
+        Assert.Equal(64, snapshot.Count);
+        for(int i = 0; i < updates.Length; i++) {
+            Assert.Equal(updates[i].Ceiling, output[i].Value);
+            Assert.Equal(output[i], snapshot[updates[i].Key]);
+            Assert.Equal(Window, await storage.GetTtlAsync(updates[i].Key, Ct));
+        }
+    }
+
+    [Fact]
     public async Task PreflightCancellationNeverConsumesAGroupOrItsOutput() {
         using CancellationTokenSource canceled = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         using var provider = Provider(new CancelingClock(canceled));
@@ -123,7 +144,8 @@ public sealed class AtomicInMemoryLimitTests {
 
     [Fact]
     public async Task FiftyContestsAdmitOneGroupAcrossOppositeInputOrders() {
-        using var provider = Provider(new FakeTimeProvider());
+        ContentionClock clock = new(Ct);
+        using var provider = Provider(clock);
         var storage = GetStorage(provider);
         for(int round = 0; round < 50; round++) {
             CounterKey shared = new($"root-{round}");
@@ -133,11 +155,15 @@ public sealed class AtomicInMemoryLimitTests {
             CounterLimitUpdate[] reverse = [Limit(right), Limit(shared)];
             CounterValue[] leftOutput = [new(111), new(111)];
             CounterValue[] rightOutput = [new(222), new(222)];
-            TaskCompletionSource<bool> start = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            Task<CounterGroupLimitResult> a = Run(forward, leftOutput);
-            Task<CounterGroupLimitResult> b = Run(reverse, rightOutput);
-            start.SetResult(true);
-            CounterGroupLimitResult[] decisions = await Task.WhenAll(a, b);
+            using Barrier preflight = new(participantCount: 2);
+            clock.Preflight = preflight;
+            CounterGroupLimitResult[] decisions;
+            try {
+                decisions = await Task.WhenAll(Run(forward, leftOutput), Run(reverse, rightOutput));
+            }
+            finally {
+                clock.Preflight = null;
+            }
             bool leftWon = decisions[0].IsAllowed;
 
             Assert.NotEqual(leftWon, decisions[1].IsAllowed);
@@ -149,10 +175,8 @@ public sealed class AtomicInMemoryLimitTests {
             Assert.Equal(leftWon ? new long[] { 1, 1 } : new long[] { 111, 111 }, leftOutput.Select(value => value.Value));
             Assert.Equal(leftWon ? new long[] { 222, 222 } : new long[] { 1, 1 }, rightOutput.Select(value => value.Value));
 
-            Task<CounterGroupLimitResult> Run(CounterLimitUpdate[] updates, CounterValue[] output) => Task.Run(async () => {
-                await start.Task.WaitAsync(Ct);
-                return await storage.TryIncrementAtomicallyAsync(updates, output, Ct);
-            }, Ct);
+            Task<CounterGroupLimitResult> Run(CounterLimitUpdate[] updates, CounterValue[] output) =>
+                Task.Run(async () => await storage.TryIncrementAtomicallyAsync(updates, output, Ct), Ct);
         }
 
         static CounterLimitUpdate Limit(CounterKey key) => new(key, 1, 1, CounterExpiry.From(Window));
@@ -167,6 +191,17 @@ public sealed class AtomicInMemoryLimitTests {
 
     private static IAtomicCounterLimitStorage GetStorage(IServiceProvider provider) =>
         Assert.IsAssignableFrom<IAtomicCounterLimitStorage>(provider.GetRequiredService<ICounterStorage>());
+
+    private sealed class ContentionClock(CancellationToken ct) : TimeProvider {
+        internal Barrier? Preflight { get; set; }
+
+        public override DateTimeOffset GetUtcNow() {
+            if(Preflight is { } barrier && !barrier.SignalAndWait(TimeSpan.FromSeconds(10), ct)) {
+                throw new TimeoutException("Both contenders did not reach the preflight clock before the deadline.");
+            }
+            return DateTimeOffset.UnixEpoch;
+        }
+    }
 
     private sealed class CancelingClock(CancellationTokenSource target) : TimeProvider {
         public override DateTimeOffset GetUtcNow() {
