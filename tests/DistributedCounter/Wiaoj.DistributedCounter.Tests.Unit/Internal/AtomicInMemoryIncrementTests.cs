@@ -229,6 +229,91 @@ public sealed class AtomicInMemoryIncrementTests {
         Assert.Equal(long.MaxValue, (await storage.GetAsync(Second, Ct)).Value);
     }
 
+    [Fact]
+    public async Task ReservedFiniteDeadlineIsRejectedOnlyWhenInstallingThatDeadline() {
+        using var provider = Provider(new FakeTimeProvider(Beginning));
+        var storage = GetStorage(provider);
+        CounterExpiry reserved = CounterExpiry.From(DateTimeOffset.MaxValue - Beginning);
+        CounterUpdate[] updates = [new(First, 1, reserved)];
+        long[] legacyResult = [99];
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => storage.SetAsync(First, 1, reserved, Ct).AsTask());
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => storage.AtomicIncrementAsync(First, 1, reserved, Ct).AsTask());
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => storage.BatchIncrementAsync(updates, legacyResult, Ct).AsTask());
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => storage.TryIncrementAsync(First, 1, 10, reserved, Ct).AsTask());
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => storage.TryDecrementAsync(First, 1, -10, reserved, Ct).AsTask());
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => storage.TryCompareExchangeAsync(First, 0, 1, reserved, Ct).AsTask());
+        Assert.Equal(99, legacyResult[0]);
+        Assert.Equal(0, (await storage.GetAsync(First, Ct)).Value);
+
+        await storage.SetAsync(Second, 3, CounterExpiry.From(Window), Ct);
+        Assert.Equal(4, (await storage.AtomicIncrementAsync(Second, 1, reserved, Ct)).Value);
+        Assert.True((await storage.TryIncrementAsync(Second, 1, 10, reserved, Ct)).IsAllowed);
+        Assert.True((await storage.TryDecrementAsync(Second, 1, 0, reserved, Ct)).IsAllowed);
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => storage.TryCompareExchangeAsync(Second, 4, 5, reserved, Ct).AsTask());
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => storage.SetAsync(Second, 5, reserved, Ct).AsTask());
+        Assert.Equal(4, (await storage.GetAsync(Second, Ct)).Value);
+        Assert.Equal(Window, await storage.GetTtlAsync(Second, Ct));
+
+        CounterBatchOutcome[] outcomes = new CounterBatchOutcome[2];
+        await Assert.IsAssignableFrom<ICounterBatchOutcomeStorage>(storage).BatchIncrementWithOutcomesAsync(
+            new CounterUpdate[] { new(First, 1, reserved), new(Third, 1, CounterExpiry.Infinite) }, outcomes, Ct);
+        Assert.Equal(new CounterBatchOutcome(CounterBatchOutcomeStatus.NotApplied, 0), outcomes[0]);
+        Assert.Equal(new CounterBatchOutcome(CounterBatchOutcomeStatus.Applied, 1), outcomes[1]);
+        Assert.Equal(0, (await storage.GetAsync(First, Ct)).Value);
+        Assert.Null(await storage.GetTtlAsync(Third, Ct));
+    }
+
+    [Fact]
+    public async Task All64KeysCommitTogetherInInputOrder() {
+        using var provider = Provider(new FakeTimeProvider(Beginning));
+        var storage = GetStorage(provider);
+        CounterUpdate[] inputs = Enumerable.Range(1, 64)
+            .Select(i => new CounterUpdate(new CounterKey($"boundary-{i}"), i, CounterExpiry.From(Window))).ToArray();
+        CounterValue[] results = new CounterValue[inputs.Length];
+        await storage.IncrementAtomicallyAsync(inputs, results, Ct);
+        var snapshot = await storage.GetManyAsync(inputs.Select(x => x.Key), Ct);
+        Assert.Equal(inputs.Length, snapshot.Count);
+        for(int i = 0; i < inputs.Length; i++) {
+            Assert.Equal(inputs[i].Amount, results[i].Value);
+            Assert.Equal(results[i], snapshot[inputs[i].Key]);
+            Assert.Equal(Window, await storage.GetTtlAsync(inputs[i].Key, Ct));
+        }
+    }
+
+    [Fact]
+    public async Task AtomicGroupCanCommitBetweenTwoIndividuallyReportedBufferedUpdates() {
+        PreflightClock clock = new();
+        using var provider = Provider(clock);
+        var storage = GetStorage(provider);
+        var buffered = Assert.IsAssignableFrom<ICounterBatchOutcomeStorage>(storage);
+        TaskCompletionSource<bool> samplingSecond = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using ManualResetEventSlim resume = new();
+        TimeSpan timeout = TimeSpan.FromSeconds(10);
+        clock.BeforeSampling = () => clock.BeforeSampling = () => {
+            samplingSecond.SetResult(true);
+            if(!resume.Wait(timeout, Ct)) throw new TimeoutException("Second buffered write was not resumed.");
+        };
+        CounterBatchOutcome[] outcomes = new CounterBatchOutcome[2];
+        Task batch = Task.Run(async () => await buffered.BatchIncrementWithOutcomesAsync(
+            new CounterUpdate[] { new(First, 1, CounterExpiry.Infinite), new(Second, 1, CounterExpiry.Infinite) }, outcomes, Ct), Ct);
+        CounterValue[] group = new CounterValue[2];
+        try {
+            await samplingSecond.Task.WaitAsync(timeout, Ct);
+            await storage.IncrementAtomicallyAsync(
+                new CounterUpdate[] { new(First, 10, CounterExpiry.Infinite), new(Second, 10, CounterExpiry.Infinite) }, group, Ct);
+        }
+        finally {
+            resume.Set();
+            await batch;
+        }
+        Assert.Equal(new long[] { 11, 10 }, group.Select(x => x.Value));
+        Assert.Equal(new CounterBatchOutcome(CounterBatchOutcomeStatus.Applied, 1), outcomes[0]);
+        Assert.Equal(new CounterBatchOutcome(CounterBatchOutcomeStatus.Applied, 11), outcomes[1]);
+        Assert.Equal(11, (await storage.GetAsync(First, Ct)).Value);
+        Assert.Equal(11, (await storage.GetAsync(Second, Ct)).Value);
+    }
+
     private static ServiceProvider Provider(TimeProvider clock) {
         ServiceCollection services = new();
         services.AddSingleton<TimeProvider>(clock);
