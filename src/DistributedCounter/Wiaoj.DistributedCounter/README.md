@@ -190,3 +190,28 @@ exactly-once, crash-recovery, or network-partition guarantee.
 ## License
 
 This project is licensed under the MIT License.
+
+
+## Opt-in atomic multi-key increment: in-memory provider
+
+The shipped in-memory provider exposes `IAtomicCounterIncrementStorage` as an
+optional low-level capability on its `ICounterStorage`. Discover it by type
+before dispatch; unsupported providers, including StackExchangeRedis, do not
+run a sequential fallback. This is deliberately separate from the buffered
+per-item `BatchIncrementAsync` and its partial outcome contract.
+
+Callers supply up to 64 resolved physical keys in the **same storage instance**.
+Duplicates and uninitialized keys are rejected. Signed deltas, including zero,
+are accepted. Empty input is a no-op. Exact Int64 sums and new expirations are
+validated before publication at one provider clock sample. Existing live keys
+retain their absolute expiration; new or expired keys get the supplied TTL.
+A successful response writes committed values in input order. An ordinary
+preflight failure or cancellation before publication changes neither values,
+TTLs nor the result buffer.
+
+Scalar reads/writes and array or enumerable snapshots share the in-memory
+publication gate. Read a set with `GetManyAsync` for a single observation;
+independent scalar calls are not a multi-key snapshot. Buffered flushes still
+publish per-item outcomes. This is process-local, not a persistence,
+distributed transaction, cross-store routing, or bounded ceiling API.
+Process termination and fatal runtime failures are outside this guarantee.
