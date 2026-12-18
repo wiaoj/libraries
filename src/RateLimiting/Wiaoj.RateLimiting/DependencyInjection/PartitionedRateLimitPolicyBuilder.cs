@@ -39,13 +39,13 @@ internal sealed class PartitionedRateLimitPolicyBuilder<TRequest>(int depth = 0)
         return this;
     }
 
-    internal PartitionRule<TRequest>[] Build() {
-        List<PartitionRule<TRequest>> rules = [];
+    internal PartitionRule<TRequest, BucketSettings>[] Build() {
+        List<PartitionRule<TRequest, BucketSettings>> rules = [];
         Flatten(rules, -1, null);
         return [.. rules];
     }
 
-    private void Flatten(List<PartitionRule<TRequest>> rules, int parent, Func<TRequest, object?>? selector) {
+    private void Flatten(List<PartitionRule<TRequest, BucketSettings>> rules, int parent, Func<TRequest, object?>? selector) {
         if(this._bucket == null && this._children.Count == 0) {
             throw new InvalidOperationException("Every leaf must configure a rate limit.");
         }

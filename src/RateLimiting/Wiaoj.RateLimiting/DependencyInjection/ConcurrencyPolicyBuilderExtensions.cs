@@ -11,7 +11,7 @@ public static class ConcurrencyPolicyBuilderExtensions {
         this IRateLimitingBuilder builder, string name) where TRequest : notnull {
         Validate<TRequest>(builder, name);
         ConcurrencyPolicyBuilder<TRequest> policy = new();
-        Register<TRequest>(builder, name, _ => policy.Build(name));
+        Register<TRequest>(builder, name, _ => policy.Compile());
         return policy;
     }
 
@@ -23,8 +23,8 @@ public static class ConcurrencyPolicyBuilderExtensions {
         Validate<TRequest>(builder, name);
         ConcurrencyPolicyBuilder<TRequest> policy = new();
         configure(policy);
-        policy.Validate();
-        Register<TRequest>(builder, name, _ => policy.Build(name));
+        var rules = policy.Compile();
+        Register<TRequest>(builder, name, _ => rules);
         return builder;
     }
 
@@ -37,7 +37,7 @@ public static class ConcurrencyPolicyBuilderExtensions {
         Register<TRequest>(builder, name, provider => {
             ConcurrencyPolicyBuilder<TRequest> policy = new();
             configure(provider, policy);
-            return policy.Build(name);
+            return policy.Compile();
         });
         return builder;
     }
@@ -51,7 +51,14 @@ public static class ConcurrencyPolicyBuilderExtensions {
     }
 
     private static void Register<TRequest>(IRateLimitingBuilder builder, string name,
-        Func<IServiceProvider, IConcurrencyLimiter<TRequest>> create) where TRequest : notnull {
-        builder.Services.AddKeyedSingleton<IConcurrencyLimiter<TRequest>>(name, (provider, _) => create(provider));
+        Func<IServiceProvider, PartitionRule<TRequest, ConcurrencySettings>[]> compile) where TRequest : notnull {
+        builder.Services.AddKeyedSingleton<IConcurrencyLimiter<TRequest>>(name, (provider, _) => {
+            var rules = compile(provider);
+            if(rules.Length == 1 || (rules.Length == 2 && rules[0].Settings is null)) {
+                var leaf = rules[^1];
+                return new ConcurrencyLimiter<TRequest>(name, leaf.Settings!.Permits, leaf.Settings.MaxActiveKeys, leaf.Select);
+            }
+            return new AtomicConcurrencyLimiter<TRequest>(name, rules);
+        });
     }
 }

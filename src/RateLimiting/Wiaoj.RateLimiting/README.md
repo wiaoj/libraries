@@ -17,14 +17,20 @@ dotnet add package Wiaoj.RateLimiting
 ## Typed local concurrency
 
 Use a concurrency policy to limit work that is currently running. Each named
-policy is a keyed singleton per request type and service provider. Select a
-policy-wide limit **or** one partition, as in these two independent examples.
+policy is a keyed singleton per request type and service provider. A call
+reserves every applicable limit together. These sample ceilings allow eight
+active writes per policy, two per namespace, and one per catalog and locale
+within that namespace. Choose values from the capacity of your workload.
 
 ```csharp
 services.AddWiaojRateLimiting(rate => {
-    rate.AddConcurrencyPolicy<Write>("all-writes", p => p.MaxConcurrency(8));
-    rate.AddConcurrencyPolicy<Write>("by-namespace", p =>
-        p.PartitionBy(x => x.NamespaceId).MaxConcurrency(2, maxActiveKeys: 1024));
+    rate.AddConcurrencyPolicy<Write>("writes", policy => {
+        policy.MaxConcurrency(8);
+        policy.PartitionBy(x => x.NamespaceId, ns => {
+            ns.MaxConcurrency(2, maxActiveKeys: 1024);
+            ns.PartitionBy(x => (x.CatalogId, x.Locale)).MaxConcurrency(1);
+        });
+    });
 });
 
 public sealed record Write(string NamespaceId, int CatalogId, string Locale);
@@ -35,7 +41,7 @@ The caller owns the permit once granted. Hold it until the underlying work
 finishes, including asynchronous work and exception paths.
 
 ```csharp
-var limiter = provider.GetRequiredKeyedService<IConcurrencyLimiter<Write>>("by-namespace");
+var limiter = provider.GetRequiredKeyedService<IConcurrencyLimiter<Write>>("writes");
 switch (limiter.TryAcquire(request, cancellationToken)) {
     case IConcurrencyPermit permit:
         using (permit) {
@@ -60,9 +66,21 @@ switch (limiter.TryAcquire(request, cancellationToken)) {
 - The plain callback validates immediately. Fluent configuration validates on
   resolution. The `(sp, policy)` callback runs once per singleton and should use
   application-wide dependencies. Selectors must be safe for concurrent calls.
-- This is process-local. There is no queue, timer, external store or atomic
-  acquisition across policies. Combining root and partition limits in one
-  policy is rejected. The original `LocalConcurrencyLimiter` overloads remain available.
+- The root and intermediate scopes may omit a limit. Every leaf must set one.
+  Siblings add independent constraints. The depth limit is eight partitions
+  and the scope limit is 64 including the root. Each rule bounds its active
+  full paths across all parents.
+- Selectors run before admission. Under a single policy lock the limiter
+  checks every required slot before reserving any. A late refusal leaves all
+  counts untouched. Disposal returns the entire reservation under that same
+  lock using the original keys, even if the request changes.
+- Atomicity covers one local policy instance. Separate policies, processes and
+  time quotas do not share a transaction. No external store or timer is needed.
+- The typed `PartitionBy` methods now return or pass `IConcurrencyPartitionBuilder<TRequest>`
+  so nested selectors receive the original request type. Recompile consumers built
+  against the initial #616 branch. Explicit callback parameters should use the
+  generic type or let the compiler infer it. The original `LocalConcurrencyLimiter`
+  overloads remain available.
 
 ## Typed requests and nested partitions
 

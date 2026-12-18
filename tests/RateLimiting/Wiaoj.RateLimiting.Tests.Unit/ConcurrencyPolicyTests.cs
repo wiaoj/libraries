@@ -107,7 +107,7 @@ public sealed class ConcurrencyPolicyTests {
     }
 
     [Fact]
-    public void ConfigurationRejectsInvalidIncompleteOrCombinedLimits() {
+    public void ConfigurationRejectsInvalidIncompleteOrDuplicateLimits() {
         var rate = new ServiceCollection().AddWiaojRateLimiting();
         void Add(Action<IConcurrencyPolicyBuilder<Request>> configure) => rate.AddConcurrencyPolicy("writes", configure);
         Assert.Throws<InvalidOperationException>(() => Add(_ => { }));
@@ -116,7 +116,7 @@ public sealed class ConcurrencyPolicyTests {
         Assert.Throws<ArgumentOutOfRangeException>(() => Add(p => p.MaxConcurrency(0)));
         Assert.Throws<ArgumentOutOfRangeException>(() => Add(p => p.PartitionBy(r => r.Tenant).MaxConcurrency(1, 0)));
         Assert.Throws<InvalidOperationException>(() => Add(p => p.MaxConcurrency(1).PartitionBy(r => r.Tenant)));
-        Assert.Throws<InvalidOperationException>(() => Add(p => p.PartitionBy(r => r.Tenant, t => t.MaxConcurrency(1)).MaxConcurrency(2)));
+        Assert.Throws<InvalidOperationException>(() => Add(p => p.MaxConcurrency(1).MaxConcurrency(2)));
         Assert.Throws<InvalidOperationException>(() => Add(p => p.PartitionBy(r => r.Tenant).MaxConcurrency(1).MaxConcurrency(2)));
         Assert.Throws<ArgumentException>(() => rate.AddConcurrencyPolicy<Request>(" "));
         Add(p => p.MaxConcurrency(1));
