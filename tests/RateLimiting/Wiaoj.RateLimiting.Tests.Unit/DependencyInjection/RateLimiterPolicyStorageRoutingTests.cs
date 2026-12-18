@@ -25,12 +25,12 @@ public sealed class RateLimiterPolicyStorageRoutingTests {
 
         // 2. Configure policies: "auth" -> keyed storage, "general" -> default storage
         services.AddWiaojRateLimiting(limiter => {
-            limiter.AddPolicy("auth", policy => {
+            limiter.AddNamedPolicy("auth", policy => {
                 policy.UseFixedWindow(limit: 5, window: TimeSpan.FromMinutes(1))
                       .UseKeyedStorage("security-storage");
             });
 
-            limiter.AddPolicy("general", policy => {
+            limiter.AddNamedPolicy("general", policy => {
                 policy.UseFixedWindow(limit: 10, window: TimeSpan.FromMinutes(1));
             });
         });
@@ -72,7 +72,7 @@ public sealed class RateLimiterPolicyStorageRoutingTests {
         });
 
         services.AddWiaojRateLimiting(limiter => {
-            limiter.AddPolicy("billing", policy => {
+            limiter.AddNamedPolicy("billing", policy => {
                 policy.UseGcra(limit: 10, period: TimeSpan.FromSeconds(10))
                       .UseStorage(_ => dedicatedCustomStorage);
             });

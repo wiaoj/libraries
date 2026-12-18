@@ -20,7 +20,7 @@ internal sealed class RequestPolicyBuilder<TRequest>(int depth = 0) : IRequestPo
         return this;
     }
 
-    public IRequestPolicyBuilder<TRequest> UsePolicy(string policyName) {
+    public IRequestPolicyBuilder<TRequest> UseNamedPolicy(string policyName) {
         EnsureQuotaAvailable();
         ArgumentException.ThrowIfNullOrWhiteSpace(policyName);
         this._policy = policyName;

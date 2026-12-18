@@ -140,7 +140,7 @@ public sealed class PaymentService(IRateLimiter rateLimiter) {
 ### Migrating marker-based policies
 
 The generic marker wrapper was removed. For a caller-supplied string key,
-register a named algorithm such as `AddPolicy("login", ...)` in the runtime
+register a named algorithm such as `AddNamedPolicy("login", ...)` in the runtime
 package and inject `IRateLimiter`. Use the old marker's simple type name as
 the explicit name if you need the same named counter identity.
 

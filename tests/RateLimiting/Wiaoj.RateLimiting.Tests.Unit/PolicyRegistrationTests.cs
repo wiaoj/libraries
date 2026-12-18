@@ -66,14 +66,14 @@ public sealed class PolicyRegistrationTests {
     }
 
     [Fact]
-    public async Task UsePolicy_RequiresNamedAlgorithmAndNeverResolvesKeyedLimiter() {
+    public async Task UseNamedPolicy_RequiresNamedAlgorithmAndNeverResolvesKeyedLimiter() {
         ServiceCollection services = new();
         var rate = services.AddWiaojRateLimiting();
         rate.AddKeyedPolicy<Upload>("only-keyed", p => p.MaxConcurrency(1));
-        rate.AddKeyedPolicy<Upload>("missing", p => p.UsePolicy("only-keyed"));
-        rate.AddPolicy("premium", p => p.UseTokenBucket(1, Minute));
+        rate.AddKeyedPolicy<Upload>("missing", p => p.UseNamedPolicy("only-keyed"));
+        rate.AddNamedPolicy("premium", p => p.UseTokenBucket(1, Minute));
         rate.AddKeyedPolicy<Upload>("premium", p => p.MaxConcurrency(1));
-        rate.AddPolicy<Upload>(p => p.UsePolicy("premium"));
+        rate.AddPolicy<Upload>(p => p.UseNamedPolicy("premium"));
         using var provider = services.BuildServiceProvider();
         Assert.Throws<KeyNotFoundException>(() => provider.GetRequiredKeyedService<IRequestLimiter<Upload>>("missing"));
         var keyed = provider.GetRequiredKeyedService<IRequestLimiter<Upload>>("premium");

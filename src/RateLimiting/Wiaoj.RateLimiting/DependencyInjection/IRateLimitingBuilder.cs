@@ -17,6 +17,9 @@ public interface IRateLimitingBuilder {
     /// <param name="policyName">The unique policy name.</param>
     /// <param name="configure">The policy configuration action.</param>
     /// <returns>The builder instance for fluent chaining.</returns>
+    IRateLimitingBuilder AddNamedPolicy(string policyName, Action<IRateLimitPolicyBuilder> configure) => AddPolicy(policyName, configure);
+
+    /// <summary>Registers a named rule. Retained for compatibility; prefer <see cref="AddNamedPolicy"/>.</summary>
     IRateLimitingBuilder AddPolicy(string policyName, Action<IRateLimitPolicyBuilder> configure);
 
     /// <summary>

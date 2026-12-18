@@ -22,7 +22,7 @@ reuse a no-op permit. Disposal never restores spent quota.
 
 | Registration | Meaning | Resolve |
 | --- | --- | --- |
-| `AddPolicy("total", p => ...)` | Named algorithm with a caller-supplied string key | `IRateLimiter` |
+| `AddNamedPolicy("total", p => ...)` | Named algorithm with a caller-supplied string key | `IRateLimiter` |
 | `AddPolicy<Upload>(p => ...)` | Default request policy configured immediately | `IRequestLimiter<Upload>` |
 | `AddPolicy<Upload>()` | Default request policy, one per request type | `IRequestLimiter<Upload>` |
 | `AddKeyedPolicy<Upload>("uploads", p => ...)` | Keyed request policy | Keyed `IRequestLimiter<Upload>` |
@@ -61,7 +61,7 @@ rate.AddPolicy<Upload>(p => p.UseFixedWindow(100, minute));
 **Breaking change for marker users.** Generic `AddPolicy<T>` always treats `T` as
 request data. Old marker calls may still compile but now register a request
 policy with a shared root. To preserve a per-client string key, use
-`AddPolicy("LoginPolicy", ...)` and `IRateLimiter.TryAcquireAsync("LoginPolicy", clientId, ct)`.
+`AddNamedPolicy("LoginPolicy", ...)` and `IRateLimiter.TryAcquireAsync("LoginPolicy", clientId, ct)`.
 For typed requests, select the client explicitly with `PartitionBy(x => x.ClientId)`
 and resolve `IRequestLimiter<T>`. Rebuild consumers against the new contracts.
 
@@ -78,9 +78,9 @@ services.AddWiaojRateLimiting(rate => {
 
     // Mixed. Register existing counter algorithms and reference them by name.
     rate.ConfigureCounters(c => c.UseInMemory());
-    rate.AddPolicy("total", p => p.UseFixedWindow(100, minute));
+    rate.AddNamedPolicy("total", p => p.UseFixedWindow(100, minute));
     rate.AddKeyedPolicy<Upload>("uploads", root => {
-        root.MaxConcurrency(8).UsePolicy("total")
+        root.MaxConcurrency(8).UseNamedPolicy("total")
             .OnStoreFailure(StoreFailureBehavior.FailClosed, ex => ex is TimeoutException);
         root.PartitionBy(x => x.Tenant, tenant => {
             tenant.MaxConcurrency(2).UseSlidingWindow(10, minute);
@@ -131,14 +131,14 @@ switch (result) {
 ### Named algorithms and keyed services
 
 ```csharp
-rate.AddPolicy("minute", p => p.UseFixedWindow(100, minute));
-rate.AddKeyedPolicy<Upload>("premium", p => p.MaxConcurrency(8).UsePolicy("minute"));
+rate.AddNamedPolicy("minute", p => p.UseFixedWindow(100, minute));
+rate.AddKeyedPolicy<Upload>("premium", p => p.MaxConcurrency(8).UseNamedPolicy("minute"));
 var premium = provider.GetRequiredKeyedService<IRequestLimiter<Upload>>("premium");
 ```
 
-`UsePolicy("minute")` looks up the algorithm in `IRateLimiter`. The key
+`UseNamedPolicy("minute")` looks up the algorithm in `IRateLimiter`. The key
 `"premium"` selects a singleton from DI. If both registrations use the same
-text, `UsePolicy` still selects only the named algorithm. A keyed service alone
+text, `UseNamedPolicy` still selects only the named algorithm. A keyed service alone
 leaves that name unresolved and the first resolution throws `KeyNotFoundException`.
 
 For standalone policies, move calls with a key to `AddKeyedConcurrencyPolicy`
@@ -148,7 +148,7 @@ provider callbacks.
 
 ### Storage and failure behavior
 
-`UsePolicy` resolves an existing named algorithm at singleton activation. Each
+`UseNamedPolicy` resolves an existing named algorithm at singleton activation. Each
 named algorithm receives a separate key containing the request policy digest,
 rule index and full partition path. The same named algorithm can serve multiple
 scopes without pooling their balances. Keep request policy names unique across request
@@ -157,7 +157,7 @@ the same names, rule order and selectors share counter quotas only. Local slots
 and inline buckets remain independent per service provider. The sample uses
 in-memory counters. Configure counters once if the application already owns them.
 
-Chaining `MaxConcurrency(8).UsePolicy("total")` configures the same scope.
+Chaining `MaxConcurrency(8).UseNamedPolicy("total")` configures the same scope.
 `PartitionBy` creates a child. Its callback overload returns the parent, while
 the selector-only overload returns the child for chaining. The example allows
 eight active requests overall, two per tenant and one per tenant/user pair.
@@ -168,7 +168,7 @@ dependencies in the provider callback. Inline buckets support `maxKeys` and
 `PruneIdle()`. Named algorithms retain their own storage and cleanup behavior.
 
 By default exceptions propagate. Use `OnStoreFailure` on the same scope as
-`UsePolicy`, `UseFixedWindow` or `UseSlidingWindow` to classify provider exceptions explicitly. Choose a narrow predicate.
+`UseNamedPolicy`, `UseFixedWindow` or `UseSlidingWindow` to classify provider exceptions explicitly. Choose a narrow predicate.
 Fixed window, sliding window and GCRA consult the predicate only around counter
 operations before a decision. Rate-limit logging, metrics and rollback errors
 propagate. When `OnStoreFailure` is configured, the outermost resolved algorithm
@@ -189,7 +189,7 @@ for keyed policies. The automatic `rate_limit.request_type` label includes the
 assembly and qualified type to distinguish same-named requests. These labels
 apply to inline decisions, cost, partition events and store fallback metrics.
 Standalone partitioned policies use the same naming convention. Named algorithms
-referenced by `UsePolicy` retain their own instrumentation and algorithm name.
+referenced by `UseNamedPolicy` retain their own instrumentation and algorithm name.
 Partition values stay out of these labels. The `rq1_` digest remains a storage
 identifier. A classified fallback increments exactly one of
 `rate_limit.store.fail_open` and `rate_limit.store.fail_closed`, tagged with
@@ -454,13 +454,13 @@ builder.Services.AddDistributedCounter(dc => dc.UseInMemory());
 // 2. Configure rate limiting policies
 builder.Services.AddWiaojRateLimiting(limiter => {
     // Named policy: Fixed window for auth
-    limiter.AddPolicy("auth", policy => {
+    limiter.AddNamedPolicy("auth", policy => {
         policy.UseFixedWindow(limit: 5, window: TimeSpan.FromMinutes(1))
               .WithFailOpen();
     });
 
     // Named policy: Burst-tolerant GCRA for searches
-    limiter.AddPolicy("search", policy => {
+    limiter.AddNamedPolicy("search", policy => {
         policy.UseGcra(limit: 20, period: TimeSpan.FromSeconds(1))
               .WithNegativeCaching();
     });
@@ -471,7 +471,7 @@ builder.Services.AddWiaojRateLimiting(limiter => {
     });
 
     // Multi-tier composite policy
-    limiter.AddPolicy("tiered_api", policy => {
+    limiter.AddNamedPolicy("tiered_api", policy => {
         policy.UseComposite(
             tier1 => tier1.UseFixedWindow(limit: 10, window: TimeSpan.FromSeconds(1)),
             tier2 => tier2.UseSlidingWindow(limit: 1000, window: TimeSpan.FromHours(1))
@@ -494,7 +494,7 @@ Choose counter storage explicitly when the policy uses a counter-backed algorith
 ```csharp
 services.AddWiaojRateLimiting()
     .ConfigureCounters(counters => counters.UseInMemory())
-    .AddPolicy("login", policy => policy.UseFixedWindow(10, TimeSpan.FromMinutes(1)));
+    .AddNamedPolicy("login", policy => policy.UseFixedWindow(10, TimeSpan.FromMinutes(1)));
 ```
 
 Alternatively, keep an existing standalone `AddDistributedCounter(...)` setup or
@@ -523,14 +523,14 @@ Specific policies can be routed to dedicated storage instances, keyed Redis mult
 ```csharp
 builder.Services.AddWiaojRateLimiting(limiter => {
     // Route authentication rate limiting to an isolated storage
-    limiter.AddPolicy("auth", policy => {
+    limiter.AddNamedPolicy("auth", policy => {
         policy.UseFixedWindow(limit: 5, window: TimeSpan.FromMinutes(1))
               .UseKeyedStorage("security-redis")
               .WithFailOpen();
     });
 
     // Route billing rate limiting to a custom database backend
-    limiter.AddPolicy("billing", policy => {
+    limiter.AddNamedPolicy("billing", policy => {
         policy.UseGcra(limit: 100, period: TimeSpan.FromHours(1))
               .UseStorage<PostgresCounterStorage>();
     });

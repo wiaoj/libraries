@@ -13,8 +13,8 @@ public sealed class EdgeTierHttpTests {
         WebApplicationBuilder builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Services.AddWiaojRateLimiting(limiter => {
-            limiter.AddPolicy("client", policy => policy.UseTokenBucket(1, TimeSpan.FromHours(1)));
-            limiter.AddPolicy("organization", policy => policy.UseSlidingWindowLog(2, TimeSpan.FromHours(1)));
+            limiter.AddNamedPolicy("client", policy => policy.UseTokenBucket(1, TimeSpan.FromHours(1)));
+            limiter.AddNamedPolicy("organization", policy => policy.UseSlidingWindowLog(2, TimeSpan.FromHours(1)));
             limiter.WithAspNetCore(options => options.ResolveTiers = context => [
                 new("client", context.Request.Query["client"].ToString()),
                 new("organization", "org-a")

@@ -12,8 +12,8 @@ dotnet run --project samples/Wiaoj.Samples.RateLimiting -c Release --no-launch-p
 `GetRequiredService<IRequestLimiter<Upload>>()`. The keyed registration
 `AddKeyedPolicy<Upload>("uploads", ...)` also registers an independent policy.
 Resolve it with `GetRequiredKeyedService<IRequestLimiter<Upload>>("uploads")`.
-The call `UsePolicy("total")` inside it selects the separate algorithm registered
-with `AddPolicy("total", ...)`.
+The call `UseNamedPolicy("total")` inside it selects the separate algorithm registered
+with `AddNamedPolicy("total", ...)`.
 
 `RequestPolicySample.cs` combines a root fixed window and concurrent limit, a
 tenant sliding window with two slots per tenant, and a user token bucket with one slot per tenant/user pair.

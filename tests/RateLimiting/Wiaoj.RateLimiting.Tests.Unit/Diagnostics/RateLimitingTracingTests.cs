@@ -64,7 +64,7 @@ public sealed class RateLimitingTracingTests {
         ServiceCollection services = new();
         services.AddDistributedCounter(c => c.UseInMemory());
         services.AddWiaojRateLimiting(limiter => {
-            limiter.AddPolicy("test-policy", policy =>
+            limiter.AddNamedPolicy("test-policy", policy =>
                 policy.UseFixedWindow(limit: limit, window: TimeSpan.FromMinutes(5)));
 
             limiter.UseDefaultPolicy(policy =>

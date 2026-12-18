@@ -67,12 +67,12 @@ public sealed class RequestPolicyReviewTests {
     [InlineData("fail-open")]
     public void UnsupportedFallback_RejectsEffectiveAlgorithmDuringResolution(string kind) {
         using var provider = Build(new FakeCounterStorage(), rate => {
-            rate.AddPolicy("inner", p => {
+            rate.AddNamedPolicy("inner", p => {
                 if(kind == "bucket") p.UseTokenBucket(1, Minute);
                 else if(kind == "cached") p.UseFixedWindow(1, Minute).WithNegativeCaching();
                 else p.UseFixedWindow(1, Minute).WithFailOpen();
             });
-            rate.AddKeyedPolicy<string>("test-outer", p => p.UsePolicy("inner")
+            rate.AddKeyedPolicy<string>("test-outer", p => p.UseNamedPolicy("inner")
                 .OnStoreFailure(StoreFailureBehavior.FailClosed, _ => true));
         });
         var error = Assert.Throws<InvalidOperationException>(() => provider.GetRequiredKeyedService<IRequestLimiter<string>>("test-outer"));
@@ -89,8 +89,8 @@ public sealed class RequestPolicyReviewTests {
         string name = $"review-gcra-{cas}-{behavior}";
         FaultStorage storage = new(cas ? "cas" : "read", new TimeoutException());
         using var provider = Build(storage, rate => {
-            rate.AddPolicy("gcra", p => p.UseGcra(1, Minute));
-            rate.AddKeyedPolicy<string>(name, p => p.MaxConcurrency(1).UsePolicy("gcra")
+            rate.AddNamedPolicy("gcra", p => p.UseGcra(1, Minute));
+            rate.AddKeyedPolicy<string>(name, p => p.MaxConcurrency(1).UseNamedPolicy("gcra")
                 .OnStoreFailure(behavior, ex => ex is TimeoutException));
         });
         List<string> events = [];
@@ -121,7 +121,7 @@ public sealed class RequestPolicyReviewTests {
     public async Task DirectStoreFallback_NeverInterceptsOutOfMemory(string operation) {
         OutOfMemoryException fault = new("synthetic failure");
         using var provider = Build(new FaultStorage(operation, fault), rate => {
-            rate.AddPolicy("test", p => {
+            rate.AddNamedPolicy("test", p => {
                 if(operation == "fixed") p.UseFixedWindow(1, Minute);
                 else if(operation == "sliding") p.UseSlidingWindow(1, Minute);
                 else p.UseGcra(1, Minute);

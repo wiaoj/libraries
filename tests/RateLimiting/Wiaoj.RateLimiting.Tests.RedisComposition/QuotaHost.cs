@@ -57,8 +57,8 @@ public sealed class QuotaHost {
         builder.Services.AddSingleton<TimeProvider>(new FrozenClock());
         builder.Services.AddDistributedCounter(counter => counter.UseRedis(connection));
         builder.Services.AddWiaojRateLimiting(limiter => {
-            limiter.AddPolicy(Local, policy => policy.UseTokenBucket(capacity: 2, window: Window));
-            limiter.AddPolicy(Shared, policy => policy.UseFixedWindow(limit: 2, window: Window));
+            limiter.AddNamedPolicy(Local, policy => policy.UseTokenBucket(capacity: 2, window: Window));
+            limiter.AddNamedPolicy(Shared, policy => policy.UseFixedWindow(limit: 2, window: Window));
             limiter.AddKeyedPolicy<Work>("race", root => {
                 root.MaxConcurrency(1);
                 root.PartitionBy(x => x.Tenant).PartitionBy(x => x.User).UseFixedWindow(1, Window);
@@ -67,7 +67,7 @@ public sealed class QuotaHost {
                 limiter.AddKeyedPolicy<Work>(behavior.ToString(), root => {
                     root.MaxConcurrency(8);
                     var tenant = root.PartitionBy(x => x.Tenant).MaxConcurrency(2);
-                    var user = tenant.PartitionBy(x => x.User).MaxConcurrency(1).UsePolicy(Shared)
+                    var user = tenant.PartitionBy(x => x.User).MaxConcurrency(1).UseNamedPolicy(Shared)
                         .OnStoreFailure(behavior, ex => ex is RedisConnectionException or TimeoutException);
                     if(behavior == StoreFailureBehavior.FailOpen)
                         user.When(_ => true, local => local.UseTokenBucket(1, Window));

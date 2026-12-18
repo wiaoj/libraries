@@ -10,8 +10,8 @@ A modular, policy-driven, and RFC-compliant rate limiting library for .NET appli
 
 [Combine named quotas, local token buckets and concurrency](./Wiaoj.RateLimiting/README.md#mixing-time-quotas-and-concurrency)
 with `AddPolicy<TRequest>()` for a default or `AddKeyedPolicy<TRequest>("uploads", ...)`
-for a keyed policy. `UsePolicy("total")` resolves an algorithm registered with
-`AddPolicy("total", ...)`. Resolve keyed policies through DI. Standalone
+for a keyed policy. `UseNamedPolicy("total")` resolves an algorithm registered with
+`AddNamedPolicy("total", ...)`. Resolve keyed policies through DI. Standalone
 time and concurrency registrations have default and keyed variants
 (`AddPartitionedPolicy`, `AddKeyedPartitionedPolicy`, `AddConcurrencyPolicy`
 and `AddKeyedConcurrencyPolicy`). The policy reserves all local permits
@@ -142,7 +142,7 @@ builder.Services.AddDistributedCounter(dc => dc.UseInMemory());
 // 2. Configure rate limiting policies
 builder.Services.AddWiaojRateLimiting(limiter => {
     // Named policy: Fixed window for auth
-    limiter.AddPolicy("auth", policy => {
+    limiter.AddNamedPolicy("auth", policy => {
         policy.UseFixedWindow(limit: 5, window: TimeSpan.FromMinutes(1))
               .WithFailOpen();
     });
@@ -195,7 +195,7 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddDistributedCounter(dc => dc.UseInMemory());
 
 builder.Services.AddWiaojRateLimiting(limiter => {
-    limiter.AddPolicy("api", policy => policy.UseSlidingWindow(60, TimeSpan.FromMinutes(1)));
+    limiter.AddNamedPolicy("api", policy => policy.UseSlidingWindow(60, TimeSpan.FromMinutes(1)));
 
     // Configure ASP.NET Core middleware options
     limiter.WithAspNetCore(options => {
@@ -236,20 +236,20 @@ builder.Services.AddDistributedCounter(dc => {
 
 builder.Services.AddWiaojRateLimiting(limiter => {
     // 1. Critical authentication policy routed to an isolated Redis cluster via keyed storage
-    limiter.AddPolicy("auth", policy => {
+    limiter.AddNamedPolicy("auth", policy => {
         policy.UseFixedWindow(limit: 5, window: TimeSpan.FromMinutes(1))
               .UseKeyedStorage("security-cluster")
               .WithFailOpen();
     });
 
     // 2. Billing policy routed to a custom storage implementation
-    limiter.AddPolicy("billing", policy => {
+    limiter.AddNamedPolicy("billing", policy => {
         policy.UseGcra(limit: 100, period: TimeSpan.FromHours(1))
               .UseStorage<PostgresCounterStorage>();
     });
 
     // 3. General API policy using default storage (main-redis)
-    limiter.AddPolicy("general_api", policy => {
+    limiter.AddNamedPolicy("general_api", policy => {
         policy.UseSlidingWindow(limit: 100, window: TimeSpan.FromMinutes(1));
     });
 });
@@ -262,7 +262,7 @@ builder.Services.AddWiaojRateLimiting(limiter => {
 Policies support chaining resilience decorators directly in the fluent builder:
 
 ```csharp
-limiter.AddPolicy("protected_api", policy => {
+limiter.AddNamedPolicy("protected_api", policy => {
     policy.UseFixedWindow(limit: 10, window: TimeSpan.FromMinutes(1))
           // 1. L1 RAM negative cache: Deflects repeated spam during retry window without storage calls
           .WithNegativeCaching()

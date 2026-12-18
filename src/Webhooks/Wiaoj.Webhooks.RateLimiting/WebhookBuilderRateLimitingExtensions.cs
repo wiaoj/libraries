@@ -102,7 +102,7 @@ public static class WebhookBuilderRateLimitingExtensions {
         Preca.ThrowIfNullOrWhiteSpace(policyName);
         Preca.ThrowIfNull(configurePolicy);
 
-        builder.Services.AddWiaojRateLimiting(rl => rl.AddPolicy(policyName, configurePolicy));
+        builder.Services.AddWiaojRateLimiting(rl => rl.AddNamedPolicy(policyName, configurePolicy));
         return builder.UseRateLimiting(policyName);
     }
 
@@ -126,7 +126,7 @@ public static class WebhookBuilderRateLimitingExtensions {
         Preca.ThrowIfNull(configurePolicy);
         Preca.ThrowIfNull(configureOptions);
 
-        builder.Services.AddWiaojRateLimiting(rl => rl.AddPolicy(policyName, configurePolicy));
+        builder.Services.AddWiaojRateLimiting(rl => rl.AddNamedPolicy(policyName, configurePolicy));
         return builder.UseRateLimiting(policyName, configureOptions);
     }
 

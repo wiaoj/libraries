@@ -8,7 +8,7 @@ namespace Wiaoj.RateLimiting.Tests.Unit.DependencyInjection;
 [Trait("Component", "DependencyInjection")]
 public sealed class RateLimitingRegistrationShapeTests {
     [Fact]
-    public async Task Fluent_Overload_Registers_Policies_On_The_Returned_Builder() {
+    public async Task Published_AddPolicy_Overload_Still_Registers_A_Named_Rule() {
         ServiceCollection services = new();
         services.AddDistributedCounter(dc => dc.UseInMemory());
 

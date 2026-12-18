@@ -9,10 +9,10 @@ internal static class RequestPolicySample {
         var minute = TimeSpan.FromMinutes(1);
         services.AddWiaojRateLimiting(rate => {
             rate.ConfigureCounters(counters => counters.UseInMemory());
-            rate.AddPolicy("total", p => p.UseFixedWindow(100, minute));
+            rate.AddNamedPolicy("total", p => p.UseFixedWindow(100, minute));
             rate.AddPolicy<Upload>(p => p.MaxConcurrency(1));
             rate.AddKeyedPolicy<Upload>("uploads", root => {
-                root.MaxConcurrency(8).UsePolicy("total")
+                root.MaxConcurrency(8).UseNamedPolicy("total")
                     .OnStoreFailure(StoreFailureBehavior.FailClosed, ex => ex is TimeoutException);
                 root.PartitionBy(x => x.Tenant, tenant => {
                     tenant.MaxConcurrency(2).UseSlidingWindow(10, minute);

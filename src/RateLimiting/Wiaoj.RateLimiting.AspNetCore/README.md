@@ -48,7 +48,7 @@ builder.Services.AddDistributedCounter(dc => dc.UseInMemory());
 
 // Configure rate limiting policies and ASP.NET Core options
 builder.Services.AddWiaojRateLimiting(limiter => {
-    limiter.AddPolicy("auth", policy => policy.UseFixedWindow(limit: 5, window: TimeSpan.FromMinutes(1)));
+    limiter.AddNamedPolicy("auth", policy => policy.UseFixedWindow(limit: 5, window: TimeSpan.FromMinutes(1)));
     limiter.UseDefaultPolicy(policy => policy.UseSlidingWindow(limit: 100, window: TimeSpan.FromMinutes(1)));
 
     limiter.WithAspNetCore(options => {
