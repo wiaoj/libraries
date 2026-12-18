@@ -264,10 +264,16 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
 
         string containerId = redis.Id;
         await redis.StopAsync(ct);
+        (HttpClient Writer, HttpClient Observer, string Key)[] outagePaths = [
+            (left, right, "outage-left"),
+            (right, left, "outage-right")
+        ];
         foreach(var algorithm in Enum.GetValues<CounterParityScenario.Algorithm>()) {
-            var failure = await Send(right, new(algorithm, CounterParityScenario.Operation.Acquire, "outage", 1));
-            Assert.True(failure.Allowed == false);
-            Assert.Equal(RateLimitRejectionReason.StoreUnavailable, failure.Reason);
+            foreach(var path in outagePaths) {
+                var failure = await Send(path.Writer, new(algorithm, CounterParityScenario.Operation.Acquire, path.Key, 1));
+                Assert.True(failure.Allowed == false);
+                Assert.Equal(RateLimitRejectionReason.StoreUnavailable, failure.Reason);
+            }
         }
 
         await redis.StartAsync(ct);
@@ -278,17 +284,19 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
             await Task.WhenAll(WaitUntilConnected(left, readinessDeadline.Token), WaitUntilConnected(right, readinessDeadline.Token));
         }
         foreach(var algorithm in Enum.GetValues<CounterParityScenario.Algorithm>()) {
-            CounterParityScenario.Command request = new(algorithm, CounterParityScenario.Operation.Acquire, "outage", CounterParityScenario.Limit);
-            var before = await Send(left, request with { Operation = CounterParityScenario.Operation.Read });
-            Assert.Equal(0, before.Value);
-            Assert.True((await Send(right, request)).Allowed == true);
-            var after = await Send(left, request with { Operation = CounterParityScenario.Operation.Read });
-            long expected = algorithm == CounterParityScenario.Algorithm.Gcra
-                ? CounterParityScenario.Now.UtcTicks + CounterParityScenario.Window.Ticks
-                : CounterParityScenario.Limit;
-            Assert.Equal(expected, after.Value);
-            Assert.True(after.Ttl > TimeSpan.Zero);
-            Assert.Equal(RateLimitRejectionReason.QuotaExceeded, (await Send(left, request)).Reason);
+            foreach(var path in outagePaths) {
+                CounterParityScenario.Command request = new(algorithm, CounterParityScenario.Operation.Acquire, path.Key, CounterParityScenario.Limit);
+                var before = await Send(path.Observer, request with { Operation = CounterParityScenario.Operation.Read });
+                Assert.Equal(0, before.Value);
+                Assert.True((await Send(path.Writer, request)).Allowed == true);
+                var after = await Send(path.Observer, request with { Operation = CounterParityScenario.Operation.Read });
+                long expected = algorithm == CounterParityScenario.Algorithm.Gcra
+                    ? CounterParityScenario.Now.UtcTicks + CounterParityScenario.Window.Ticks
+                    : CounterParityScenario.Limit;
+                Assert.Equal(expected, after.Value);
+                Assert.True(after.Ttl > TimeSpan.Zero);
+                Assert.Equal(RateLimitRejectionReason.QuotaExceeded, (await Send(path.Observer, request)).Reason);
+            }
         }
         output.WriteLine("Redis recovery: the original two host processes rejected all three policies while the same Redis container was stopped, reconnected, and observed exact quota values after recovery.");
 
