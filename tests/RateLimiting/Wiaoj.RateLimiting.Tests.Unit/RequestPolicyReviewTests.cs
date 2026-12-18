@@ -43,15 +43,15 @@ public sealed class RequestPolicyReviewTests {
 
     [Fact]
     public async Task InlineWindows_ReportRequestPolicyAndKeepCounterIdentityPrivate() {
-        const string name = "review-inline";
+        const string name = nameof(String);
         FakeCounterStorage storage = new(new FakeTimeProvider());
-        using var provider = Build(storage, rate => rate.AddKeyedPolicy<string>(name, root => {
+        using var provider = Build(storage, rate => rate.AddPolicy<string>(root => {
             root.UseFixedWindow(3, Minute);
             root.PartitionBy(x => x).UseSlidingWindow(2, Minute).When(_ => true, p => p.UseTokenBucket(1, Minute));
         }));
         List<string> events = [];
         using var listener = Listen(name, events);
-        var result = await provider.GetRequiredKeyedService<IRequestLimiter<string>>(name).TryAcquireAsync("A", 1, Ct);
+        var result = await provider.GetRequiredService<IRequestLimiter<string>>().TryAcquireAsync("A", 1, Ct);
         Assert.True(result.TryGetValue(out IConcurrencyPermit? permit));
         permit.Dispose();
         foreach(string algorithm in new[] { "FixedWindow", "SlidingWindowWeighted", "TokenBucket" }) {
@@ -72,10 +72,10 @@ public sealed class RequestPolicyReviewTests {
                 else if(kind == "cached") p.UseFixedWindow(1, Minute).WithNegativeCaching();
                 else p.UseFixedWindow(1, Minute).WithFailOpen();
             });
-            rate.AddKeyedPolicy<string>("test-outer", p => p.UseNamedPolicy("inner")
+            rate.AddPolicy<string>(p => p.UseNamedPolicy("inner")
                 .OnStoreFailure(StoreFailureBehavior.FailClosed, _ => true));
         });
-        var error = Assert.Throws<InvalidOperationException>(() => provider.GetRequiredKeyedService<IRequestLimiter<string>>("test-outer"));
+        var error = Assert.Throws<InvalidOperationException>(() => provider.GetRequiredService<IRequestLimiter<string>>());
         Assert.Contains("inner", error.Message);
         Assert.Contains("OnStoreFailure", error.Message);
     }
@@ -86,16 +86,16 @@ public sealed class RequestPolicyReviewTests {
     [InlineData(false, StoreFailureBehavior.FailClosed)]
     [InlineData(true, StoreFailureBehavior.FailClosed)]
     public async Task Gcra_ReadAndCompareExchangeFailures_AreClassifiedOnce(bool cas, StoreFailureBehavior behavior) {
-        string name = $"review-gcra-{cas}-{behavior}";
+        const string name = nameof(String);
         FaultStorage storage = new(cas ? "cas" : "read", new TimeoutException());
         using var provider = Build(storage, rate => {
             rate.AddNamedPolicy("gcra", p => p.UseGcra(1, Minute));
-            rate.AddKeyedPolicy<string>(name, p => p.MaxConcurrency(1).UseNamedPolicy("gcra")
+            rate.AddPolicy<string>(p => p.MaxConcurrency(1).UseNamedPolicy("gcra")
                 .OnStoreFailure(behavior, ex => ex is TimeoutException));
         });
         List<string> events = [];
         using var listener = Listen(name, events);
-        var limiter = provider.GetRequiredKeyedService<IRequestLimiter<string>>(name);
+        var limiter = provider.GetRequiredService<IRequestLimiter<string>>();
         var result = await limiter.TryAcquireAsync("A", 1, Ct);
         if(behavior == StoreFailureBehavior.FailClosed) {
             Assert.True(result.TryGetValue(out RateLimitRejection refusal));

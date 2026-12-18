@@ -14,22 +14,15 @@ internal static class PartitionMeasurements {
 
     public static async Task RunAsync() {
         Clock clock = new();
-        ServiceCollection services = new();
-        services.AddSingleton<TimeProvider>(clock);
-        var builder = services.AddWiaojRateLimiting();
         for(int depth = 0; depth <= 3; depth++) {
-            var scope = builder.AddKeyedPartitionedPolicy<Request>($"depth-{depth}").UseTokenBucket(int.MaxValue, Window);
+            ServiceCollection services = new();
+            services.AddSingleton<TimeProvider>(clock);
+            var scope = services.AddWiaojRateLimiting().AddPartitionedPolicy<Request>().UseTokenBucket(int.MaxValue, Window);
             for(int i = 0; i < depth; i++) {
                 scope = scope.PartitionBy(x => x.Tenant).UseTokenBucket(int.MaxValue, Window);
             }
-        }
-        builder.AddKeyedPartitionedPolicy<Request>("fanout")
-            .PartitionBy(x => x.Tenant).UseTokenBucket(int.MaxValue, Window, 16)
-            .PartitionBy(x => x.User).UseTokenBucket(int.MaxValue, Window, 512)
-            .PartitionBy(x => x.Device).UseTokenBucket(1, Window, 4096);
-        using ServiceProvider provider = services.BuildServiceProvider();
-        for(int depth = 0; depth <= 3; depth++) {
-            var limiter = provider.GetRequiredKeyedService<IPartitionedRateLimiter<Request>>($"depth-{depth}");
+            using var provider = services.BuildServiceProvider();
+            var limiter = provider.GetRequiredService<IPartitionedRateLimiter<Request>>();
             const int count = 100_000;
             for(int i = 0; i < 20_000; i++) {
                 await limiter.TryAcquireAsync(default);
@@ -44,7 +37,14 @@ internal static class PartitionMeasurements {
             Console.WriteLine($"depth {depth}: {ns:F0} ns/op, {allocated:F0} B/op");
         }
 
-        var fanout = provider.GetRequiredKeyedService<IPartitionedRateLimiter<Request>>("fanout");
+        ServiceCollection fanoutServices = new();
+        fanoutServices.AddSingleton<TimeProvider>(clock);
+        fanoutServices.AddWiaojRateLimiting().AddPartitionedPolicy<Request>()
+            .PartitionBy(x => x.Tenant).UseTokenBucket(int.MaxValue, Window, 16)
+            .PartitionBy(x => x.User).UseTokenBucket(int.MaxValue, Window, 512)
+            .PartitionBy(x => x.Device).UseTokenBucket(1, Window, 4096);
+        using var fanoutProvider = fanoutServices.BuildServiceProvider();
+        var fanout = fanoutProvider.GetRequiredService<IPartitionedRateLimiter<Request>>();
         long idle = GC.GetTotalMemory(true);
         long before = GC.GetAllocatedBytesForCurrentThread();
         int allowed = 0;

@@ -9,9 +9,7 @@ dotnet run --project samples/Wiaoj.Samples.RateLimiting -c Release --no-launch-p
 ```
 
 `AddPolicy<Upload>(p => p.MaxConcurrency(1))` and `AddPolicy<Upload>().MaxConcurrency(1)` are alternative ways to register the same default policy. Resolve it with
-`GetRequiredService<IRequestLimiter<Upload>>()`. The keyed registration
-`AddKeyedPolicy<Upload>("uploads", ...)` also registers an independent policy.
-Resolve it with `GetRequiredKeyedService<IRequestLimiter<Upload>>("uploads")`.
+`GetRequiredService<IRequestLimiter<Upload>>()`.
 The call `UseNamedPolicy("total")` inside it selects the separate algorithm registered
 with `AddNamedPolicy("total", ...)`.
 

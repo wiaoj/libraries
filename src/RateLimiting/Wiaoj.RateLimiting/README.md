@@ -25,28 +25,23 @@ reuse a no-op permit. Disposal never restores spent quota.
 | `AddNamedPolicy("total", p => ...)` | Named algorithm with a caller-supplied string key | `IRateLimiter` |
 | `AddPolicy<Upload>(p => ...)` | Default request policy configured immediately | `IRequestLimiter<Upload>` |
 | `AddPolicy<Upload>()` | Default request policy, one per request type | `IRequestLimiter<Upload>` |
-| `AddKeyedPolicy<Upload>("uploads", p => ...)` | Keyed request policy | Keyed `IRequestLimiter<Upload>` |
 | `AddPartitionedPolicy<Upload>(p => ...)` | Default standalone time rules | `IPartitionedRateLimiter<Upload>` |
 | `AddConcurrencyPolicy<Upload>(p => ...)` | Default synchronous permits | `IConcurrencyLimiter<Upload>` |
-| `AddKeyedPartitionedPolicy<Upload>("quota", ...)` | Standalone time rules returning `RateLimitDecision` | Keyed `IPartitionedRateLimiter<Upload>` |
-| `AddKeyedConcurrencyPolicy<Upload>("slots", ...)` | Standalone synchronous permits | Keyed `IConcurrencyLimiter<Upload>` |
 
-`Upload` supplies the data for selectors. The DI key chooses the policy.
+`Upload` supplies the data for selectors. The request type chooses the singleton policy.
 `PartitionBy` chooses the balance within it. A default request policy derives
 its storage identity from the assembly name and request type. Closed generic
 arguments include their assembly names recursively, excluding assembly versions.
-Changing this identity starts a new counter balance for generic defaults. Use stable explicit
-names for shared quotas across deployments. The prefix `__request:` is reserved.
+Changing this identity starts a new counter balance for generic defaults. Keep the request type and assembly identity stable across deployments that share a quota. The prefix `__request:` is reserved.
 
 ```csharp
 services.AddWiaojRateLimiting(rate => {
     rate.ConfigureCounters(c => c.UseInMemory());
     rate.AddPolicy<Upload>().MaxConcurrency(8).UseFixedWindow(100, TimeSpan.FromMinutes(1));
-    rate.AddKeyedPolicy<Upload>("preview", p => p.MaxConcurrency(2));
-    rate.AddKeyedPolicy<Upload>("daily", p => p.UseTokenBucket(50, TimeSpan.FromDays(1)));
+
+
 });
 var standard = provider.GetRequiredService<IRequestLimiter<Upload>>();
-var preview = provider.GetRequiredKeyedService<IRequestLimiter<Upload>>("preview");
 ```
 
 The default also supports `rate.AddPolicy<Upload>((sp, p) => p.MaxConcurrency(sp.GetRequiredService<Limits>().Capacity))`.
@@ -71,15 +66,15 @@ Use a separate registration block like the following to mix standalone and neste
 var minute = TimeSpan.FromMinutes(1);
 services.AddWiaojRateLimiting(rate => {
     // Time only. Resolve IPartitionedRateLimiter<Upload>.
-    rate.AddKeyedPartitionedPolicy<Upload>("quota", p => p.UseTokenBucket(60, minute));
+    rate.AddPartitionedPolicy<Upload>(p => p.UseTokenBucket(60, minute));
 
     // Concurrency only. Resolve IConcurrencyLimiter<Upload>.
-    rate.AddKeyedConcurrencyPolicy<Upload>("slots", p => p.MaxConcurrency(8));
+    rate.AddConcurrencyPolicy<Upload>(p => p.MaxConcurrency(8));
 
     // Mixed. Register existing counter algorithms and reference them by name.
     rate.ConfigureCounters(c => c.UseInMemory());
     rate.AddNamedPolicy("total", p => p.UseFixedWindow(100, minute));
-    rate.AddKeyedPolicy<Upload>("uploads", root => {
+    rate.AddPolicy<Upload>(root => {
         root.MaxConcurrency(8).UseNamedPolicy("total")
             .OnStoreFailure(StoreFailureBehavior.FailClosed, ex => ex is TimeoutException);
         root.PartitionBy(x => x.Tenant, tenant => {
@@ -93,7 +88,7 @@ public sealed record Upload(string Tenant, int User);
 ```
 
 ```csharp
-var limiter = provider.GetRequiredKeyedService<IRequestLimiter<Upload>>("uploads");
+var limiter = provider.GetRequiredService<IRequestLimiter<Upload>>();
 var result = await limiter.TryAcquireAsync(request, cost: 1, cancellationToken);
 switch (result) {
     case IConcurrencyPermit permit:
@@ -128,23 +123,15 @@ switch (result) {
    slots. Copies share the same idempotent permit. Earlier debits remain spent,
    including when a later scope fails. There is no atomic multi-counter debit.
 
-### Named algorithms and keyed services
+### Reusable named rules
 
 ```csharp
 rate.AddNamedPolicy("minute", p => p.UseFixedWindow(100, minute));
-rate.AddKeyedPolicy<Upload>("premium", p => p.MaxConcurrency(8).UseNamedPolicy("minute"));
-var premium = provider.GetRequiredKeyedService<IRequestLimiter<Upload>>("premium");
+rate.AddPolicy<Upload>(p => p.MaxConcurrency(8).UseNamedPolicy("minute"));
+var premium = provider.GetRequiredService<IRequestLimiter<Upload>>();
 ```
 
-`UseNamedPolicy("minute")` looks up the algorithm in `IRateLimiter`. The key
-`"premium"` selects a singleton from DI. If both registrations use the same
-text, `UseNamedPolicy` still selects only the named algorithm. A keyed service alone
-leaves that name unresolved and the first resolution throws `KeyNotFoundException`.
-
-For standalone policies, move calls with a key to `AddKeyedConcurrencyPolicy`
-or `AddKeyedPartitionedPolicy`. The methods without `Keyed` register unkeyed
-singletons. All three families support fluent configuration, callbacks and
-provider callbacks.
+`UseNamedPolicy("minute")` looks up the configured rule in `IRateLimiter`. A missing rule throws `KeyNotFoundException` when the typed limiter is first resolved. All three typed families support fluent configuration, callbacks and provider callbacks. Migrate old named DI registrations to a single policy per request type; use distinct request types for distinct workloads.
 
 ### Storage and failure behavior
 
@@ -184,8 +171,7 @@ to retain an algorithm's own behavior.
 | `FailOpen` | Record the fallback and continue to subsequent rules |
 
 Request policy metrics use the short request type (for example, `Upload`)
-as `rate_limit.policy` for defaults and the service key (for example, `premium`)
-for keyed policies. The automatic `rate_limit.request_type` label includes the
+as `rate_limit.policy`. The automatic `rate_limit.request_type` label includes the
 assembly and qualified type to distinguish same-named requests. These labels
 apply to inline decisions, cost, partition events and store fallback metrics.
 Standalone partitioned policies use the same naming convention. Named algorithms
@@ -203,8 +189,7 @@ a debit. Metrics describe algorithm calls, including earlier successful debits.
 
 ## Typed local concurrency
 
-Use a concurrency policy to limit work that is currently running. Each keyed
-policy is a keyed singleton per request type and service provider. A call
+Use a concurrency policy to limit work that is currently running. Each policy is a singleton per request type and service provider. A call
 reserves every applicable limit together. These sample ceilings allow eight
 active writes per policy, two per namespace, and one per catalog and locale
 within that namespace. Bootstrap writes also share one permit across all
@@ -212,7 +197,7 @@ namespaces. Choose values from the capacity of your workload.
 
 ```csharp
 services.AddWiaojRateLimiting(rate => {
-    rate.AddKeyedConcurrencyPolicy<Write>("writes", policy => {
+    rate.AddConcurrencyPolicy<Write>(policy => {
         policy.MaxConcurrency(8);
         policy.When(x => x.IsBootstrap, bootstrap => bootstrap.MaxConcurrency(1));
         policy.PartitionBy(x => x.NamespaceId, ns => {
@@ -230,7 +215,7 @@ The caller owns the permit once granted. Hold it until the underlying work
 finishes, including asynchronous work and exception paths.
 
 ```csharp
-var limiter = provider.GetRequiredKeyedService<IConcurrencyLimiter<Write>>("writes");
+var limiter = provider.GetRequiredService<IConcurrencyLimiter<Write>>();
 switch (limiter.TryAcquire(request, cancellationToken)) {
     case IConcurrencyPermit permit:
         using (permit) {
@@ -279,7 +264,7 @@ shares one rule across the policy. Inside a partition it inherits that full
 path. For example, the following quota adds a separate bootstrap bucket per tenant.
 
 ```csharp
-rate.AddKeyedPartitionedPolicy<Write>("quota", root => {
+rate.AddPartitionedPolicy<Write>(root => {
     root.UseTokenBucket(100, TimeSpan.FromMinutes(1));
     root.PartitionBy(x => x.NamespaceId, tenant =>
         tenant.When(x => x.IsBootstrap, branch =>
@@ -303,14 +288,14 @@ allows the request with an unknown balance.
 
 Use a named partitioned policy when a quota covers several parts of a request.
 This first implementation uses local token buckets. Each service provider has
-its own state. Every call to the same keyed singleton shares the root bucket.
+its own state. Every call to the same singleton shares the root bucket.
 
 ```csharp
 using Microsoft.Extensions.DependencyInjection;
 using Wiaoj.RateLimiting;
 
 ServiceCollection services = new();
-services.AddWiaojRateLimiting(rl => rl.AddKeyedPartitionedPolicy<Request>("catalog", root => {
+services.AddWiaojRateLimiting(rl => rl.AddPartitionedPolicy<Request>(root => {
     TimeSpan minute = TimeSpan.FromMinutes(1);
     root.UseTokenBucket(100_000, minute);
     root.PartitionBy(x => x.TenantId, tenant => {
@@ -321,7 +306,7 @@ services.AddWiaojRateLimiting(rl => rl.AddKeyedPartitionedPolicy<Request>("catal
 }));
 
 using ServiceProvider provider = services.BuildServiceProvider(validateScopes: true);
-var limiter = provider.GetRequiredKeyedService<IPartitionedRateLimiter<Request>>("catalog");
+var limiter = provider.GetRequiredService<IPartitionedRateLimiter<Request>>();
 RateLimitDecision decision = await limiter.TryAcquireAsync(new Request("A", 1, 42, "tr"));
 
 record Request(string TenantId, int UserId, int CatalogId, string Locale);
@@ -337,7 +322,7 @@ nodes may omit the bucket. Every leaf requires one and each scope allows at most
 - The DI identity is the request type and ordinal policy name. Duplicate pairs
   throw. Request policies and named algorithms have separate registrations.
 - The ordinary callback validates and seals the tree at registration. Fluent
-  `AddKeyedPartitionedPolicy<Request>("catalog").UseTokenBucket(...)` seals on first
+  `AddPartitionedPolicy<Request>().UseTokenBucket(...)` seals on first
   resolution. The provider callback `(sp, root) => root.UseTokenBucket(sp.GetRequiredService<Limits>().Capacity, minute)`
   runs and validates at singleton activation. Resolve only singleton dependencies
   there. Pass per-request data through `Request`. Enable DI scope validation.

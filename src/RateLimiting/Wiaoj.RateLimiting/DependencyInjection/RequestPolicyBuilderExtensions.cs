@@ -10,7 +10,7 @@ public static class RequestPolicyBuilderExtensions {
     /// <summary>Starts the unkeyed request policy. Resolve IRequestLimiter&lt;TRequest&gt; directly.</summary>
     public static IRequestPolicyBuilder<TRequest> AddPolicy<TRequest>(this IRateLimitingBuilder builder) where TRequest : notnull {
         RequestPolicyBuilder<TRequest> policy = new();
-        Register<TRequest>(builder, DefaultName<TRequest>(builder), _ => policy.Compile(), keyed: false);
+        Register<TRequest>(builder, DefaultName<TRequest>(builder), _ => policy.Compile());
         return policy;
     }
 
@@ -18,57 +18,31 @@ public static class RequestPolicyBuilderExtensions {
     public static IRateLimitingBuilder AddPolicy<TRequest>(this IRateLimitingBuilder builder,
         Action<IRequestPolicyBuilder<TRequest>> configure) where TRequest : notnull {
         ArgumentNullException.ThrowIfNull(configure);
-        return Configure(builder, DefaultName<TRequest>(builder), configure, keyed: false);
+        return Configure(builder, DefaultName<TRequest>(builder), configure);
     }
 
     /// <summary>Configures the unkeyed request policy once from singleton-safe dependencies.</summary>
     public static IRateLimitingBuilder AddPolicy<TRequest>(this IRateLimitingBuilder builder,
         Action<IServiceProvider, IRequestPolicyBuilder<TRequest>> configure) where TRequest : notnull {
         ArgumentNullException.ThrowIfNull(configure);
-        Register<TRequest>(builder, DefaultName<TRequest>(builder), provider => Compile(provider, configure), keyed: false);
+        Register<TRequest>(builder, DefaultName<TRequest>(builder), provider => Compile(provider, configure));
         return builder;
     }
 
-    /// <summary>Starts a fluent policy. Configuration is finalized at first resolution.</summary>
-    public static IRequestPolicyBuilder<TRequest> AddKeyedPolicy<TRequest>(
-        this IRateLimitingBuilder builder, string name) where TRequest : notnull {
-        Validate(builder, name);
-        RequestPolicyBuilder<TRequest> policy = new();
-        Register<TRequest>(builder, name, _ => policy.Compile());
-        return policy;
-    }
-
-    /// <summary>Validates the structure immediately. Named algorithms resolve at singleton activation.</summary>
-    public static IRateLimitingBuilder AddKeyedPolicy<TRequest>(this IRateLimitingBuilder builder, string name,
-        Action<IRequestPolicyBuilder<TRequest>> configure) where TRequest : notnull {
-        ArgumentNullException.ThrowIfNull(configure);
-        Validate(builder, name);
-        return Configure(builder, name, configure, keyed: true);
-    }
-
     private static IRateLimitingBuilder Configure<TRequest>(IRateLimitingBuilder builder, string name,
-        Action<IRequestPolicyBuilder<TRequest>> configure, bool keyed) where TRequest : notnull {
+        Action<IRequestPolicyBuilder<TRequest>> configure) where TRequest : notnull {
         RequestPolicyBuilder<TRequest> policy = new();
         // Reserve the shared counter path while user code can re-enter any registration overload.
-        var reservation = ServiceDescriptor.KeyedSingleton(name, new PendingRequestPolicy());
+        var reservation = ServiceDescriptor.Singleton(new PendingRequestPolicy<TRequest>());
         builder.Services.Add(reservation);
         try {
             configure(policy);
             var rules = policy.Compile();
-            Register<TRequest>(builder, name, _ => rules, keyed);
+            Register<TRequest>(builder, name, _ => rules);
         }
         finally {
             builder.Services.Remove(reservation);
         }
-        return builder;
-    }
-
-    /// <summary>Configures once per singleton using the root provider. Use application-wide dependencies only.</summary>
-    public static IRateLimitingBuilder AddKeyedPolicy<TRequest>(this IRateLimitingBuilder builder, string name,
-        Action<IServiceProvider, IRequestPolicyBuilder<TRequest>> configure) where TRequest : notnull {
-        ArgumentNullException.ThrowIfNull(configure);
-        Validate(builder, name);
-        Register<TRequest>(builder, name, provider => Compile(provider, configure));
         return builder;
     }
 
@@ -83,33 +57,20 @@ public static class RequestPolicyBuilderExtensions {
         ArgumentNullException.ThrowIfNull(builder);
         string name = RequestType<TRequest>.StorageName;
         if(builder.Services.Any(d => (!d.IsKeyedService && d.ServiceType == typeof(IRequestLimiter<TRequest>))
-            || (d.ServiceType == typeof(PendingRequestPolicy) && name.Equals(d.ServiceKey))))
-            throw new InvalidOperationException("A default request policy already exists. Give additional policies a name.");
+            || (d.ServiceType == typeof(PendingRequestPolicy<TRequest>) && !d.IsKeyedService)))
+            throw new InvalidOperationException("A default request policy already exists.");
         return name;
     }
 
-    private sealed class PendingRequestPolicy;
-
-    private static void Validate(IRateLimitingBuilder builder, string name) {
-        ArgumentNullException.ThrowIfNull(builder);
-        PartitionKey.ValidateName(name);
-        if(name.StartsWith("__request:", StringComparison.Ordinal))
-            throw new ArgumentException("This prefix is reserved for unkeyed request policies.", nameof(name));
-        // Policy names identify shared counter paths independently of CLR type names.
-        if(builder.Services.Any(d => name.Equals(d.ServiceKey) && (d.ServiceType == typeof(PendingRequestPolicy)
-            || d.ServiceType.IsGenericType && d.ServiceType.GetGenericTypeDefinition() == typeof(IRequestLimiter<>)))) {
-            throw new InvalidOperationException("Request policy names must be unique across request types.");
-        }
-    }
+    private sealed class PendingRequestPolicy<TRequest>;
 
     private static void Register<TRequest>(IRateLimitingBuilder builder, string name,
-        Func<IServiceProvider, PartitionRule<TRequest, AdmissionSettings>[]> compile, bool keyed = true) where TRequest : notnull {
+        Func<IServiceProvider, PartitionRule<TRequest, AdmissionSettings>[]> compile) where TRequest : notnull {
         // Deferred builders may select a window after the service collection becomes read-only.
         string counterName = "rq1_" + PartitionKey.Root(name);
         builder.Services.PostConfigure<DistributedCounterOptions>(options => options.AddImmediateCounter(counterName));
         IRequestLimiter<TRequest> Create(IServiceProvider provider) =>
-            new AdmissionLimiter<TRequest>(name, compile(provider), provider, counterName, keyed ? name : RequestType<TRequest>.ShortName);
-        if(keyed) builder.Services.AddKeyedSingleton<IRequestLimiter<TRequest>>(name, (provider, _) => Create(provider));
-        else builder.Services.AddSingleton<IRequestLimiter<TRequest>>(Create);
+            new AdmissionLimiter<TRequest>(name, compile(provider), provider, counterName, RequestType<TRequest>.ShortName);
+        builder.Services.AddSingleton<IRequestLimiter<TRequest>>(Create);
     }
 }

@@ -16,6 +16,9 @@ namespace Wiaoj.RateLimiting.Tests.RedisComposition;
 public sealed class QuotaHost {
     internal const string PipeVariable = "WIAOJ_QUOTA_FIXTURE_PIPE";
     private sealed record Work(string Tenant, int User);
+    private sealed record OutageWork<TMode>(string Tenant, int User);
+    private sealed class FailOpenMode;
+    private sealed class FailClosedMode;
     private const string Local = "fixture-local";
     private const string Shared = "fixture-shared";
     private const string Tenant = "fixture-tenant";
@@ -59,12 +62,14 @@ public sealed class QuotaHost {
         builder.Services.AddWiaojRateLimiting(limiter => {
             limiter.AddNamedPolicy(Local, policy => policy.UseTokenBucket(capacity: 2, window: Window));
             limiter.AddNamedPolicy(Shared, policy => policy.UseFixedWindow(limit: 2, window: Window));
-            limiter.AddKeyedPolicy<Work>("race", root => {
+            limiter.AddPolicy<Work>(root => {
                 root.MaxConcurrency(1);
                 root.PartitionBy(x => x.Tenant).PartitionBy(x => x.User).UseFixedWindow(1, Window);
             });
-            foreach(var behavior in new[] { StoreFailureBehavior.FailClosed, StoreFailureBehavior.FailOpen }) {
-                limiter.AddKeyedPolicy<Work>(behavior.ToString(), root => {
+            AddOutagePolicy<FailClosedMode>(StoreFailureBehavior.FailClosed);
+            AddOutagePolicy<FailOpenMode>(StoreFailureBehavior.FailOpen);
+            void AddOutagePolicy<TMode>(StoreFailureBehavior behavior) {
+                limiter.AddPolicy<OutageWork<TMode>>(root => {
                     root.MaxConcurrency(8);
                     var tenant = root.PartitionBy(x => x.Tenant).MaxConcurrency(2);
                     var user = tenant.PartitionBy(x => x.User).MaxConcurrency(1).UseNamedPolicy(Shared)
@@ -96,8 +101,15 @@ public sealed class QuotaHost {
                 Interlocked.Exchange(ref held, null)?.Dispose();
                 return Results.Text("released");
             }
-            var limiter = context.RequestServices.GetRequiredKeyedService<IRequestLimiter<Work>>(policy);
-            var result = await limiter.TryAcquireAsync(new Work(tenant, user), cancellationToken: context.RequestAborted);
+            var result = policy switch {
+                "race" => await context.RequestServices.GetRequiredService<IRequestLimiter<Work>>()
+                    .TryAcquireAsync(new(tenant, user), cancellationToken: context.RequestAborted),
+                nameof(StoreFailureBehavior.FailOpen) => await context.RequestServices.GetRequiredService<IRequestLimiter<OutageWork<FailOpenMode>>>()
+                    .TryAcquireAsync(new(tenant, user), cancellationToken: context.RequestAborted),
+                nameof(StoreFailureBehavior.FailClosed) => await context.RequestServices.GetRequiredService<IRequestLimiter<OutageWork<FailClosedMode>>>()
+                    .TryAcquireAsync(new(tenant, user), cancellationToken: context.RequestAborted),
+                _ => throw new ArgumentOutOfRangeException(nameof(policy))
+            };
             if(result is RateLimitRejection denial)
                 return Results.Text($"{denial.Reason}:{result.RejectedScope}");
             if(result is not IConcurrencyPermit permit) throw new InvalidOperationException();

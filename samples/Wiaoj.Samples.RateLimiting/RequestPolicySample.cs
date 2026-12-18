@@ -11,7 +11,7 @@ internal static class RequestPolicySample {
             rate.ConfigureCounters(counters => counters.UseInMemory());
             rate.AddNamedPolicy("total", p => p.UseFixedWindow(100, minute));
             rate.AddPolicy<Upload>(p => p.MaxConcurrency(1));
-            rate.AddKeyedPolicy<Upload>("uploads", root => {
+            rate.AddPolicy<Upload>(root => {
                 root.MaxConcurrency(8).UseNamedPolicy("total")
                     .OnStoreFailure(StoreFailureBehavior.FailClosed, ex => ex is TimeoutException);
                 root.PartitionBy(x => x.Tenant, tenant => {
@@ -21,7 +21,7 @@ internal static class RequestPolicySample {
             });
         });
         using var provider = services.BuildServiceProvider(validateScopes: true);
-        var limiter = provider.GetRequiredKeyedService<IRequestLimiter<Upload>>("uploads");
+        var limiter = provider.GetRequiredService<IRequestLimiter<Upload>>();
         var defaultLimiter = provider.GetRequiredService<IRequestLimiter<Upload>>();
         Upload first = new("A", 1);
         if(await defaultLimiter.TryAcquireAsync(first) is not IConcurrencyPermit slot) throw new InvalidOperationException();
