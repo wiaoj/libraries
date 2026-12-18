@@ -65,18 +65,28 @@ public sealed class PolicyRegistrationTests {
         });
     }
 
-    [Fact]
-    public async Task UseNamedPolicy_RequiresNamedAlgorithmAndNeverResolvesKeyedLimiter() {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task UseNamedPolicy_RequiresNamedAlgorithmAndNeverResolvesKeyedLimiter(bool registerNamedFirst) {
         ServiceCollection services = new();
         var rate = services.AddWiaojRateLimiting();
         rate.AddKeyedPolicy<Upload>("only-keyed", p => p.MaxConcurrency(1));
         rate.AddKeyedPolicy<Upload>("missing", p => p.UseNamedPolicy("only-keyed"));
-        rate.AddNamedPolicy("premium", p => p.UseTokenBucket(1, Minute));
-        rate.AddKeyedPolicy<Upload>("premium", p => p.MaxConcurrency(1));
-        rate.AddPolicy<Upload>(p => p.UseNamedPolicy("premium"));
+        const string sharedName = "premium";
+        void AddNamed() => rate.AddNamedPolicy(sharedName, p => p.UseTokenBucket(1, Minute));
+        void AddKeyed() => rate.AddKeyedPolicy<Upload>(sharedName, p => p.MaxConcurrency(1));
+        if(registerNamedFirst) {
+            AddNamed();
+            AddKeyed();
+        } else {
+            AddKeyed();
+            AddNamed();
+        }
+        rate.AddPolicy<Upload>(p => p.UseNamedPolicy(sharedName));
         using var provider = services.BuildServiceProvider();
         Assert.Throws<KeyNotFoundException>(() => provider.GetRequiredKeyedService<IRequestLimiter<Upload>>("missing"));
-        var keyed = provider.GetRequiredKeyedService<IRequestLimiter<Upload>>("premium");
+        var keyed = provider.GetRequiredKeyedService<IRequestLimiter<Upload>>(sharedName);
         var standard = provider.GetRequiredService<IRequestLimiter<Upload>>();
         Upload request = new("A");
         var held = await keyed.TryAcquireAsync(request, 1, Ct);
