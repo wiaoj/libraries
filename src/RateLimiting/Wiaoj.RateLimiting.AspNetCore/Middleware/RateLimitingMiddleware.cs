@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using System.Globalization;
+using System.Diagnostics.Metrics;
 using System.Text.Json;
 using Wiaoj.Http;
 using Wiaoj.Preconditions;
@@ -13,6 +14,8 @@ namespace Wiaoj.RateLimiting.AspNetCore.Middleware;
 /// ASP.NET Core middleware that enforces rate limiting using endpoint metadata, named policies, and RFC standards.
 /// </summary>
 internal sealed class RateLimitingMiddleware {
+    private static readonly Meter Meter = new("Wiaoj.RateLimiting.AspNetCore");
+    private static readonly Counter<long> TypedAdmissions = Meter.CreateCounter<long>("rate_limit.http.typed_admissions");
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly RequestDelegate _next;
     private readonly IRateLimiter _rateLimiter;
@@ -39,17 +42,15 @@ internal sealed class RateLimitingMiddleware {
 
         RateLimiterAspNetCoreOptions options = this._optionsMonitor.CurrentValue;
 
-        // 1. Endpoint Metadata Kontrolü
         Endpoint? endpoint = context.GetEndpoint();
         RateLimitMetadata? metadata = endpoint?.Metadata.GetMetadata<RateLimitMetadata>();
         DisableRateLimitingAttribute? disabledAttr = endpoint?.Metadata.GetMetadata<DisableRateLimitingAttribute>();
 
-        if(metadata?.IsDisabled == true || disabledAttr is not null) {
+        if(endpoint?.Metadata.GetOrderedMetadata<RateLimitMetadata>().Any(m => m.IsDisabled) == true || disabledAttr is not null) {
             await this._next(context).ConfigureAwait(false);
             return;
         }
 
-        // 2. Maliyet (Cost) Çözümleme
         int cost;
         if(metadata?.DynamicCostResolver is not null) {
             cost = Math.Max(1, metadata.DynamicCostResolver(context));
@@ -64,9 +65,46 @@ internal sealed class RateLimitingMiddleware {
             cost = Math.Max(1, options.DefaultCostResolver(context));
         }
 
-        RateLimitDecision decision = await this.AcquireAsync(context, options, metadata, cost).ConfigureAwait(false);
+        RequestPolicyMetadata? typed = endpoint?.Metadata.GetMetadata<RequestPolicyMetadata>();
+        NamedEndpointPolicy? named = endpoint?.Metadata.GetMetadata<NamedEndpointPolicy>();
+        if(typed is not null) {
+            if(endpoint!.Metadata.GetOrderedMetadata<RequestPolicyMetadata>().Count != 1)
+                throw new InvalidOperationException("An endpoint can use only one typed request policy.");
 
-        // 4. İzin Verildi (200 OK Path)
+            if(named is not null || endpoint?.Metadata.GetOrderedMetadata<RateLimitMetadata>().Any(m => m.PolicyName is not null) == true)
+                throw new InvalidOperationException("An endpoint cannot use a typed request policy and a named rate limit together.");
+
+            ConcurrencyAcquisition admission;
+            try {
+                context.RequestAborted.ThrowIfCancellationRequested();
+                admission = await typed.AcquireAsync(context, cost).ConfigureAwait(false);
+            }
+            catch(OperationCanceledException) when(context.RequestAborted.IsCancellationRequested) {
+                RecordAdmission(typed.Kind, "canceled");
+                throw;
+            }
+            if(admission.TryGetValue(out IConcurrencyPermit? permit)) {
+                using(permit) {
+                    RecordAdmission(typed.Kind, "allowed");
+                    context.RequestAborted.ThrowIfCancellationRequested();
+                    await this._next(context).ConfigureAwait(false);
+                }
+                return;
+            }
+            admission.TryGetValue(out RateLimitRejection rejection);
+            context.RequestAborted.ThrowIfCancellationRequested();
+            bool unavailable = rejection.Reason == RateLimitRejectionReason.StoreUnavailable;
+            RecordAdmission(typed.Kind, unavailable ? "store_unavailable" : "rejected", admission.RejectedDepth);
+            await RejectAsync(context, options, new RateLimitDecision(rejection),
+                unavailable ? StatusCodes.Status503ServiceUnavailable : options.StatusCode, unavailable).ConfigureAwait(false);
+            return;
+        }
+
+        RateLimitDecision decision = (named is not null
+            ? await this._rateLimiter.TryAcquireAsync(named.Name, options.KeySelector.GetKey(context), cost, context.RequestAborted)
+                .ConfigureAwait(false)
+            : await this.AcquireAsync(context, options, metadata, cost).ConfigureAwait(false));
+
         if(decision.IsAllowed) {
             if(options.EnableIetfHeaders && decision.Remaining.HasValue) {
                 context.Response.Headers[RateLimitConstants.Headers.RateLimitRemaining] = decision.Remaining.Value.ToString(CultureInfo.InvariantCulture);
@@ -76,8 +114,17 @@ internal sealed class RateLimitingMiddleware {
             return;
         }
 
-        // 5. Reddedildi (429 Too Many Requests)
-        context.Response.StatusCode = options.StatusCode;
+        await RejectAsync(context, options, decision, options.StatusCode).ConfigureAwait(false);
+    }
+
+    private static void RecordAdmission(string kind, string outcome, int? depth = null) =>
+        TypedAdmissions.Add(1, new KeyValuePair<string, object?>("rule.kind", kind),
+            new KeyValuePair<string, object?>("outcome", outcome),
+            new KeyValuePair<string, object?>("rule.depth", depth is >= 0 and <= 8 ? depth : null));
+
+    private static async Task RejectAsync(HttpContext context, RateLimiterAspNetCoreOptions options,
+        RateLimitDecision decision, int statusCode, bool serviceUnavailable = false) {
+        context.Response.StatusCode = statusCode;
 
         int? retryAfterSeconds = null;
         if(decision.RetryAfter is { } retryAfter) {
@@ -101,7 +148,7 @@ internal sealed class RateLimitingMiddleware {
         }
 
         context.Response.Headers.CacheControl = "no-store";
-        await WriteProblemDetailsResponseAsync(context, options, decision, retryAfterSeconds).ConfigureAwait(false);
+        await WriteProblemDetailsResponseAsync(context, options, decision, statusCode, serviceUnavailable, retryAfterSeconds).ConfigureAwait(false);
     }
 
     private async ValueTask<RateLimitDecision> AcquireAsync(
@@ -123,12 +170,12 @@ internal sealed class RateLimitingMiddleware {
         HttpContext context,
         RateLimiterAspNetCoreOptions options,
         RateLimitDecision decision,
-        int? retryAfterSeconds) {
+        int statusCode, bool serviceUnavailable, int? retryAfterSeconds) {
 
         ProblemDetails problemDetails = new() {
-            Type = RateLimitConstants.Uris.Rfc6585,
-            Title = "Too Many Requests",
-            Status = options.StatusCode,
+            Type = serviceUnavailable ? "about:blank" : RateLimitConstants.Uris.Rfc6585,
+            Title = serviceUnavailable ? "Service Unavailable" : "Too Many Requests",
+            Status = statusCode,
             Detail = decision.RejectionReason switch {
                 RateLimitRejectionReason.CostExceedsCapacity => "Request cost exceeds policy capacity.",
                 RateLimitRejectionReason.StoreUnavailable => "Rate limit storage is unavailable.",

@@ -1,0 +1,211 @@
+using System.Net;
+using System.Diagnostics.Metrics;
+using System.Collections.Concurrent;
+using System.Security.Claims;
+using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Wiaoj.DistributedCounter;
+using Wiaoj.DistributedCounter.Testing;
+using Wiaoj.RateLimiting.AspNetCore;
+
+namespace Wiaoj.RateLimiting.Tests.Unit.AspNetCore;
+
+public sealed class TypedPolicyHttpTests {
+    private sealed record Work(string Tenant);
+    private sealed record Outage(string Tenant);
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+    private static readonly TimeSpan Window = TimeSpan.FromHours(1);
+
+    [Fact]
+    public async Task StreamHoldsTenantPermitUntilCompletionUnderRepeatedRaces() {
+        WebApplicationBuilder builder = Builder();
+        builder.Services.AddWiaojRateLimiting(rate => {
+            rate.AddPolicy<Work>(root => root.PartitionBy(x => x.Tenant).MaxConcurrency(1).UseTokenBucket(500, Window));
+            rate.WithAspNetCore(_ => { });
+        });
+        ConcurrentBag<(string? Kind, string? Outcome, object? Depth)> measurements = [];
+        using MeterListener listener = new();
+        listener.InstrumentPublished = (instrument, source) => {
+            if(instrument.Meter.Name == "Wiaoj.RateLimiting.AspNetCore")
+                source.EnableMeasurementEvents(instrument);
+        };
+        listener.SetMeasurementEventCallback<long>((_, _, tags, _) => {
+            string? kind = null, outcome = null;
+            object? depth = null;
+            foreach(var tag in tags) {
+                if(tag.Key == "rule.kind") kind = tag.Value as string;
+                if(tag.Key == "outcome") outcome = tag.Value as string;
+                if(tag.Key == "rule.depth") depth = tag.Value;
+            }
+            measurements.Add((kind, outcome, depth));
+        });
+        listener.Start();
+        var entered = 0;
+        TaskCompletionSource<bool> release = Signal();
+        await using WebApplication app = builder.Build();
+        UseFixtureContext(app);
+        app.MapGet("/stream/{mode}", async (HttpContext context, string mode) => {
+            Interlocked.Increment(ref entered);
+            await context.Response.WriteAsync("begin", Ct);
+            await context.Response.Body.FlushAsync(Ct);
+            if(mode == "hold") await release.Task.WaitAsync(Ct);
+            await context.Response.WriteAsync("end", Ct);
+        }).RequireRequestPolicy(TrustedWork);
+        await app.StartAsync(Ct);
+        using HttpClient tenantA = Client(app, "fixture-a");
+        using HttpClient tenantB = Client(app, "fixture-b");
+
+        for(int round = 0; round < 50; round++) {
+            release = Signal();
+            using HttpResponseMessage stream = await tenantA.GetAsync("/stream/hold", HttpCompletionOption.ResponseHeadersRead, Ct);
+            try {
+                Assert.Equal(HttpStatusCode.OK, stream.StatusCode);
+                int before = Volatile.Read(ref entered);
+                var requests = Enumerable.Range(0, 2).Select(_ => tenantA.GetAsync("/stream/quick", Ct)).ToArray();
+                foreach(var pending in requests) {
+                    using var rejected = await pending;
+                    Assert.Equal(HttpStatusCode.TooManyRequests, rejected.StatusCode);
+                    Assert.Null(rejected.Headers.RetryAfter);
+                    Assert.Equal("ConcurrencyLimitReached", await RejectionAsync(rejected));
+                }
+                Assert.Equal(before, Volatile.Read(ref entered));
+                using var independent = await tenantB.GetAsync("/stream/quick", Ct);
+                Assert.Equal(HttpStatusCode.OK, independent.StatusCode);
+            }
+            finally {
+                release.TrySetResult(true);
+            }
+            Assert.Equal("beginend", await stream.Content.ReadAsStringAsync(Ct));
+        }
+        Assert.Equal(100, measurements.Count(m => m is ("request", "rejected", 1)));
+    }
+
+    [Fact]
+    public async Task CancellationDoesNotReleaseWhileHandlerIsStillRunning_AndExceptionDoesRelease() {
+        WebApplicationBuilder builder = Builder();
+        builder.Services.AddWiaojRateLimiting(rate => {
+            rate.AddConcurrencyPolicy<Work>(root => root.MaxConcurrency(1));
+            rate.WithAspNetCore(_ => { });
+        });
+        TaskCompletionSource<bool> running = Signal(), aborted = Signal(), release = Signal(), disposed = Signal();
+        await using WebApplication app = builder.Build();
+        app.Use(async (context, next) => {
+            try {
+                await next(context);
+            }
+            finally {
+                if(context.Request.Path == "/ignore") disposed.TrySetResult(true);
+            }
+        });
+        UseFixtureContext(app);
+        app.MapGet("/ignore", async (HttpContext context) => {
+            using var subscription = context.RequestAborted.Register(() => aborted.TrySetResult(true));
+            running.TrySetResult(true);
+            await release.Task.WaitAsync(Ct);
+        }).RequireConcurrencyPolicy(TrustedWork);
+        app.MapGet("/throw", static () => Throw()).RequireConcurrencyPolicy(TrustedWork);
+        app.MapGet("/ok", static () => "ok").RequireConcurrencyPolicy(TrustedWork);
+        await app.StartAsync(Ct);
+        using HttpClient client = Client(app, "fixture-a");
+
+        using var disconnect = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var held = client.GetAsync("/ignore", disconnect.Token);
+        try {
+            await running.Task.WaitAsync(Ct);
+            await disconnect.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => held);
+            await aborted.Task.WaitAsync(Ct);
+            using var blocked = await client.GetAsync("/ok", Ct);
+            Assert.Equal(HttpStatusCode.TooManyRequests, blocked.StatusCode);
+        }
+        finally {
+            release.TrySetResult(true);
+        }
+        await disposed.Task.WaitAsync(Ct);
+        using var failed = await client.GetAsync("/throw", Ct);
+        Assert.Equal(HttpStatusCode.InternalServerError, failed.StatusCode);
+        using var succeeded = await client.GetAsync("/ok", Ct);
+        Assert.Equal(HttpStatusCode.OK, succeeded.StatusCode);
+
+        static string Throw() => throw new InvalidOperationException("Fixture failure.");
+    }
+
+    [Fact]
+    public async Task FailClosedUses503_QuotaUses429_AndNamedAndExemptEndpointsKeepTheirSemantics() {
+        WebApplicationBuilder builder = Builder();
+        FakeCounterStorage storage = new(new Microsoft.Extensions.Time.Testing.FakeTimeProvider());
+        storage.SimulateAtomicIncrementFailure(new TimeoutException());
+        builder.Services.AddWiaojRateLimiting(rate => {
+            rate.ConfigureCounters(c => c.Services.AddSingleton<ICounterStorage>(storage));
+            rate.AddPolicy("quota", p => p.UseTokenBucket(1, Window));
+            rate.AddPolicy<Outage>(p => p.UseFixedWindow(1, Window)
+                .OnStoreFailure(StoreFailureBehavior.FailClosed, ex => ex is TimeoutException));
+            rate.WithAspNetCore(_ => { });
+        });
+        await using WebApplication app = builder.Build();
+        UseFixtureContext(app);
+        app.MapGet("/quota", static () => "ok").RequireNamedRateLimit("quota");
+        app.MapGet("/outage", static () => "never").RequireRequestPolicy(c => new Outage(TrustedWork(c).Tenant));
+        app.MapGet("/exempt", static () => "ok").DisableRateLimiting().WithRateLimitCost(2).RequireNamedRateLimit("quota");
+        await app.StartAsync(Ct);
+        using var client = Client(app, "fixture-a");
+
+        using var allowed = await client.GetAsync("/quota", Ct);
+        using var denied = await client.GetAsync("/quota", Ct);
+        using var unavailable = await client.GetAsync("/outage", Ct);
+        using var exempt = await client.GetAsync("/exempt", Ct);
+        Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, denied.StatusCode);
+        Assert.Equal("QuotaExceeded", await RejectionAsync(denied));
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, unavailable.StatusCode);
+        Assert.Null(unavailable.Headers.RetryAfter);
+        Assert.Equal("StoreUnavailable", await RejectionAsync(unavailable));
+        Assert.Equal(HttpStatusCode.OK, exempt.StatusCode);
+    }
+
+    private static WebApplicationBuilder Builder() {
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        return builder;
+    }
+
+    private static void UseFixtureContext(WebApplication app) {
+        app.UseRouting();
+        app.Use(async (context, next) => {
+            // Fixed fixture credentials stand in for authentication; the policy does not read raw headers.
+            string? tenant = context.Request.Headers.Authorization.ToString() switch {
+                "fixture-a" => "private-a",
+                "fixture-b" => "private-b",
+                _ => null
+            };
+            if(tenant is null) {
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                return;
+            }
+            context.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("tenant", tenant)], "fixture"));
+            await next(context);
+        });
+        app.UseWiaojRateLimiting();
+    }
+
+    private static Work TrustedWork(HttpContext context) =>
+        new(context.User.FindFirst("tenant")?.Value ?? throw new InvalidOperationException("Tenant claim required."));
+
+    private static HttpClient Client(WebApplication app, string credential) {
+        HttpClient client = new(new SocketsHttpHandler { UseProxy = false }) {
+            BaseAddress = new Uri(Assert.Single(app.Urls))
+        };
+        client.DefaultRequestHeaders.Add("Authorization", credential);
+        return client;
+    }
+
+    private static async Task<string?> RejectionAsync(HttpResponseMessage response) {
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
+        return json.RootElement.GetProperty("rejectionReason").GetString();
+    }
+
+    private static TaskCompletionSource<bool> Signal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+}

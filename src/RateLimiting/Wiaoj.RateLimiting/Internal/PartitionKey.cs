@@ -14,6 +14,16 @@ internal static class PartitionKey {
     private const int MaxBytes = 256;
     private static readonly UTF8Encoding Utf8 = new(false, true);
 
+    internal static int Depth<TRequest, TSettings>(PartitionRule<TRequest, TSettings>[] rules, int index)
+        where TSettings : class {
+        int depth = 0;
+        while(index > 0) {
+            index = rules[index].Parent;
+            depth++;
+        }
+        return depth;
+    }
+
     internal static void ValidateName(string name) {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ValidateText(name);

@@ -24,6 +24,12 @@ public readonly struct ConcurrencyAcquisition : IUnion {
 
     internal ConcurrencyAcquisition(RateLimitRejection rejection, int scope) : this(rejection) => RejectedScope = scope;
 
+    internal ConcurrencyAcquisition(RateLimitRejection rejection, int scope, int depth) : this(rejection, scope) =>
+        RejectedDepth = depth;
+
+    /// <summary>Depth of the refusing rule when supplied. The root has depth zero.</summary>
+    public int? RejectedDepth { get; }
+
     /// <summary>Zero-based preorder index of the refusing rule when supplied. The root is zero.</summary>
     public int? RejectedScope { get; }
 
