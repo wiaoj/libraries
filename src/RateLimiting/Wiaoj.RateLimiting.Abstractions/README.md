@@ -25,7 +25,7 @@ Represents the immutable result of a rate limit check:
 - `RejectionReason` identifies the cause independently of the delay. Allowed decisions return `None`. Legacy denials and a default decision return `Unspecified`.
 - `Remaining` (`long?`): The remaining capacity or token units for the key.
 
-Use `DeniedFor(reason, retryAfter: ..., remaining: ...)` to specify a cause. The distinct name preserves existing calls such as `Denied(default)`. The positional constructor and three-value deconstruction remain available. Equality includes the rejection reason. JSON adds `RejectionReason` and accepts existing three-field payloads.
+Use `DeniedFor(reason, retryAfter: ..., remaining: ...)` to specify a cause. The distinct name preserves existing calls such as `Denied(default)`. The positional constructor and three-value deconstruction remain available. Equality includes the rejection reason. Changing a decision with `with { IsAllowed = true }` clears both the rejection reason and retry estimate. Constructors and copies reject negative balances, negative delays and retry advice on admissions or oversized costs. JSON adds `RejectionReason` and accepts existing three-field payloads.
 
 ```csharp
 RateLimitDecision decision = RateLimitDecision.DeniedFor(

@@ -6,11 +6,55 @@ namespace Wiaoj.RateLimiting;
 /// <summary>
 /// Represents an admission or rejection. Legacy denials carry an unspecified reason.
 /// </summary>
-/// <param name="IsAllowed">Indicates whether the request is allowed to proceed.</param>
-/// <param name="RetryAfter">Optional retry estimate. Absence conveys no rejection reason.</param>
-/// <param name="Remaining">The remaining request capacity or tokens for the key, if available.</param>
-public readonly record struct RateLimitDecision(bool IsAllowed, TimeSpan? RetryAfter, long? Remaining) {
+public readonly record struct RateLimitDecision {
     private readonly RateLimitRejectionReason _reason;
+
+    /// <summary>Creates an admission or a legacy denial with unspecified cause.</summary>
+    public RateLimitDecision(bool IsAllowed, TimeSpan? RetryAfter, long? Remaining) {
+        this.IsAllowed = IsAllowed;
+        this.RetryAfter = RetryAfter;
+        this.Remaining = Remaining;
+    }
+
+    /// <summary>Changing a denial to an admission clears all denial-only metadata.</summary>
+    public bool IsAllowed {
+        get;
+        init {
+            field = value;
+            if(value) {
+                this._reason = default;
+                this.RetryAfter = null;
+            }
+        }
+    }
+
+    /// <summary>Optional retry estimate. Absence conveys no rejection reason.</summary>
+    public TimeSpan? RetryAfter {
+        get;
+        init {
+            if(value < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(RetryAfter));
+            if(value.HasValue && (IsAllowed || RejectionReason == RateLimitRejectionReason.CostExceedsCapacity)) {
+                throw new ArgumentException("This decision cannot include retry advice.", nameof(RetryAfter));
+            }
+            field = value;
+        }
+    }
+
+    /// <summary>The remaining capacity or tokens for the key, if available.</summary>
+    public long? Remaining {
+        get;
+        init {
+            if(value < 0) throw new ArgumentOutOfRangeException(nameof(Remaining));
+            field = value;
+        }
+    }
+
+    /// <summary>Deconstructs a decision into its original three components.</summary>
+    public void Deconstruct(out bool IsAllowed, out TimeSpan? RetryAfter, out long? Remaining) {
+        IsAllowed = this.IsAllowed;
+        RetryAfter = this.RetryAfter;
+        Remaining = this.Remaining;
+    }
 
     /// <summary>None on admission. Legacy and default denials are Unspecified.</summary>
     public RateLimitRejectionReason RejectionReason => IsAllowed ? RateLimitRejectionReason.None
@@ -19,16 +63,12 @@ public readonly record struct RateLimitDecision(bool IsAllowed, TimeSpan? RetryA
     /// <summary>Reads both legacy three-field payloads and explicit rejection causes.</summary>
     [JsonConstructor]
     public RateLimitDecision(bool isAllowed, TimeSpan? retryAfter, long? remaining, RateLimitRejectionReason rejectionReason)
-        : this(isAllowed, retryAfter, remaining) {
+        : this(isAllowed, null, remaining) {
         if(!Enum.IsDefined(rejectionReason) || (isAllowed && rejectionReason != RateLimitRejectionReason.None)) {
             throw new ArgumentOutOfRangeException(nameof(rejectionReason));
         }
-        if(retryAfter < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(retryAfter));
-        if(remaining < 0) throw new ArgumentOutOfRangeException(nameof(remaining));
-        if(rejectionReason == RateLimitRejectionReason.CostExceedsCapacity && retryAfter.HasValue) {
-            throw new ArgumentException("Waiting cannot make this cost fit.", nameof(retryAfter));
-        }
         this._reason = rejectionReason == RateLimitRejectionReason.Unspecified ? default : rejectionReason;
+        this.RetryAfter = retryAfter;
     }
 
     /// <summary>Creates a rejection with an explicit cause and optional retry and balance estimates.</summary>

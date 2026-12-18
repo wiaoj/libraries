@@ -261,7 +261,7 @@ Decorators can be chained onto any policy in the builder:
 Catches exceptions from the underlying algorithm, not just storage or network exceptions, and allows the request through with `RateLimitDecision.Allowed()` while logging an error. `OperationCanceledException` propagates. Use this only if the policy explicitly allows traffic when admission is unknown. For a strict shared quota, see the [two-process Redis example](../../../tests/RateLimiting/Wiaoj.RateLimiting.Tests.RedisComposition/README.md): its host distinguishes a confirmed quota denial (429) from storage failure or uncertain spend (503, no `Retry-After`).
 
 ### `WithNegativeCaching()` (`NegativeCacheRateLimiter`)
-Remembers denied keys in an in-memory `ConcurrentDictionary` for the duration of their `RetryAfter` window. A cache hit requires the same key and cost. It preserves the original reason and balance snapshot and reduces the remaining delay. One cached decision is retained per key.
+Remembers denied keys in an in-memory `ConcurrentDictionary` for the duration of their `RetryAfter` window. A cache hit requires the same key and cost. It preserves the original reason and balance snapshot and reduces the remaining delay. One cached decision is retained per key. Expiry uses elapsed time from the configured `TimeProvider` so even `TimeSpan.MaxValue` needs no calendar deadline.
 
 ---
 

@@ -23,6 +23,37 @@ public sealed class NegativeCacheRateLimiterTests {
 
     public sealed class TheNegativeCacheShortCircuiting {
         [Fact]
+        public async Task MaximumTokenWindow_ReturnsDenialAndCountsDownWithoutOverflow() {
+            FakeTimeProvider clock = new();
+            var cache = new NegativeCacheRateLimiter(new TokenBucketRateLimiter(1, TimeSpan.MaxValue, clock), clock);
+            var ct = TestContext.Current.CancellationToken;
+            Assert.True((await cache.TryAcquireAsync("a", 1, ct)).IsAllowed);
+            var denied = await cache.TryAcquireAsync("a", 1, ct);
+            Assert.Equal(TimeSpan.MaxValue, denied.RetryAfter);
+            Assert.Equal(RateLimitRejectionReason.QuotaExceeded, denied.RejectionReason);
+            clock.Advance(TimeSpan.FromSeconds(3));
+            Assert.Equal(denied with { RetryAfter = TimeSpan.MaxValue - TimeSpan.FromSeconds(3) },
+                await cache.TryAcquireAsync("a", 1, ct));
+        }
+
+        [Fact]
+        public async Task NearCalendarEnd_CacheExpiresAtExactElapsedDelay() {
+            FakeTimeProvider clock = new(DateTimeOffset.MaxValue - TimeSpan.FromSeconds(10));
+            MockRateLimitAlgorithm inner = new();
+            var cache = new NegativeCacheRateLimiter(inner, clock);
+            var ct = TestContext.Current.CancellationToken;
+            inner.SetOutcome(RateLimitDecision.Denied(TimeSpan.MaxValue));
+            await cache.TryAcquireAsync("long", 1, ct);
+            inner.SetOutcome(RateLimitDecision.Denied(TimeSpan.FromSeconds(5)));
+            await cache.TryAcquireAsync("short", 1, ct);
+            inner.SetOutcome(RateLimitDecision.Allowed());
+            clock.Advance(TimeSpan.FromSeconds(5));
+            Assert.True((await cache.TryAcquireAsync("short", 1, ct)).IsAllowed);
+            Assert.False((await cache.TryAcquireAsync("long", 1, ct)).IsAllowed);
+            Assert.Equal(3, inner.CallCount);
+        }
+
+        [Fact]
         public async Task CacheHit_PreservesReasonAndDoesNotApplyToAnotherCost() {
             FakeTimeProvider clock = new();
             MockRateLimitAlgorithm inner = new();
