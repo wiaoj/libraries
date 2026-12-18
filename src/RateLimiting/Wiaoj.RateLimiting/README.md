@@ -20,12 +20,14 @@ Use a concurrency policy to limit work that is currently running. Each named
 policy is a keyed singleton per request type and service provider. A call
 reserves every applicable limit together. These sample ceilings allow eight
 active writes per policy, two per namespace, and one per catalog and locale
-within that namespace. Choose values from the capacity of your workload.
+within that namespace. Bootstrap writes also share one permit across all
+namespaces. Choose values from the capacity of your workload.
 
 ```csharp
 services.AddWiaojRateLimiting(rate => {
     rate.AddConcurrencyPolicy<Write>("writes", policy => {
         policy.MaxConcurrency(8);
+        policy.When(x => x.IsBootstrap, bootstrap => bootstrap.MaxConcurrency(1));
         policy.PartitionBy(x => x.NamespaceId, ns => {
             ns.MaxConcurrency(2, maxActiveKeys: 1024);
             ns.PartitionBy(x => (x.CatalogId, x.Locale)).MaxConcurrency(1);
@@ -33,7 +35,7 @@ services.AddWiaojRateLimiting(rate => {
     });
 });
 
-public sealed record Write(string NamespaceId, int CatalogId, string Locale);
+public sealed record Write(string NamespaceId, int CatalogId, string Locale, bool IsBootstrap);
 ```
 
 Resolve one policy and match the result of the synchronous, fail-fast call.
@@ -67,7 +69,7 @@ switch (limiter.TryAcquire(request, cancellationToken)) {
   resolution. The `(sp, policy)` callback runs once per singleton and should use
   application-wide dependencies. Selectors must be safe for concurrent calls.
 - The root and intermediate scopes may omit a limit. Every leaf must set one.
-  Siblings add independent constraints. The depth limit is eight partitions
+  Siblings add independent constraints. The depth limit is eight partition or condition levels
   and the scope limit is 64 including the root. Each rule bounds its active
   full paths across all parents.
 - Selectors run before admission. Under a single policy lock the limiter
@@ -81,6 +83,34 @@ switch (limiter.TryAcquire(request, cancellationToken)) {
   against the initial #616 branch. Explicit callback parameters should use the
   generic type or let the compiler infer it. The original `LocalConcurrencyLimiter`
   overloads remain available.
+
+## Conditional rules
+
+`When(predicate, configure)` adds a branch to either a concurrency policy or
+a typed token-bucket policy. It returns the parent builder. A root condition
+shares one rule across the policy. Inside a partition it inherits that full
+path. For example, the following quota adds a separate bootstrap bucket per tenant.
+
+```csharp
+rate.AddPartitionedPolicy<Write>("quota", root => {
+    root.UseTokenBucket(100, TimeSpan.FromMinutes(1));
+    root.PartitionBy(x => x.NamespaceId, tenant =>
+        tenant.When(x => x.IsBootstrap, branch =>
+            branch.UseTokenBucket(5, TimeSpan.FromMinutes(1))));
+});
+```
+
+Every matching branch adds constraints alongside its ancestors and siblings.
+A false branch skips all descendant selectors and predicates and creates no
+keys. Predicates run during key resolution, before any reservation or debit.
+Keep them thread-safe and free of side effects. Exceptions propagate.
+Branches count toward the same depth and scope bounds as partitions.
+
+Concurrency reserves all matching limits together. Disposal uses the original
+match snapshot. Time quotas charge in declaration order after their ancestors,
+so a later refusal leaves earlier debits in place. With no applicable limits,
+concurrency returns a disposable permit holding no slots and the token policy
+allows the request with an unknown balance.
 
 ## Typed requests and nested partitions
 
@@ -136,12 +166,13 @@ Names and string components are nonblank, strictly valid UTF-8, up to 256 bytes
 each. They preserve case, whitespace and Unicode composition. Apply domain
 normalization in the selector if needed. Selectors accept `string`, `int`, `long`,
 `Guid` and two-element value tuples of these scalars. The tree permits eight
-partition levels below the root and 64 scopes including the root.
+partition or condition levels below the root and 64 scopes including the root.
 
 The stable storage namespace is the explicit policy name. Keep names unique
 across schemas and version them when changing selectors or declaration order.
 The v1 root is uppercase hex SHA-256 of UTF-8 `rl1:` followed by the name.
-Each child hashes the 64 ASCII bytes of its parent's hex digest, one byte
+A condition inherits its parent digest and has independent per-rule state.
+Each partition child hashes the 64 ASCII bytes of its parent's hex digest, one byte
 for its preorder index (root 0), one byte for arity (1 or 2), then each
 type-tagged scalar. Tags 1–4 encode UTF-8 with a two-byte byte count, signed
 32-bit integer, signed 64-bit integer and 16-byte GUID respectively. All

@@ -10,7 +10,8 @@ A modular, policy-driven, and RFC-compliant rate limiting library for .NET appli
 
 Use [typed local concurrency policies](./Wiaoj.RateLimiting/README.md#typed-local-concurrency)
 to reserve policy-wide, nested and sibling limits together within one process. A successful
-acquisition transfers one disposable permit. See the [non-HTTP sample](../../samples/Wiaoj.Samples.RateLimiting/README.md#typed-concurrency).
+acquisition transfers one disposable permit. [Conditional rules](./Wiaoj.RateLimiting/README.md#conditional-rules)
+add constraints only for matching requests, including within partitions. See the [non-HTTP sample](../../samples/Wiaoj.Samples.RateLimiting/README.md#typed-concurrency).
 
 ## Table of Contents
 

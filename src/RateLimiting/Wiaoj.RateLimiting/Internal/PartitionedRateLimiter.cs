@@ -23,20 +23,21 @@ internal sealed class PartitionedRateLimiter<TRequest>(string name, PartitionRul
             return this._buckets[0]!.Charge(this._root, cost);
         }
 
-        string[] keys = PartitionKey.Resolve(this._root, rules, request);
+        string?[] keys = PartitionKey.Resolve(this._root, rules, request);
+        cancellationToken.ThrowIfCancellationRequested();
         long remaining = long.MaxValue;
         for(int i = 0; i < rules.Length; i++) {
-            if(this._buckets[i] is not { } buckets) {
+            if(keys[i] is not { } key || this._buckets[i] is not { } buckets) {
                 continue;
             }
             cancellationToken.ThrowIfCancellationRequested();
-            RateLimitDecision decision = buckets.Charge(keys[i], cost);
+            RateLimitDecision decision = buckets.Charge(key, cost);
             if(!decision.IsAllowed) {
                 return decision;
             }
             remaining = Math.Min(remaining, decision.Remaining!.Value);
         }
-        return RateLimitDecision.Allowed(remaining);
+        return remaining == long.MaxValue ? RateLimitDecision.Allowed() : RateLimitDecision.Allowed(remaining);
     }
 
     public int PruneIdle() {

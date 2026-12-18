@@ -5,6 +5,10 @@ public interface IPartitionedRateLimitPolicyBuilder<TRequest> where TRequest : n
     /// <summary>Charges one local bucket per distinct path. The root always uses a single bucket.</summary>
     IPartitionedRateLimitPolicyBuilder<TRequest> UseTokenBucket(int capacity, TimeSpan window, int maxKeys = 4096);
 
+    /// <summary>Adds a conditional branch sharing the current path. Nonmatching requests skip all descendants.</summary>
+    IPartitionedRateLimitPolicyBuilder<TRequest> When(
+        Func<TRequest, bool> predicate, Action<IPartitionedRateLimitPolicyBuilder<TRequest>> configure);
+
     /// <summary>Adds a child scope and returns it for further configuration.</summary>
     IPartitionedRateLimitPolicyBuilder<TRequest> PartitionBy<TKey>(Func<TRequest, TKey> selector);
 

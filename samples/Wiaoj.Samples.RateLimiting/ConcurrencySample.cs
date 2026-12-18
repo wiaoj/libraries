@@ -1,13 +1,14 @@
 using Wiaoj.RateLimiting;
 
 internal static class ConcurrencySample {
-    private sealed record Write(string NamespaceId, int Catalog = 1, string Locale = "tr");
+    private sealed record Write(string NamespaceId, int Catalog = 1, string Locale = "tr", bool IsBootstrap = false);
 
     private static ServiceProvider CreateProvider() {
         ServiceCollection services = new();
         services.AddWiaojRateLimiting(rate => {
             rate.AddConcurrencyPolicy<Write>("nested", policy => {
                 policy.MaxConcurrency(8);
+                policy.When(x => x.IsBootstrap, bootstrap => bootstrap.MaxConcurrency(1));
                 policy.PartitionBy(x => x.NamespaceId, ns => {
                     ns.MaxConcurrency(2);
                     ns.PartitionBy(x => (x.Catalog, x.Locale)).MaxConcurrency(1);
@@ -23,10 +24,11 @@ internal static class ConcurrencySample {
     public static void Run() {
         using var provider = CreateProvider();
         var writes = provider.GetRequiredKeyedService<IConcurrencyLimiter<Write>>("nested");
-        Write a = new("A");
+        Write a = new("A", IsBootstrap: true);
         if(writes.TryAcquire(a) is not IConcurrencyPermit first) throw new InvalidOperationException();
         using(first) {
-            TryWrite(a);
+            TryWrite(new("B", IsBootstrap: true));
+            TryWrite(new("A"));
             TryWrite(new("A", 2));
             TryWrite(new("B"));
         }
@@ -36,11 +38,11 @@ internal static class ConcurrencySample {
             switch(writes.TryAcquire(request)) {
                 case IConcurrencyPermit permit:
                     using(permit) {
-                        Console.WriteLine($"Writing {request.NamespaceId}/{request.Catalog}");
+                        Console.WriteLine($"Writing {request.NamespaceId}/{request.Catalog} bootstrap={request.IsBootstrap}");
                     }
                     break;
                 case RateLimitRejection rejection:
-                    Console.WriteLine($"{request.NamespaceId} rejected: {rejection.Reason}");
+                    Console.WriteLine($"{request.NamespaceId}/{request.Catalog} bootstrap={request.IsBootstrap} rejected: {rejection.Reason}");
                     break;
             }
         }

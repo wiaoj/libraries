@@ -5,6 +5,9 @@ public interface IConcurrencyPolicyBuilder<TRequest> where TRequest : notnull {
     /// <summary>Limits all requests sharing this policy instance.</summary>
     IConcurrencyPolicyBuilder<TRequest> MaxConcurrency(int permits);
 
+    /// <summary>Adds a policy-wide branch applied only to matching requests.</summary>
+    IConcurrencyPolicyBuilder<TRequest> When(Func<TRequest, bool> predicate, Action<IConcurrencyPolicyBuilder<TRequest>> configure);
+
     /// <summary>Chooses one independent limit per selected key.</summary>
     IConcurrencyPartitionBuilder<TRequest> PartitionBy<TKey>(Func<TRequest, TKey> selector);
 
@@ -22,6 +25,9 @@ public interface IConcurrencyPartitionBuilder {
 public interface IConcurrencyPartitionBuilder<TRequest> : IConcurrencyPartitionBuilder where TRequest : notnull {
     /// <summary>Sets the limit for this path and returns the same typed scope.</summary>
     new IConcurrencyPartitionBuilder<TRequest> MaxConcurrency(int permits, int maxActiveKeys = 4096);
+
+    /// <summary>Adds a conditional branch sharing this partition's full path.</summary>
+    IConcurrencyPartitionBuilder<TRequest> When(Func<TRequest, bool> predicate, Action<IConcurrencyPartitionBuilder<TRequest>> configure);
 
     /// <summary>Creates a child partition and returns its builder.</summary>
     IConcurrencyPartitionBuilder<TRequest> PartitionBy<TKey>(Func<TRequest, TKey> selector);
