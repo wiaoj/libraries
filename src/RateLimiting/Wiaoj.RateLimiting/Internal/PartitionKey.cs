@@ -5,7 +5,8 @@ using System.Text;
 
 namespace Wiaoj.RateLimiting.Internal;
 
-internal sealed record PartitionRule<TRequest, TSettings>(int Parent, Func<TRequest, object?>? Select, TSettings? Settings)
+internal sealed record PartitionRule<TRequest, TSettings>(
+    int Parent, Func<TRequest, object?>? Select, TSettings? Settings, Func<TRequest, bool>? Condition, int SubtreeEnd = 0)
     where TSettings : class;
 
 // Each digest commits to its parent and preorder index. Only the fixed-size digest survives acquisition.
@@ -42,13 +43,19 @@ internal static class PartitionKey {
     }
 
     // Resolve the entire tree once before any algorithm can commit a charge.
-    internal static string[] Resolve<TRequest, TSettings>(string root, PartitionRule<TRequest, TSettings>[] rules, TRequest request)
+    internal static string?[] Resolve<TRequest, TSettings>(string root, PartitionRule<TRequest, TSettings>[] rules, TRequest request)
         where TSettings : class {
-        string[] keys = new string[rules.Length];
+        // Null slots are inactive. Branches inherit their parent key and own independent state by rule index.
+        string?[] keys = new string?[rules.Length];
         keys[0] = root;
         for(int i = 1; i < rules.Length; i++) {
             var rule = rules[i];
-            keys[i] = Child(keys[rule.Parent], i, rule.Select!(request));
+            if(rule.Condition is { } matches && !matches(request)) {
+                i = rule.SubtreeEnd - 1;
+                continue;
+            }
+            string parent = keys[rule.Parent]!;
+            keys[i] = rule.Select is null ? parent : Child(parent, i, rule.Select(request));
         }
         return keys;
     }

@@ -54,7 +54,7 @@ public static class ConcurrencyPolicyBuilderExtensions {
         Func<IServiceProvider, PartitionRule<TRequest, ConcurrencySettings>[]> compile) where TRequest : notnull {
         builder.Services.AddKeyedSingleton<IConcurrencyLimiter<TRequest>>(name, (provider, _) => {
             var rules = compile(provider);
-            if(rules.Length == 1 || (rules.Length == 2 && rules[0].Settings is null)) {
+            if(rules.Length == 1 || (rules.Length == 2 && rules[0].Settings is null && rules[1].Condition is null)) {
                 var leaf = rules[^1];
                 return new ConcurrencyLimiter<TRequest>(name, leaf.Settings!.Permits, leaf.Settings.MaxActiveKeys, leaf.Select);
             }

@@ -14,11 +14,12 @@ internal sealed class AtomicConcurrencyLimiter<TRequest>(
         ArgumentNullException.ThrowIfNull(request);
         cancellationToken.ThrowIfCancellationRequested();
         // No user code runs under the gate. The permit retains this snapshot, never the mutable request.
-        string[] keys = PartitionKey.Resolve(this._root, rules, request);
+        string?[] keys = PartitionKey.Resolve(this._root, rules, request);
         lock(this._gate) {
             cancellationToken.ThrowIfCancellationRequested();
             foreach(Scope scope in this._scopes) {
-                int active = scope.Counts.GetValueOrDefault(keys[scope.Index]);
+                if(keys[scope.Index] is not { } key) continue;
+                int active = scope.Counts.GetValueOrDefault(key);
                 if(active >= scope.Limit.Permits) {
                     return new RateLimitRejection(RateLimitRejectionReason.ConcurrencyLimitReached, remaining: 0);
                 }
@@ -28,26 +29,27 @@ internal sealed class AtomicConcurrencyLimiter<TRequest>(
             }
 
             Permit permit = new(this, keys);
-            int committed = 0;
+            int visited = 0;
             try {
                 foreach(Scope scope in this._scopes) {
-                    string key = keys[scope.Index];
-                    scope.Counts[key] = scope.Counts.GetValueOrDefault(key) + 1;
-                    committed++;
+                    if(keys[scope.Index] is { } key) {
+                        scope.Counts[key] = scope.Counts.GetValueOrDefault(key) + 1;
+                    }
+                    visited++;
                 }
                 return new ConcurrencyAcquisition(permit);
             }
             catch {
-                ReleaseUnderLock(keys, committed);
+                ReleaseUnderLock(keys, visited);
                 throw;
             }
         }
     }
 
-    private void ReleaseUnderLock(string[] keys, int count) {
+    private void ReleaseUnderLock(string?[] keys, int count) {
         for(int i = count - 1; i >= 0; i--) {
             Scope scope = this._scopes[i];
-            string key = keys[scope.Index];
+            if(keys[scope.Index] is not { } key) continue;
             int remaining = scope.Counts[key] - 1;
             if(remaining == 0) scope.Counts.Remove(key);
             else scope.Counts[key] = remaining;
@@ -60,7 +62,7 @@ internal sealed class AtomicConcurrencyLimiter<TRequest>(
         internal Dictionary<string, int> Counts { get; } = new(StringComparer.Ordinal);
     }
 
-    private sealed class Permit(AtomicConcurrencyLimiter<TRequest> owner, string[] keys) : IConcurrencyPermit {
+    private sealed class Permit(AtomicConcurrencyLimiter<TRequest> owner, string?[] keys) : IConcurrencyPermit {
         private AtomicConcurrencyLimiter<TRequest>? _owner = owner;
 
         public void Dispose() {

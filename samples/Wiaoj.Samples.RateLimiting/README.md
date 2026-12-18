@@ -3,8 +3,11 @@
 ## Typed concurrency
 
 Run the console consumer without a server or external store. The sample holds
-a permit for A/1. Another A/1 is refused while A/2 and B/1 can proceed.
-Disposal releases the root, namespace and catalog/locale slots together, allowing A/1 again.
+a bootstrap permit for A/1. A bootstrap request for B/1 hits the shared
+bootstrap limit. A normal A/1 hits the catalog/locale limit. Ordinary A/2
+and B/1 proceed. Disposal releases all four slots and A/1 can bootstrap again.
+The sample uses 8 policy-wide, 2 per namespace, 1 per catalog/locale and
+1 shared bootstrap permit within one process.
 
 ```powershell
 dotnet run --project samples/Wiaoj.Samples.RateLimiting -c Release --no-launch-profile -- --concurrency
@@ -19,9 +22,9 @@ and 100,000 successful acquire/dispose cycles on one thread with the same reques
 | Path | Median ns/op | Allocated bytes/op |
 | --- | ---: | ---: |
 | LocalConcurrencyLimiter, string key | 64 | 32 |
-| Typed policy-wide limit | 101 | 32 |
-| Typed string partition | 321 | 184 |
-| Atomic root + namespace + (catalog, locale) | 757 | 440 |
+| Typed policy-wide limit | 114 | 32 |
+| Typed string partition | 346 | 184 |
+| Atomic root + namespace + (catalog, locale) + false bootstrap condition | 789 | 448 |
 
 The two single-limit paths reuse the original local lease. The nested path
 includes resolving keys and releasing one composite permit. These figures
