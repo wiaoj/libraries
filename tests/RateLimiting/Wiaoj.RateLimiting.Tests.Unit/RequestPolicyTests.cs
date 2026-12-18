@@ -525,7 +525,8 @@ public sealed class RequestPolicyTests {
         Refused(await Resolve(b).TryAcquireAsync(new("A"), 1, Ct), 1, RateLimitRejectionReason.QuotaExceeded, Minute);
         Grant(await Resolve(b).TryAcquireAsync(new("B"), 1, Ct)).Dispose();
         Refused(await Resolve(b).TryAcquireAsync(new("C"), 1, Ct), 0, RateLimitRejectionReason.QuotaExceeded, Minute);
-        Assert.Equal(4, storage.TryIncrementCallCount);
+        Assert.Equal(7, storage.TryIncrementCallCount);
+        Assert.Equal(0, storage.AtomicIncrementCallCount);
     }
 
     [Fact]
