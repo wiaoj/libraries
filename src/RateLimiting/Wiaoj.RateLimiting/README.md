@@ -14,6 +14,56 @@ dotnet add package Wiaoj.RateLimiting
 
 ---
 
+## Typed local concurrency
+
+Use a concurrency policy to limit work that is currently running. Each named
+policy is a keyed singleton per request type and service provider. Select a
+policy-wide limit **or** one partition, as in these two independent examples.
+
+```csharp
+services.AddWiaojRateLimiting(rate => {
+    rate.AddConcurrencyPolicy<Write>("all-writes", p => p.MaxConcurrency(8));
+    rate.AddConcurrencyPolicy<Write>("by-namespace", p =>
+        p.PartitionBy(x => x.NamespaceId).MaxConcurrency(2, maxActiveKeys: 1024));
+});
+
+public sealed record Write(string NamespaceId, int CatalogId, string Locale);
+```
+
+Resolve one policy and match the result of the synchronous, fail-fast call.
+The caller owns the permit once granted. Hold it until the underlying work
+finishes, including asynchronous work and exception paths.
+
+```csharp
+var limiter = provider.GetRequiredKeyedService<IConcurrencyLimiter<Write>>("by-namespace");
+switch (limiter.TryAcquire(request, cancellationToken)) {
+    case IConcurrencyPermit permit:
+        using (permit) {
+            await WriteAsync(request, cancellationToken);
+        }
+        break;
+    case RateLimitRejection rejection:
+        Console.WriteLine(rejection.Reason);
+        break;
+}
+```
+
+- `ConcurrencyLimitReached` means the selected key has no permits left.
+  `PartitionLimitReached` means a new key cannot be tracked. Existing keys
+  can still acquire up to their own limit. Neither refusal estimates a delay.
+- The last release immediately removes its key. The default bound is 4,096
+  active keys. Partition selectors use the same validated key types and
+  encoding as typed rate quotas, including pairs such as `(x.CatalogId, x.Locale)`.
+- A token observed as canceled before admission throws. After grant, cancellation
+  does not prove that the work stopped. Only disposal returns capacity.
+  Copies of the result refer to the same permit. Repeated disposal is safe.
+- The plain callback validates immediately. Fluent configuration validates on
+  resolution. The `(sp, policy)` callback runs once per singleton and should use
+  application-wide dependencies. Selectors must be safe for concurrent calls.
+- This is process-local. There is no queue, timer, external store or atomic
+  acquisition across policies. Combining root and partition limits in one
+  policy is rejected. The original `LocalConcurrencyLimiter` overloads remain available.
+
 ## Typed requests and nested partitions
 
 Use a named partitioned policy when a quota covers several parts of a request.

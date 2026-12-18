@@ -4,6 +4,16 @@ using Wiaoj.DistributedCounter;
 using Wiaoj.RateLimiting;
 using Wiaoj.RateLimiting.AspNetCore;
 
+if(args.FirstOrDefault() == "--concurrency") {
+    ConcurrencySample.Run();
+    return;
+}
+
+if(args.FirstOrDefault() == "--measure-concurrency") {
+    ConcurrencySample.Measure();
+    return;
+}
+
 if(args.FirstOrDefault() == "--measure-partitions") {
     await PartitionMeasurements.RunAsync();
     return;

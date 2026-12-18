@@ -6,6 +6,12 @@ A modular, policy-driven, and RFC-compliant rate limiting library for .NET appli
 
 ---
 
+## Standalone concurrency
+
+Use [typed local concurrency policies](./Wiaoj.RateLimiting/README.md#typed-local-concurrency)
+to bound in-flight work across a policy or per selected key. A successful
+acquisition transfers one disposable permit. See the [non-HTTP sample](../../samples/Wiaoj.Samples.RateLimiting/README.md#typed-concurrency).
+
 ## Table of Contents
 
 - [Key Highlights](#key-highlights)

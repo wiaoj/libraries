@@ -63,7 +63,7 @@ public sealed class LocalConcurrencyLimiter {
     }
 
     /// <summary>A live concurrency slot. Dispose once the underlying operation actually stops.</summary>
-    public sealed class Lease : IDisposable {
+    public sealed class Lease : IConcurrencyPermit {
         private LocalConcurrencyLimiter? _owner;
         private readonly string _key;
 

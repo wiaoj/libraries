@@ -1,5 +1,29 @@
 # Rate limiting samples
 
+## Typed concurrency
+
+Run the console consumer without a server or external store. The sample holds
+one permit for A, rejects a second A, admits B and then admits A after disposal.
+
+```powershell
+dotnet run --project samples/Wiaoj.Samples.RateLimiting -c Release --no-launch-profile -- --concurrency
+$env:DOTNET_TieredCompilation = "0"
+dotnet samples/Wiaoj.Samples.RateLimiting/bin/Release/net11.0/Wiaoj.Samples.RateLimiting.dll --measure-concurrency
+```
+
+Three Windows x64 .NET 11 Release processes produced the following results
+with tiered compilation disabled. Each measurement uses 20,000 warmup calls
+and 100,000 successful acquire/dispose cycles on one thread with the same request.
+
+| Path | Allocated bytes per operation |
+| --- | ---: |
+| LocalConcurrencyLimiter, string key | 32 |
+| Typed policy-wide limit | 32 |
+| Typed string partition | 184 |
+
+The typed policy reuses the original lease. The partition measurement includes
+encoding a fresh digest string. These figures exclude startup and contention.
+
 ## Typed partitions
 
 Run the local consumer from the repository root. It prints True, False, True
