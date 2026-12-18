@@ -137,29 +137,39 @@ public sealed class SlidingWindowRateLimiter : IStoreBackedRateLimitAlgorithm, I
         IDistributedCounter previousCounter = this._counterFactory.Create(this._counterName, $"{key}:{currentWindowId - 1}");
 
         CounterExpiry expiry = CounterExpiry.From(this._window * 2);
-        RateLimitDecision decision;
+        long previousCount;
         try {
-            long previousCount = (await previousCounter.GetValueAsync(cancellationToken).ConfigureAwait(false)).Value;
-            cancellationToken.ThrowIfCancellationRequested();
-            long budget = CurrentBudget(this._limit, previousCount, remainingTicks, windowTicks);
-            if(cost > budget) {
-                decision = RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, TimeSpan.FromTicks(remainingTicks), remaining: 0);
-            }
-            else {
-                IDistributedCounter currentCounter = this._counterFactory.Create(this._counterName, $"{key}:{currentWindowId}");
-                CounterLimitResult result = await currentCounter
-                    .TryIncrementAsync(cost, budget, expiry, cancellationToken)
-                    .ConfigureAwait(false);
-                cancellationToken.ThrowIfCancellationRequested();
-                decision = result.IsAllowed
-                    ? RateLimitDecision.Allowed(result.Remaining)
-                    : RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, TimeSpan.FromTicks(remainingTicks), remaining: 0);
-            }
+            previousCount = (await previousCounter.GetValueAsync(cancellationToken).ConfigureAwait(false)).Value;
         }
         catch(Exception error) when(onStoreFailure is not null && error is not (OperationCanceledException or OutOfMemoryException)) {
             cancellationToken.ThrowIfCancellationRequested();
             if(onStoreFailure(error) is { } fallback) return fallback;
             throw;
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        long budget = CurrentBudget(this._limit, previousCount, remainingTicks, windowTicks);
+        TimeSpan retryAfter = TimeSpan.FromTicks(remainingTicks);
+        RateLimitDecision decision;
+        if(cost > budget) {
+            decision = RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, retryAfter, remaining: 0);
+        }
+        else {
+            // Resolve/configure the counter outside the store exception classifier.
+            IDistributedCounter currentCounter = this._counterFactory.Create(this._counterName, $"{key}:{currentWindowId}");
+            CounterLimitResult result;
+            try {
+                result = await currentCounter.TryIncrementAsync(cost, budget, expiry, cancellationToken).ConfigureAwait(false);
+            }
+            catch(Exception error) when(onStoreFailure is not null && error is not (OperationCanceledException or OutOfMemoryException)) {
+                cancellationToken.ThrowIfCancellationRequested();
+                if(onStoreFailure(error) is { } fallback) return fallback;
+                throw;
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+            decision = result.IsAllowed
+                ? RateLimitDecision.Allowed(result.Remaining)
+                : RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, retryAfter, remaining: 0);
         }
 
         RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, decision, this._policyName, this._requestType);

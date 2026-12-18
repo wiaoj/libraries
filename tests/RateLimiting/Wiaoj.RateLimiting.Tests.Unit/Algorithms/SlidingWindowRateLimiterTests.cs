@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 ﻿using Microsoft.Extensions.Time.Testing;
 using Wiaoj.DistributedCounter;
 using Wiaoj.DistributedCounter.Testing;
@@ -258,6 +259,75 @@ public sealed class SlidingWindowRateLimiterTests {
             clock.Advance(Window);
             Assert.True((await limiter.TryAcquireAsync(Client, int.MaxValue, Ct)).IsAllowed);
             Assert.Equal(2, store.Storage.TryIncrementCallCount);
+        }
+
+        [Fact]
+        public async Task FactoryConfigurationFailureIsNotClassifiedAsAStoreFailure() {
+            FakeTimeProvider clock = new();
+            DistributedCounterTestContext store = new(clock);
+            TimeoutException failure = new("Current counter resolution failed.");
+            IStoreBackedRateLimitAlgorithm limiter = new SlidingWindowRateLimiter(
+                new RejectSecondCounterCreation(store.Factory, failure), Policy, 1, Window, clock);
+            int classified = 0;
+            var thrown = await Assert.ThrowsAsync<TimeoutException>(() =>
+                limiter.TryAcquireWithStoreFallbackAsync(Client, 1, _ => {
+                    classified++;
+                    return RateLimitDecision.Denied(RateLimitRejectionReason.StoreUnavailable);
+                }, Ct).AsTask());
+            Assert.Same(failure, thrown);
+            Assert.Equal(0, classified);
+            Assert.Equal(0, store.Storage.TryIncrementCallCount);
+        }
+
+        [Fact]
+        public async Task ShippedInMemoryStorageSharesWeightedQuotaAcrossIndependentFactories() {
+            FakeTimeProvider clock = new(new DateTimeOffset(2026, 1, 1, 12, 0, 0, TimeSpan.Zero));
+            ServiceCollection services = new();
+            services.AddDistributedCounter(c => c.UseInMemory());
+            using var owner = services.BuildServiceProvider();
+            ICounterStorage shared = owner.GetRequiredService<ICounterStorage>();
+            using var leftProvider = Provider(shared);
+            using var rightProvider = Provider(shared);
+            var leftFactory = leftProvider.GetRequiredService<IDistributedCounterFactory>();
+            var rightFactory = rightProvider.GetRequiredService<IDistributedCounterFactory>();
+            Assert.NotSame(leftFactory, rightFactory);
+            SlidingWindowRateLimiter left = new(leftFactory, Policy, 10, Window, clock);
+            SlidingWindowRateLimiter right = new(rightFactory, Policy, 10, Window, clock);
+            string[] clients = Enumerable.Range(0, 50).Select(i => $"actual-memory-{i}").ToArray();
+            foreach(string client in clients) Assert.True((await left.TryAcquireAsync(client, 10, Ct)).IsAllowed);
+            clock.Advance(TimeSpan.FromSeconds(66));
+            foreach(string client in clients) {
+                TaskCompletionSource<bool> start = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                Task<RateLimitDecision> first = Compete(left);
+                Task<RateLimitDecision> second = Compete(right);
+                start.SetResult(true);
+                var results = await Task.WhenAll(first, second);
+                Assert.Single(results, result => result.IsAllowed);
+                Assert.Single(results, result => result.RejectionReason == RateLimitRejectionReason.QuotaExceeded);
+                var counter = rightFactory.Create(Policy, $"{client}:{clock.GetUtcNow().UtcTicks / Window.Ticks}");
+                Assert.Equal(1, (await counter.GetValueAsync(Ct)).Value);
+
+                Task<RateLimitDecision> Compete(SlidingWindowRateLimiter limiter) => Task.Run(async () => {
+                    await start.Task.WaitAsync(Ct);
+                    return await limiter.TryAcquireAsync(client, 1, Ct);
+                }, Ct);
+            }
+
+            static ServiceProvider Provider(ICounterStorage storage) {
+                ServiceCollection services = new();
+                services.AddDistributedCounter(c => c.Services.AddSingleton(storage));
+                return services.BuildServiceProvider();
+            }
+        }
+
+        private sealed class RejectSecondCounterCreation(IDistributedCounterFactory inner, Exception failure) : IDistributedCounterFactory {
+            private int _calls;
+            public IDistributedCounter Create(string name) => inner.Create(name);
+            public IDistributedCounter Create<TTag>() where TTag : notnull => inner.Create<TTag>();
+            public IDistributedCounter Create<TKey>(string name, TKey key) where TKey : notnull =>
+                ++this._calls == 2 ? throw failure : inner.Create(name, key);
+            public IDistributedCounter Create<TTag, TKey>(TKey key) where TTag : notnull where TKey : notnull =>
+                inner.Create<TTag, TKey>(key);
         }
 
         private static CounterKey CurrentKey(DistributedCounterTestContext context, TimeProvider clock, string client) =>

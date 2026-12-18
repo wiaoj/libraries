@@ -167,20 +167,27 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
 
         clock.UtcNow += TimeSpan.FromSeconds(66);
         foreach(string client in clients) {
-            RateLimitDecision[] decisions = await Task.WhenAll(left.TryAcquireAsync(client, 1, ct).AsTask(),
-                right.TryAcquireAsync(client, 1, ct).AsTask());
+            TaskCompletionSource<bool> start = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            Task<RateLimitDecision> first = Compete(left);
+            Task<RateLimitDecision> second = Compete(right);
+            start.SetResult(true);
+            RateLimitDecision[] decisions = await Task.WhenAll(first, second);
             Assert.Single(decisions, result => result.IsAllowed);
             Assert.Single(decisions, result => result.RejectionReason == RateLimitRejectionReason.QuotaExceeded);
             var current = leftFactory.Create(policy, $"{client}:{clock.UtcNow.UtcTicks / window.Ticks}");
             Assert.Equal(1, (await current.GetValueAsync(ct)).Value);
             var db = leftConnection.GetDatabase();
             RedisKey redisKey = current.Key.Value;
-            TimeSpan? ttl = await db.KeyTimeToLiveAsync(redisKey).WaitAsync(ct);
-            Assert.NotNull(ttl);
+            DateTime? expires = await db.KeyExpireTimeAsync(redisKey).WaitAsync(ct);
+            Assert.NotNull(expires);
             Assert.False((await right.TryAcquireAsync(client, 1, ct)).IsAllowed);
-            TimeSpan? deniedTtl = await db.KeyTimeToLiveAsync(redisKey).WaitAsync(ct);
-            Assert.True(deniedTtl > TimeSpan.Zero && deniedTtl <= ttl);
+            Assert.Equal(expires, await db.KeyExpireTimeAsync(redisKey).WaitAsync(ct));
             Assert.Equal(1, (await current.GetValueAsync(ct)).Value);
+
+            async Task<RateLimitDecision> Compete(SlidingWindowRateLimiter limiter) {
+                await start.Task.WaitAsync(ct);
+                return await limiter.TryAcquireAsync(client, 1, ct);
+            }
         }
         output.WriteLine("50 weighted Redis quota races: one winner each; each repeated denial retained value and did not refresh TTL.");
 
