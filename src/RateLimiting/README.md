@@ -44,7 +44,7 @@ add constraints only for matching requests, including within partitions. See the
 
 ## Key Highlights
 
-- **Policy-Driven Architecture:** Supports named policies (`IRateLimiter`) and strongly-typed marker tags (`IRateLimiter<TPolicy>`).
+- **Policy-Driven Architecture:** Supports named policies (`IRateLimiter`) and typed request policies (`IRequestLimiter<TRequest>`).
 - **Distributed Engine Integration:** Seamlessly coordinates across cluster nodes via `Wiaoj.DistributedCounter` using single-roundtrip Redis Lua scripts and atomic CAS loops.
 - **7 Built-in Algorithms:** Fixed window, sliding weighted window, GCRA, token bucket, sliding window log, leaky bucket queue (traffic shaping), and multi-tier composite limiter.
 - **Built-in Resilience:** Optional `WithFailOpen()` (allows traffic on non-cancellation errors from the wrapped algorithm) and `WithNegativeCaching()` (L1 RAM ban cache deflecting DDoS/spam).
@@ -69,7 +69,7 @@ add constraints only for matching requests, including within partitions. See the
                                      ▼
 ┌─────────────────────────────────────────────────────────────────────────┐
 │                     Wiaoj.RateLimiting.Abstractions                     │
-│    IRateLimiter  │  IRateLimiter<T>  │  IRateLimitAlgorithm  │ Decision │
+│  IRateLimiter     /     IRateLimitAlgorithm     /     RateLimitDecision │
 └────────────────────────────────────┬────────────────────────────────────┘
                                      │
        ┌─────────────────────────────┴─────────────────────────────┐
@@ -145,8 +145,8 @@ builder.Services.AddWiaojRateLimiting(limiter => {
     });
 
     // Typed policy for orders
-    limiter.AddPolicy<OrderPolicy>(policy => {
-        policy.UseSlidingWindow(limit: 100, window: TimeSpan.FromMinutes(1));
+    limiter.AddPolicy<OrderRequest>(policy => {
+        policy.PartitionBy(x => x.CustomerId).UseSlidingWindow(limit: 100, window: TimeSpan.FromMinutes(1));
     });
 
     // Default fallback policy
@@ -168,7 +168,7 @@ public sealed class LoginService(IRateLimiter rateLimiter) {
     }
 }
 
-public sealed class OrderPolicy;
+public sealed record OrderRequest(string CustomerId);
 ```
 
 ---

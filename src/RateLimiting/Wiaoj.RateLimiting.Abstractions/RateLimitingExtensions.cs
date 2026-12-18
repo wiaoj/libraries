@@ -40,15 +40,4 @@ public static class RateLimitingExtensions {
         CancellationToken cancellationToken = default) {
         return limiter.TryAcquireAsync(key, 1, cancellationToken);
     }
-
-    // --- IRateLimiter<TPolicy> Extensions ---
-
-    /// <summary>Evaluates an acquisition against this strongly-typed policy with a cost of 1.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static ValueTask<RateLimitDecision> TryAcquireAsync<TPolicy>(
-        this IRateLimiter<TPolicy> limiter,
-        string key,
-        CancellationToken cancellationToken = default) where TPolicy : notnull {
-        return limiter.TryAcquireAsync(key, 1, cancellationToken);
-    }
 }

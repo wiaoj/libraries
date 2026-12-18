@@ -488,9 +488,9 @@ public sealed class RequestPolicyTests {
     }
 
     [Fact]
-    public async Task DefaultAndNamedRequestPolicies_CoexistWithMarkerAndStandaloneRegistrations() {
+    public async Task DefaultAndNamedRequestPolicies_CoexistWithNamedAlgorithmsAndStandaloneRegistrations() {
         using var provider = Build(new(), rate => {
-            rate.AddPolicy<Upload>(p => p.UseTokenBucket(1, Minute));
+            rate.AddPolicy(nameof(Upload), p => p.UseTokenBucket(1, Minute));
             rate.AddPolicy<Upload>().UseTokenBucket(1, Minute);
             rate.AddPolicy<Upload>("slots", p => p.MaxConcurrency(1));
             rate.AddPolicy<Upload>("other", p => p.UseTokenBucket(1, Minute));
@@ -556,5 +556,36 @@ public sealed class RequestPolicyTests {
         Refused(await limiter.TryAcquireAsync(new("a"), 1, Ct), 0, RateLimitRejectionReason.QuotaExceeded, Minute);
         Grant(await provider.GetRequiredService<IRequestLimiter<string>>().TryAcquireAsync("a", 1, Ct)).Dispose();
         Grant(await Resolve(provider).TryAcquireAsync(new("a"), 1, Ct)).Dispose();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CallbackAndFluent_DefaultToTheSameRequestContract(bool callback) {
+        using var provider = Build(new(), rate => {
+            rate.ConfigureCounters(c => c.UseInMemory());
+            if(callback) rate.AddPolicy<Upload>(p => p.UseFixedWindow(1, Minute));
+            else rate.AddPolicy<Upload>().UseFixedWindow(1, Minute);
+        });
+        var limiter = provider.GetRequiredService<IRequestLimiter<Upload>>();
+        Grant(await limiter.TryAcquireAsync(new("A"), 1, Ct)).Dispose();
+        Refused(await limiter.TryAcquireAsync(new("B"), 1, Ct), 0, RateLimitRejectionReason.QuotaExceeded, Minute);
+        Assert.Throws<KeyNotFoundException>(() => provider.GetRequiredService<IRateLimiter>().GetPolicy(nameof(Upload)));
+    }
+
+    [Fact]
+    public void DefaultRegistration_RejectsReentryAndReleasesNameOnFailure() {
+        using var provider = Build(new(), rate => {
+            Assert.Throws<InvalidOperationException>(() => rate.AddPolicy<Upload>(outer => {
+                rate.AddPolicy<Upload>().MaxConcurrency(1);
+                outer.UseTokenBucket(1, Minute);
+            }));
+            Assert.Throws<InvalidOperationException>(() => rate.AddPolicy<Upload>(_ => { }));
+            rate.AddPolicy<Upload>(p => p.UseTokenBucket(1, Minute));
+            Assert.Throws<InvalidOperationException>(() => rate.AddPolicy<Upload>());
+            Assert.Throws<InvalidOperationException>(() => rate.AddPolicy<Upload>(p => p.UseTokenBucket(1, Minute)));
+            Assert.Throws<InvalidOperationException>(() => rate.AddPolicy<Upload>((_, p) => p.MaxConcurrency(1)));
+        });
+        Assert.Single(provider.GetServices<IRequestLimiter<Upload>>());
     }
 }

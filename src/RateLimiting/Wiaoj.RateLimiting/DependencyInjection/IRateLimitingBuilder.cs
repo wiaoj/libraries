@@ -20,14 +20,6 @@ public interface IRateLimitingBuilder {
     IRateLimitingBuilder AddPolicy(string policyName, Action<IRateLimitPolicyBuilder> configure);
 
     /// <summary>
-    /// Registers a strongly-typed rate limiting policy using a configuration action.
-    /// </summary>
-    /// <typeparam name="TPolicy">The marker type representing the policy category.</typeparam>
-    /// <param name="configure">The policy configuration action.</param>
-    /// <returns>The builder instance for fluent chaining.</returns>
-    IRateLimitingBuilder AddPolicy<TPolicy>(Action<IRateLimitPolicyBuilder> configure) where TPolicy : notnull;
-
-    /// <summary>
     /// Configures the default fallback policy used when no policy name is specified.
     /// </summary>
     /// <param name="configure">The policy configuration action.</param>

@@ -23,7 +23,7 @@ reuse a no-op permit. Disposal never restores spent quota.
 | Registration | Meaning | Resolve |
 | --- | --- | --- |
 | `AddPolicy("total", p => ...)` | Named algorithm with a caller-supplied string key | `IRateLimiter` |
-| `AddPolicy<UploadPolicy>(p => ...)` | Marker type supplies the algorithm name | `IRateLimiter<UploadPolicy>` |
+| `AddPolicy<Upload>(p => ...)` | Default request policy configured immediately | `IRequestLimiter<Upload>` |
 | `AddPolicy<Upload>()` | Default request policy, one per request type | `IRequestLimiter<Upload>` |
 | `AddPolicy<Upload>("uploads", p => ...)` | Named request policy | Keyed `IRequestLimiter<Upload>` |
 | `AddPartitionedPolicy<Upload>("quota", ...)` | Standalone time rules returning `RateLimitDecision` | Keyed `IPartitionedRateLimiter<Upload>` |
@@ -46,7 +46,21 @@ var preview = provider.GetRequiredKeyedService<IRequestLimiter<Upload>>("preview
 ```
 
 The default also supports `rate.AddPolicy<Upload>((sp, p) => p.MaxConcurrency(sp.GetRequiredService<Limits>().Capacity))`.
-The one-argument callback `AddPolicy<Upload>(p => ...)` remains the marker overload.
+The callback and fluent forms below register the same default policy. Choose one per request type.
+
+```csharp
+rate.AddPolicy<Upload>(p => p.UseFixedWindow(100, minute));
+// Equivalent fluent alternative
+// rate.AddPolicy<Upload>().UseFixedWindow(100, minute);
+```
+
+**Breaking change for marker users.** Generic `AddPolicy<T>` always treats `T` as
+request data. Old marker calls may still compile but now register a request
+policy with a shared root. To preserve a per-client string key, use
+`AddPolicy("LoginPolicy", ...)` and `IRateLimiter.TryAcquireAsync("LoginPolicy", clientId, ct)`.
+For typed requests, select the client explicitly with `PartitionBy(x => x.ClientId)`
+and resolve `IRequestLimiter<T>`. Rebuild consumers against the new contracts.
+
 Use a separate registration block like the following to mix standalone and nested policies.
 
 ```csharp
@@ -283,7 +297,7 @@ nodes may omit the bucket. Every leaf requires one and each scope allows at most
 ### Registration and charging
 
 - The DI identity is the request type and ordinal policy name. Duplicate pairs
-  throw. Existing `AddPolicy<TPolicy>` markers and named policies remain separate.
+  throw. Request policies and named algorithms have separate registrations.
 - The ordinary callback validates and seals the tree at registration. Fluent
   `AddPartitionedPolicy<Request>("catalog").UseTokenBucket(...)` seals on first
   resolution. The provider callback `(sp, root) => root.UseTokenBucket(sp.GetRequiredService<Limits>().Capacity, minute)`
@@ -414,8 +428,8 @@ builder.Services.AddWiaojRateLimiting(limiter => {
     });
 
     // Strongly-typed policy for payments
-    limiter.AddPolicy<PaymentPolicy>(policy => {
-        policy.UseTokenBucket(capacity: 10, window: TimeSpan.FromMinutes(1));
+    limiter.AddPolicy<PaymentRequest>(policy => {
+        policy.PartitionBy(x => x.CustomerId).UseTokenBucket(capacity: 10, window: TimeSpan.FromMinutes(1));
     });
 
     // Multi-tier composite policy

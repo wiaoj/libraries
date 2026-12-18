@@ -25,12 +25,12 @@ public sealed class PartitionedRateLimiterTests {
         provider.GetRequiredKeyedService<IPartitionedRateLimiter<Request>>(name);
 
     [Fact]
-    public async Task RootOnly_AndLegacyRegistrations_HaveIndependentState() {
+    public async Task RootOnly_AndRequestRegistrations_HaveIndependentState() {
         ServiceCollection services = new();
         services.AddSingleton<TimeProvider>(new FakeTimeProvider());
         var builder = services.AddWiaojRateLimiting()
             .AddPolicy("catalog", p => p.UseTokenBucket(1, Window))
-            .AddPolicy<Marker>(p => p.UseTokenBucket(1, Window))
+            .AddPolicy<Request>(p => p.UseTokenBucket(1, Window))
             .AddPartitionedPolicy<Request>("catalog", p => p.UseTokenBucket(2, Window));
         builder.AddPartitionedPolicy<Request>("second").UseTokenBucket(1, Window);
         using var provider = services.BuildServiceProvider(validateScopes: true);
@@ -39,7 +39,9 @@ public sealed class PartitionedRateLimiterTests {
         Assert.False((await Resolve(provider).TryAcquireAsync(new("B"), 1, Ct)).IsAllowed);
         Assert.True((await Resolve(provider, "second").TryAcquireAsync(new("B"), 1, Ct)).IsAllowed);
         Assert.True((await provider.GetRequiredService<IRateLimiter>().TryAcquireAsync("catalog", "B", 1, Ct)).IsAllowed);
-        Assert.True((await provider.GetRequiredService<IRateLimiter<Marker>>().TryAcquireAsync("B", 1, Ct)).IsAllowed);
+        var result = await provider.GetRequiredService<IRequestLimiter<Request>>().TryAcquireAsync(new("B"), 1, Ct);
+        Assert.True(result.TryGetValue(out IConcurrencyPermit? permit));
+        permit.Dispose();
     }
 
     [Fact]

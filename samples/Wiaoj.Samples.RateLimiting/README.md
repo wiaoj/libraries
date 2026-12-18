@@ -8,7 +8,7 @@ Run the console consumer with local counter storage. No server is required.
 dotnet run --project samples/Wiaoj.Samples.RateLimiting -c Release --no-launch-profile -- --request-policy
 ```
 
-`AddPolicy<Upload>()` registers a default policy resolved with
+`AddPolicy<Upload>(p => p.MaxConcurrency(1))` and `AddPolicy<Upload>().MaxConcurrency(1)` are alternative ways to register the same default policy. Resolve it with
 `GetRequiredService<IRequestLimiter<Upload>>()`. The named overload
 `AddPolicy<Upload>("uploads", ...)` also registers an independent policy.
 Resolve it with `GetRequiredKeyedService<IRequestLimiter<Upload>>("uploads")`.

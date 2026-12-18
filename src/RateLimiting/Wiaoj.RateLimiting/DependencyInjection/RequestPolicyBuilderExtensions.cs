@@ -14,15 +14,22 @@ public static class RequestPolicyBuilderExtensions {
     /// <summary>Starts the unkeyed request policy. Resolve IRequestLimiter&lt;TRequest&gt; directly.</summary>
     public static IRequestPolicyBuilder<TRequest> AddPolicy<TRequest>(this IRateLimitingBuilder builder) where TRequest : notnull {
         RequestPolicyBuilder<TRequest> policy = new();
-        RegisterDefault<TRequest>(builder, _ => policy.Compile());
+        Register<TRequest>(builder, DefaultName<TRequest>(builder), _ => policy.Compile(), keyed: false);
         return policy;
+    }
+
+    /// <summary>Configures and validates the default policy for this request type immediately.</summary>
+    public static IRateLimitingBuilder AddPolicy<TRequest>(this IRateLimitingBuilder builder,
+        Action<IRequestPolicyBuilder<TRequest>> configure) where TRequest : notnull {
+        ArgumentNullException.ThrowIfNull(configure);
+        return Configure(builder, DefaultName<TRequest>(builder), configure, keyed: false);
     }
 
     /// <summary>Configures the unkeyed request policy once from singleton-safe dependencies.</summary>
     public static IRateLimitingBuilder AddPolicy<TRequest>(this IRateLimitingBuilder builder,
         Action<IServiceProvider, IRequestPolicyBuilder<TRequest>> configure) where TRequest : notnull {
         ArgumentNullException.ThrowIfNull(configure);
-        RegisterDefault<TRequest>(builder, provider => Compile(provider, configure));
+        Register<TRequest>(builder, DefaultName<TRequest>(builder), provider => Compile(provider, configure), keyed: false);
         return builder;
     }
 
@@ -40,6 +47,11 @@ public static class RequestPolicyBuilderExtensions {
         Action<IRequestPolicyBuilder<TRequest>> configure) where TRequest : notnull {
         ArgumentNullException.ThrowIfNull(configure);
         Validate(builder, name);
+        return Configure(builder, name, configure, keyed: true);
+    }
+
+    private static IRateLimitingBuilder Configure<TRequest>(IRateLimitingBuilder builder, string name,
+        Action<IRequestPolicyBuilder<TRequest>> configure, bool keyed) where TRequest : notnull {
         RequestPolicyBuilder<TRequest> policy = new();
         // Reserve the shared counter path while user code can re-enter any registration overload.
         var reservation = ServiceDescriptor.KeyedSingleton(name, new PendingRequestPolicy());
@@ -47,7 +59,7 @@ public static class RequestPolicyBuilderExtensions {
         try {
             configure(policy);
             var rules = policy.Compile();
-            Register<TRequest>(builder, name, _ => rules);
+            Register<TRequest>(builder, name, _ => rules, keyed);
         }
         finally {
             builder.Services.Remove(reservation);
@@ -71,16 +83,15 @@ public static class RequestPolicyBuilderExtensions {
         return policy.Compile();
     }
 
-    private static void RegisterDefault<TRequest>(IRateLimitingBuilder builder,
-        Func<IServiceProvider, PartitionRule<TRequest, AdmissionSettings>[]> compile) where TRequest : notnull {
+    private static string DefaultName<TRequest>(IRateLimitingBuilder builder) where TRequest : notnull {
         ArgumentNullException.ThrowIfNull(builder);
-        if(builder.Services.Any(d => !d.IsKeyedService && d.ServiceType == typeof(IRequestLimiter<TRequest>)))
-            throw new InvalidOperationException("A default request policy already exists. Give additional policies a name.");
-
         var type = typeof(TRequest);
         string identity = $"{type.Assembly.GetName().Name}:{type}";
         string name = DefaultPrefix + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
-        Register<TRequest>(builder, name, compile, keyed: false);
+        if(builder.Services.Any(d => (!d.IsKeyedService && d.ServiceType == typeof(IRequestLimiter<TRequest>))
+            || (d.ServiceType == typeof(PendingRequestPolicy) && name.Equals(d.ServiceKey))))
+            throw new InvalidOperationException("A default request policy already exists. Give additional policies a name.");
+        return name;
     }
 
     private sealed class PendingRequestPolicy;
