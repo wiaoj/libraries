@@ -12,8 +12,13 @@ internal class StoreFailurePolicyRateLimiter(
             : new StoreFailurePolicyRateLimiter(store, resolveFailure);
     }
 
-    public ValueTask<RateLimitDecision> TryAcquireAsync(string key, int cost, CancellationToken cancellationToken = default) =>
-        algorithm.TryAcquireWithStoreFallbackAsync(key, cost, resolveFailure, cancellationToken);
+    public async ValueTask<RateLimitDecision> TryAcquireAsync(string key, int cost, CancellationToken cancellationToken = default) {
+        cancellationToken.ThrowIfCancellationRequested();
+        RateLimitDecision decision = await algorithm.TryAcquireWithStoreFallbackAsync(key, cost, resolveFailure, cancellationToken)
+            .ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        return decision;
+    }
 
     private sealed class WithHeadroom(IStoreBackedRateLimitAlgorithm algorithm,
         Func<Exception, RateLimitDecision?> resolveFailure, IRateLimitHeadroom headroom)

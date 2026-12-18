@@ -132,6 +132,58 @@ public sealed class NamedStoreFailureHttpTests {
     }
 
     [Fact]
+    public async Task ConfirmedDebitAfterClientCancellationDoesNotRunTheHandlerOrClassifier() {
+        FaultingStore storage = new(TimeProvider.System);
+        int classifierCalls = 0, handlerCalls = 0;
+        TaskCompletionSource<bool> returned = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        WebApplicationBuilder builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Services.AddWiaojRateLimiting(rate => {
+            rate.ConfigureCounters(c => c.Services.AddSingleton<ICounterStorage>(storage));
+            rate.AddPolicy(Strict, p => p.UseFixedWindow(1, Window)
+                .OnStoreFailure(StoreFailureBehavior.FailClosed, _ => {
+                    Interlocked.Increment(ref classifierCalls);
+                    return true;
+                }));
+            rate.WithAspNetCore(_ => { });
+        });
+        await using var app = builder.Build();
+        app.UseRouting();
+        app.Use(async (context, next) => {
+            try { await next(context); }
+            finally { returned.TrySetResult(true); }
+        });
+        app.UseWiaojRateLimiting();
+        app.MapGet("/strict", () => {
+            Interlocked.Increment(ref handlerCalls);
+            return "handled";
+        }).RequireNamedRateLimit(Strict);
+        await app.StartAsync(Ct);
+        using HttpClient client = new(new SocketsHttpHandler { UseProxy = false }) {
+            BaseAddress = new Uri(Assert.Single(app.Urls))
+        };
+        var gate = new DebitGate();
+        storage.Gate = gate;
+        storage.Arm(Fault.GatedSuccess);
+        using CancellationTokenSource caller = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        Task<HttpResponseMessage> request = client.GetAsync("/strict", caller.Token);
+        try {
+            await gate.Entered.Task.WaitAsync(Ct);
+            await caller.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => request);
+            await gate.ServerCanceled.Task.WaitAsync(Ct);
+        }
+        finally {
+            gate.Release.TrySetResult(true);
+        }
+        await returned.Task.WaitAsync(Ct);
+        Assert.Equal(1, storage.Attempts);
+        Assert.Equal(1, storage.Applied);
+        Assert.Equal(0, classifierCalls);
+        Assert.Equal(0, handlerCalls);
+    }
+
+    [Fact]
     public void NamedStoreFallbackRejectsAnAlgorithmWithoutAnExposedStoreBoundary() {
         ServiceCollection services = new();
         services.AddWiaojRateLimiting(rate => rate.AddPolicy(Strict, p =>
@@ -146,11 +198,18 @@ public sealed class NamedStoreFailureHttpTests {
         return json.RootElement.GetProperty("rejectionReason").GetString();
     }
 
-    private enum Fault { None, BeforeDebit, AfterDebit, Unclassified }
+    private enum Fault { None, BeforeDebit, AfterDebit, Unclassified, GatedSuccess }
+
+    private sealed class DebitGate {
+        internal TaskCompletionSource<bool> Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource<bool> ServerCanceled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource<bool> Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
 
     private sealed class FaultingStore(TimeProvider clock) : ICounterStorage {
         private readonly FakeCounterStorage _store = new(clock);
         private int _fault, _attempts, _applied;
+        internal DebitGate? Gate { get; set; }
         internal int Attempts => Volatile.Read(ref this._attempts);
         internal int Applied => Volatile.Read(ref this._applied);
 
@@ -162,6 +221,13 @@ public sealed class NamedStoreFailureHttpTests {
             Fault fault = (Fault)Interlocked.Exchange(ref this._fault, (int)Fault.None);
             if(fault == Fault.BeforeDebit) throw new TimeoutException("No write dispatched.");
             if(fault == Fault.Unclassified) throw new InvalidOperationException("Fixture configuration failure.");
+            if(fault == Fault.GatedSuccess) {
+                DebitGate gate = this.Gate ?? throw new InvalidOperationException("Expected an armed fixture gate.");
+                using var registration = cancellationToken.Register(() => gate.ServerCanceled.TrySetResult(true));
+                gate.Entered.TrySetResult(true);
+                await gate.Release.Task;
+                cancellationToken = CancellationToken.None;
+            }
             CounterLimitResult result = await this._store.TryIncrementAsync(key, amount, limit, expiry, cancellationToken);
             if(result.IsAllowed) Interlocked.Increment(ref this._applied);
             if(fault == Fault.AfterDebit) throw new TimeoutException("Write applied; response lost.");
