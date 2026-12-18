@@ -1,0 +1,41 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
+
+namespace Wiaoj.RateLimiting;
+
+/// <summary>One owned reservation. Dispose after work stops. Repeated disposal is harmless.</summary>
+public interface IConcurrencyPermit : IDisposable;
+
+/// <summary>Returns an owned permit or a rejection. A default result is an unspecified rejection.</summary>
+[Union]
+public readonly struct ConcurrencyAcquisition : IUnion {
+    private readonly IConcurrencyPermit? _permit;
+    private readonly RateLimitRejection _rejection;
+
+    /// <summary>Transfers ownership of the permit to the recipient.</summary>
+    public ConcurrencyAcquisition(IConcurrencyPermit permit) {
+        ArgumentNullException.ThrowIfNull(permit);
+        this._permit = permit;
+    }
+
+    /// <summary>Reports a refusal without transferring any resource.</summary>
+    public ConcurrencyAcquisition(RateLimitRejection rejection) => this._rejection = rejection;
+
+    /// <summary>Gets the permit or boxed rejection. Prefer typed patterns.</summary>
+    public object Value => this._permit is null ? this._rejection : this._permit;
+
+    /// <summary>Every result has a case.</summary>
+    public bool HasValue => true;
+
+    /// <summary>Extracts the same permit reference from every copy of this result.</summary>
+    public bool TryGetValue([NotNullWhen(true)] out IConcurrencyPermit? permit) {
+        permit = this._permit;
+        return permit is not null;
+    }
+
+    /// <summary>Extracts a rejection without boxing.</summary>
+    public bool TryGetValue(out RateLimitRejection rejection) {
+        rejection = this._rejection;
+        return this._permit is null;
+    }
+}
