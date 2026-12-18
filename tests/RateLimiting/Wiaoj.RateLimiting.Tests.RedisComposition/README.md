@@ -79,13 +79,17 @@ millisecond TTL. The checks compare positive bounds, not identical durations bet
 Independent process-local concurrency permits are exercised by the existing
 mixed-policy test and are not made distributed by Redis.
 
-Redis is stopped deliberately at the end of the parity scenario to verify an
-explicit unavailable decision for the three named algorithms. Pre-cancel is
-injected before dispatch. The existing composition scenario separately models a
-lost acknowledgement after an actual commit, not a real network failure. The
-parity test checks explicit per-key reset and recovery after contention, not a concurrent reset; it does not claim Redis
-reconnection or persistence across a restart. Docker startup/run failures are
-test failures, not passing or skipped provider tests.
+Redis is stopped deliberately to verify an explicit unavailable decision for
+all three named algorithms. The same container is restarted and the original
+two host clients must reconnect within a bounded readiness window. They poll
+only PING (never a quota debit). The first subsequent quota request is sent
+once; the other host then sees its exact stored value and confirmed exhaustion.
+This tests graceful stop/start in the disposable fixture, not durable recovery
+of previously charged keys, a partition or replica failover. Pre-cancel is
+injected before dispatch. The existing composition scenario models a lost
+acknowledgement after actual commit, not a real network failure. Explicit
+per-key reset is post-contention, not a concurrent reset. Docker failures are
+test failures, not passes or skips.
 
 The same providers and hosts also run a typed matrix for each of the three named
 algorithms. A root-only rule charges one shared pool across tenants and hosts
