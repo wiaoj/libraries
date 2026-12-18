@@ -265,8 +265,8 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
         output.WriteLine("Redis two-process typed parity: root time budget, nested tenant/user, independent region sibling and host-local permits.");
 
         string containerId = redis.Id;
-        await redis.StopAsync(ct);
         relay.Partition();
+        await redis.StopAsync(ct);
         (HttpClient Writer, HttpClient Observer, string Key)[] outagePaths = [
             (left, right, "outage-left"),
             (right, left, "outage-right")
