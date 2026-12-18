@@ -58,3 +58,37 @@ Exactly one request must succeed per key. The test then stops Redis and checks
 that `FailClosed` releases the permit and `FailOpen` still evaluates a child
 token bucket. This covers a stopped server with fail-fast client settings.
 It does not simulate a network partition or test reconnection.
+
+
+## Counter-backed provider parity
+
+The same `CounterParityScenario` runs through two independent factories using
+one shipped in-memory storage instance, and through two independent .NET
+processes using one disposable Redis 7.4 container. The Redis fixture prints
+the actual server version. Stored counter readbacks use the immediate strategy.
+
+| Algorithm | Cross-provider contract checked | Authoritative representation |
+|---|---|---|
+| Fixed window | Oversized/canceled attempts do not spend, one full-cost winner, exact debit, denied retry cannot renew the expiry, per-key reset and recovery | Units in the active window |
+| Weighted sliding window | Same matrix at a frozen rollover-aligned instant; the separate 50-pair weighted scenario also seeds the prior bucket | Current bucket units; previous bucket contributes a separate weighted estimate |
+| GCRA | Same matrix, exact full-precision value after a competing CAS, confirmed denial is read-only | Theoretical arrival time as UTC ticks, not a request count |
+
+The algorithm clocks are frozen for determinism. The in-memory backend measures
+expiry with its configured clock; real Redis has its own clock and a
+millisecond TTL. The checks compare positive bounds and non-increasing TTL, not
+identical durations. Losing requests do not overwrite the winning stored value.
+Independent process-local concurrency permits are exercised by the existing
+mixed-policy test and are not made distributed by Redis.
+
+Redis is stopped deliberately at the end of the parity scenario to verify an
+explicit unavailable decision for the three named algorithms. Pre-cancel is
+injected before dispatch. The existing composition scenario separately models a
+lost acknowledgement after an actual commit, not a real network failure. The
+parity test checks explicit per-key reset and recovery; it does not claim Redis
+reconnection or persistence across a restart. Docker startup/run failures are
+test failures, not passing or skipped provider tests.
+
+The matrix covers named algorithm state and key isolation. The existing mixed
+fixed-window scenario covers typed tenant/user isolation and local permits;
+equivalent typed nested/sibling and root-only contracts for all three
+algorithms are still separate work under #590.

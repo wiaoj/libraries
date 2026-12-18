@@ -60,6 +60,7 @@ public sealed class QuotaHost {
         builder.Services.AddSingleton<TimeProvider>(new FrozenClock());
         builder.Services.AddDistributedCounter(counter => counter.UseRedis(connection));
         builder.Services.AddWiaojRateLimiting(limiter => {
+            CounterParityScenario.Register(limiter);
             limiter.AddPolicy(Local, policy => policy.UseTokenBucket(capacity: 2, window: Window));
             limiter.AddPolicy(Shared, policy => policy.UseFixedWindow(limit: 2, window: Window));
             limiter.AddPolicy<Work>(root => {
@@ -117,6 +118,11 @@ public sealed class QuotaHost {
                 return Results.Text("held");
             permit.Dispose();
             return Results.Text("allowed");
+        });
+        app.MapPost("/fixture/provider-parity", async (HttpContext context, CounterParityScenario.Command command) => {
+            if(!HasControl(context) || context.User.FindFirstValue(Tenant) is not string tenant)
+                return Results.NotFound();
+            return Results.Json(await CounterParityScenario.ExecuteAsync(context.RequestServices, tenant, command, context.RequestAborted));
         });
         app.MapPost("/fixture/next-fault/{mode}", (HttpContext context, string mode) => {
             if(!HasControl(context))
