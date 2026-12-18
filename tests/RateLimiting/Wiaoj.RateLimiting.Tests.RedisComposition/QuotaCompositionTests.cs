@@ -9,6 +9,7 @@ using StackExchange.Redis;
 using Testcontainers.Redis;
 using Wiaoj.DistributedCounter;
 using Wiaoj.DistributedCounter.StackExchangeRedis;
+using Wiaoj.DistributedCounter.StackExchangeRedis.Tests.Integration.Fixtures;
 using Xunit;
 
 namespace Wiaoj.RateLimiting.Tests.RedisComposition;
@@ -249,7 +250,8 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
         var serverVersion = await redis.ExecAsync(["redis-server", "--version"], ct);
         Assert.Equal(0, serverVersion.ExitCode);
         output.WriteLine($"Parity backend: {serverVersion.Stdout.Trim()}");
-        int port = redis.GetMappedPublicPort(6379);
+        await using RedisTestRelay relay = new(new IPEndPoint(IPAddress.Loopback, redis.GetMappedPublicPort(6379)));
+        int port = relay.Port;
         await using Child a = Child.Start(output);
         await using Child b = Child.Start(output);
         using HttpClient left = await a.ConnectAsync(port, control, sessions, ct);
@@ -264,6 +266,7 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
 
         string containerId = redis.Id;
         await redis.StopAsync(ct);
+        relay.Partition();
         (HttpClient Writer, HttpClient Observer, string Key)[] outagePaths = [
             (left, right, "outage-left"),
             (right, left, "outage-right")
@@ -278,7 +281,10 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
 
         await redis.StartAsync(ct);
         Assert.Equal(containerId, redis.Id);
-        Assert.Equal(port, redis.GetMappedPublicPort(6379));
+        // Docker can change its ephemeral port on restart. Clients still own their original
+        // connections to the same leased loopback listener; only its upstream endpoint changes.
+        relay.Restore(new IPEndPoint(IPAddress.Loopback, redis.GetMappedPublicPort(6379)));
+        Assert.Equal(port, relay.Port);
         using(var readinessDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct)) {
             readinessDeadline.CancelAfter(TimeSpan.FromSeconds(20));
             await Task.WhenAll(WaitUntilConnected(left, readinessDeadline.Token), WaitUntilConnected(right, readinessDeadline.Token));

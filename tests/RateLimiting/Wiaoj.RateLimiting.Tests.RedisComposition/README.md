@@ -81,7 +81,10 @@ mixed-policy test and are not made distributed by Redis.
 
 Redis is stopped deliberately to verify an explicit unavailable decision for
 all three named algorithms. The same container is restarted and the original
-two host clients must reconnect within a bounded readiness window. They poll
+two host clients must reconnect within a bounded readiness window. An existing
+test-only loopback relay owns their unchanged endpoint while Docker may assign
+the restarted Redis container a different upstream port. The relay does not
+replace either client. They poll
 only PING (never a quota debit). The first subsequent quota request is sent
 once; the other host then sees its exact stored value and confirmed exhaustion.
 This tests graceful stop/start in the disposable fixture, not durable recovery

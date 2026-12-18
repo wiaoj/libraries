@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Compile Include="../../DistributedCounter/Wiaoj.DistributedCounter.StackExchangeRedis.Tests.Integration/Fixtures/RedisTestRelay.cs" Link="Fixtures/RedisTestRelay.cs" />
     <PackageReference Include="xunit.v3" />
     <PackageReference Include="Testcontainers.Redis" />
     <ProjectReference Include="../../../src/RateLimiting/Wiaoj.RateLimiting/Wiaoj.RateLimiting.csproj" />
