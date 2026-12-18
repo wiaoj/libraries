@@ -15,7 +15,7 @@ internal static class AdmissionSample {
                 root.MaxConcurrency(8).UsePolicy("total")
                     .OnStoreFailure(StoreFailureBehavior.FailClosed, ex => ex is TimeoutException);
                 root.PartitionBy(x => x.Tenant, tenant => {
-                    tenant.UsePolicy("tenant");
+                    tenant.MaxConcurrency(2).UsePolicy("tenant");
                     tenant.PartitionBy(x => x.User).UseTokenBucket(1, minute).MaxConcurrency(1);
                 });
             });

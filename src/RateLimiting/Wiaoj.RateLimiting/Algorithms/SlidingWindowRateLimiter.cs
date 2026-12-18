@@ -9,7 +9,7 @@ namespace Wiaoj.RateLimiting;
 /// <summary>
 /// A distributed weighted sliding-window <see cref="IRateLimitAlgorithm"/> approximating a rolling lookback window.
 /// </summary>
-public sealed class SlidingWindowRateLimiter : IRateLimitAlgorithm, IRateLimitHeadroom {
+public sealed class SlidingWindowRateLimiter : IStoreBackedRateLimitAlgorithm, IRateLimitHeadroom {
     private const string AlgorithmName = "SlidingWindowWeighted";
     private readonly IDistributedCounterFactory _counterFactory;
     private readonly string _policyName;
@@ -92,10 +92,15 @@ public sealed class SlidingWindowRateLimiter : IRateLimitAlgorithm, IRateLimitHe
     }
 
     /// <inheritdoc/>
-    public async ValueTask<RateLimitDecision> TryAcquireAsync(
-        string key,
-        int cost,
-        CancellationToken cancellationToken = default) {
+    public ValueTask<RateLimitDecision> TryAcquireAsync(string key, int cost, CancellationToken cancellationToken = default) =>
+        TryAcquireCoreAsync(key, cost, null, cancellationToken);
+
+    ValueTask<RateLimitDecision> IStoreBackedRateLimitAlgorithm.TryAcquireWithStoreFallbackAsync(
+        string key, int cost, Func<Exception, RateLimitDecision?>? onStoreFailure, CancellationToken cancellationToken) =>
+        TryAcquireCoreAsync(key, cost, onStoreFailure, cancellationToken);
+
+    private async ValueTask<RateLimitDecision> TryAcquireCoreAsync(string key, int cost,
+        Func<Exception, RateLimitDecision?>? onStoreFailure, CancellationToken cancellationToken) {
         Preca.ThrowIfNullOrEmpty(key);
         Preca.ThrowIfNegativeOrZero(cost);
 
@@ -119,11 +124,20 @@ public sealed class SlidingWindowRateLimiter : IRateLimitAlgorithm, IRateLimitHe
 
         CounterExpiry expiry = CounterExpiry.From(this._window * 2);
 
-        long previousCount = (await previousCounter.GetValueAsync(cancellationToken).ConfigureAwait(false)).Value;
+        long previousCount;
+        CounterValue currentAfterIncrement;
+        try {
+            previousCount = (await previousCounter.GetValueAsync(cancellationToken).ConfigureAwait(false)).Value;
 
-        CounterValue currentAfterIncrement = await currentCounter
-            .IncrementAsync(cost, expiry, cancellationToken)
-            .ConfigureAwait(false);
+            currentAfterIncrement = await currentCounter
+                .IncrementAsync(cost, expiry, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch(Exception error) when(onStoreFailure is not null && error is not OperationCanceledException) {
+            cancellationToken.ThrowIfCancellationRequested();
+            if(onStoreFailure(error) is { } fallback) return fallback;
+            throw;
+        }
 
         double estimatedTotal = (previousCount * previousWeight) + currentAfterIncrement.Value;
 

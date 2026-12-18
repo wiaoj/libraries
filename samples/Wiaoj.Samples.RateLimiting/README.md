@@ -9,7 +9,7 @@ dotnet run --project samples/Wiaoj.Samples.RateLimiting -c Release --no-launch-p
 ```
 
 `AdmissionSample.cs` combines a root fixed window and concurrent limit, a
-tenant sliding window, and a user token bucket with its own concurrent limit.
+tenant sliding window with two slots per tenant, and a user token bucket with one slot per tenant/user pair.
 While A/1 owns a permit, a second A/1 stops before spending quota. B/1 can
 proceed. Disposing the first permit frees the slot but does not restore tokens.
 

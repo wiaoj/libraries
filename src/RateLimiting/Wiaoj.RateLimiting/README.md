@@ -37,7 +37,7 @@ services.AddWiaojRateLimiting(rate => {
         root.MaxConcurrency(8).UsePolicy("total")
             .OnStoreFailure(StoreFailureBehavior.FailClosed, ex => ex is TimeoutException);
         root.PartitionBy(x => x.Tenant, tenant => {
-            tenant.UsePolicy("tenant");
+            tenant.MaxConcurrency(2).UsePolicy("tenant");
             tenant.PartitionBy(x => x.User).UseTokenBucket(1, minute).MaxConcurrency(1);
         });
     });
@@ -91,6 +91,11 @@ the same names, rule order and selectors share counter quotas only. Local slots
 and inline buckets remain independent per service provider. The sample uses
 in-memory counters. Configure counters once if the application already owns them.
 
+Chaining `MaxConcurrency(8).UsePolicy("total")` configures the same scope.
+`PartitionBy` creates a child. Its callback overload returns the parent, while
+the selector-only overload returns the child for chaining. The example allows
+eight active requests overall, two per tenant and one per tenant/user pair.
+
 Each scope accepts one time rule and one concurrency rule. The tree must contain
 both kinds. A plain callback validates the tree immediately. The fluent and
 `(sp, policy)` overloads finalize on first resolution. Use only singleton-safe
@@ -99,6 +104,11 @@ dependencies in the provider callback. Inline buckets support `maxKeys` and
 
 By default exceptions propagate. Use `OnStoreFailure` on the same scope as
 `UsePolicy` to classify provider exceptions explicitly. Choose a narrow predicate.
+Fixed window, sliding window and GCRA consult the predicate only around counter
+operations before a decision. Rate-limit logging, metrics and rollback errors
+propagate. Custom algorithms and decorators must implement
+`IStoreBackedRateLimitAlgorithm` to participate. Other algorithms propagate
+their own exceptions even with `FailOpen`.
 
 | Behavior | Classified provider exception |
 | --- | --- |

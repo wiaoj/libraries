@@ -21,9 +21,17 @@ public static class AdmissionPolicyBuilderExtensions {
         ArgumentNullException.ThrowIfNull(configure);
         Validate(builder, name);
         AdmissionPolicyBuilder<TRequest> policy = new();
-        configure(policy);
-        var rules = policy.Compile();
-        Register<TRequest>(builder, name, _ => rules);
+        // Reserve the shared counter path while user code can re-enter any registration overload.
+        var reservation = ServiceDescriptor.KeyedSingleton(name, new PendingAdmission());
+        builder.Services.Add(reservation);
+        try {
+            configure(policy);
+            var rules = policy.Compile();
+            Register<TRequest>(builder, name, _ => rules);
+        }
+        finally {
+            builder.Services.Remove(reservation);
+        }
         return builder;
     }
 
@@ -40,12 +48,14 @@ public static class AdmissionPolicyBuilderExtensions {
         return builder;
     }
 
+    private sealed class PendingAdmission;
+
     private static void Validate(IRateLimitingBuilder builder, string name) {
         ArgumentNullException.ThrowIfNull(builder);
         PartitionKey.ValidateName(name);
         // Policy names identify shared counter paths independently of CLR type names.
-        if(builder.Services.Any(d => name.Equals(d.ServiceKey) && d.ServiceType.IsGenericType
-            && d.ServiceType.GetGenericTypeDefinition() == typeof(IAdmissionLimiter<>))) {
+        if(builder.Services.Any(d => name.Equals(d.ServiceKey) && (d.ServiceType == typeof(PendingAdmission)
+            || d.ServiceType.IsGenericType && d.ServiceType.GetGenericTypeDefinition() == typeof(IAdmissionLimiter<>)))) {
             throw new InvalidOperationException("Admission policy names must be unique across request types.");
         }
     }

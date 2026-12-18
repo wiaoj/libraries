@@ -21,7 +21,7 @@ internal sealed class AdmissionLimiter<TRequest> : IAdmissionLimiter<TRequest> w
         for(int index = 0; index < rules.Length; index++) {
             var settings = rules[index].Settings!;
             if(settings.Policy is { } policy) {
-                quotas.Add(new(index, limiter.GetPolicy(policy), null, settings.Failure));
+                quotas.Add(new(index, limiter.GetPolicy(policy), null, CreateFallback(settings.Failure)));
             }
             else if(settings.Bucket is { } bucket) {
                 quotas.Add(new(index, null, new BoundedTokenBuckets(name, bucket, clock), null));
@@ -66,21 +66,23 @@ internal sealed class AdmissionLimiter<TRequest> : IAdmissionLimiter<TRequest> w
         }
     }
 
-    private async ValueTask<RateLimitDecision> ChargeNamedAsync(Quota quota, string key, int cost, CancellationToken token) {
+    private static ValueTask<RateLimitDecision> ChargeNamedAsync(Quota quota, string key, int cost, CancellationToken token) {
         // Conditions inherit the parent digest. Include the static rule index so siblings never share a debit.
         string scopedKey = $"ad1:{quota.Index:X2}:{key}";
-        try {
-            return await quota.Algorithm!.TryAcquireAsync(scopedKey, cost, token).ConfigureAwait(false);
-        }
-        catch(Exception error) when(error is not OperationCanceledException && quota.Failure is { } failure
-            && failure.Behavior != StoreFailureBehavior.Propagate && failure.IsStoreFailure(error)) {
-            token.ThrowIfCancellationRequested();
-            if(failure.Behavior == StoreFailureBehavior.FailClosed) {
+        return quota.Fallback is not null && quota.Algorithm is IStoreBackedRateLimitAlgorithm store
+            ? store.TryAcquireWithStoreFallbackAsync(scopedKey, cost, quota.Fallback, token)
+            : quota.Algorithm!.TryAcquireAsync(scopedKey, cost, token);
+    }
+
+    private Func<Exception, RateLimitDecision?>? CreateFallback(FailureSettings? failure) {
+        if(failure is null || failure.Behavior == StoreFailureBehavior.Propagate) return null;
+        return error => {
+            if(error is OperationCanceledException or OutOfMemoryException || !failure.IsStoreFailure(error)) return null;
+            if(failure.Behavior == StoreFailureBehavior.FailClosed)
                 return RateLimitDecision.Denied(RateLimitRejectionReason.StoreUnavailable);
-            }
             RateLimitingMetrics.RecordStoreFallback(this._name, "classified_failure");
             return RateLimitDecision.Allowed();
-        }
+        };
     }
 
     public int PruneIdle() {
@@ -89,5 +91,5 @@ internal sealed class AdmissionLimiter<TRequest> : IAdmissionLimiter<TRequest> w
         return removed;
     }
 
-    private sealed record Quota(int Index, IRateLimitAlgorithm? Algorithm, BoundedTokenBuckets? Bucket, FailureSettings? Failure);
+    private sealed record Quota(int Index, IRateLimitAlgorithm? Algorithm, BoundedTokenBuckets? Bucket, Func<Exception, RateLimitDecision?>? Fallback);
 }

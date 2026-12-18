@@ -11,7 +11,7 @@ public interface IAdmissionPolicyBuilder<TRequest> where TRequest : notnull {
     /// <summary>Charges a bounded, process-local token bucket at this scope.</summary>
     IAdmissionPolicyBuilder<TRequest> UseTokenBucket(int capacity, TimeSpan window, int maxKeys = 4096);
 
-    /// <summary>Applies an explicit failure choice to classified exceptions from this scope's named policy.</summary>
+    /// <summary>Handles classified counter errors reported by an <see cref="IStoreBackedRateLimitAlgorithm"/> at this scope.</summary>
     IAdmissionPolicyBuilder<TRequest> OnStoreFailure(StoreFailureBehavior behavior, Predicate<Exception> isStoreFailure);
 
     /// <summary>Returns a child scope partitioned by the selected key.</summary>

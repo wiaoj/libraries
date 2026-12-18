@@ -36,6 +36,23 @@ public sealed class AdmissionPolicyTests {
             acquire(key, cost, cancellationToken);
     }
 
+    private sealed class StoreProbe(Func<string, int, CancellationToken, ValueTask<RateLimitDecision>> operation)
+        : IStoreBackedRateLimitAlgorithm {
+        public ValueTask<RateLimitDecision> TryAcquireAsync(string key, int cost, CancellationToken cancellationToken = default) =>
+            operation(key, cost, cancellationToken);
+
+        public async ValueTask<RateLimitDecision> TryAcquireWithStoreFallbackAsync(string key, int cost,
+            Func<Exception, RateLimitDecision?>? onStoreFailure, CancellationToken cancellationToken = default) {
+            try {
+                return await operation(key, cost, cancellationToken);
+            }
+            catch(Exception error) {
+                if(onStoreFailure?.Invoke(error) is { } fallback) return fallback;
+                throw;
+            }
+        }
+    }
+
     private static ServiceProvider Build(FakeTimeProvider clock, Action<IRateLimitingBuilder> configure) {
         ServiceCollection services = new();
         services.AddSingleton<TimeProvider>(clock);
@@ -128,7 +145,7 @@ public sealed class AdmissionPolicyTests {
         int calls = 0;
         Exception? error = new TimeoutException();
         using var provider = Build(new(), rate => {
-            rate.AddPolicy("store", p => p.UseAlgorithm(_ => new Probe((_, _, _) => {
+            rate.AddPolicy("store", p => p.UseAlgorithm(_ => new StoreProbe((_, _, _) => {
                 calls++;
                 if(error is not null) throw error;
                 return ValueTask.FromResult(RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, Minute));
@@ -154,6 +171,116 @@ public sealed class AdmissionPolicyTests {
         await Assert.ThrowsAsync<FormatException>(Attempt);
         error = null;
         Refused(await Attempt(), 0, RateLimitRejectionReason.QuotaExceeded, Minute);
+    }
+
+    [Theory]
+    [InlineData(StoreFailureBehavior.FailOpen)]
+    [InlineData(StoreFailureBehavior.FailClosed)]
+    public async Task DeniedDecisionListenerFailure_NeverInvokesStoreFallback(StoreFailureBehavior behavior) {
+        string name = $"denied-listener-{behavior}";
+        using var provider = Build(new(), rate => {
+            rate.ConfigureCounters(c => c.UseInMemory());
+            rate.AddPolicy(name, p => p.UseFixedWindow(1, Minute));
+            rate.AddAdmissionPolicy<Upload>("uploads", p => p.MaxConcurrency(1).UsePolicy(name)
+                .OnStoreFailure(behavior, ex => ex is TimeoutException));
+        });
+        var limiter = Resolve(provider);
+        Task<ConcurrencyAcquisition> Attempt() => limiter.TryAcquireAsync(new("A"), 1, Ct).AsTask();
+        Grant(await Attempt()).Dispose();
+        TimeoutException diagnostic = new("listener");
+        using(var listener = new MeterListener()) {
+            listener.InstrumentPublished = (instrument, l) => {
+                if(instrument.Meter.Name == "Wiaoj.RateLimiting" && instrument.Name == "rate_limit.decisions")
+                    l.EnableMeasurementEvents(instrument);
+            };
+            listener.SetMeasurementEventCallback<long>((_, _, tags, _) => {
+                bool target = false, denied = false;
+                foreach(var tag in tags) {
+                    target |= tag.Key == "rate_limit.policy" && name.Equals(tag.Value);
+                    denied |= tag.Key == "rate_limit.decision" && tag.Value is "denied";
+                }
+                if(target && denied) throw diagnostic;
+            });
+            listener.Start();
+            Assert.Same(diagnostic, await Assert.ThrowsAsync<TimeoutException>(Attempt));
+        }
+        Refused(await Attempt(), 0, RateLimitRejectionReason.QuotaExceeded, Minute);
+    }
+
+    [Fact]
+    public async Task ArbitraryAlgorithmTimeout_IsNotAStoreFailure() {
+        TimeoutException application = new("application");
+        using var provider = Build(new(), rate => {
+            rate.AddPolicy("custom", p => p.UseAlgorithm(_ => new Probe((_, _, _) => throw application)));
+            rate.AddAdmissionPolicy<Upload>("uploads", p => p.MaxConcurrency(1).UsePolicy("custom")
+                .OnStoreFailure(StoreFailureBehavior.FailOpen, _ => true));
+        });
+        var limiter = Resolve(provider);
+        for(int i = 0; i < 2; i++)
+            Assert.Same(application, await Assert.ThrowsAsync<TimeoutException>(() => limiter.TryAcquireAsync(new("A"), 1, Ct).AsTask()));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ReentrantDuplicate_DoesNotLeavePartialRegistration(bool sameType) {
+        using var provider = Build(new(), rate => {
+            Assert.Throws<InvalidOperationException>(() => rate.AddAdmissionPolicy<Upload>("uploads", outer => {
+                if(sameType) rate.AddAdmissionPolicy<Upload>("uploads").MaxConcurrency(1).UsePolicy("q");
+                else rate.AddAdmissionPolicy<int>("uploads", inner => inner.MaxConcurrency(1).UsePolicy("q"));
+                outer.MaxConcurrency(1).UsePolicy("q");
+            }));
+            rate.AddAdmissionPolicy<Upload>("uploads", p => p.MaxConcurrency(1).UseTokenBucket(1, Minute));
+        });
+        Assert.NotNull(Resolve(provider));
+        Assert.Null(provider.GetKeyedService<IAdmissionLimiter<int>>("uploads"));
+    }
+
+    [Fact]
+    public async Task CounterListenerTimeout_CannotSkipSlidingWindowDebit() {
+        FakeTimeProvider clock = new();
+        FakeCounterStorage storage = new(clock);
+        const string name = "sliding-listener";
+        using var provider = Build(clock, rate => {
+            rate.ConfigureCounters(c => c.Services.AddSingleton<ICounterStorage>(storage));
+            rate.AddPolicy(name, p => p.UseSlidingWindow(1, Minute));
+            rate.AddAdmissionPolicy<Upload>("uploads", p => p.MaxConcurrency(1).UsePolicy(name)
+                .OnStoreFailure(StoreFailureBehavior.FailOpen, _ => true));
+        });
+        using MeterListener listener = new();
+        listener.InstrumentPublished = (instrument, l) => {
+            if(instrument.Meter.Name == "Wiaoj.DistributedCounter" && instrument.Name == "distributed_counter.increments")
+                l.EnableMeasurementEvents(instrument);
+        };
+        int callbacks = 0;
+        listener.SetMeasurementEventCallback<long>((_, _, tags, _) => {
+            foreach(var tag in tags) {
+                if(tag.Key == "name" && tag.Value is string key && key.Contains(name, StringComparison.Ordinal)) {
+                    callbacks++;
+                    throw new TimeoutException("counter listener");
+                }
+            }
+        });
+        listener.Start();
+        var limiter = Resolve(provider);
+        Grant(await limiter.TryAcquireAsync(new("A"), 1, Ct)).Dispose();
+        Assert.Equal(1, callbacks);
+        Assert.Equal(1, storage.AtomicIncrementCallCount);
+        Refused(await limiter.TryAcquireAsync(new("A"), 1, Ct), 0, RateLimitRejectionReason.QuotaExceeded, Minute);
+    }
+
+    [Fact]
+    public async Task SlidingWindowStorageTimeout_UsesConfiguredFallback() {
+        FakeTimeProvider clock = new();
+        FakeCounterStorage storage = new(clock);
+        storage.SimulateAtomicIncrementFailure(new TimeoutException());
+        using var provider = Build(clock, rate => {
+            rate.ConfigureCounters(c => c.Services.AddSingleton<ICounterStorage>(storage));
+            rate.AddPolicy("window", p => p.UseSlidingWindow(1, Minute));
+            rate.AddAdmissionPolicy<Upload>("uploads", p => p.MaxConcurrency(1).UsePolicy("window")
+                .OnStoreFailure(StoreFailureBehavior.FailClosed, ex => ex is TimeoutException));
+        });
+        Refused(await Resolve(provider).TryAcquireAsync(new("A"), 1, Ct), 0, RateLimitRejectionReason.StoreUnavailable);
     }
 
     [Fact]
@@ -287,7 +414,7 @@ public sealed class AdmissionPolicyTests {
         FixedWindowRateLimiter window = new(counters.Factory, "strict", 1, Minute);
         bool loseResponse = true;
         using var provider = Build(clock, rate => {
-            rate.AddPolicy("strict", p => p.UseAlgorithm(_ => new Probe(async (key, cost, ct) => {
+            rate.AddPolicy("strict", p => p.UseAlgorithm(_ => new StoreProbe(async (key, cost, ct) => {
                 RateLimitDecision decision = await window.TryAcquireAsync(key, cost, ct);
                 if(loseResponse) throw new TimeoutException();
                 return decision;
@@ -325,5 +452,37 @@ public sealed class AdmissionPolicyTests {
         using var held = Grant(await limiter.TryAcquireAsync(new("A"), 1, Ct));
         Refused(await limiter.TryAcquireAsync(new("B"), 1, Ct), 1, RateLimitRejectionReason.PartitionLimitReached);
         Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public async Task NestedLimits_EnforceRootTenantAndTenantUserTogether() {
+        FakeTimeProvider clock = new();
+        using var provider = Build(clock, rate => {
+            rate.ConfigureCounters(c => c.UseInMemory());
+            rate.AddPolicy("total", p => p.UseFixedWindow(8, Minute));
+            rate.AddPolicy("tenant", p => p.UseSlidingWindow(2, Minute));
+            rate.AddAdmissionPolicy<Upload>("uploads", root => {
+                root.MaxConcurrency(8).UsePolicy("total");
+                root.PartitionBy(x => x.Tenant, t => {
+                    t.MaxConcurrency(2).UsePolicy("tenant");
+                    t.PartitionBy(x => x.User).MaxConcurrency(1).UseTokenBucket(1, Minute);
+                });
+            });
+        });
+        var limiter = Resolve(provider);
+        for(int round = 0; round < 50; round++) {
+            using var a1 = Grant(await limiter.TryAcquireAsync(new("A", 1), 1, Ct));
+            Refused(await limiter.TryAcquireAsync(new("A", 1), 1, Ct), 2, RateLimitRejectionReason.ConcurrencyLimitReached);
+            using var a2 = Grant(await limiter.TryAcquireAsync(new("A", 2), 1, Ct));
+            Refused(await limiter.TryAcquireAsync(new("A", 3), 1, Ct), 1, RateLimitRejectionReason.ConcurrencyLimitReached);
+            using var b1 = Grant(await limiter.TryAcquireAsync(new("B", 1), 1, Ct));
+            using var b2 = Grant(await limiter.TryAcquireAsync(new("B", 2), 1, Ct));
+            using var c1 = Grant(await limiter.TryAcquireAsync(new("C", 1), 1, Ct));
+            using var c2 = Grant(await limiter.TryAcquireAsync(new("C", 2), 1, Ct));
+            using var d1 = Grant(await limiter.TryAcquireAsync(new("D", 1), 1, Ct));
+            using var d2 = Grant(await limiter.TryAcquireAsync(new("D", 2), 1, Ct));
+            Refused(await limiter.TryAcquireAsync(new("E"), 1, Ct), 0, RateLimitRejectionReason.ConcurrencyLimitReached);
+            clock.Advance(Minute * 3);
+        }
     }
 }

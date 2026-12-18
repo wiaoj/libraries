@@ -175,7 +175,7 @@ exactly-once, crash-recovery, or network-partition guarantee.
 
 ### OpenTelemetry Metrics (`Wiaoj.DistributedCounter`)
 
-- `distributed_counter.increments` (`Counter<long>`): Total increment calls (tags: `distributed_counter.name`, `distributed_counter.strategy`).
+- `distributed_counter.increments` (`Counter<long>`): Total increment calls (tags: `name`, `strategy`). Immediate counters still call storage when an increment listener throws, except for cancellation or out-of-memory exceptions.
 - `distributed_counter.flushes` (`Counter<long>`): Total background flush runs.
 - `distributed_counter.flush_unknown_updates` (`Counter<long>`): Buffered updates withheld from automatic retry because their outcomes are unknown.
 - `distributed_counter.flush_duration` (`Histogram<double>` in `ms`): Batch flush execution duration.
