@@ -65,13 +65,13 @@ public sealed class PolicyRegistrationTests {
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task UseNamedPolicy_ResolvesReusableRuleRegardlessOfRegistrationOrder(bool registerNamedFirst) {
+    public async Task UsePolicy_ResolvesReusableRuleRegardlessOfRegistrationOrder(bool registerNamedFirst) {
         ServiceCollection services = new();
         var rate = services.AddWiaojRateLimiting();
         const string policyName = "uploads";
-        if(registerNamedFirst) rate.AddNamedPolicy(policyName, p => p.UseTokenBucket(1, Minute));
-        rate.AddPolicy<Upload>(p => p.UseNamedPolicy(policyName));
-        if(!registerNamedFirst) rate.AddNamedPolicy(policyName, p => p.UseTokenBucket(1, Minute));
+        if(registerNamedFirst) rate.AddPolicy(policyName, p => p.UseTokenBucket(1, Minute));
+        rate.AddPolicy<Upload>(p => p.UsePolicy(policyName));
+        if(!registerNamedFirst) rate.AddPolicy(policyName, p => p.UseTokenBucket(1, Minute));
         using var provider = services.BuildServiceProvider();
         var limiter = provider.GetRequiredService<IRequestLimiter<Upload>>();
         Upload input = new("A");
@@ -84,9 +84,9 @@ public sealed class PolicyRegistrationTests {
     }
 
     [Fact]
-    public void UseNamedPolicy_ThrowsWhenRuleIsMissing() {
+    public void UsePolicy_ThrowsWhenRuleIsMissing() {
         ServiceCollection services = new();
-        services.AddWiaojRateLimiting().AddPolicy<Upload>(p => p.UseNamedPolicy("absent"));
+        services.AddWiaojRateLimiting().AddPolicy<Upload>(p => p.UsePolicy("absent"));
         using var provider = services.BuildServiceProvider();
         Assert.Throws<KeyNotFoundException>(() => provider.GetRequiredService<IRequestLimiter<Upload>>());
     }

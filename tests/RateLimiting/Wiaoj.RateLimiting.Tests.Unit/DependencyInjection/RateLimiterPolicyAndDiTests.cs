@@ -20,7 +20,7 @@ public sealed class RateLimiterPolicyAndDiTests {
 
             // Act
             services.AddWiaojRateLimiting(limiter => {
-                limiter.AddNamedPolicy("auth", policy => policy.UseFixedWindow(5, TimeSpan.FromMinutes(1)));
+                limiter.AddPolicy("auth", policy => policy.UseFixedWindow(5, TimeSpan.FromMinutes(1)));
                 limiter.AddPolicy<Order>(policy => policy.UseSlidingWindow(10, TimeSpan.FromMinutes(1)));
             });
 
@@ -43,7 +43,7 @@ public sealed class RateLimiterPolicyAndDiTests {
             services.AddDistributedCounter(dc => dc.UseInMemory());
 
             services.AddWiaojRateLimiting(limiter => {
-                limiter.AddNamedPolicy("login", policy => policy.UseFixedWindow(limit: 2, window: TimeSpan.FromMinutes(1)));
+                limiter.AddPolicy("login", policy => policy.UseFixedWindow(limit: 2, window: TimeSpan.FromMinutes(1)));
             });
 
             using ServiceProvider provider = services.BuildServiceProvider();
@@ -121,7 +121,7 @@ public sealed class RateLimiterPolicyAndDiTests {
             services.AddDistributedCounter(dc => dc.UseInMemory());
 
             services.AddWiaojRateLimiting(limiter => {
-                limiter.AddNamedPolicy("explicit_only", policy => policy.UseFixedWindow(5, TimeSpan.FromMinutes(1)));
+                limiter.AddPolicy("explicit_only", policy => policy.UseFixedWindow(5, TimeSpan.FromMinutes(1)));
             });
 
             using ServiceProvider provider = services.BuildServiceProvider();
@@ -142,7 +142,7 @@ public sealed class RateLimiterPolicyAndDiTests {
             services.AddDistributedCounter(dc => dc.UseInMemory());
 
             services.AddWiaojRateLimiting(limiter => {
-                limiter.AddNamedPolicy("protected_endpoint", policy => {
+                limiter.AddPolicy("protected_endpoint", policy => {
                     policy.UseFixedWindow(limit: 1, window: TimeSpan.FromSeconds(30))
                           .WithNegativeCaching()
                           .WithFailOpen();
@@ -172,7 +172,7 @@ public sealed class RateLimiterPolicyAndDiTests {
             ServiceCollection services = new();
             services.AddDistributedCounter(dc => dc.UseInMemory());
             services.AddWiaojRateLimiting(limiter => {
-                limiter.AddNamedPolicy("valid_policy", policy => policy.UseFixedWindow(5, TimeSpan.FromMinutes(1)));
+                limiter.AddPolicy("valid_policy", policy => policy.UseFixedWindow(5, TimeSpan.FromMinutes(1)));
             });
 
             using ServiceProvider provider = services.BuildServiceProvider();

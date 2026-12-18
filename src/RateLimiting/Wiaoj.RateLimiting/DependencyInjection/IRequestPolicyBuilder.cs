@@ -5,8 +5,8 @@ public interface IRequestPolicyBuilder<TRequest> where TRequest : notnull {
     /// <summary>Reserves one local permit per request at this scope, independently of quota cost.</summary>
     IRequestPolicyBuilder<TRequest> MaxConcurrency(int permits, int maxActiveKeys = 4096);
 
-    /// <summary>Charges a named algorithm registered with AddNamedPolicy(string, ...).</summary>
-    IRequestPolicyBuilder<TRequest> UseNamedPolicy(string policyName);
+    /// <summary>Charges a named algorithm registered with AddPolicy(string, ...).</summary>
+    IRequestPolicyBuilder<TRequest> UsePolicy(string policyName);
 
     /// <summary>Charges a fixed window using the configured counter storage.</summary>
     IRequestPolicyBuilder<TRequest> UseFixedWindow(int limit, TimeSpan window);

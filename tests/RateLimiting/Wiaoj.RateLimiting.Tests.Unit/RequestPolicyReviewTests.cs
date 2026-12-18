@@ -67,12 +67,12 @@ public sealed class RequestPolicyReviewTests {
     [InlineData("fail-open")]
     public void UnsupportedFallback_RejectsEffectiveAlgorithmDuringResolution(string kind) {
         using var provider = Build(new FakeCounterStorage(), rate => {
-            rate.AddNamedPolicy("inner", p => {
+            rate.AddPolicy("inner", p => {
                 if(kind == "bucket") p.UseTokenBucket(1, Minute);
                 else if(kind == "cached") p.UseFixedWindow(1, Minute).WithNegativeCaching();
                 else p.UseFixedWindow(1, Minute).WithFailOpen();
             });
-            rate.AddPolicy<string>(p => p.UseNamedPolicy("inner")
+            rate.AddPolicy<string>(p => p.UsePolicy("inner")
                 .OnStoreFailure(StoreFailureBehavior.FailClosed, _ => true));
         });
         var error = Assert.Throws<InvalidOperationException>(() => provider.GetRequiredService<IRequestLimiter<string>>());
@@ -89,8 +89,8 @@ public sealed class RequestPolicyReviewTests {
         const string name = nameof(String);
         FaultStorage storage = new(cas ? "cas" : "read", new TimeoutException());
         using var provider = Build(storage, rate => {
-            rate.AddNamedPolicy("gcra", p => p.UseGcra(1, Minute));
-            rate.AddPolicy<string>(p => p.MaxConcurrency(1).UseNamedPolicy("gcra")
+            rate.AddPolicy("gcra", p => p.UseGcra(1, Minute));
+            rate.AddPolicy<string>(p => p.MaxConcurrency(1).UsePolicy("gcra")
                 .OnStoreFailure(behavior, ex => ex is TimeoutException));
         });
         List<string> events = [];
@@ -121,7 +121,7 @@ public sealed class RequestPolicyReviewTests {
     public async Task DirectStoreFallback_NeverInterceptsOutOfMemory(string operation) {
         OutOfMemoryException fault = new("synthetic failure");
         using var provider = Build(new FaultStorage(operation, fault), rate => {
-            rate.AddNamedPolicy("test", p => {
+            rate.AddPolicy("test", p => {
                 if(operation == "fixed") p.UseFixedWindow(1, Minute);
                 else if(operation == "sliding") p.UseSlidingWindow(1, Minute);
                 else p.UseGcra(1, Minute);

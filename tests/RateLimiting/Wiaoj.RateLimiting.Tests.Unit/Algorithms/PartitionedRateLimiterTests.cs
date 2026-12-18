@@ -29,7 +29,7 @@ public sealed class PartitionedRateLimiterTests {
         ServiceCollection services = new();
         services.AddSingleton<TimeProvider>(new FakeTimeProvider());
         var builder = services.AddWiaojRateLimiting()
-            .AddNamedPolicy("catalog", p => p.UseTokenBucket(1, Window))
+            .AddPolicy("catalog", p => p.UseTokenBucket(1, Window))
             .AddPolicy<Request>(p => p.UseTokenBucket(1, Window))
             .AddPartitionedPolicy<Request>(p => p.UseTokenBucket(2, Window));
         builder.AddPartitionedPolicy<string>().UseTokenBucket(1, Window);

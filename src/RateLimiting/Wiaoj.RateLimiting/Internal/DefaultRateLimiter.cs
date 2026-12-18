@@ -72,7 +72,7 @@ internal sealed class DefaultRateLimiter : IRateLimiter {
                 return factory(this._serviceProvider);
             }
 
-            throw new KeyNotFoundException($"Rate limiting policy '{name}' was not found. Register a named algorithm via AddNamedPolicy(\"{name}\", ...).");
+            throw new KeyNotFoundException($"Rate limiting policy '{name}' was not found. Register a named algorithm via AddPolicy(\"{name}\", ...).");
         });
     }
 }
