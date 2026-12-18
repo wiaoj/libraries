@@ -10,10 +10,27 @@ internal static class CounterParityScenario {
     internal static readonly TimeSpan Window = TimeSpan.FromMinutes(1);
     internal static readonly DateTimeOffset Now = DateTimeOffset.UnixEpoch;
     internal enum Algorithm { Fixed, Weighted, Gcra }
-    internal enum Operation { Acquire, PreCancel, Read, Reset }
-    internal sealed record Command(Algorithm Algorithm, Operation Operation, string Key, int Cost);
+    internal enum Operation { Acquire, PreCancel, Read, Reset, Hold, Release }
+    internal enum Shape { Named, Root, Nested }
+    internal sealed record Command(Algorithm Algorithm, Operation Operation, string Key, int Cost,
+        Shape RuleShape = Shape.Named, int Region = 0);
     internal sealed record Observation(bool? Allowed = null, RateLimitRejectionReason? Reason = null,
-        long? Value = null, TimeSpan? Ttl = null, bool Canceled = false, DateTime? ExpiresAt = null);
+        long? Value = null, TimeSpan? Ttl = null, bool Canceled = false, DateTime? ExpiresAt = null, int? RefusedScope = null);
+
+    internal sealed class PermitSlot : IDisposable {
+        private IConcurrencyPermit? _held;
+
+        internal bool TryHold(IConcurrencyPermit permit) =>
+            Interlocked.CompareExchange(ref this._held, permit, null) is null;
+
+        public void Dispose() => Interlocked.Exchange(ref this._held, null)?.Dispose();
+    }
+
+    private sealed class FixedMode;
+    private sealed class WeightedMode;
+    private sealed class GcraMode;
+    private sealed record RootWork<TMode>;
+    private sealed record NestedWork<TMode>(string Tenant, string User, int Region);
 
     internal sealed class Clock : TimeProvider {
         public override DateTimeOffset GetUtcNow() => Now;
@@ -31,6 +48,111 @@ internal static class CounterParityScenario {
                 policy.OnStoreFailure(StoreFailureBehavior.FailClosed, error => error is TimeoutException or RedisConnectionException);
             });
         }
+    }
+
+    internal static void RegisterTyped(IRateLimitingBuilder rate) {
+        Add<FixedMode>(Algorithm.Fixed);
+        Add<WeightedMode>(Algorithm.Weighted);
+        Add<GcraMode>(Algorithm.Gcra);
+
+        void Add<TMode>(Algorithm algorithm) {
+            string policy = Policy(algorithm);
+            rate.AddPolicy<RootWork<TMode>>(root => root.MaxConcurrency(1).UsePolicy(policy));
+            rate.AddPolicy<NestedWork<TMode>>(root => {
+                root.PartitionBy(x => x.Tenant)
+                    .PartitionBy(x => x.User).MaxConcurrency(1).UsePolicy(policy);
+                root.PartitionBy(x => x.Region).UsePolicy(policy);
+            });
+        }
+    }
+
+    internal static async Task VerifyTypedAsync(Func<int, Command, Task<Observation>> first,
+        Func<int, Command, Task<Observation>> second) {
+        foreach(Algorithm algorithm in Enum.GetValues<Algorithm>()) {
+            Command root = new(algorithm, Operation.Acquire, "root", 1, Shape.Root);
+            AssertAllowed(await first(0, root with { Operation = Operation.Hold }));
+            try {
+                AssertRefused(await first(1, root), RateLimitRejectionReason.ConcurrencyLimitReached, scope: 0);
+                AssertAllowed(await second(1, root with { Cost = 3 }));
+                AssertRefused(await second(0, root), RateLimitRejectionReason.QuotaExceeded, scope: 0);
+            }
+            finally {
+                await first(0, root with { Operation = Operation.Release });
+            }
+            AssertRefused(await first(0, root), RateLimitRejectionReason.QuotaExceeded, scope: 0);
+
+            Command user = new(algorithm, Operation.Acquire, "user", 1, Shape.Nested, Region: 1);
+            AssertAllowed(await first(0, user with { Operation = Operation.Hold }));
+            try {
+                AssertRefused(await first(0, user with { Region = 2 }), RateLimitRejectionReason.ConcurrencyLimitReached, scope: 2);
+                AssertAllowed(await second(0, user with { Cost = 3 }));
+                AssertRefused(await second(0, user), RateLimitRejectionReason.QuotaExceeded, scope: 2);
+            }
+            finally {
+                await first(0, user with { Operation = Operation.Release });
+            }
+            AssertRefused(await first(0, user), RateLimitRejectionReason.QuotaExceeded, scope: 2);
+
+            // The new user's nested debit succeeds before the already exhausted independent region rejects.
+            Command sibling = user with { Key = "new-user" };
+            AssertRefused(await second(0, sibling), RateLimitRejectionReason.QuotaExceeded, scope: 3);
+            AssertRefused(await first(0, sibling with { Region = 2, Cost = 4 }), RateLimitRejectionReason.QuotaExceeded, scope: 2);
+            AssertAllowed(await first(0, sibling with { Region = 2, Cost = 3 }));
+
+            // Same user key, different verified tenant and region: the original nested balance cannot leak.
+            AssertAllowed(await second(1, user with { Region = 3, Cost = 4 }));
+            AssertRefused(await first(1, user with { Region = 4 }), RateLimitRejectionReason.QuotaExceeded, scope: 2);
+        }
+
+        static void AssertAllowed(Observation observation) {
+            Assert.True(observation.Allowed == true);
+            Assert.Null(observation.RefusedScope);
+        }
+
+        static void AssertRefused(Observation observation, RateLimitRejectionReason reason, int scope) {
+            Assert.True(observation.Allowed == false);
+            Assert.Equal(reason, observation.Reason);
+            Assert.Equal(scope, observation.RefusedScope);
+        }
+    }
+
+    internal static async Task<Observation> ExecuteTypedAsync(IServiceProvider services, PermitSlot slot,
+        string tenant, Command command, CancellationToken ct) {
+        if(command.Operation == Operation.Release) {
+            slot.Dispose();
+            return new();
+        }
+        if(command.Operation is not (Operation.Acquire or Operation.Hold))
+            throw new ArgumentOutOfRangeException(nameof(command));
+
+        ConcurrencyAcquisition result = command.Algorithm switch {
+            Algorithm.Fixed => await Acquire<FixedMode>(),
+            Algorithm.Weighted => await Acquire<WeightedMode>(),
+            Algorithm.Gcra => await Acquire<GcraMode>(),
+            _ => throw new ArgumentOutOfRangeException(nameof(command))
+        };
+        if(result.TryGetValue(out RateLimitRejection refusal))
+            return new(Allowed: false, Reason: refusal.Reason, RefusedScope: result.RejectedScope);
+
+        if(!result.TryGetValue(out IConcurrencyPermit? permit))
+            throw new InvalidOperationException("Expected typed admission to return a permit.");
+
+        if(command.Operation == Operation.Hold) {
+            if(!slot.TryHold(permit)) {
+                permit.Dispose();
+                throw new InvalidOperationException("The fixture already owns a held permit.");
+            }
+        }
+        else permit.Dispose();
+        return new(Allowed: true);
+
+        ValueTask<ConcurrencyAcquisition> Acquire<TMode>() => command.RuleShape switch {
+            Shape.Root => services.GetRequiredService<IRequestLimiter<RootWork<TMode>>>()
+                .TryAcquireAsync(new(), command.Cost, ct),
+            Shape.Nested => services.GetRequiredService<IRequestLimiter<NestedWork<TMode>>>()
+                .TryAcquireAsync(new(tenant, command.Key, command.Region), command.Cost, ct),
+            _ => throw new ArgumentOutOfRangeException(nameof(command))
+        };
     }
 
     internal static async Task<Observation> ExecuteAsync(IServiceProvider services, string tenant, Command command, CancellationToken ct,

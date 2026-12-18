@@ -61,6 +61,7 @@ public sealed class QuotaHost {
         builder.Services.AddDistributedCounter(counter => counter.UseRedis(connection));
         builder.Services.AddWiaojRateLimiting(limiter => {
             CounterParityScenario.Register(limiter);
+            CounterParityScenario.RegisterTyped(limiter);
             limiter.AddPolicy(Local, policy => policy.UseTokenBucket(capacity: 2, window: Window));
             limiter.AddPolicy(Shared, policy => policy.UseFixedWindow(limit: 2, window: Window));
             limiter.AddPolicy<Work>(root => {
@@ -119,11 +120,15 @@ public sealed class QuotaHost {
             permit.Dispose();
             return Results.Text("allowed");
         });
+        using CounterParityScenario.PermitSlot parityPermit = new();
         app.MapPost("/fixture/provider-parity", async (HttpContext context, CounterParityScenario.Command command) => {
             if(!HasControl(context) || context.User.FindFirstValue(Tenant) is not string tenant)
                 return Results.NotFound();
-            return Results.Json(await CounterParityScenario.ExecuteAsync(context.RequestServices, tenant, command, context.RequestAborted,
-                (key, token) => connection.GetDatabase().KeyExpireTimeAsync(key.Value).WaitAsync(token)));
+            var result = command.RuleShape == CounterParityScenario.Shape.Named
+                ? await CounterParityScenario.ExecuteAsync(context.RequestServices, tenant, command, context.RequestAborted,
+                    (key, token) => connection.GetDatabase().KeyExpireTimeAsync(key.Value).WaitAsync(token))
+                : await CounterParityScenario.ExecuteTypedAsync(context.RequestServices, parityPermit, tenant, command, context.RequestAborted);
+            return Results.Json(result);
         });
         app.MapPost("/fixture/next-fault/{mode}", (HttpContext context, string mode) => {
             if(!HasControl(context))

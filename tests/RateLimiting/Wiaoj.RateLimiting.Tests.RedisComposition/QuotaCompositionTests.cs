@@ -219,12 +219,20 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
             command => CounterParityScenario.ExecuteAsync(first, "fixture", command, ct),
             command => CounterParityScenario.ExecuteAsync(second, "fixture", command, ct));
         output.WriteLine("In-memory parity: 50 fixed-window and 50 GCRA races, with exact stored values and unchanged frozen-clock TTL.");
+        using CounterParityScenario.PermitSlot firstSlot = new(), secondSlot = new();
+        await CounterParityScenario.VerifyTypedAsync(
+            (tenant, command) => CounterParityScenario.ExecuteTypedAsync(first, firstSlot, $"tenant-{tenant}", command, ct),
+            (tenant, command) => CounterParityScenario.ExecuteTypedAsync(second, secondSlot, $"tenant-{tenant}", command, ct));
+        output.WriteLine("In-memory typed parity: root time budget, nested tenant/user, independent region sibling and host-local permits.");
 
         static ServiceProvider Provider(ICounterStorage storage) {
             ServiceCollection services = new();
             services.AddSingleton<TimeProvider, CounterParityScenario.Clock>();
             services.AddDistributedCounter(c => c.Services.AddSingleton(storage));
-            services.AddWiaojRateLimiting(CounterParityScenario.Register);
+            services.AddWiaojRateLimiting(rate => {
+                CounterParityScenario.Register(rate);
+                CounterParityScenario.RegisterTyped(rate);
+            });
             return services.BuildServiceProvider();
         }
     }
@@ -250,6 +258,9 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
 
         await CounterParityScenario.VerifyAsync(command => Send(left, command), command => Send(right, command), hasAbsoluteExpiry: true);
         output.WriteLine("Redis parity: 50 fixed-window and 50 GCRA races, with exact stored values and unchanged absolute expiry.");
+        await CounterParityScenario.VerifyTypedAsync((tenant, command) => Send(left, command, tenant),
+            (tenant, command) => Send(right, command, tenant));
+        output.WriteLine("Redis two-process typed parity: root time budget, nested tenant/user, independent region sibling and host-local permits.");
 
         await redis.StopAsync(ct);
         foreach(var algorithm in Enum.GetValues<CounterParityScenario.Algorithm>()) {
@@ -260,10 +271,10 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
         await a.StopAsync(ct);
         await b.StopAsync(ct);
 
-        async Task<CounterParityScenario.Observation> Send(HttpClient client, CounterParityScenario.Command command) {
+        async Task<CounterParityScenario.Observation> Send(HttpClient client, CounterParityScenario.Command command, int tenant = 0) {
             using HttpRequestMessage request = new(HttpMethod.Post, "/fixture/provider-parity") { Content = JsonContent.Create(command) };
             request.Headers.Add("X-Fixture-Control", control);
-            request.Headers.TryAddWithoutValidation("Authorization", sessions[0]);
+            request.Headers.TryAddWithoutValidation("Authorization", sessions[tenant]);
             using var response = await client.SendAsync(request, ct);
             response.EnsureSuccessStatusCode();
             return Assert.IsType<CounterParityScenario.Observation>(

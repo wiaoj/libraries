@@ -87,7 +87,16 @@ parity test checks explicit per-key reset and recovery after contention, not a c
 reconnection or persistence across a restart. Docker startup/run failures are
 test failures, not passing or skipped provider tests.
 
-The matrix covers named algorithm state and key isolation. The existing mixed
-fixed-window scenario covers typed tenant/user isolation and local permits;
-equivalent typed nested/sibling and root-only contracts for all three
-algorithms are still separate work under #590.
+The same providers and hosts also run a typed matrix for each of the three named
+algorithms. A root-only rule charges one shared pool across tenants and hosts
+while its occupied concurrency permit blocks only the owning host. A nested
+tenant/user rule and an independent region sibling each own separate quota
+state. The test holds a host-local user permit, proves other-host time admission,
+checks exact refusing scope indices, then verifies that a sibling refusal
+leaves the earlier nested charge intact. The same user in a different verified
+tenant gets its own balance.
+
+The typed matrix checks cross-host identity through observable admissions and
+refusal scopes; the named matrix reads the actual stored counter and TTL.
+The held-permit ordering is deterministic and is not a concurrent release/reset
+race or a claim that Redis distributes the permits.
