@@ -333,6 +333,8 @@ webhooks.UseRateLimitingTiers(context => [
 
 Here `customerIdsByEndpoint` is an application-owned, concurrency-safe lookup populated from trusted subscription records. Do not derive it from the webhook payload or target URL. Only enqueue endpoints with a valid mapping. Return a nonempty list; the middleware does not invent a key or fall back to an unprotected send.
 
+An explicit `CostExceedsCapacity` rejection produces a permanent `RateLimitCostExceedsCapacity` failure before sending. Adjust the configured capacity or delivery cost before replay. Other rate-limit denials retain the existing transient fallback of one second when no positive delay is supplied.
+
 The receiver policy runs first in this example. The first denial skips later acquisitions and sending. The existing retry pipeline uses the denying tier's retry delay and may requeue the job according to the configured policy. On the next attempt, both tiers start again. Acquisitions are ordered, not atomic: quotas spent before a later denial are not refunded. Use a separate policy and key namespace for each grouping. Call `UseRateLimitingTiers` once, instead of `UseRateLimiting`, and register the retry middleware outside it if you want requeues. This limits send attempts; it is not queue fairness or HTTP batching.
 
 ## Observability & OpenTelemetry

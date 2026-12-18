@@ -15,7 +15,8 @@ public sealed class NegativeCacheRateLimiter : IRateLimitAlgorithm {
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<NegativeCacheRateLimiter> _logger;
     private readonly string _algorithmName;
-    private readonly ConcurrentDictionary<string, DateTimeOffset> _denialCache = new(StringComparer.Ordinal);
+    private readonly record struct CachedDenial(long StartedAt, int Cost, RateLimitRejection Rejection);
+    private readonly ConcurrentDictionary<string, CachedDenial> _denialCache = new(StringComparer.Ordinal);
 
     /// <summary>
     /// Initializes a new instance of the <see cref="NegativeCacheRateLimiter"/> class.
@@ -62,23 +63,28 @@ public sealed class NegativeCacheRateLimiter : IRateLimitAlgorithm {
         Preca.ThrowIfNullOrEmpty(key);
         Preca.ThrowIfNegativeOrZero(cost);
 
-        DateTimeOffset now = this._timeProvider.GetUtcNow();
+        cancellationToken.ThrowIfCancellationRequested();
+        long now = this._timeProvider.GetTimestamp();
 
-        if(this._denialCache.TryGetValue(key, out DateTimeOffset blockedUntil)) {
-            if(now < blockedUntil) {
-                TimeSpan retryAfter = blockedUntil - now;
+        if(this._denialCache.TryGetValue(key, out CachedDenial cached)) {
+            TimeSpan elapsed = this._timeProvider.GetElapsedTime(cached.StartedAt, now);
+            TimeSpan delay = cached.Rejection.RetryAfter!.Value;
+            if(elapsed < delay && cost == cached.Cost) {
+                TimeSpan retryAfter = elapsed > TimeSpan.Zero ? delay - elapsed : delay;
                 this._logger.LogNegativeCacheHit(key, this._algorithmName, retryAfter.TotalSeconds);
-                return RateLimitDecision.Denied(retryAfter, remaining: 0);
+                return RateLimitDecision.Denied(cached.Rejection.Reason, retryAfter, cached.Rejection.Remaining);
             }
 
-            this._denialCache.TryRemove(key, out _);
+            if(elapsed >= delay) {
+                this._denialCache.TryRemove(new KeyValuePair<string, CachedDenial>(key, cached));
+            }
         }
 
         RateLimitDecision decision = await this._inner.TryAcquireAsync(key, cost, cancellationToken).ConfigureAwait(false);
 
-        if(!decision.IsAllowed && decision.RetryAfter is { } retryAfterSpan && retryAfterSpan > TimeSpan.Zero) {
-            DateTimeOffset blockTarget = now.Add(retryAfterSpan);
-            this._denialCache[key] = blockTarget;
+        if(decision is RateLimitRejection { RetryAfter: { } estimate } rejection && estimate > TimeSpan.Zero) {
+            // A retry delay can exceed the range of any calendar deadline.
+            this._denialCache[key] = new(now, cost, rejection);
         }
 
         return decision;

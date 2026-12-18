@@ -67,10 +67,17 @@ public sealed class CompositeRateLimiterTests {
         }
 
         [Fact]
+        public async Task DenialWithoutRetryEstimate_PreservesTierDecision() {
+            RateLimitDecision denial = RateLimitDecision.Denied(RateLimitRejectionReason.StoreUnavailable);
+            CompositeRateLimiter limiter = new(new MockRateLimitAlgorithm(denial));
+            Assert.Equal(denial, await limiter.TryAcquireAsync("A", 3, TestContext.Current.CancellationToken));
+        }
+
+        [Fact]
         public async Task WhenAnyTierDenies_ReturnsDeniedWithMaxRetryAfterAndShortCircuits() {
             // Arrange: Tier 1 allows, Tier 2 denies with 30s wait, Tier 3 is never evaluated
             MockRateLimitAlgorithm tier1 = new(RateLimitDecision.Allowed(remaining: 100));
-            MockRateLimitAlgorithm tier2 = new(RateLimitDecision.Denied(retryAfter: TimeSpan.FromSeconds(30), remaining: 0));
+            MockRateLimitAlgorithm tier2 = new(RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, retryAfter: TimeSpan.FromSeconds(30), remaining: 0));
             MockRateLimitAlgorithm tier3 = new(RateLimitDecision.Allowed(remaining: 50));
 
             CompositeRateLimiter composite = new(tier1, tier2, tier3);
@@ -140,7 +147,7 @@ public sealed class CompositeRateLimiterTests {
             for(int i = 0; i < totalTiers; i++) {
                 if(i == 72) // 73rd tier (0-indexed)
                 {
-                    tiers[i] = new MockRateLimitAlgorithm(RateLimitDecision.Denied(TimeSpan.FromSeconds(45), remaining: 0));
+                    tiers[i] = new MockRateLimitAlgorithm(RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, TimeSpan.FromSeconds(45), remaining: 0));
                 }
                 else {
                     tiers[i] = new MockRateLimitAlgorithm(RateLimitDecision.Allowed(remaining: 500));

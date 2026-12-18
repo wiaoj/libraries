@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- https://learn.microsoft.com/dotnet/fundamentals/package-validation/diagnostic-ids -->
+<Suppressions xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Wiaoj.RateLimiting.RateLimitDecision.#ctor(System.Boolean,System.Nullable{System.TimeSpan},System.Nullable{System.Int64})</Target>
+    <Left>lib/net11.0/Wiaoj.RateLimiting.Abstractions.dll</Left>
+    <Right>lib/net11.0/Wiaoj.RateLimiting.Abstractions.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Wiaoj.RateLimiting.RateLimitDecision.Deconstruct(System.Boolean@,System.Nullable{System.TimeSpan}@,System.Nullable{System.Int64}@)</Target>
+    <Left>lib/net11.0/Wiaoj.RateLimiting.Abstractions.dll</Left>
+    <Right>lib/net11.0/Wiaoj.RateLimiting.Abstractions.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Wiaoj.RateLimiting.RateLimitDecision.Denied(System.TimeSpan,System.Int64)</Target>
+    <Left>lib/net11.0/Wiaoj.RateLimiting.Abstractions.dll</Left>
+    <Right>lib/net11.0/Wiaoj.RateLimiting.Abstractions.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Wiaoj.RateLimiting.RateLimitDecision.Denied(System.TimeSpan)</Target>
+    <Left>lib/net11.0/Wiaoj.RateLimiting.Abstractions.dll</Left>
+    <Right>lib/net11.0/Wiaoj.RateLimiting.Abstractions.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Wiaoj.RateLimiting.RateLimitDecision.set_IsAllowed(System.Boolean)</Target>
+    <Left>lib/net11.0/Wiaoj.RateLimiting.Abstractions.dll</Left>
+    <Right>lib/net11.0/Wiaoj.RateLimiting.Abstractions.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Wiaoj.RateLimiting.RateLimitDecision.set_Remaining(System.Nullable{System.Int64})</Target>
+    <Left>lib/net11.0/Wiaoj.RateLimiting.Abstractions.dll</Left>
+    <Right>lib/net11.0/Wiaoj.RateLimiting.Abstractions.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Wiaoj.RateLimiting.RateLimitDecision.set_RetryAfter(System.Nullable{System.TimeSpan})</Target>
+    <Left>lib/net11.0/Wiaoj.RateLimiting.Abstractions.dll</Left>
+    <Right>lib/net11.0/Wiaoj.RateLimiting.Abstractions.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+</Suppressions>

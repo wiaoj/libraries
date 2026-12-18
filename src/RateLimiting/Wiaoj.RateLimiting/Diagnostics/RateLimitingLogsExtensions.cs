@@ -16,9 +16,9 @@ internal static partial class RateLimitingLogsExtensions {
     [LoggerMessage(
         EventId = 1002,
         Level = LogLevel.Warning,
-        Message = "Request denied. Key: '{Key}', Algorithm: {Algorithm}, Cost: {Cost}, RetryAfter: {RetryAfterSeconds:F3}s, Remaining: {Remaining}")]
+        Message = "Request denied. Key: '{Key}', Algorithm: {Algorithm}, Cost: {Cost}, Reason: {Reason}, RetryAfter: {RetryAfterSeconds:F3}s, Remaining: {Remaining}")]
     public static partial void LogAcquireDenied(
-        this ILogger logger, string key, string algorithm, int cost, double? retryAfterSeconds, long? remaining);
+        this ILogger logger, string key, string algorithm, int cost, RateLimitRejectionReason reason, double? retryAfterSeconds, long? remaining);
 
     [LoggerMessage(
         EventId = 1003,

@@ -17,7 +17,7 @@ public sealed class RateLimitStoreGuardTests {
             _ = token.Register(() => stopping.TrySetResult());
             return new(blocked.Task);
         });
-        RecordingAlgorithm other = new(static _ => ValueTask.FromResult(RateLimitDecision.Denied(TimeSpan.FromSeconds(2))));
+        RecordingAlgorithm other = new(static _ => ValueTask.FromResult(RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, TimeSpan.FromSeconds(2))));
         IRateLimitAlgorithm a = guard.Protect(slow, "edge-guard-test-a");
         IRateLimitAlgorithm b = guard.Protect(other, "edge-guard-test-b");
         CancellationToken ct = TestContext.Current.CancellationToken;
@@ -123,7 +123,7 @@ public sealed class RateLimitStoreGuardTests {
             guard.Protect(canceled, "caller").TryAcquireAsync("client", 1, caller.Token).AsTask());
         Assert.Equal(caller.Token, error.CancellationToken);
         Assert.Equal(0, classifierCalls);
-        RecordingAlgorithm healthy = new(static _ => ValueTask.FromResult(RateLimitDecision.Denied(TimeSpan.Zero)));
+        RecordingAlgorithm healthy = new(static _ => ValueTask.FromResult(RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, TimeSpan.Zero)));
         Assert.False((await guard.Protect(healthy, "healthy").TryAcquireAsync("client", 1, TestContext.Current.CancellationToken)).IsAllowed);
     }
 
@@ -144,7 +144,7 @@ public sealed class RateLimitStoreGuardTests {
         TaskCompletionSource<RateLimitDecision> probeReply = new(TaskCreationOptions.RunContinuationsAsynchronously);
         RecordingAlgorithm probe = new(_ => new(probeReply.Task));
         Task<RateLimitDecision> recovering = guard.Protect(probe, "probe").TryAcquireAsync("client", 1, ct).AsTask();
-        RateLimitDecision denial = RateLimitDecision.Denied(TimeSpan.FromSeconds(1));
+        RateLimitDecision denial = RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, TimeSpan.FromSeconds(1));
         RecordingAlgorithm healthy = new(_ => ValueTask.FromResult(denial));
         IRateLimitAlgorithm normal = guard.Protect(healthy, "normal");
 
@@ -188,7 +188,7 @@ public sealed class RateLimitStoreGuardTests {
         }
 
         clock.Advance(Cooldown + Cooldown);
-        RateLimitDecision denial = RateLimitDecision.Denied(TimeSpan.Zero);
+        RateLimitDecision denial = RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, TimeSpan.Zero);
         RecordingAlgorithm recovered = new(_ => ValueTask.FromResult(denial));
         IRateLimitAlgorithm next = guard.Protect(recovered, "recovered");
         for(int i = 0; i < 8; i++) {
@@ -223,7 +223,7 @@ public sealed class RateLimitStoreGuardTests {
         clock.Advance(Cooldown);
         await unstable.TryAcquireAsync("client", 1, ct);
 
-        RecordingAlgorithm healthy = new(static _ => ValueTask.FromResult(RateLimitDecision.Denied(TimeSpan.Zero)));
+        RecordingAlgorithm healthy = new(static _ => ValueTask.FromResult(RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, TimeSpan.Zero)));
         IRateLimitAlgorithm normal = guard.Protect(healthy, "normal");
         clock.Advance(Cooldown - TimeSpan.FromMilliseconds(1));
         Assert.Equal(RateLimitDecision.Allowed(), await normal.TryAcquireAsync("other", 1, ct));

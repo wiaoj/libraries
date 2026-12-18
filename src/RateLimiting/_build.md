@@ -94,7 +94,7 @@ public interface IRateLimitAlgorithm
 ### Karar — sonuç tip güvenli
 
 ```csharp
-public readonly record struct RateLimitDecision(bool IsAllowed, TimeSpan? RetryAfter, long? Remaining = null);
+RateLimitDecision decision = new RateLimitRejection(RateLimitRejectionReason.QuotaExceeded, retryAfter, remaining);
 ```
 
 ### Key üretimi — pluggable

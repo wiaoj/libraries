@@ -46,12 +46,34 @@ public sealed class RateLimitingMiddlewareTests {
     public sealed class TheRejectionAndRfcHeaders {
 
         [Theory]
+        [InlineData(RateLimitRejectionReason.Unspecified, "Rate limit exceeded.")]
+        [InlineData(RateLimitRejectionReason.CostExceedsCapacity, "Request cost exceeds policy capacity.")]
+        public async Task DeniedWithoutEstimate_OmitsRetryAdviceAndPreservesBalance(RateLimitRejectionReason reason, string detail) {
+            MockRateLimiter limiter = new(RateLimitDecision.Denied(reason, remaining: 2));
+            RateLimitingMiddleware middleware = new(static _ => Task.CompletedTask, limiter,
+                new TestOptionsMonitor<RateLimiterAspNetCoreOptions>(new() { EnableIetfHeaders = true }));
+            DefaultHttpContext context = new();
+            context.Response.Body = new MemoryStream();
+            await middleware.InvokeAsync(context);
+            Assert.Equal(429, context.Response.StatusCode);
+            Assert.False(context.Response.Headers.ContainsKey(RateLimitConstants.Headers.RetryAfter));
+            Assert.False(context.Response.Headers.ContainsKey(RateLimitConstants.Headers.RateLimitReset));
+            Assert.Equal("2", context.Response.Headers[RateLimitConstants.Headers.RateLimitRemaining]);
+            context.Response.Body.Position = 0;
+            using var json = await JsonDocument.ParseAsync(context.Response.Body, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.False(json.RootElement.TryGetProperty("retryAfter", out _));
+            Assert.Equal(2, json.RootElement.GetProperty("remaining").GetInt64());
+            Assert.Equal(detail, json.RootElement.GetProperty("detail").GetString());
+            Assert.Equal(reason.ToString(), json.RootElement.GetProperty("rejectionReason").GetString());
+        }
+
+        [Theory]
         [InlineData(32_000_000, "4", 4)]
         [InlineData(0, "0", 0)]
         [InlineData(long.MaxValue, "2147483647", int.MaxValue)]
         public async Task InvokeAsync_WhenRequestDenied_Emits429WithRfcHeadersAndProblemDetailsJson(
             long ticks, string expectedHeader, int expectedBodySeconds) {
-            MockRateLimiter limiter = new(RateLimitDecision.Denied(TimeSpan.FromTicks(ticks), remaining: 0));
+            MockRateLimiter limiter = new(RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, TimeSpan.FromTicks(ticks), remaining: 0));
 
             RateLimiterAspNetCoreOptions options = new() {
                 EnableIetfHeaders = true
@@ -94,7 +116,7 @@ public sealed class RateLimitingMiddlewareTests {
         [Fact]
         public async Task InvokeAsync_WithCustomStatusCode_EmitsConfiguredStatusCode() {
             // Arrange
-            MockRateLimiter limiter = new(RateLimitDecision.Denied(TimeSpan.FromSeconds(10)));
+            MockRateLimiter limiter = new(RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, TimeSpan.FromSeconds(10)));
             RateLimiterAspNetCoreOptions options = new() {
                 StatusCode = StatusCodes.Status503ServiceUnavailable
             };
@@ -117,7 +139,7 @@ public sealed class RateLimitingMiddlewareTests {
         [Fact]
         public async Task InvokeAsync_WithProblemDetailsCustomizer_EnrichesJsonPayload() {
             // Arrange
-            MockRateLimiter limiter = new(RateLimitDecision.Denied(TimeSpan.FromSeconds(10)));
+            MockRateLimiter limiter = new(RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, TimeSpan.FromSeconds(10)));
             RateLimiterAspNetCoreOptions options = new() {
                 ProblemDetailsCustomizer = (problem, _, _) => {
                     problem.Extensions["securityViolation"] = true;
@@ -154,7 +176,7 @@ public sealed class RateLimitingMiddlewareTests {
         public async Task InvokeAsync_WithCustomOnRejectedAsync_ExecutesCallbackAndBypassesProblemDetails() {
             // Arrange
             bool customCallbackExecuted = false;
-            MockRateLimiter limiter = new(RateLimitDecision.Denied(TimeSpan.FromSeconds(10)));
+            MockRateLimiter limiter = new(RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, TimeSpan.FromSeconds(10)));
             RateLimiterAspNetCoreOptions options = new() {
                 OnRejectedAsync = (ctx, _) => {
                     customCallbackExecuted = true;
@@ -190,7 +212,7 @@ public sealed class RateLimitingMiddlewareTests {
         [Fact]
         public async Task InvokeAsync_WhenEndpointHasDisableRateLimiting_BypassesLimiterEntirely() {
             // Arrange
-            MockRateLimiter limiter = new(RateLimitDecision.Denied(TimeSpan.FromMinutes(1)));
+            MockRateLimiter limiter = new(RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, TimeSpan.FromMinutes(1)));
             RateLimiterAspNetCoreOptions options = new();
 
             RateLimitingMiddleware middleware = new(
@@ -353,7 +375,7 @@ public sealed class RateLimitingMiddlewareTests {
         public ValueTask<RateLimitDecision> TryAcquireAsync(
             string policyName, string key, int cost = 1, CancellationToken cancellationToken = default) {
             this.Calls.Add((policyName, key, cost));
-            return ValueTask.FromResult(denyFirst ? RateLimitDecision.Denied(TimeSpan.FromSeconds(3)) : RateLimitDecision.Allowed());
+            return ValueTask.FromResult(denyFirst ? RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, TimeSpan.FromSeconds(3)) : RateLimitDecision.Allowed());
         }
 
         public IRateLimitAlgorithm GetPolicy(string policyName) => throw new NotSupportedException();

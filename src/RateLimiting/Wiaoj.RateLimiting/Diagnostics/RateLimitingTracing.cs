@@ -28,6 +28,7 @@ internal static class RateLimitingTracing {
         public const string Cost = "rate_limit.cost";
         public const string Decision = "rate_limit.decision";
         public const string Remaining = "rate_limit.remaining";
+        public const string RejectionReason = "rate_limit.rejection_reason";
         public const string RetryAfterMs = "rate_limit.retry_after_ms";
     }
 
@@ -69,6 +70,9 @@ internal static class RateLimitingTracing {
         activity.SetTag(Tags.Decision, decision.IsAllowed ? Decisions.Allowed : Decisions.Denied);
         activity.SetTag(Tags.Remaining, decision.Remaining);
 
+        if(!decision.IsAllowed) {
+            activity.SetTag(Tags.RejectionReason, decision.RejectionReason.ToString());
+        }
         if(!decision.IsAllowed && decision.RetryAfter.HasValue) {
             activity.SetTag(Tags.RetryAfterMs, (long)decision.RetryAfter.Value.TotalMilliseconds);
         }

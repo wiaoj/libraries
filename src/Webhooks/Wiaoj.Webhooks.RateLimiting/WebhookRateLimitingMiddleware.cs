@@ -52,6 +52,12 @@ internal sealed class WebhookRateLimitingMiddleware : IWebhookMiddleware {
                 : await this._rateLimiter.TryAcquireAsync(key, cost, cancellationToken).ConfigureAwait(false);
         }
 
+        if(decision is RateLimitRejection { Reason: RateLimitRejectionReason.CostExceedsCapacity }) {
+            context.SetResult(WebhookDeliveryResult.Permanent("Delivery cost exceeds rate limit capacity.",
+                PermanentFailureReason.RateLimitCostExceedsCapacity));
+            return;
+        }
+
         if(!decision.IsAllowed) {
             TimeSpan retryAfter = decision.RetryAfter.ToPositiveOrDefault(1.Seconds());
 

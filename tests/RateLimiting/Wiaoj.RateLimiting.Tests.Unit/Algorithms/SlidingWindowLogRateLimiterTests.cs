@@ -129,9 +129,11 @@ public sealed class SlidingWindowLogRateLimiterTests {
             // Act 1: Request with cost of 6 exceeds max limit (6 > 5) -> Must be denied
             RateLimitDecision decision = await limiter.TryAcquireAsync("user_overflow", cost: 6, ct);
 
-            // Assert 1: Denied with 0 remaining capacity
+            // Assert 1: Denied without reading the log
+            Assert.Null(decision.RetryAfter);
             Assert.False(decision.IsAllowed);
-            Assert.Equal(0, decision.Remaining);
+            Assert.Equal(RateLimitRejectionReason.CostExceedsCapacity, decision.RejectionReason);
+            Assert.Null(decision.Remaining);
 
             // Act & Assert 2: Verify log was not mutated by the rejected request
             // If the cost of 6 had leaked into the log, this request of cost 5 would fail.

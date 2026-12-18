@@ -80,6 +80,12 @@ public sealed class FixedWindowRateLimiter : IRateLimitAlgorithm {
 
         cancellationToken.ThrowIfCancellationRequested();
 
+        if(cost > this._limit) {
+            RateLimitDecision oversized = RateLimitDecision.Denied(RateLimitRejectionReason.CostExceedsCapacity);
+            RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, oversized, this._policyName);
+            return oversized;
+        }
+
         IDistributedCounter counter = this._counterFactory.Create(this._policyName, key);
 
         CounterLimitResult result = await counter
@@ -93,7 +99,7 @@ public sealed class FixedWindowRateLimiter : IRateLimitAlgorithm {
         }
 
         TimeSpan retryAfter = result.Ttl is { } ttl && ttl > TimeSpan.Zero ? ttl : this._window;
-        RateLimitDecision deniedDecision = RateLimitDecision.Denied(retryAfter, result.Remaining);
+        RateLimitDecision deniedDecision = RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, retryAfter, result.Remaining);
         RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, deniedDecision, this._policyName);
 
         return deniedDecision;

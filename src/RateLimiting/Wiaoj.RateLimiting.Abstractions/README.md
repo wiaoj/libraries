@@ -16,19 +16,41 @@ dotnet add package Wiaoj.RateLimiting.Abstractions
 
 ## Core Types and Contracts
 
-### 1. `RateLimitDecision` (`readonly record struct`)
+### 1. `RateLimitDecision`
 
-Represents the immutable result of a rate limit check:
+Match the C# 15 union directly. A `RateLimitAdmission` carries an optional remaining balance.
+A `RateLimitRejection` carries a reason, an optional retry estimate and an optional balance.
+A missing delay conveys no cause. An unknown balance is distinct from zero.
 
-- `IsAllowed` (`bool`): Indicates whether the request is allowed to proceed.
-- `RetryAfter` (`TimeSpan?`): The mandatory backoff duration before retrying if the request was denied.
-- `Remaining` (`long?`): The remaining capacity or token units for the key.
+```csharp
+RateLimitDecision decision = new RateLimitRejection(
+    RateLimitRejectionReason.CostExceedsCapacity, remaining: 2);
 
-#### Static Factory Methods:
-- `RateLimitDecision.Allowed()`: Permitted with unknown remaining quota.
-- `RateLimitDecision.Allowed(long remaining)`: Permitted with explicit remaining units. Throws `ArgumentOutOfRangeException` if `remaining < 0`.
-- `RateLimitDecision.Denied(TimeSpan retryAfter)`: Denied with retry duration, sets remaining to 0. Throws `ArgumentOutOfRangeException` if `retryAfter < TimeSpan.Zero`.
-- `RateLimitDecision.Denied(TimeSpan retryAfter, long remaining)`: Denied with retry duration and remaining units. Throws `ArgumentOutOfRangeException` if `retryAfter < TimeSpan.Zero` or `remaining < 0`.
+string message = decision switch {
+    RateLimitAdmission => "Accepted",
+    RateLimitRejection { Reason: RateLimitRejectionReason.CostExceedsCapacity } => "Reduce the cost",
+    RateLimitRejection { RetryAfter: { } delay } => $"Retry after {delay}",
+    _ => "No retry estimate"
+};
+```
+
+`IsAllowed`, `Remaining`, `RetryAfter` and `RejectionReason` are read-only shortcuts.
+A default decision safely rejects with `Unspecified`. Use typed patterns to avoid boxing the case through `Value`.
+
+#### Migrating from the positional decision
+
+This is a source and binary breaking change. Rebuild consumers and upgrade dependent packages together.
+
+| Previous usage | Replacement |
+| --- | --- |
+| `new RateLimitDecision(true, null, 5)` | `RateLimitDecision.Allowed(5)` or assign `new RateLimitAdmission(5)` |
+| `RateLimitDecision.Denied(delay)` | `RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, delay, remaining: 0)` to retain a zero balance |
+| `new RateLimitDecision(false, null, null)` | `RateLimitDecision.Denied(RateLimitRejectionReason.Unspecified)` |
+| Positional deconstruction | Match the case or read the individual properties |
+| Updating a decision with `with` | Construct a validated case with the desired values |
+
+Use the actual reason when known. Omitting `remaining` now means unknown. An oversized cost cannot carry retry advice.
+The System.Text.Json converter keeps the flat decision shape, honors naming and enum options and reads legacy three-field payloads. A legacy rejection maps to `Unspecified`.
 
 ---
 

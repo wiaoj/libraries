@@ -1,0 +1,67 @@
+using System.Diagnostics;
+using Wiaoj.RateLimiting;
+
+// Single-threaded smoke measurements. Freeze time to keep the admission mix stable.
+internal static class PartitionMeasurements {
+    private readonly record struct Request(int Tenant, int User, int Device);
+    private sealed class Clock : TimeProvider {
+        public long Now { get; set; }
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => Now;
+    }
+
+    private static readonly TimeSpan Window = TimeSpan.FromMinutes(1);
+
+    public static async Task RunAsync() {
+        Clock clock = new();
+        ServiceCollection services = new();
+        services.AddSingleton<TimeProvider>(clock);
+        var builder = services.AddWiaojRateLimiting();
+        for(int depth = 0; depth <= 3; depth++) {
+            var scope = builder.AddPartitionedPolicy<Request>($"depth-{depth}").UseTokenBucket(int.MaxValue, Window);
+            for(int i = 0; i < depth; i++) {
+                scope = scope.PartitionBy(x => x.Tenant).UseTokenBucket(int.MaxValue, Window);
+            }
+        }
+        builder.AddPartitionedPolicy<Request>("fanout")
+            .PartitionBy(x => x.Tenant).UseTokenBucket(int.MaxValue, Window, 16)
+            .PartitionBy(x => x.User).UseTokenBucket(int.MaxValue, Window, 512)
+            .PartitionBy(x => x.Device).UseTokenBucket(1, Window, 4096);
+        using ServiceProvider provider = services.BuildServiceProvider();
+        for(int depth = 0; depth <= 3; depth++) {
+            var limiter = provider.GetRequiredKeyedService<IPartitionedRateLimiter<Request>>($"depth-{depth}");
+            const int count = 100_000;
+            for(int i = 0; i < 20_000; i++) {
+                await limiter.TryAcquireAsync(default);
+            }
+            long baseline = GC.GetAllocatedBytesForCurrentThread();
+            long start = Stopwatch.GetTimestamp();
+            for(int i = 0; i < count; i++) {
+                await limiter.TryAcquireAsync(default);
+            }
+            double ns = Stopwatch.GetElapsedTime(start).TotalNanoseconds / count;
+            double allocated = (GC.GetAllocatedBytesForCurrentThread() - baseline) / (double)count;
+            Console.WriteLine($"depth {depth}: {ns:F0} ns/op, {allocated:F0} B/op");
+        }
+
+        var fanout = provider.GetRequiredKeyedService<IPartitionedRateLimiter<Request>>("fanout");
+        long idle = GC.GetTotalMemory(true);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        int allowed = 0;
+        for(int i = 0; i < 32_768; i++) {
+            if((await fanout.TryAcquireAsync(new(i % 16, i % 512, i))).IsAllowed) {
+                allowed++;
+            }
+        }
+        long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        long live = GC.GetTotalMemory(true) - idle;
+        clock.Now += Window.Ticks;
+        long cleanup = Stopwatch.GetTimestamp();
+        int removed = fanout.PruneIdle();
+        TimeSpan elapsed = Stopwatch.GetElapsedTime(cleanup);
+        long retained = GC.GetTotalMemory(true) - idle;
+        Console.WriteLine($"allowed {allowed}, allocated {bytes} B, live {live} B, retained {retained} B");
+        Console.WriteLine($"pruned {removed} in {elapsed.TotalMilliseconds:F3} ms");
+        GC.KeepAlive(fanout);
+    }
+}

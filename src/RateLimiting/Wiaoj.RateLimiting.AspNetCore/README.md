@@ -214,5 +214,8 @@ deciding tier, not an aggregate. Configure routing/identity rules in the host.
 The built-in rejection is RFC 9457 Problem Details (`application/problem+json`)
 and is not cacheable. Keep default 429 and use `ProblemDetailsCustomizer`
 to add public metadata; `Retry-After` is written when the decision supplies a
-delay. An explicitly configured `OnRejectedAsync` replaces the response
+delay. The default body includes a string `rejectionReason`. When no delay is
+available, the middleware omits `Retry-After`, `RateLimit-Reset` and the JSON
+`retryAfter` field. A known remaining balance is still reported.
+An explicitly configured `OnRejectedAsync` replaces the response
 body, so the application's handler owns its format.

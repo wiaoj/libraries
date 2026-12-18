@@ -48,21 +48,14 @@ public sealed class CompositeRateLimiter : IRateLimitAlgorithm {
         cancellationToken.ThrowIfCancellationRequested();
 
         long minRemaining = long.MaxValue;
-        TimeSpan maxRetryAfter = TimeSpan.Zero;
 
         for(int i = 0; i < this._algorithms.Count; i++) {
             IRateLimitAlgorithm algorithm = this._algorithms[i];
             RateLimitDecision decision = await algorithm.TryAcquireAsync(key, cost, cancellationToken).ConfigureAwait(false);
 
             if(!decision.IsAllowed) {
-                TimeSpan retryAfter = decision.RetryAfter ?? TimeSpan.Zero;
-                if(retryAfter > maxRetryAfter) {
-                    maxRetryAfter = retryAfter;
-                }
-
-                RateLimitDecision deniedDecision = RateLimitDecision.Denied(maxRetryAfter, decision.Remaining ?? 0);
-                RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, deniedDecision);
-                return deniedDecision;
+                RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, decision);
+                return decision;
             }
 
             if(decision.Remaining.HasValue && decision.Remaining.Value < minRemaining) {

@@ -120,6 +120,18 @@ public sealed class TokenBucketRateLimiterTests {
         }
 
         [Fact]
+        public async Task OversizedCost_ReportsCurrentTokensWithoutRetryOrDebit() {
+            FakeTimeProvider clock = new();
+            TokenBucketRateLimiter limiter = new(2, TimeSpan.FromMinutes(1), clock);
+            CancellationToken ct = TestContext.Current.CancellationToken;
+            Assert.True((await limiter.TryAcquireAsync("A", 2, ct)).IsAllowed);
+            Assert.Equal(RateLimitDecision.Denied(RateLimitRejectionReason.CostExceedsCapacity, remaining: 0), await limiter.TryAcquireAsync("A", 3, ct));
+            clock.Advance(TimeSpan.FromSeconds(30));
+            Assert.Equal(RateLimitDecision.Denied(RateLimitRejectionReason.CostExceedsCapacity, remaining: 1), await limiter.TryAcquireAsync("A", 3, ct));
+            Assert.True((await limiter.TryAcquireAsync("A", 1, ct)).IsAllowed);
+        }
+
+        [Fact]
         public async Task RequestCostGreaterThanCapacity_IsDeniedImmediately() {
             // Arrange: Max capacity is 5
             TokenBucketRateLimiter limiter = new(capacity: 5, window: TimeSpan.FromSeconds(5));
@@ -166,6 +178,29 @@ public sealed class TokenBucketRateLimiterTests {
     }
 
     public sealed class TheCancellationBehavior {
+
+        [Fact]
+        public async Task CancellationBeforeWrite_DoesNotInventQuotaOrRetryAdvice() {
+            foreach(bool queued in new[] { false, true }) {
+                using CancellationTokenSource cts = new();
+                TimeProvider clock = new CancelOnTimestamp(cts);
+                IRateLimitAlgorithm limiter = queued
+                    ? new LeakyBucketQueueRateLimiter(1, TimeSpan.FromMinutes(1), clock)
+                    : new TokenBucketRateLimiter(1, TimeSpan.FromMinutes(1), clock);
+                var result = await limiter.TryAcquireAsync("key", 1, cts.Token);
+                Assert.False(result.IsAllowed);
+                Assert.Equal(RateLimitRejectionReason.AcquisitionCanceled, result.RejectionReason);
+                Assert.Null(result.RetryAfter);
+                Assert.Null(result.Remaining);
+            }
+        }
+
+        private sealed class CancelOnTimestamp(CancellationTokenSource source) : TimeProvider {
+            public override long GetTimestamp() {
+                source.Cancel();
+                return base.GetTimestamp();
+            }
+        }
 
         [Fact]
         public async Task GivenAlreadyCancelledToken_ThrowsOperationCanceledException() {

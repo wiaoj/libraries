@@ -129,12 +129,16 @@ internal sealed class RateLimitingMiddleware {
             Type = RateLimitConstants.Uris.Rfc6585,
             Title = "Too Many Requests",
             Status = options.StatusCode,
-            Detail = retryAfterSeconds.HasValue
-                ? $"Rate limit exceeded. Quota will be available in {retryAfterSeconds.Value} seconds."
-                : "Rate limit exceeded. Please retry later.",
+            Detail = decision.RejectionReason switch {
+                RateLimitRejectionReason.CostExceedsCapacity => "Request cost exceeds policy capacity.",
+                RateLimitRejectionReason.StoreUnavailable => "Rate limit storage is unavailable.",
+                _ when retryAfterSeconds.HasValue => $"Rate limit exceeded. Retry after {retryAfterSeconds.Value} seconds.",
+                _ => "Rate limit exceeded."
+            },
             Instance = context.Request.Path
         };
 
+        problemDetails.Extensions["rejectionReason"] = decision.RejectionReason.ToString();
         if(retryAfterSeconds.HasValue) {
             problemDetails.Extensions["retryAfter"] = retryAfterSeconds.Value;
         }

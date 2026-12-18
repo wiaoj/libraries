@@ -37,13 +37,24 @@ internal static class RateLimitingMetrics {
         unit: "{decision}",
         description: "Rate limit decisions allowed without a confirmed counter result.");
 
+    private static readonly Counter<long> PartitionEvents = Meter.CreateCounter<long>("rate_limit.partition.events");
+
+    public static void RecordPartitions(string policy, int removed, bool saturated) {
+        if(removed > 0) {
+            PartitionEvents.Add(removed, new("rate_limit.policy", policy), new("rate_limit.outcome", "pruned"));
+        }
+        if(saturated) {
+            PartitionEvents.Add(1, new("rate_limit.policy", policy), new("rate_limit.outcome", "saturated"));
+        }
+    }
+
     public static void RecordStoreFallback(string policy, string reason) {
         if(StoreFallbackCounter.Enabled) {
             StoreFallbackCounter.Add(1, new("rate_limit.policy", policy), new("rate_limit.failure", reason));
         }
     }
 
-    public static void RecordDecision(string policy, string algorithm, bool isAllowed, int cost) {
+    public static void RecordDecision(string policy, string algorithm, in RateLimitDecision decision, int cost) {
         if(!DecisionsCounter.Enabled && !CostCounter.Enabled) {
             return;
         }
@@ -51,12 +62,15 @@ internal static class RateLimitingMetrics {
         TagList tags = new() {
             { "rate_limit.policy", policy },
             { "rate_limit.algorithm", algorithm },
-            { "rate_limit.decision", isAllowed ? "allowed" : "denied" }
+            { "rate_limit.decision", decision.IsAllowed ? "allowed" : "denied" }
         };
 
+        if(!decision.IsAllowed) {
+            tags.Add("rate_limit.rejection_reason", decision.RejectionReason.ToString());
+        }
         DecisionsCounter.Add(1, tags);
 
-        if(isAllowed && CostCounter.Enabled) {
+        if(decision.IsAllowed && CostCounter.Enabled) {
             TagList costTags = new() {
                 { "rate_limit.policy", policy },
                 { "rate_limit.algorithm", algorithm }

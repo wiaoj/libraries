@@ -80,6 +80,13 @@ public sealed class SlidingWindowLogRateLimiter : IRateLimitAlgorithm {
         CancellationToken cancellationToken = default) {
         Preca.ThrowIfNullOrEmpty(key);
         Preca.ThrowIfNegativeOrZero(cost);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if(cost > this._limit) {
+            RateLimitDecision oversized = RateLimitDecision.Denied(RateLimitRejectionReason.CostExceedsCapacity);
+            RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, oversized);
+            return ValueTask.FromResult(oversized);
+        }
 
         MonotonicTimestamp now;
         (bool allowed, long totalCost, MonotonicTimestamp? oldestExisting) result;
@@ -100,7 +107,7 @@ public sealed class SlidingWindowLogRateLimiter : IRateLimitAlgorithm {
                 retryAfter = TimeSpan.Zero;
             }
 
-            RateLimitDecision deniedDecision = RateLimitDecision.Denied(retryAfter, remaining: 0);
+            RateLimitDecision deniedDecision = RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, retryAfter, remaining: 0);
             RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, deniedDecision);
             return ValueTask.FromResult(deniedDecision);
         }

@@ -104,6 +104,7 @@ public sealed class RateLimitingTracingTests {
 
         Activity span = Assert.Single(collector.Activities, a => Tag(a, "rate_limit.decision") == "denied");
 
+        Assert.Equal("QuotaExceeded", Tag(span, "rate_limit.rejection_reason"));
         // Exceeding a quota is the limiter working as designed, not a failed operation.
         Assert.Equal(ActivityStatusCode.Unset, span.Status);
     }

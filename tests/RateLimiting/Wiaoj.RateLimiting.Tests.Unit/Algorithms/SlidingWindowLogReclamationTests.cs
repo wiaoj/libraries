@@ -6,7 +6,7 @@ public sealed class SlidingWindowLogReclamationTests {
     private static readonly TimeSpan Window = TimeSpan.FromSeconds(10);
 
     [Fact]
-    public async Task Maintenance_reclaims_quiet_and_denied_only_keys_but_not_active_weight() {
+    public async Task Oversized_requests_create_no_logs_and_maintenance_preserves_active_weight() {
         CancellationToken ct = TestContext.Current.CancellationToken;
         FakeTimeProvider clock = new();
         SlidingWindowLogRateLimiter limiter = new(3, Window, clock);
@@ -15,7 +15,7 @@ public sealed class SlidingWindowLogReclamationTests {
             Assert.True((await limiter.TryAcquireAsync($"idle-{index}", 1, ct)).IsAllowed);
             Assert.False((await limiter.TryAcquireAsync($"denied-{index}", 4, ct)).IsAllowed);
         }
-        Assert.Equal(320, limiter.TrackedKeyCount);
+        Assert.Equal(160, limiter.TrackedKeyCount);
 
         clock.Advance(TimeSpan.FromSeconds(9));
         Assert.True((await limiter.TryAcquireAsync("active", 3, ct)).IsAllowed);
@@ -56,9 +56,8 @@ public sealed class SlidingWindowLogReclamationTests {
         for(int iteration = 0; iteration < 64; iteration++) {
             var clock = new GatedClock();
             SlidingWindowLogRateLimiter limiter = new(1, Window, clock);
-            // A denied-only request publishes an empty holder. The delayed admission
-            // selects it, then the sweep can retire it while a replacement fills quota.
-            Assert.False((await limiter.TryAcquireAsync("race", 2, ct)).IsAllowed);
+            // The delayed request publishes a holder before sampling the clock.
+            // Let maintenance retire it while a replacement fills quota.
 
             Task<RateLimitDecision> delayed = Task.Run(async () => {
                 clock.PauseNextSample();

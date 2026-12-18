@@ -108,7 +108,7 @@ public sealed class GcraRateLimiter : IRateLimitAlgorithm {
         cancellationToken.ThrowIfCancellationRequested();
 
         if(cost > this._limit) {
-            RateLimitDecision overLimitDecision = RateLimitDecision.Denied(this._period, remaining: this._limit);
+            RateLimitDecision overLimitDecision = RateLimitDecision.Denied(RateLimitRejectionReason.CostExceedsCapacity);
             RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, overLimitDecision, this._policyName);
             return overLimitDecision;
         }
@@ -130,7 +130,7 @@ public sealed class GcraRateLimiter : IRateLimitAlgorithm {
 
             if(nowTicks < allowAtTicks) {
                 TimeSpan retryAfter = TimeSpan.FromTicks(Math.Max(0, allowAtTicks - nowTicks));
-                RateLimitDecision deniedDecision = RateLimitDecision.Denied(retryAfter, remaining: 0);
+                RateLimitDecision deniedDecision = RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, retryAfter, remaining: 0);
                 RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, deniedDecision, this._policyName);
                 return deniedDecision;
             }
@@ -150,6 +150,6 @@ public sealed class GcraRateLimiter : IRateLimitAlgorithm {
             }
         }
 
-        return RateLimitDecision.Denied(this._period, remaining: 0);
+        return RateLimitDecision.Denied(RateLimitRejectionReason.AcquisitionCanceled);
     }
 }
