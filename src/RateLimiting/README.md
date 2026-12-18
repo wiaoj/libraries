@@ -9,9 +9,12 @@ A modular, policy-driven, and RFC-compliant rate limiting library for .NET appli
 ## Request policies
 
 [Combine named quotas, local token buckets and concurrency](./Wiaoj.RateLimiting/README.md#mixing-time-quotas-and-concurrency)
-with `AddPolicy<TRequest>()` for a default or `AddPolicy<TRequest>("uploads", ...)`
-for a keyed policy. Use `AddPartitionedPolicy` for standalone time decisions and
-`AddConcurrencyPolicy` for synchronous permits. The policy reserves all local permits
+with `AddPolicy<TRequest>()` for a default or `AddKeyedPolicy<TRequest>("uploads", ...)`
+for a keyed policy. `UsePolicy("total")` resolves an algorithm registered with
+`AddPolicy("total", ...)`. Resolve keyed policies through DI. Standalone
+time and concurrency registrations have default and keyed variants
+(`AddPartitionedPolicy`, `AddKeyedPartitionedPolicy`, `AddConcurrencyPolicy`
+and `AddKeyedConcurrencyPolicy`). The policy reserves all local permits
 before charging time quotas in order. Nest `PartitionBy` to apply both limits
 at each level. Store fallback requires an `IStoreBackedRateLimitAlgorithm` implementation. A later denial releases the permits
 while earlier debits stand. The [console sample](../../samples/Wiaoj.Samples.RateLimiting/README.md#request-policies)

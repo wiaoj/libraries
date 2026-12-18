@@ -11,7 +11,7 @@ public sealed class AtomicConcurrencyTests {
 
     private static IConcurrencyLimiter<Write> Create(Action<IConcurrencyPolicyBuilder<Write>> configure) {
         ServiceCollection services = new();
-        services.AddWiaojRateLimiting().AddConcurrencyPolicy("writes", configure);
+        services.AddWiaojRateLimiting().AddKeyedConcurrencyPolicy("writes", configure);
         using var provider = services.BuildServiceProvider(validateScopes: true);
         return provider.GetRequiredKeyedService<IConcurrencyLimiter<Write>>("writes");
     }

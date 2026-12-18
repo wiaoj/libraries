@@ -1,6 +1,4 @@
 using Microsoft.Extensions.DependencyInjection;
-using System.Security.Cryptography;
-using System.Text;
 using Wiaoj.DistributedCounter;
 using Wiaoj.RateLimiting.DependencyInjection;
 using Wiaoj.RateLimiting.Internal;
@@ -9,8 +7,6 @@ namespace Wiaoj.RateLimiting;
 
 /// <summary>Registers request policies with time quotas, local concurrency limits or both.</summary>
 public static class RequestPolicyBuilderExtensions {
-    private const string DefaultPrefix = "__request:";
-
     /// <summary>Starts the unkeyed request policy. Resolve IRequestLimiter&lt;TRequest&gt; directly.</summary>
     public static IRequestPolicyBuilder<TRequest> AddPolicy<TRequest>(this IRateLimitingBuilder builder) where TRequest : notnull {
         RequestPolicyBuilder<TRequest> policy = new();
@@ -34,7 +30,7 @@ public static class RequestPolicyBuilderExtensions {
     }
 
     /// <summary>Starts a fluent policy. Configuration is finalized at first resolution.</summary>
-    public static IRequestPolicyBuilder<TRequest> AddPolicy<TRequest>(
+    public static IRequestPolicyBuilder<TRequest> AddKeyedPolicy<TRequest>(
         this IRateLimitingBuilder builder, string name) where TRequest : notnull {
         Validate(builder, name);
         RequestPolicyBuilder<TRequest> policy = new();
@@ -43,7 +39,7 @@ public static class RequestPolicyBuilderExtensions {
     }
 
     /// <summary>Validates the structure immediately. Named algorithms resolve at singleton activation.</summary>
-    public static IRateLimitingBuilder AddPolicy<TRequest>(this IRateLimitingBuilder builder, string name,
+    public static IRateLimitingBuilder AddKeyedPolicy<TRequest>(this IRateLimitingBuilder builder, string name,
         Action<IRequestPolicyBuilder<TRequest>> configure) where TRequest : notnull {
         ArgumentNullException.ThrowIfNull(configure);
         Validate(builder, name);
@@ -68,7 +64,7 @@ public static class RequestPolicyBuilderExtensions {
     }
 
     /// <summary>Configures once per singleton using the root provider. Use application-wide dependencies only.</summary>
-    public static IRateLimitingBuilder AddPolicy<TRequest>(this IRateLimitingBuilder builder, string name,
+    public static IRateLimitingBuilder AddKeyedPolicy<TRequest>(this IRateLimitingBuilder builder, string name,
         Action<IServiceProvider, IRequestPolicyBuilder<TRequest>> configure) where TRequest : notnull {
         ArgumentNullException.ThrowIfNull(configure);
         Validate(builder, name);
@@ -85,27 +81,11 @@ public static class RequestPolicyBuilderExtensions {
 
     private static string DefaultName<TRequest>(IRateLimitingBuilder builder) where TRequest : notnull {
         ArgumentNullException.ThrowIfNull(builder);
-        string identity = TypeIdentity(typeof(TRequest));
-        string name = DefaultPrefix + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
+        string name = RequestType<TRequest>.StorageName;
         if(builder.Services.Any(d => (!d.IsKeyedService && d.ServiceType == typeof(IRequestLimiter<TRequest>))
             || (d.ServiceType == typeof(PendingRequestPolicy) && name.Equals(d.ServiceKey))))
             throw new InvalidOperationException("A default request policy already exists. Give additional policies a name.");
         return name;
-    }
-
-    // Type.ToString() omits the assembly of closed generic arguments. Include it recursively
-    // without binding counter keys to assembly versions, cultures or public key tokens.
-    private static string TypeIdentity(Type type) {
-        if(type.IsArray)
-            return TypeIdentity(type.GetElementType()!) + (type.IsSZArray ? "[]" : $"[rank={type.GetArrayRank()}]");
-        if(!type.IsGenericType) return $"{type.Assembly.GetName().Name}:{type}";
-
-        StringBuilder identity = new($"{type.Assembly.GetName().Name}:{type.GetGenericTypeDefinition().FullName}");
-        foreach(Type argument in type.GetGenericArguments()) {
-            string part = TypeIdentity(argument);
-            identity.Append('[').Append(part.Length).Append(':').Append(part).Append(']');
-        }
-        return identity.ToString();
     }
 
     private sealed class PendingRequestPolicy;
@@ -113,7 +93,7 @@ public static class RequestPolicyBuilderExtensions {
     private static void Validate(IRateLimitingBuilder builder, string name) {
         ArgumentNullException.ThrowIfNull(builder);
         PartitionKey.ValidateName(name);
-        if(name.StartsWith(DefaultPrefix, StringComparison.Ordinal))
+        if(name.StartsWith("__request:", StringComparison.Ordinal))
             throw new ArgumentException("This prefix is reserved for unkeyed request policies.", nameof(name));
         // Policy names identify shared counter paths independently of CLR type names.
         if(builder.Services.Any(d => name.Equals(d.ServiceKey) && (d.ServiceType == typeof(PendingRequestPolicy)
@@ -128,7 +108,7 @@ public static class RequestPolicyBuilderExtensions {
         string counterName = "rq1_" + PartitionKey.Root(name);
         builder.Services.PostConfigure<DistributedCounterOptions>(options => options.AddImmediateCounter(counterName));
         IRequestLimiter<TRequest> Create(IServiceProvider provider) =>
-            new AdmissionLimiter<TRequest>(name, compile(provider), provider, counterName);
+            new AdmissionLimiter<TRequest>(name, compile(provider), provider, counterName, keyed ? name : RequestType<TRequest>.ShortName);
         if(keyed) builder.Services.AddKeyedSingleton<IRequestLimiter<TRequest>>(name, (provider, _) => Create(provider));
         else builder.Services.AddSingleton<IRequestLimiter<TRequest>>(Create);
     }

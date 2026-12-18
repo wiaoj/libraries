@@ -13,7 +13,7 @@ public sealed class ConditionalPolicyTests {
 
     private static ServiceProvider Create(Action<IConcurrencyPolicyBuilder<Write>> configure) {
         ServiceCollection services = new();
-        services.AddWiaojRateLimiting().AddConcurrencyPolicy("writes", configure);
+        services.AddWiaojRateLimiting().AddKeyedConcurrencyPolicy("writes", configure);
         return services.BuildServiceProvider(validateScopes: true);
     }
 
@@ -118,8 +118,8 @@ public sealed class ConditionalPolicyTests {
         services.AddSingleton<TimeProvider>(new FakeTimeProvider());
         bool Match(Write request) => request.Bootstrap ? throw new FormatException() : false;
         services.AddWiaojRateLimiting()
-            .AddConcurrencyPolicy<Write>("writes", p => p.MaxConcurrency(1).When(Match, b => b.MaxConcurrency(1)))
-            .AddPartitionedPolicy<Write>("writes", p => p.UseTokenBucket(1, Window).When(Match, b => b.UseTokenBucket(1, Window)));
+            .AddKeyedConcurrencyPolicy<Write>("writes", p => p.MaxConcurrency(1).When(Match, b => b.MaxConcurrency(1)))
+            .AddKeyedPartitionedPolicy<Write>("writes", p => p.UseTokenBucket(1, Window).When(Match, b => b.UseTokenBucket(1, Window)));
         using var provider = services.BuildServiceProvider();
         var concurrency = Resolve(provider);
         var quota = provider.GetRequiredKeyedService<IPartitionedRateLimiter<Write>>("writes");
@@ -135,7 +135,7 @@ public sealed class ConditionalPolicyTests {
         FakeTimeProvider clock = new();
         ServiceCollection services = new();
         services.AddSingleton<TimeProvider>(clock);
-        services.AddWiaojRateLimiting().AddPartitionedPolicy<Write>("time", root => {
+        services.AddWiaojRateLimiting().AddKeyedPartitionedPolicy<Write>("time", root => {
             root.UseTokenBucket(4, Window);
             root.When(x => x.Bootstrap, b => b.UseTokenBucket(2, Window)
                 .PartitionBy(x => x.Tenant).When(x => x.Import, t => t.UseTokenBucket(1, Window, 1)));
@@ -157,7 +157,7 @@ public sealed class ConditionalPolicyTests {
         FakeTimeProvider clock = new();
         ServiceCollection services = new();
         services.AddSingleton<TimeProvider>(clock);
-        services.AddWiaojRateLimiting().AddPartitionedPolicy<Write>("time",
+        services.AddWiaojRateLimiting().AddKeyedPartitionedPolicy<Write>("time",
             root => root.When(x => x.Import, branch => branch.PartitionBy(x => x.Tenant).UseTokenBucket(1, Window, 1)));
         using var provider = services.BuildServiceProvider();
         var limiter = provider.GetRequiredKeyedService<IPartitionedRateLimiter<Write>>("time");
@@ -199,7 +199,7 @@ public sealed class ConditionalPolicyTests {
     public async Task NestedTimeConditionSharesOnlyItsOwnAncestorPath() {
         ServiceCollection services = new();
         services.AddSingleton<TimeProvider>(new FakeTimeProvider());
-        services.AddWiaojRateLimiting().AddPartitionedPolicy<Write>("time", p =>
+        services.AddWiaojRateLimiting().AddKeyedPartitionedPolicy<Write>("time", p =>
             p.PartitionBy(x => x.Tenant).When(x => x.Bootstrap, b => b.UseTokenBucket(1, Window)));
         using var provider = services.BuildServiceProvider();
         var limiter = provider.GetRequiredKeyedService<IPartitionedRateLimiter<Write>>("time");
@@ -223,7 +223,7 @@ public sealed class ConditionalPolicyTests {
 
         using CancellationTokenSource quotaCanceled = new();
         ServiceCollection services = new();
-        services.AddWiaojRateLimiting().AddPartitionedPolicy<Write>("time", p => p.When(_ => {
+        services.AddWiaojRateLimiting().AddKeyedPartitionedPolicy<Write>("time", p => p.When(_ => {
             quotaCanceled.Cancel();
             return false;
         }, b => b.UseTokenBucket(1, Window)));
@@ -239,6 +239,6 @@ public sealed class ConditionalPolicyTests {
         Assert.Throws<ArgumentNullException>(() => Create(p => p.When(_ => false, null!)));
         Assert.Throws<InvalidOperationException>(() => Create(p => p.When(_ => false, _ => { })));
         var rate = new ServiceCollection().AddWiaojRateLimiting();
-        Assert.Throws<InvalidOperationException>(() => rate.AddPartitionedPolicy<Write>("empty", p => p.When(_ => false, _ => { })));
+        Assert.Throws<InvalidOperationException>(() => rate.AddKeyedPartitionedPolicy<Write>("empty", p => p.When(_ => false, _ => { })));
     }
 }

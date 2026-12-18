@@ -14,6 +14,7 @@ public sealed class FixedWindowRateLimiter : IStoreBackedRateLimitAlgorithm {
     private readonly IDistributedCounterFactory _counterFactory;
     private readonly string _policyName;
     private readonly string _counterName;
+    private readonly string? _requestType;
     private readonly int _limit;
     private readonly TimeSpan _window;
     private readonly ILogger<FixedWindowRateLimiter> _logger;
@@ -58,12 +59,13 @@ public sealed class FixedWindowRateLimiter : IStoreBackedRateLimitAlgorithm {
         int limit,
         TimeSpan window,
         ILogger<FixedWindowRateLimiter> logger)
-        : this(counterFactory, policyName, policyName, limit, window, logger) { }
+        : this(counterFactory, policyName, policyName, null, limit, window, logger) { }
 
     internal FixedWindowRateLimiter(
         IDistributedCounterFactory counterFactory,
         string policyName,
         string counterName,
+        string? requestType,
         int limit,
         TimeSpan window,
         ILogger<FixedWindowRateLimiter> logger) {
@@ -76,6 +78,7 @@ public sealed class FixedWindowRateLimiter : IStoreBackedRateLimitAlgorithm {
         this._counterFactory = counterFactory;
         this._policyName = policyName;
         this._counterName = counterName;
+        this._requestType = requestType;
         this._limit = limit;
         this._window = window;
         this._logger = logger;
@@ -98,7 +101,7 @@ public sealed class FixedWindowRateLimiter : IStoreBackedRateLimitAlgorithm {
 
         if(cost > this._limit) {
             RateLimitDecision oversized = RateLimitDecision.Denied(RateLimitRejectionReason.CostExceedsCapacity);
-            RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, oversized, this._policyName);
+            RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, oversized, this._policyName, this._requestType);
             return oversized;
         }
 
@@ -118,13 +121,13 @@ public sealed class FixedWindowRateLimiter : IStoreBackedRateLimitAlgorithm {
 
         if(result.IsAllowed) {
             RateLimitDecision allowedDecision = RateLimitDecision.Allowed(result.Remaining);
-            RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, allowedDecision, this._policyName);
+            RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, allowedDecision, this._policyName, this._requestType);
             return allowedDecision;
         }
 
         TimeSpan retryAfter = result.Ttl is { } ttl && ttl > TimeSpan.Zero ? ttl : this._window;
         RateLimitDecision deniedDecision = RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, retryAfter, result.Remaining);
-        RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, deniedDecision, this._policyName);
+        RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, deniedDecision, this._policyName, this._requestType);
 
         return deniedDecision;
     }

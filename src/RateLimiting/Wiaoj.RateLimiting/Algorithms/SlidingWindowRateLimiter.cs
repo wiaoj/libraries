@@ -14,6 +14,7 @@ public sealed class SlidingWindowRateLimiter : IStoreBackedRateLimitAlgorithm, I
     private readonly IDistributedCounterFactory _counterFactory;
     private readonly string _policyName;
     private readonly string _counterName;
+    private readonly string? _requestType;
     private readonly int _limit;
     private readonly TimeSpan _window;
     private readonly TimeProvider _timeProvider;
@@ -77,12 +78,13 @@ public sealed class SlidingWindowRateLimiter : IStoreBackedRateLimitAlgorithm, I
         TimeSpan window,
         TimeProvider timeProvider,
         ILogger<SlidingWindowRateLimiter> logger)
-        : this(counterFactory, policyName, policyName, limit, window, timeProvider, logger) { }
+        : this(counterFactory, policyName, policyName, null, limit, window, timeProvider, logger) { }
 
     internal SlidingWindowRateLimiter(
         IDistributedCounterFactory counterFactory,
         string policyName,
         string counterName,
+        string? requestType,
         int limit,
         TimeSpan window,
         TimeProvider timeProvider,
@@ -97,6 +99,7 @@ public sealed class SlidingWindowRateLimiter : IStoreBackedRateLimitAlgorithm, I
         this._counterFactory = counterFactory;
         this._policyName = policyName;
         this._counterName = counterName;
+        this._requestType = requestType;
         this._limit = limit;
         this._window = window;
         this._timeProvider = timeProvider;
@@ -120,7 +123,7 @@ public sealed class SlidingWindowRateLimiter : IStoreBackedRateLimitAlgorithm, I
 
         if(cost > this._limit) {
             RateLimitDecision oversized = RateLimitDecision.Denied(RateLimitRejectionReason.CostExceedsCapacity);
-            RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, oversized, this._policyName);
+            RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, oversized, this._policyName, this._requestType);
             return oversized;
         }
 
@@ -159,13 +162,13 @@ public sealed class SlidingWindowRateLimiter : IStoreBackedRateLimitAlgorithm, I
 
             TimeSpan retryAfter = TimeSpan.FromTicks(windowTicks - elapsedTicks);
             RateLimitDecision deniedDecision = RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, retryAfter, remaining: 0);
-            RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, deniedDecision, this._policyName);
+            RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, deniedDecision, this._policyName, this._requestType);
             return deniedDecision;
         }
 
         long remaining = (long)Math.Max(0, this._limit - estimatedTotal);
         RateLimitDecision allowedDecision = RateLimitDecision.Allowed(remaining);
-        RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, allowedDecision, this._policyName);
+        RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, allowedDecision, this._policyName, this._requestType);
         return allowedDecision;
     }
 

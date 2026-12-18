@@ -45,7 +45,7 @@ public sealed class RequestPolicyReviewTests {
     public async Task InlineWindows_ReportRequestPolicyAndKeepCounterIdentityPrivate() {
         const string name = "review-inline";
         FakeCounterStorage storage = new(new FakeTimeProvider());
-        using var provider = Build(storage, rate => rate.AddPolicy<string>(name, root => {
+        using var provider = Build(storage, rate => rate.AddKeyedPolicy<string>(name, root => {
             root.UseFixedWindow(3, Minute);
             root.PartitionBy(x => x).UseSlidingWindow(2, Minute).When(_ => true, p => p.UseTokenBucket(1, Minute));
         }));
@@ -72,7 +72,7 @@ public sealed class RequestPolicyReviewTests {
                 else if(kind == "cached") p.UseFixedWindow(1, Minute).WithNegativeCaching();
                 else p.UseFixedWindow(1, Minute).WithFailOpen();
             });
-            rate.AddPolicy<string>("test-outer", p => p.UsePolicy("inner")
+            rate.AddKeyedPolicy<string>("test-outer", p => p.UsePolicy("inner")
                 .OnStoreFailure(StoreFailureBehavior.FailClosed, _ => true));
         });
         var error = Assert.Throws<InvalidOperationException>(() => provider.GetRequiredKeyedService<IRequestLimiter<string>>("test-outer"));
@@ -90,7 +90,7 @@ public sealed class RequestPolicyReviewTests {
         FaultStorage storage = new(cas ? "cas" : "read", new TimeoutException());
         using var provider = Build(storage, rate => {
             rate.AddPolicy("gcra", p => p.UseGcra(1, Minute));
-            rate.AddPolicy<string>(name, p => p.MaxConcurrency(1).UsePolicy("gcra")
+            rate.AddKeyedPolicy<string>(name, p => p.MaxConcurrency(1).UsePolicy("gcra")
                 .OnStoreFailure(behavior, ex => ex is TimeoutException));
         });
         List<string> events = [];

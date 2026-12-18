@@ -59,12 +59,12 @@ public sealed class QuotaHost {
         builder.Services.AddWiaojRateLimiting(limiter => {
             limiter.AddPolicy(Local, policy => policy.UseTokenBucket(capacity: 2, window: Window));
             limiter.AddPolicy(Shared, policy => policy.UseFixedWindow(limit: 2, window: Window));
-            limiter.AddPolicy<Work>("race", root => {
+            limiter.AddKeyedPolicy<Work>("race", root => {
                 root.MaxConcurrency(1);
                 root.PartitionBy(x => x.Tenant).PartitionBy(x => x.User).UseFixedWindow(1, Window);
             });
             foreach(var behavior in new[] { StoreFailureBehavior.FailClosed, StoreFailureBehavior.FailOpen }) {
-                limiter.AddPolicy<Work>(behavior.ToString(), root => {
+                limiter.AddKeyedPolicy<Work>(behavior.ToString(), root => {
                     root.MaxConcurrency(8);
                     var tenant = root.PartitionBy(x => x.Tenant).MaxConcurrency(2);
                     var user = tenant.PartitionBy(x => x.User).MaxConcurrency(1).UsePolicy(Shared)

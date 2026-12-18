@@ -68,7 +68,7 @@ public sealed class RequestPolicyTests {
             rate.ConfigureCounters(c => c.Services.AddSingleton<ICounterStorage>(storage));
             rate.AddPolicy("total", p => p.UseFixedWindow(4, Minute));
             rate.AddPolicy("tenant", p => p.UseSlidingWindow(2, Minute));
-            rate.AddPolicy<Upload>("uploads", root => {
+            rate.AddKeyedPolicy<Upload>("uploads", root => {
                 root.MaxConcurrency(2).UsePolicy("total");
                 root.PartitionBy(x => x.Tenant, t => {
                     t.UsePolicy("tenant");
@@ -117,7 +117,7 @@ public sealed class RequestPolicyTests {
                         return RateLimitDecision.Allowed();
                     })));
                 }
-                rate.AddPolicy<Upload>("uploads", root => {
+                rate.AddKeyedPolicy<Upload>("uploads", root => {
                     root.MaxConcurrency(1).UsePolicy("q0");
                     var tenant = root.PartitionBy(x => x.Tenant).MaxConcurrency(1, 1).UsePolicy("q1");
                     tenant.PartitionBy(x => x.User).MaxConcurrency(1, 1).UsePolicy("q2");
@@ -150,7 +150,7 @@ public sealed class RequestPolicyTests {
                 if(error is not null) throw error;
                 return ValueTask.FromResult(RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, Minute));
             })));
-            rate.AddPolicy<Upload>("uploads", p => p.MaxConcurrency(1).UsePolicy("store")
+            rate.AddKeyedPolicy<Upload>("uploads", p => p.MaxConcurrency(1).UsePolicy("store")
                 .OnStoreFailure(behavior, ex => ex is TimeoutException or OperationCanceledException)
                 .PartitionBy(x => x.Tenant).UseTokenBucket(1, Minute));
         });
@@ -181,7 +181,7 @@ public sealed class RequestPolicyTests {
         using var provider = Build(new(), rate => {
             rate.ConfigureCounters(c => c.UseInMemory());
             rate.AddPolicy(name, p => p.UseFixedWindow(1, Minute));
-            rate.AddPolicy<Upload>("uploads", p => p.MaxConcurrency(1).UsePolicy(name)
+            rate.AddKeyedPolicy<Upload>("uploads", p => p.MaxConcurrency(1).UsePolicy(name)
                 .OnStoreFailure(behavior, ex => ex is TimeoutException));
         });
         var limiter = Resolve(provider);
@@ -212,8 +212,8 @@ public sealed class RequestPolicyTests {
         TimeoutException application = new("application");
         using var provider = Build(new(), rate => {
             rate.AddPolicy("custom", p => p.UseAlgorithm(_ => new Probe((_, _, _) => throw application)));
-            rate.AddPolicy<Upload>("uploads", p => p.MaxConcurrency(1).UsePolicy("custom"));
-            rate.AddPolicy<Upload>("unsupported", p => p.MaxConcurrency(1).UsePolicy("custom")
+            rate.AddKeyedPolicy<Upload>("uploads", p => p.MaxConcurrency(1).UsePolicy("custom"));
+            rate.AddKeyedPolicy<Upload>("unsupported", p => p.MaxConcurrency(1).UsePolicy("custom")
                 .OnStoreFailure(StoreFailureBehavior.FailOpen, _ => true));
         });
         Assert.Throws<InvalidOperationException>(() => Resolve(provider, "unsupported"));
@@ -227,12 +227,12 @@ public sealed class RequestPolicyTests {
     [InlineData(false)]
     public void ReentrantDuplicate_DoesNotLeavePartialRegistration(bool sameType) {
         using var provider = Build(new(), rate => {
-            Assert.Throws<InvalidOperationException>(() => rate.AddPolicy<Upload>("uploads", outer => {
-                if(sameType) rate.AddPolicy<Upload>("uploads").MaxConcurrency(1).UsePolicy("q");
-                else rate.AddPolicy<int>("uploads", inner => inner.MaxConcurrency(1).UsePolicy("q"));
+            Assert.Throws<InvalidOperationException>(() => rate.AddKeyedPolicy<Upload>("uploads", outer => {
+                if(sameType) rate.AddKeyedPolicy<Upload>("uploads").MaxConcurrency(1).UsePolicy("q");
+                else rate.AddKeyedPolicy<int>("uploads", inner => inner.MaxConcurrency(1).UsePolicy("q"));
                 outer.MaxConcurrency(1).UsePolicy("q");
             }));
-            rate.AddPolicy<Upload>("uploads", p => p.MaxConcurrency(1).UseTokenBucket(1, Minute));
+            rate.AddKeyedPolicy<Upload>("uploads", p => p.MaxConcurrency(1).UseTokenBucket(1, Minute));
         });
         Assert.NotNull(Resolve(provider));
         Assert.Null(provider.GetKeyedService<IRequestLimiter<int>>("uploads"));
@@ -246,7 +246,7 @@ public sealed class RequestPolicyTests {
         using var provider = Build(clock, rate => {
             rate.ConfigureCounters(c => c.Services.AddSingleton<ICounterStorage>(storage));
             rate.AddPolicy(name, p => p.UseSlidingWindow(1, Minute));
-            rate.AddPolicy<Upload>("uploads", p => p.MaxConcurrency(1).UsePolicy(name)
+            rate.AddKeyedPolicy<Upload>("uploads", p => p.MaxConcurrency(1).UsePolicy(name)
                 .OnStoreFailure(StoreFailureBehavior.FailOpen, _ => true));
         });
         using MeterListener listener = new();
@@ -279,7 +279,7 @@ public sealed class RequestPolicyTests {
         using var provider = Build(clock, rate => {
             rate.ConfigureCounters(c => c.Services.AddSingleton<ICounterStorage>(storage));
             rate.AddPolicy("window", p => p.UseSlidingWindow(1, Minute));
-            rate.AddPolicy<Upload>("uploads", p => p.MaxConcurrency(1).UsePolicy("window")
+            rate.AddKeyedPolicy<Upload>("uploads", p => p.MaxConcurrency(1).UsePolicy("window")
                 .OnStoreFailure(StoreFailureBehavior.FailClosed, ex => ex is TimeoutException));
         });
         Refused(await Resolve(provider).TryAcquireAsync(new("A"), 1, Ct), 0, RateLimitRejectionReason.StoreUnavailable);
@@ -295,7 +295,7 @@ public sealed class RequestPolicyTests {
                 return ValueTask.FromResult(RateLimitDecision.Allowed());
             })));
             foreach(string name in new[] { "mixed-metrics-one", "mixed-metrics-two" }) {
-                rate.AddPolicy<Upload>(name, root => {
+                rate.AddKeyedPolicy<Upload>(name, root => {
                     root.MaxConcurrency(1).UsePolicy("probe");
                     root.When(x => { matched++; return x.Extra; }, p => p.UsePolicy("probe"));
                     root.PartitionBy(x => { selected++; return x.Tenant; }).MaxConcurrency(1).UseTokenBucket(1, Minute);
@@ -341,7 +341,7 @@ public sealed class RequestPolicyTests {
                     Interlocked.Increment(ref calls);
                     return new(response.Task);
                 })));
-                rate.AddPolicy<Upload>("uploads").MaxConcurrency(1).UsePolicy("remote");
+                rate.AddKeyedPolicy<Upload>("uploads").MaxConcurrency(1).UsePolicy("remote");
             });
             var limiter = Resolve(provider);
             using CancellationTokenSource canceled = new();
@@ -363,19 +363,19 @@ public sealed class RequestPolicyTests {
         int calls = 0;
         using var provider = Build(new(), rate => {
             rate.Services.AddSingleton(new Limits(1));
-            void Add(Action<IRequestPolicyBuilder<Upload>> configure) => rate.AddPolicy("uploads", configure);
+            void Add(Action<IRequestPolicyBuilder<Upload>> configure) => rate.AddKeyedPolicy("uploads", configure);
             Assert.Throws<InvalidOperationException>(() => Add(p => p.UseFixedWindow(1, Minute).UseSlidingWindow(1, Minute)));
             Assert.Throws<ArgumentOutOfRangeException>(() => Add(p => p.UseSlidingWindow(0, Minute)));
             Assert.Throws<ArgumentOutOfRangeException>(() => Add(p => p.UseFixedWindow(1, TimeSpan.Zero)));
             Assert.Throws<InvalidOperationException>(() => Add(p => p.MaxConcurrency(1).UsePolicy("a").UseTokenBucket(1, Minute)));
             Assert.Throws<InvalidOperationException>(() => Add(p => p.MaxConcurrency(1).UseTokenBucket(1, Minute)
                 .OnStoreFailure(StoreFailureBehavior.FailOpen, _ => true)));
-            rate.AddPolicy<Upload>("missing", p => p.MaxConcurrency(1).UsePolicy("unknown"));
-            rate.AddPolicy<Upload>("uploads", (sp, p) => {
+            rate.AddKeyedPolicy<Upload>("missing", p => p.MaxConcurrency(1).UsePolicy("unknown"));
+            rate.AddKeyedPolicy<Upload>("uploads", (sp, p) => {
                 calls++;
                 p.MaxConcurrency(sp.GetRequiredService<Limits>().Capacity).UseTokenBucket(2, Minute);
             });
-            Assert.Throws<InvalidOperationException>(() => rate.AddPolicy<string>("uploads"));
+            Assert.Throws<InvalidOperationException>(() => rate.AddKeyedPolicy<string>("uploads"));
         });
         Assert.Throws<KeyNotFoundException>(() => Resolve(provider, "missing"));
         Assert.Equal(0, calls);
@@ -395,7 +395,7 @@ public sealed class RequestPolicyTests {
             rate.ConfigureCounters(c => c.Services.AddSingleton<ICounterStorage>(storage));
             rate.AddPolicy("shared-window", p => p.UseFixedWindow(2, Minute));
             foreach(string policy in new[] { "uploads", "downloads" }) {
-                rate.AddPolicy<Upload>(policy, p => p.MaxConcurrency(1).UsePolicy("shared-window"));
+                rate.AddKeyedPolicy<Upload>(policy, p => p.MaxConcurrency(1).UsePolicy("shared-window"));
             }
         });
         using var first = Host();
@@ -422,7 +422,7 @@ public sealed class RequestPolicyTests {
                 if(loseResponse) throw new TimeoutException();
                 return decision;
             })));
-            rate.AddPolicy<Upload>("uploads", p => p.MaxConcurrency(1).UsePolicy("strict")
+            rate.AddKeyedPolicy<Upload>("uploads", p => p.MaxConcurrency(1).UsePolicy("strict")
                 .OnStoreFailure(StoreFailureBehavior.FailClosed, ex => ex is TimeoutException));
         });
         var limiter = Resolve(provider);
@@ -444,7 +444,7 @@ public sealed class RequestPolicyTests {
                 calls++;
                 return ValueTask.FromResult(RateLimitDecision.Allowed());
             })));
-            rate.AddPolicy<Upload>("uploads", p => {
+            rate.AddKeyedPolicy<Upload>("uploads", p => {
                 p.UsePolicy("count");
                 p.PartitionBy(x => x.Tenant).MaxConcurrency(2, 1);
                 p.When(x => x.Extra ? throw new FormatException() : false, child => child.MaxConcurrency(1));
@@ -464,7 +464,7 @@ public sealed class RequestPolicyTests {
             rate.ConfigureCounters(c => c.UseInMemory());
             rate.AddPolicy("total", p => p.UseFixedWindow(8, Minute));
             rate.AddPolicy("tenant", p => p.UseSlidingWindow(2, Minute));
-            rate.AddPolicy<Upload>("uploads", root => {
+            rate.AddKeyedPolicy<Upload>("uploads", root => {
                 root.MaxConcurrency(8).UsePolicy("total");
                 root.PartitionBy(x => x.Tenant, t => {
                     t.MaxConcurrency(2).UsePolicy("tenant");
@@ -494,12 +494,12 @@ public sealed class RequestPolicyTests {
         using var provider = Build(new(), rate => {
             rate.AddPolicy(nameof(Upload), p => p.UseTokenBucket(1, Minute));
             rate.AddPolicy<Upload>().UseTokenBucket(1, Minute);
-            rate.AddPolicy<Upload>("slots", p => p.MaxConcurrency(1));
-            rate.AddPolicy<Upload>("other", p => p.UseTokenBucket(1, Minute));
-            rate.AddConcurrencyPolicy<Upload>("slots", p => p.MaxConcurrency(1));
-            rate.AddPartitionedPolicy<Upload>("other", p => p.UseTokenBucket(1, Minute));
+            rate.AddKeyedPolicy<Upload>("slots", p => p.MaxConcurrency(1));
+            rate.AddKeyedPolicy<Upload>("other", p => p.UseTokenBucket(1, Minute));
+            rate.AddKeyedConcurrencyPolicy<Upload>("slots", p => p.MaxConcurrency(1));
+            rate.AddKeyedPartitionedPolicy<Upload>("other", p => p.UseTokenBucket(1, Minute));
             Assert.Throws<InvalidOperationException>(() => rate.AddPolicy<Upload>());
-            Assert.Throws<InvalidOperationException>(() => rate.AddPolicy<Upload>("empty", _ => { }));
+            Assert.Throws<InvalidOperationException>(() => rate.AddKeyedPolicy<Upload>("empty", _ => { }));
         });
         var request = new Upload("A");
         var limiter = provider.GetRequiredService<IRequestLimiter<Upload>>();
@@ -522,7 +522,7 @@ public sealed class RequestPolicyTests {
         FakeCounterStorage storage = new(clock);
         ServiceProvider Host() => Build(clock, rate => {
             rate.ConfigureCounters(c => c.Services.AddSingleton<ICounterStorage>(storage));
-            rate.AddPolicy<Upload>("uploads", root => {
+            rate.AddKeyedPolicy<Upload>("uploads", root => {
                 root.MaxConcurrency(1).UseFixedWindow(3, Minute);
                 root.PartitionBy(x => x.Tenant).UseSlidingWindow(1, Minute);
             });
@@ -548,7 +548,7 @@ public sealed class RequestPolicyTests {
                 root.UseFixedWindow(sp.GetRequiredService<Limits>().Capacity, Minute);
             });
             rate.AddPolicy<string>().UseFixedWindow(1, Minute);
-            rate.AddPolicy<Upload>("uploads").UseFixedWindow(1, Minute);
+            rate.AddKeyedPolicy<Upload>("uploads").UseFixedWindow(1, Minute);
         });
         Assert.Equal(0, calls);
         var limiter = provider.GetRequiredService<IRequestLimiter<Upload>>();

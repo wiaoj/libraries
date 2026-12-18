@@ -6,7 +6,7 @@ internal static class ConcurrencySample {
     private static ServiceProvider CreateProvider() {
         ServiceCollection services = new();
         services.AddWiaojRateLimiting(rate => {
-            rate.AddConcurrencyPolicy<Write>("nested", policy => {
+            rate.AddKeyedConcurrencyPolicy<Write>("nested", policy => {
                 policy.MaxConcurrency(8);
                 policy.When(x => x.IsBootstrap, bootstrap => bootstrap.MaxConcurrency(1));
                 policy.PartitionBy(x => x.NamespaceId, ns => {
@@ -14,8 +14,8 @@ internal static class ConcurrencySample {
                     ns.PartitionBy(x => (x.Catalog, x.Locale)).MaxConcurrency(1);
                 });
             });
-            rate.AddConcurrencyPolicy<Write>("all", p => p.MaxConcurrency(1));
-            rate.AddConcurrencyPolicy<Write>("writes", p =>
+            rate.AddKeyedConcurrencyPolicy<Write>("all", p => p.MaxConcurrency(1));
+            rate.AddKeyedConcurrencyPolicy<Write>("writes", p =>
                 p.PartitionBy(x => x.NamespaceId).MaxConcurrency(1, maxActiveKeys: 2));
         });
         return services.BuildServiceProvider(validateScopes: true);

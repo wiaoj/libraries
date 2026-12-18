@@ -21,9 +21,9 @@ internal sealed class AdmissionLimiter<TRequest> : IRequestLimiter<TRequest> whe
     }
     private readonly Quota[] _quotas;
 
-    internal AdmissionLimiter(string name, PartitionRule<TRequest, AdmissionSettings>[] rules, IServiceProvider provider, string counterName) {
+    internal AdmissionLimiter(string name, PartitionRule<TRequest, AdmissionSettings>[] rules, IServiceProvider provider, string counterName, string metricName) {
         var clock = provider.GetRequiredService<TimeProvider>();
-        this._name = name;
+        this._name = metricName;
         this._root = PartitionKey.Root(name);
         this._rules = rules;
         if(rules.Any(rule => rule.Settings!.Limit is not null))
@@ -35,7 +35,7 @@ internal sealed class AdmissionLimiter<TRequest> : IRequestLimiter<TRequest> whe
                 var algorithm = provider.GetRequiredService<IRateLimiter>().GetPolicy(policy);
                 if(settings.Failure is not null && algorithm is not IStoreBackedRateLimitAlgorithm) {
                     throw new InvalidOperationException(
-                        $"OnStoreFailure in request policy '{name}' at scope {index} requires '{policy}' to implement " +
+                        $"OnStoreFailure in request policy '{metricName}' at scope {index} requires '{policy}' to implement " +
                         $"{nameof(IStoreBackedRateLimitAlgorithm)}. Resolved {algorithm.GetType().Name}.");
                 }
                 quotas.Add(new(index, algorithm, null, CreateFallback(settings.Failure)));
@@ -43,14 +43,14 @@ internal sealed class AdmissionLimiter<TRequest> : IRequestLimiter<TRequest> whe
             else if(settings.Window is { } window) {
                 var factory = provider.GetRequiredService<IDistributedCounterFactory>();
                 IRateLimitAlgorithm algorithm = window.Sliding
-                    ? new SlidingWindowRateLimiter(factory, name, counterName, window.Limit, window.Window, clock,
+                    ? new SlidingWindowRateLimiter(factory, metricName, counterName, RequestType<TRequest>.MetricName, window.Limit, window.Window, clock,
                         provider.GetService<ILogger<SlidingWindowRateLimiter>>() ?? NullLogger<SlidingWindowRateLimiter>.Instance)
-                    : new FixedWindowRateLimiter(factory, name, counterName, window.Limit, window.Window,
+                    : new FixedWindowRateLimiter(factory, metricName, counterName, RequestType<TRequest>.MetricName, window.Limit, window.Window,
                         provider.GetService<ILogger<FixedWindowRateLimiter>>() ?? NullLogger<FixedWindowRateLimiter>.Instance);
                 quotas.Add(new(index, algorithm, null, CreateFallback(settings.Failure)));
             }
             else if(settings.Bucket is { } bucket) {
-                quotas.Add(new(index, null, new BoundedTokenBuckets(name, bucket, clock), null));
+                quotas.Add(new(index, null, new BoundedTokenBuckets(metricName, bucket, clock, RequestType<TRequest>.MetricName), null));
             }
         }
         this._quotas = [.. quotas];
@@ -75,7 +75,7 @@ internal sealed class AdmissionLimiter<TRequest> : IRequestLimiter<TRequest> whe
                 RateLimitDecision decision;
                 if(quota.Bucket is { } bucket) {
                     decision = bucket.Charge(key, cost);
-                    RateLimitingMetrics.RecordDecision(this._name, "TokenBucket", decision, cost);
+                    RateLimitingMetrics.RecordDecision(this._name, "TokenBucket", decision, cost, RequestType<TRequest>.MetricName);
                 }
                 else {
                     decision = await ChargeNamedAsync(quota, key, cost, cancellationToken).ConfigureAwait(false);
@@ -105,10 +105,10 @@ internal sealed class AdmissionLimiter<TRequest> : IRequestLimiter<TRequest> whe
         return error => {
             if(error is OperationCanceledException or OutOfMemoryException || !failure.IsStoreFailure(error)) return null;
             if(failure.Behavior == StoreFailureBehavior.FailClosed) {
-                RateLimitingMetrics.RecordStoreRejection(this._name, "classified_failure");
+                RateLimitingMetrics.RecordStoreRejection(this._name, "classified_failure", RequestType<TRequest>.MetricName);
                 return RateLimitDecision.Denied(RateLimitRejectionReason.StoreUnavailable);
             }
-            RateLimitingMetrics.RecordStoreFallback(this._name, "classified_failure");
+            RateLimitingMetrics.RecordStoreFallback(this._name, "classified_failure", RequestType<TRequest>.MetricName);
             return RateLimitDecision.Allowed();
         };
     }

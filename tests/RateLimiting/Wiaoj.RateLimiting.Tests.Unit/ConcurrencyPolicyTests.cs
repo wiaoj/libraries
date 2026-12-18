@@ -12,7 +12,7 @@ public sealed class ConcurrencyPolicyTests {
 
     private static ServiceProvider Create(Action<IConcurrencyPolicyBuilder<Request>> configure) {
         ServiceCollection services = new();
-        services.AddWiaojRateLimiting().AddConcurrencyPolicy("writes", configure);
+        services.AddWiaojRateLimiting().AddKeyedConcurrencyPolicy("writes", configure);
         return services.BuildServiceProvider(validateScopes: true);
     }
 
@@ -33,9 +33,9 @@ public sealed class ConcurrencyPolicyTests {
     public void RootSharesOneLimitAcrossRequestsAndScopesButNotNamesOrProviders() {
         ServiceCollection services = new();
         var rate = services.AddWiaojRateLimiting();
-        rate.AddConcurrencyPolicy<Request>("writes").MaxConcurrency(1);
-        rate.AddConcurrencyPolicy<Request>("other", p => p.MaxConcurrency(1));
-        rate.AddPartitionedPolicy<Request>("writes", p => p.UseTokenBucket(1, TimeSpan.FromMinutes(1)));
+        rate.AddKeyedConcurrencyPolicy<Request>("writes").MaxConcurrency(1);
+        rate.AddKeyedConcurrencyPolicy<Request>("other", p => p.MaxConcurrency(1));
+        rate.AddKeyedPartitionedPolicy<Request>("writes", p => p.UseTokenBucket(1, TimeSpan.FromMinutes(1)));
         using var provider = services.BuildServiceProvider(validateScopes: true);
         using var scope = provider.CreateScope();
         var limiter = Resolve(provider);
@@ -109,7 +109,7 @@ public sealed class ConcurrencyPolicyTests {
     [Fact]
     public void ConfigurationRejectsInvalidIncompleteOrDuplicateLimits() {
         var rate = new ServiceCollection().AddWiaojRateLimiting();
-        void Add(Action<IConcurrencyPolicyBuilder<Request>> configure) => rate.AddConcurrencyPolicy("writes", configure);
+        void Add(Action<IConcurrencyPolicyBuilder<Request>> configure) => rate.AddKeyedConcurrencyPolicy("writes", configure);
         Assert.Throws<InvalidOperationException>(() => Add(_ => { }));
         Assert.Throws<InvalidOperationException>(() => Add(p => p.PartitionBy(r => r.Tenant)));
         Assert.Throws<ArgumentException>(() => Add(p => p.PartitionBy(r => r)));
@@ -118,10 +118,10 @@ public sealed class ConcurrencyPolicyTests {
         Assert.Throws<InvalidOperationException>(() => Add(p => p.MaxConcurrency(1).PartitionBy(r => r.Tenant)));
         Assert.Throws<InvalidOperationException>(() => Add(p => p.MaxConcurrency(1).MaxConcurrency(2)));
         Assert.Throws<InvalidOperationException>(() => Add(p => p.PartitionBy(r => r.Tenant).MaxConcurrency(1).MaxConcurrency(2)));
-        Assert.Throws<ArgumentException>(() => rate.AddConcurrencyPolicy<Request>(" "));
+        Assert.Throws<ArgumentException>(() => rate.AddKeyedConcurrencyPolicy<Request>(" "));
         Add(p => p.MaxConcurrency(1));
-        Assert.Throws<InvalidOperationException>(() => rate.AddConcurrencyPolicy<Request>("writes"));
-        rate.AddConcurrencyPolicy<Request>("empty");
+        Assert.Throws<InvalidOperationException>(() => rate.AddKeyedConcurrencyPolicy<Request>("writes"));
+        rate.AddKeyedConcurrencyPolicy<Request>("empty");
         using var provider = rate.Services.BuildServiceProvider();
         Assert.Throws<InvalidOperationException>(() => Resolve(provider, "empty"));
     }
@@ -134,15 +134,15 @@ public sealed class ConcurrencyPolicyTests {
             calls++;
             policy.MaxConcurrency(1);
         }
-        Assert.Throws<ArgumentException>(() => rate.AddConcurrencyPolicy<Request>(" ", Configure));
-        rate.AddConcurrencyPolicy<Request>("writes", Configure);
-        Assert.Throws<InvalidOperationException>(() => rate.AddConcurrencyPolicy<Request>("writes", Configure));
+        Assert.Throws<ArgumentException>(() => rate.AddKeyedConcurrencyPolicy<Request>(" ", Configure));
+        rate.AddKeyedConcurrencyPolicy<Request>("writes", Configure);
+        Assert.Throws<InvalidOperationException>(() => rate.AddKeyedConcurrencyPolicy<Request>("writes", Configure));
         Assert.Equal(1, calls);
-        Assert.Throws<FormatException>(() => rate.AddConcurrencyPolicy<Request>("retry", p => {
+        Assert.Throws<FormatException>(() => rate.AddKeyedConcurrencyPolicy<Request>("retry", p => {
             p.MaxConcurrency(1);
             throw new FormatException();
         }));
-        rate.AddConcurrencyPolicy<Request>("retry", Configure);
+        rate.AddKeyedConcurrencyPolicy<Request>("retry", Configure);
     }
 
     [Fact]
@@ -152,11 +152,11 @@ public sealed class ConcurrencyPolicyTests {
         services.AddScoped<Request>(_ => new("A"));
         int calls = 0;
         services.AddWiaojRateLimiting()
-            .AddConcurrencyPolicy<Request>("writes", (sp, p) => {
+            .AddKeyedConcurrencyPolicy<Request>("writes", (sp, p) => {
                 calls++;
                 p.MaxConcurrency(sp.GetRequiredService<Settings>().Capacity);
             })
-            .AddConcurrencyPolicy<Request>("bad", (sp, _) => sp.GetRequiredService<Request>());
+            .AddKeyedConcurrencyPolicy<Request>("bad", (sp, _) => sp.GetRequiredService<Request>());
         using var provider = services.BuildServiceProvider(validateScopes: true);
         using var scope = provider.CreateScope();
         Assert.Equal(0, calls);

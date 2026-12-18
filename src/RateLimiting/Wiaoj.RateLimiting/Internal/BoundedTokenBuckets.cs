@@ -7,7 +7,7 @@ namespace Wiaoj.RateLimiting.Internal;
 internal sealed record BucketSettings(int Capacity, TimeSpan Window, int MaxKeys);
 
 // All buckets in a scope have the same window. Last successful charge order is also safe expiry order.
-internal sealed class BoundedTokenBuckets(string policy, BucketSettings settings, TimeProvider clock) {
+internal sealed class BoundedTokenBuckets(string policy, BucketSettings settings, TimeProvider clock, string? requestType = null) {
     private readonly Lock _gate = new();
     private readonly Dictionary<string, LinkedListNode<Entry>> _buckets = new(StringComparer.Ordinal);
     private readonly LinkedList<Entry> _expiry = [];
@@ -22,7 +22,7 @@ internal sealed class BoundedTokenBuckets(string policy, BucketSettings settings
             removed = Prune(now, 1);
             decision = ChargeUnderLock(key, cost, now, out saturated);
         }
-        RateLimitingMetrics.RecordPartitions(policy, removed, saturated);
+        RateLimitingMetrics.RecordPartitions(policy, removed, saturated, requestType);
         return decision;
     }
 
@@ -56,7 +56,7 @@ internal sealed class BoundedTokenBuckets(string policy, BucketSettings settings
         lock(this._gate) {
             removed = Prune(clock.GetMonotonicTimestamp(), int.MaxValue);
         }
-        RateLimitingMetrics.RecordPartitions(policy, removed, false);
+        RateLimitingMetrics.RecordPartitions(policy, removed, false, requestType);
         return removed;
     }
 

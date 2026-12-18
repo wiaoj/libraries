@@ -2,11 +2,11 @@ using Wiaoj.RateLimiting.Diagnostics;
 
 namespace Wiaoj.RateLimiting.Internal;
 
-internal sealed class PartitionedRateLimiter<TRequest>(string name, PartitionRule<TRequest, BucketSettings>[] rules, TimeProvider clock)
+internal sealed class PartitionedRateLimiter<TRequest>(string name, PartitionRule<TRequest, BucketSettings>[] rules, TimeProvider clock, string metricName)
     : IPartitionedRateLimiter<TRequest> where TRequest : notnull {
     private readonly string _root = PartitionKey.Root(name);
     private readonly BoundedTokenBuckets?[] _buckets = rules.Select(rule =>
-        rule.Settings is null ? null : new BoundedTokenBuckets(name, rule.Settings, clock)).ToArray();
+        rule.Settings is null ? null : new BoundedTokenBuckets(metricName, rule.Settings, clock, RequestType<TRequest>.MetricName)).ToArray();
 
     public ValueTask<RateLimitDecision> TryAcquireAsync(TRequest request, int cost = 1, CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(request);
@@ -14,7 +14,7 @@ internal sealed class PartitionedRateLimiter<TRequest>(string name, PartitionRul
         cancellationToken.ThrowIfCancellationRequested();
 
         RateLimitDecision decision = Evaluate(request, cost, cancellationToken);
-        RateLimitingMetrics.RecordDecision(name, "TokenBucket", decision, cost);
+        RateLimitingMetrics.RecordDecision(metricName, "TokenBucket", decision, cost, RequestType<TRequest>.MetricName);
         return ValueTask.FromResult(decision);
     }
 

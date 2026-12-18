@@ -5,7 +5,7 @@ internal static class PartitionSample {
 
     public static async Task RunAsync() {
         ServiceCollection services = new();
-        services.AddWiaojRateLimiting(rl => rl.AddPartitionedPolicy<Request>("catalog", root => {
+        services.AddWiaojRateLimiting(rl => rl.AddKeyedPartitionedPolicy<Request>("catalog", root => {
             TimeSpan minute = TimeSpan.FromMinutes(1);
             root.UseTokenBucket(100, minute);
             root.PartitionBy(x => x.Tenant, tenant => {

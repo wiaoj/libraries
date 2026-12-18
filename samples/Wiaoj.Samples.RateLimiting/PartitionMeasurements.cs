@@ -18,12 +18,12 @@ internal static class PartitionMeasurements {
         services.AddSingleton<TimeProvider>(clock);
         var builder = services.AddWiaojRateLimiting();
         for(int depth = 0; depth <= 3; depth++) {
-            var scope = builder.AddPartitionedPolicy<Request>($"depth-{depth}").UseTokenBucket(int.MaxValue, Window);
+            var scope = builder.AddKeyedPartitionedPolicy<Request>($"depth-{depth}").UseTokenBucket(int.MaxValue, Window);
             for(int i = 0; i < depth; i++) {
                 scope = scope.PartitionBy(x => x.Tenant).UseTokenBucket(int.MaxValue, Window);
             }
         }
-        builder.AddPartitionedPolicy<Request>("fanout")
+        builder.AddKeyedPartitionedPolicy<Request>("fanout")
             .PartitionBy(x => x.Tenant).UseTokenBucket(int.MaxValue, Window, 16)
             .PartitionBy(x => x.User).UseTokenBucket(int.MaxValue, Window, 512)
             .PartitionBy(x => x.Device).UseTokenBucket(1, Window, 4096);
