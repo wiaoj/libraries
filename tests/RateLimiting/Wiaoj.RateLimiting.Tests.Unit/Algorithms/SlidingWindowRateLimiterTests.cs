@@ -305,6 +305,7 @@ public sealed class SlidingWindowRateLimiterTests {
                 Assert.Single(results, result => result.IsAllowed);
                 Assert.Single(results, result => result.RejectionReason == RateLimitRejectionReason.QuotaExceeded);
                 var counter = rightFactory.Create(Policy, $"{client}:{clock.GetUtcNow().UtcTicks / Window.Ticks}");
+                Assert.Equal(CounterStrategy.Immediate, counter.Strategy);
                 Assert.Equal(1, (await counter.GetValueAsync(Ct)).Value);
 
                 Task<RateLimitDecision> Compete(SlidingWindowRateLimiter limiter) => Task.Run(async () => {
@@ -315,7 +316,10 @@ public sealed class SlidingWindowRateLimiterTests {
 
             static ServiceProvider Provider(ICounterStorage storage) {
                 ServiceCollection services = new();
-                services.AddDistributedCounter(c => c.Services.AddSingleton(storage));
+                services.AddDistributedCounter(c => {
+                    c.Services.AddSingleton(storage);
+                    c.AddImmediateCounter(Policy);
+                });
                 return services.BuildServiceProvider();
             }
         }

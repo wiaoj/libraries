@@ -153,12 +153,12 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
         settings.EndPoints.Add(new IPEndPoint(IPAddress.Loopback, redis.GetMappedPublicPort(6379)));
         await using var leftConnection = await ConnectionMultiplexer.ConnectAsync(settings).WaitAsync(ct);
         await using var rightConnection = await ConnectionMultiplexer.ConnectAsync(settings).WaitAsync(ct);
-        using var leftProvider = Provider(leftConnection);
-        using var rightProvider = Provider(rightConnection);
+        const string policy = "weighted-redis";
+        using var leftProvider = Provider(leftConnection, policy);
+        using var rightProvider = Provider(rightConnection, policy);
         var leftFactory = leftProvider.GetRequiredService<IDistributedCounterFactory>();
         var rightFactory = rightProvider.GetRequiredService<IDistributedCounterFactory>();
         FixtureClock clock = new();
-        const string policy = "weighted-redis";
         TimeSpan window = TimeSpan.FromMinutes(1);
         SlidingWindowRateLimiter left = new(leftFactory, policy, 10, window, clock);
         SlidingWindowRateLimiter right = new(rightFactory, policy, 10, window, clock);
@@ -175,6 +175,7 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
             Assert.Single(decisions, result => result.IsAllowed);
             Assert.Single(decisions, result => result.RejectionReason == RateLimitRejectionReason.QuotaExceeded);
             var current = leftFactory.Create(policy, $"{client}:{clock.UtcNow.UtcTicks / window.Ticks}");
+            Assert.Equal(CounterStrategy.Immediate, current.Strategy);
             Assert.Equal(1, (await current.GetValueAsync(ct)).Value);
             var db = leftConnection.GetDatabase();
             RedisKey redisKey = current.Key.Value;
@@ -191,9 +192,9 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
         }
         output.WriteLine("50 weighted Redis quota races: one winner each; each repeated denial retained value and did not refresh TTL.");
 
-        static ServiceProvider Provider(ConnectionMultiplexer connection) {
+        static ServiceProvider Provider(ConnectionMultiplexer connection, string policy) {
             ServiceCollection services = new();
-            services.AddDistributedCounter(c => c.UseRedis(connection));
+            services.AddDistributedCounter(c => c.UseRedis(connection).AddImmediateCounter(policy));
             return services.BuildServiceProvider();
         }
     }
