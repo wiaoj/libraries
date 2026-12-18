@@ -130,6 +130,17 @@ public sealed class QuotaHost {
                 : await CounterParityScenario.ExecuteTypedAsync(context.RequestServices, parityPermit, tenant, command, context.RequestAborted);
             return Results.Json(result);
         });
+        app.MapGet("/fixture/provider-ready", async (HttpContext context) => {
+            if(!HasControl(context) || context.User.FindFirstValue(Tenant) is null)
+                return Results.NotFound();
+            try {
+                await connection.GetDatabase().PingAsync().WaitAsync(context.RequestAborted);
+                return Results.NoContent();
+            }
+            catch(Exception error) when(error is RedisConnectionException or TimeoutException) {
+                return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+            }
+        });
         app.MapPost("/fixture/next-fault/{mode}", (HttpContext context, string mode) => {
             if(!HasControl(context))
                 return Results.NotFound();

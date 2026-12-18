@@ -262,10 +262,46 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
             (tenant, command) => Send(right, command, tenant));
         output.WriteLine("Redis two-process typed parity: root time budget, nested tenant/user, independent region sibling and host-local permits.");
 
+        string containerId = redis.Id;
         await redis.StopAsync(ct);
         foreach(var algorithm in Enum.GetValues<CounterParityScenario.Algorithm>()) {
             var failure = await Send(right, new(algorithm, CounterParityScenario.Operation.Acquire, "outage", 1));
+            Assert.True(failure.Allowed == false);
             Assert.Equal(RateLimitRejectionReason.StoreUnavailable, failure.Reason);
+        }
+
+        await redis.StartAsync(ct);
+        Assert.Equal(containerId, redis.Id);
+        Assert.Equal(port, redis.GetMappedPublicPort(6379));
+        using(var readinessDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct)) {
+            readinessDeadline.CancelAfter(TimeSpan.FromSeconds(20));
+            await Task.WhenAll(WaitUntilConnected(left, readinessDeadline.Token), WaitUntilConnected(right, readinessDeadline.Token));
+        }
+        foreach(var algorithm in Enum.GetValues<CounterParityScenario.Algorithm>()) {
+            CounterParityScenario.Command request = new(algorithm, CounterParityScenario.Operation.Acquire, "outage", CounterParityScenario.Limit);
+            var before = await Send(left, request with { Operation = CounterParityScenario.Operation.Read });
+            Assert.Equal(0, before.Value);
+            Assert.True((await Send(right, request)).Allowed == true);
+            var after = await Send(left, request with { Operation = CounterParityScenario.Operation.Read });
+            long expected = algorithm == CounterParityScenario.Algorithm.Gcra
+                ? CounterParityScenario.Now.UtcTicks + CounterParityScenario.Window.Ticks
+                : CounterParityScenario.Limit;
+            Assert.Equal(expected, after.Value);
+            Assert.True(after.Ttl > TimeSpan.Zero);
+            Assert.Equal(RateLimitRejectionReason.QuotaExceeded, (await Send(left, request)).Reason);
+        }
+        output.WriteLine("Redis recovery: the original two host processes rejected all three policies while the same Redis container was stopped, reconnected, and observed exact quota values after recovery.");
+
+        async Task WaitUntilConnected(HttpClient client, CancellationToken token) {
+            while(true) {
+                using HttpRequestMessage probe = new(HttpMethod.Get, "/fixture/provider-ready");
+                probe.Headers.Add("X-Fixture-Control", control);
+                probe.Headers.TryAddWithoutValidation("Authorization", sessions[0]);
+                using var response = await client.SendAsync(probe, token);
+                if(response.StatusCode == HttpStatusCode.NoContent) return;
+                Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+                await Task.Delay(TimeSpan.FromMilliseconds(100), token);
+            }
         }
 
         await a.StopAsync(ct);
