@@ -59,6 +59,75 @@ public sealed class AtomicInMemoryIncrementTests {
     }
 
     [Fact]
+    public async Task LateUnderflowOrExactExpirySentinelDoesNotPublishEarlierKeys() {
+        FakeTimeProvider clock = new(Beginning);
+        using var provider = Provider(clock);
+        var storage = GetStorage(provider);
+        await storage.SetAsync(First, 4, CounterExpiry.From(Window), Ct);
+        await storage.SetAsync(Second, long.MinValue + 1, CounterExpiry.From(Window * 2), Ct);
+        CounterValue[] output = [new(111), new(222)];
+        CounterUpdate[] validBoundary = [new(Second, -1, CounterExpiry.Infinite)];
+        await storage.IncrementAtomicallyAsync(validBoundary, new CounterValue[1], Ct);
+        CounterUpdate[] underflow = [new(First, -3, CounterExpiry.Infinite), new(Second, -1, CounterExpiry.Infinite)];
+        CounterUpdate[] sentinel = [new(First, -3, CounterExpiry.Infinite),
+            new(Third, 1, CounterExpiry.From(DateTimeOffset.MaxValue - Beginning))];
+
+        await Assert.ThrowsAsync<OverflowException>(() => storage.IncrementAtomicallyAsync(underflow, output, Ct).AsTask());
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => storage.IncrementAtomicallyAsync(sentinel, output, Ct).AsTask());
+
+        Assert.Equal(4, (await storage.GetAsync(First, Ct)).Value);
+        Assert.Equal(Beginning + Window, clock.GetUtcNow() + (await storage.GetTtlAsync(First, Ct))!.Value);
+        Assert.Equal(long.MinValue, (await storage.GetAsync(Second, Ct)).Value);
+        Assert.Equal(Beginning + Window * 2, clock.GetUtcNow() + (await storage.GetTtlAsync(Second, Ct))!.Value);
+        Assert.Equal(0, (await storage.GetAsync(Third, Ct)).Value);
+        Assert.Equal(new long[] { 111, 222 }, output.Select(result => result.Value));
+    }
+
+    [Fact]
+    public async Task InjectedClockCanInspectSameStorageBeforeAtomicAcquisition() {
+        PreflightClock clock = new();
+        using var provider = Provider(clock);
+        var storage = GetStorage(provider);
+        await storage.SetAsync(First, 5, CounterExpiry.From(Window), Ct);
+        CounterValue? observed = null;
+        clock.BeforeSampling = () => observed = storage.GetAsync(First, Ct).GetAwaiter().GetResult();
+        CounterValue[] output = new CounterValue[1];
+
+        await storage.IncrementAtomicallyAsync(new[] { new CounterUpdate(First, 2, CounterExpiry.Infinite) }, output, Ct);
+
+        Assert.Equal(5, observed!.Value.Value);
+        Assert.Equal(7, output[0].Value);
+    }
+
+    [Fact]
+    public async Task ScalarDeleteAndGroupCommitSerializeInEitherOrder() {
+        using var provider = Provider(new FakeTimeProvider(Beginning));
+        var storage = GetStorage(provider);
+        for(int round = 0; round < 50; round++) {
+            CounterKey reset = new($"reset-{round}"), other = new($"other-{round}");
+            await storage.SetAsync(reset, 7, CounterExpiry.Infinite, Ct);
+            CounterUpdate[] updates = [new(reset, 1, CounterExpiry.Infinite), new(other, 1, CounterExpiry.Infinite)];
+            CounterValue[] output = new CounterValue[2];
+            TaskCompletionSource<bool> start = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            Task group = Task.Run(async () => {
+                await start.Task.WaitAsync(Ct);
+                await storage.IncrementAtomicallyAsync(updates, output, Ct);
+            }, Ct);
+            Task delete = Task.Run(async () => {
+                await start.Task.WaitAsync(Ct);
+                await storage.DeleteAsync(reset, Ct);
+            }, Ct);
+
+            start.SetResult(true);
+            await Task.WhenAll(group, delete);
+            long resetAfter = (await storage.GetAsync(reset, Ct)).Value;
+            Assert.True((output[0].Value, resetAfter) is (8, 0) or (1, 1));
+            Assert.Equal(1, output[1].Value);
+            Assert.Equal(1, (await storage.GetAsync(other, Ct)).Value);
+        }
+    }
+
+    [Fact]
     public async Task DuplicateAndDefaultPhysicalKeysAndShortOutputAreRejectedBeforeMutation() {
         using var provider = Provider(new FakeTimeProvider(Beginning));
         var storage = GetStorage(provider);

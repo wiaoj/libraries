@@ -42,9 +42,10 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
 
     /// <inheritdoc/>
     public ValueTask<CounterValue> AtomicIncrementAsync(CounterKey key, long amount, CounterExpiry expiry, CancellationToken cancellationToken) {
-        using var lease = this.EnterShared(cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
 
         DateTimeOffset now = this._timeProvider.GetUtcNow();
+        using var lease = this.EnterShared(cancellationToken);
         DateTimeOffset expiresAt = expiry.Value.HasValue ? now.Add(expiry.Value.Value) : DateTimeOffset.MaxValue;
 
         CounterEntry entry = this._counters.AddOrUpdate(
@@ -60,9 +61,10 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
 
     /// <inheritdoc/>
     public ValueTask<CounterValue> GetAsync(CounterKey key, CancellationToken cancellationToken) {
-        using var lease = this.EnterShared(cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
 
         DateTimeOffset now = this._timeProvider.GetUtcNow();
+        using var lease = this.EnterShared(cancellationToken);
         if(this._counters.TryGetValue(key.Value, out CounterEntry entry) && entry.ExpiresAt > now) {
             return new ValueTask<CounterValue>(entry.Value);
         }
@@ -80,9 +82,10 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
     /// <c>PTTL</c>/<c>KeyTimeToLiveAsync</c> semantics for a key with no expiration).
     /// </returns>
     public ValueTask<TimeSpan?> GetTtlAsync(CounterKey key, CancellationToken cancellationToken) {
-        using var lease = this.EnterShared(cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
 
         DateTimeOffset now = this._timeProvider.GetUtcNow();
+        using var lease = this.EnterShared(cancellationToken);
 
         if(!this._counters.TryGetValue(key.Value, out CounterEntry entry) || entry.ExpiresAt <= now) {
             return new ValueTask<TimeSpan?>((TimeSpan?)null);
@@ -101,9 +104,10 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
 
     /// <inheritdoc/>
     public ValueTask SetAsync(CounterKey key, CounterValue value, CounterExpiry expiry, CancellationToken cancellationToken) {
-        using var lease = this.EnterShared(cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
 
         DateTimeOffset now = this._timeProvider.GetUtcNow();
+        using var lease = this.EnterShared(cancellationToken);
         DateTimeOffset expiresAt = expiry.Value.HasValue ? now.Add(expiry.Value.Value) : DateTimeOffset.MaxValue;
         this._counters[key.Value] = new CounterEntry(value.Value, expiresAt);
         return ValueTask.CompletedTask;
@@ -130,10 +134,12 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
         CounterEntry[] next = new CounterEntry[count];
         Span<CounterValue> destination = resultDestination.Span;
 
+        // Virtual time and caller-owned memory are acquired before the storage gate.
+        DateTimeOffset now = this._timeProvider.GetUtcNow();
+        cancellationToken.ThrowIfCancellationRequested();
         this._transactionGate.EnterWriteLock();
         try {
             cancellationToken.ThrowIfCancellationRequested();
-            DateTimeOffset now = this._timeProvider.GetUtcNow();
             for(int i = 0; i < count; i++) {
                 CounterUpdate update = plan[i];
                 if(this._counters.TryGetValue(update.Key.Value, out CounterEntry current) && current.ExpiresAt > now) {
@@ -141,6 +147,8 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
                 }
                 else {
                     DateTimeOffset expiry = update.Expiry.Value is { } ttl ? now.Add(ttl) : DateTimeOffset.MaxValue;
+                    if(update.Expiry.Value.HasValue && expiry == DateTimeOffset.MaxValue)
+                        throw new ArgumentOutOfRangeException(nameof(updates), "A finite expiration cannot equal the infinite sentinel.");
                     next[i] = new(update.Amount, expiry);
                 }
             }
@@ -178,11 +186,12 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
 
     /// <inheritdoc/>
     public ValueTask BatchIncrementAsync(ReadOnlyMemory<CounterUpdate> updates, Memory<long> resultDestination, CancellationToken cancellationToken) {
-        using var lease = this.EnterShared(cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
 
         ReadOnlySpan<CounterUpdate> span = updates.Span;
         Span<long> dest = resultDestination.Span;
         DateTimeOffset now = this._timeProvider.GetUtcNow();
+        using var lease = this.EnterShared(cancellationToken);
 
         for(int i = 0; i < span.Length; i++) {
             // Checked per-iteration too: a batch can be large enough that a mid-batch
@@ -239,10 +248,11 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
         ArgumentNullException.ThrowIfNull(keys);
         // The input may be user code; do not run its iterator while holding the storage gate.
         CounterKey[] requested = keys.ToArray();
-        using var lease = this.EnterShared(cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
 
         Dictionary<CounterKey, CounterValue> result = [];
         DateTimeOffset now = this._timeProvider.GetUtcNow();
+        using var lease = this.EnterShared(cancellationToken);
 
         foreach(CounterKey key in requested) {
             long val = this._counters.TryGetValue(key.Value, out CounterEntry v) && v.ExpiresAt > now ? v.Value : 0;
@@ -253,11 +263,12 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
 
     /// <inheritdoc/>
     public ValueTask GetManyAsync(ReadOnlyMemory<CounterKey> keys, Memory<CounterValue> destination, CancellationToken cancellationToken) {
-        using var lease = this.EnterShared(cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
 
         ReadOnlySpan<CounterKey> span = keys.Span;
         Span<CounterValue> dest = destination.Span;
         DateTimeOffset now = this._timeProvider.GetUtcNow();
+        using var lease = this.EnterShared(cancellationToken);
 
         for(int i = 0; i < span.Length; i++) {
             string keyVal = span[i].Value;
@@ -270,9 +281,10 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
 
     /// <inheritdoc/>
     public ValueTask<CounterLimitResult> TryIncrementAsync(CounterKey key, long amount, long limit, CounterExpiry expiry, CancellationToken cancellationToken) {
-        using var lease = this.EnterShared(cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
 
         DateTimeOffset now = this._timeProvider.GetUtcNow();
+        using var lease = this.EnterShared(cancellationToken);
         DateTimeOffset expiresAt = expiry.Value.HasValue ? now.Add(expiry.Value.Value) : DateTimeOffset.MaxValue;
 
         while(!cancellationToken.IsCancellationRequested) {
@@ -316,9 +328,10 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
 
     /// <inheritdoc/>
     public ValueTask<CounterLimitResult> TryDecrementAsync(CounterKey key, long amount, long minLimit, CounterExpiry expiry, CancellationToken cancellationToken) {
-        using var lease = this.EnterShared(cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
 
         DateTimeOffset now = this._timeProvider.GetUtcNow();
+        using var lease = this.EnterShared(cancellationToken);
         DateTimeOffset expiresAt = expiry.Value.HasValue ? now.Add(expiry.Value.Value) : DateTimeOffset.MaxValue;
 
         while(!cancellationToken.IsCancellationRequested) {
@@ -367,9 +380,10 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
         CounterExpiry expiry,
         CancellationToken cancellationToken) {
 
-        using var lease = this.EnterShared(cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
 
         DateTimeOffset now = this._timeProvider.GetUtcNow();
+        using var lease = this.EnterShared(cancellationToken);
         DateTimeOffset expiresAt = expiry.Value.HasValue ? now.Add(expiry.Value.Value) : DateTimeOffset.MaxValue;
 
         while(!cancellationToken.IsCancellationRequested) {

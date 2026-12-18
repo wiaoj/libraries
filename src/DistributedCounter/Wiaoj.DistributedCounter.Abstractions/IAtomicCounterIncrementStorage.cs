@@ -19,7 +19,7 @@ public interface IAtomicCounterIncrementStorage : ICounterStorage {
     /// </summary>
     /// <param name="updates">The resolved keys, signed increments and initial expirations.</param>
     /// <param name="resultDestination">Storage for the committed values, in input order.</param>
-    /// <param name="cancellationToken">Cancellation before the commit boundary leaves values and output unchanged.</param>
+    /// <param name="cancellationToken">Cancellation observed before the commit boundary leaves values and output unchanged; waiting for a synchronous storage gate need not be interruptible.</param>
     ValueTask IncrementAtomicallyAsync(ReadOnlyMemory<CounterUpdate> updates,
         Memory<CounterValue> resultDestination, CancellationToken cancellationToken = default);
 }
