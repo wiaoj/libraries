@@ -3,7 +3,8 @@
 ## Typed concurrency
 
 Run the console consumer without a server or external store. The sample holds
-one permit for A, rejects a second A, admits B and then admits A after disposal.
+a permit for A/1. Another A/1 is refused while A/2 and B/1 can proceed.
+Disposal releases the root, namespace and catalog/locale slots together, allowing A/1 again.
 
 ```powershell
 dotnet run --project samples/Wiaoj.Samples.RateLimiting -c Release --no-launch-profile -- --concurrency
@@ -15,14 +16,16 @@ Three Windows x64 .NET 11 Release processes produced the following results
 with tiered compilation disabled. Each measurement uses 20,000 warmup calls
 and 100,000 successful acquire/dispose cycles on one thread with the same request.
 
-| Path | Allocated bytes per operation |
-| --- | ---: |
-| LocalConcurrencyLimiter, string key | 32 |
-| Typed policy-wide limit | 32 |
-| Typed string partition | 184 |
+| Path | Median ns/op | Allocated bytes/op |
+| --- | ---: | ---: |
+| LocalConcurrencyLimiter, string key | 64 | 32 |
+| Typed policy-wide limit | 101 | 32 |
+| Typed string partition | 321 | 184 |
+| Atomic root + namespace + (catalog, locale) | 757 | 440 |
 
-The typed policy reuses the original lease. The partition measurement includes
-encoding a fresh digest string. These figures exclude startup and contention.
+The two single-limit paths reuse the original local lease. The nested path
+includes resolving keys and releasing one composite permit. These figures
+exclude startup and contention and are specific to this machine.
 
 ## Typed partitions
 

@@ -23,7 +23,7 @@ public static class PartitionedRateLimitingBuilderExtensions {
         Validate<TRequest>(builder, name);
         PartitionedRateLimitPolicyBuilder<TRequest> root = new();
         configure(root);
-        PartitionRule<TRequest>[] rules = root.Build();
+        PartitionRule<TRequest, BucketSettings>[] rules = root.Build();
         Register(builder, name, _ => rules);
         return builder;
     }
@@ -51,7 +51,7 @@ public static class PartitionedRateLimitingBuilderExtensions {
     }
 
     private static void Register<TRequest>(IRateLimitingBuilder builder, string name,
-        Func<IServiceProvider, PartitionRule<TRequest>[]> build) where TRequest : notnull {
+        Func<IServiceProvider, PartitionRule<TRequest, BucketSettings>[]> build) where TRequest : notnull {
         builder.Services.AddKeyedSingleton<IPartitionedRateLimiter<TRequest>>(name, (sp, _) =>
             new PartitionedRateLimiter<TRequest>(name, build(sp), sp.GetRequiredService<TimeProvider>()));
     }

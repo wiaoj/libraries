@@ -1,6 +1,4 @@
-using Wiaoj.RateLimiting.Internal;
-
-namespace Wiaoj.RateLimiting;
+namespace Wiaoj.RateLimiting.Internal;
 
 internal sealed class ConcurrencyLimiter<TRequest>(string name, int permits, int maxKeys, Func<TRequest, object?>? selector)
     : IConcurrencyLimiter<TRequest> where TRequest : notnull {
