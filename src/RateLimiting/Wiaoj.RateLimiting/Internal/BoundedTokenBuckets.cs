@@ -11,7 +11,6 @@ internal sealed class BoundedTokenBuckets(string policy, BucketSettings settings
     private readonly Lock _gate = new();
     private readonly Dictionary<string, LinkedListNode<Entry>> _buckets = new(StringComparer.Ordinal);
     private readonly LinkedList<Entry> _expiry = [];
-    private readonly double _refillPerSecond = settings.Capacity / settings.Window.TotalSeconds;
 
     internal RateLimitDecision Charge(string key, int cost) {
         RateLimitDecision decision;
@@ -29,7 +28,7 @@ internal sealed class BoundedTokenBuckets(string policy, BucketSettings settings
     private RateLimitDecision ChargeUnderLock(string key, int cost, MonotonicTimestamp now, out bool saturated) {
         saturated = false;
         this._buckets.TryGetValue(key, out LinkedListNode<Entry>? node);
-        var result = TokenBucketRateLimiter.Charge(node?.Value.State, cost, settings.Capacity, this._refillPerSecond, now);
+        var result = TokenBucketRateLimiter.Charge(node?.Value.State, cost, settings.Capacity, settings.Window.Ticks, now);
         if(!result.Update) {
             return result.Decision;
         }
