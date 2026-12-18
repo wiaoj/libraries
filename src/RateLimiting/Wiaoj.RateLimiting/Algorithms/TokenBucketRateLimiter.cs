@@ -14,6 +14,7 @@ namespace Wiaoj.RateLimiting;
 public sealed class TokenBucketRateLimiter : IRateLimitAlgorithm, IRateLimitHeadroom {
     private const string AlgorithmName = "TokenBucket";
     private readonly int _capacity;
+    private readonly double _refillPerSecond;
     private readonly TimeSpan _window;
     private static readonly RateLimitDecision Canceled = RateLimitDecision.Denied(RateLimitRejectionReason.AcquisitionCanceled);
     private readonly TimeProvider _timeProvider;
@@ -61,6 +62,7 @@ public sealed class TokenBucketRateLimiter : IRateLimitAlgorithm, IRateLimitHead
 
         this._capacity = capacity;
         this._window = window;
+        this._refillPerSecond = capacity / window.TotalSeconds;
         this._timeProvider = timeProvider;
         this._logger = logger;
     }
@@ -79,8 +81,8 @@ public sealed class TokenBucketRateLimiter : IRateLimitAlgorithm, IRateLimitHead
 
         RateLimitDecision decision = this._state.CompareAndSwap(
             key,
-            (cost, capacity: this._capacity, windowTicks: this._window.Ticks, now),
-            static (current, state) => Charge(current, state.cost, state.capacity, state.windowTicks, state.now),
+            (cost, capacity: this._capacity, refillPerSec: this._refillPerSecond, window: this._window, now),
+            static (current, state) => Charge(current, state.cost, state.capacity, state.refillPerSec, state.window, state.now),
             Canceled,
             cancellationToken);
 
@@ -89,21 +91,22 @@ public sealed class TokenBucketRateLimiter : IRateLimitAlgorithm, IRateLimitHead
     }
 
     internal static (BucketState Next, RateLimitDecision Decision, bool Update) Charge(
-        BucketState? current, int cost, int capacity, long windowTicks, MonotonicTimestamp now) {
-        Int128 credits = AvailableCredits(current, capacity, windowTicks, now);
-        long remaining = (long)(credits / windowTicks);
+        BucketState? current, int cost, int capacity, double refillPerSecond, TimeSpan window, MonotonicTimestamp now) {
+        double tokens = AvailableTokens(current, capacity, refillPerSecond, window, now, out var emptyReset);
+
+        // Waiting cannot make a request larger than a full bucket fit.
         if(cost > capacity) {
-            return (default, RateLimitDecision.Denied(RateLimitRejectionReason.CostExceedsCapacity, remaining: remaining), false);
+            return (default, RateLimitDecision.Denied(RateLimitRejectionReason.CostExceedsCapacity, remaining: (long)tokens), false);
         }
 
-        Int128 required = (Int128)cost * windowTicks;
-        if(credits < required) {
-            return (default, RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded,
-                RefillTime(required - credits, capacity), remaining), false);
+        if(tokens < cost) {
+            TimeSpan retryAfter = cost == capacity && emptyReset is { } untilFull
+                ? untilFull : TimeSpan.FromSeconds((cost - tokens) / refillPerSecond);
+            return (default, RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, retryAfter, (long)tokens), false);
         }
 
-        BucketState next = new(credits - required, now);
-        return (next, RateLimitDecision.Allowed(remaining - cost), true);
+        BucketState next = new(tokens - cost, now);
+        return (next, RateLimitDecision.Allowed((long)next.Tokens), true);
     }
 
     /// <inheritdoc/>
@@ -114,23 +117,30 @@ public sealed class TokenBucketRateLimiter : IRateLimitAlgorithm, IRateLimitHead
 
         BucketState? current = this._state.TryGetValue(key, out var snapshot) ? snapshot : null;
         MonotonicTimestamp now = this._timeProvider.GetMonotonicTimestamp();
-        long windowTicks = this._window.Ticks;
-        Int128 credits = AvailableCredits(current, this._capacity, windowTicks, now);
-        return ValueTask.FromResult(RateLimitHeadroom.Of(this._capacity, (long)(credits / windowTicks),
-            RefillTime((Int128)this._capacity * windowTicks - credits, this._capacity)));
+        double available = AvailableTokens(current, this._capacity, this._refillPerSecond, this._window, now, out var emptyReset);
+        if(emptyReset is { } untilFull)
+            return ValueTask.FromResult(RateLimitHeadroom.Of(this._capacity, (long)available, untilFull));
+        double fractionToRefill = (this._capacity - available) / this._capacity;
+        long ticks = long.CreateSaturating(Math.Ceiling(fractionToRefill * this._window.Ticks));
+        return ValueTask.FromResult(RateLimitHeadroom.Of(this._capacity, (long)available, TimeSpan.FromTicks(ticks)));
     }
 
-    // One token costs windowTicks credits; each elapsed tick restores capacity credits.
-    // Int32 capacity × Int64 ticks fits in Int128, without rounding at either boundary.
-    private static Int128 AvailableCredits(BucketState? current, int capacity, long windowTicks, MonotonicTimestamp now) {
-        Int128 full = (Int128)capacity * windowTicks;
-        if(current is not { } existing) return full;
-        long elapsed = Math.Max(0L, (now - existing.LastRefill).Ticks);
-        return Int128.Min(full, existing.Credits + (Int128)elapsed * capacity);
+    private static double AvailableTokens(BucketState? current, int capacity, double refillPerSecond,
+        TimeSpan window, MonotonicTimestamp now, out TimeSpan? emptyReset) {
+        emptyReset = null;
+        if(current is not { } existing) return capacity;
+        TimeSpan elapsed = now - existing.LastRefill;
+        if(elapsed >= window) return capacity;
+        if(elapsed < TimeSpan.Zero) elapsed = TimeSpan.Zero;
+        double available = existing.Tokens + elapsed.TotalSeconds * refillPerSecond;
+        if(existing.Tokens == 0) {
+            emptyReset = window - elapsed;
+            // A long window may round window-minus-one-tick up to full in binary64.
+            // From empty we know that it cannot be full before the exact deadline.
+            if(available >= capacity) return Math.BitDecrement((double)capacity);
+        }
+        return Math.Min(capacity, available);
     }
-
-    private static TimeSpan RefillTime(Int128 missingCredits, int capacity) =>
-        TimeSpan.FromTicks((long)((missingCredits + capacity - 1) / capacity));
 
     internal int RetainedEntryCount => this._state.Count;
 
@@ -141,5 +151,5 @@ public sealed class TokenBucketRateLimiter : IRateLimitAlgorithm, IRateLimitHead
         this._state.Clear();
     }
 
-    internal readonly record struct BucketState(Int128 Credits, MonotonicTimestamp LastRefill);
+    internal readonly record struct BucketState(double Tokens, MonotonicTimestamp LastRefill);
 }

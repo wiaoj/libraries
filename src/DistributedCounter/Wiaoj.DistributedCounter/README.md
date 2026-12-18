@@ -204,7 +204,7 @@ Callers supply up to 64 resolved physical keys in the **same storage instance**.
 Duplicates and uninitialized keys are rejected. Signed deltas, including zero,
 are accepted. Empty input is a no-op. Exact Int64 sums and new expirations are
 validated before publication using one provider clock sample taken before
-acquiring the storage gate. Finite TTLs cannot reach the infinite sentinel. Existing live keys
+acquiring the storage gate. Persistent keys have no deadline; a finite TTL may end at `DateTimeOffset.MaxValue`. Existing live keys
 retain their absolute expiration; new or expired keys get the supplied TTL.
 A successful response writes committed values in input order. An ordinary
 preflight failure or cancellation before publication changes neither values,

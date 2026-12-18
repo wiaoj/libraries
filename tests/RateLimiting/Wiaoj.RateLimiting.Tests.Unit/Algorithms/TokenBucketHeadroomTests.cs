@@ -80,6 +80,22 @@ public sealed class TokenBucketHeadroomTests {
     }
 
     [Fact]
+    public async Task LongWindowCannotRoundUpToFullOneTickEarly() {
+        FakeTimeProvider clock = new();
+        // The last two tick counts are indistinguishable as doubles.
+        TimeSpan window = TimeSpan.FromTicks(10_000_000_000_000_000L);
+        TokenBucketRateLimiter quota = new(7, window, clock);
+        Assert.True((await quota.TryAcquireAsync("client", 7, Ct)).IsAllowed);
+        clock.Advance(window - TimeSpan.FromTicks(1));
+        Assert.Equal(new RateLimitHeadroom(7, 6, TimeSpan.FromTicks(1)), await quota.PeekAsync("client", Ct));
+        var denied = await quota.TryAcquireAsync("client", 7, Ct);
+        Assert.False(denied.IsAllowed);
+        Assert.Equal(TimeSpan.FromTicks(1), denied.RetryAfter);
+        clock.Advance(TimeSpan.FromTicks(1));
+        Assert.True((await quota.TryAcquireAsync("client", 7, Ct)).IsAllowed);
+    }
+
+    [Fact]
     public async Task MaxWindowAndCallerCancellationKeepTheirExactBoundary() {
         TokenBucketRateLimiter quota = new(1, TimeSpan.MaxValue, new FakeTimeProvider());
         Assert.True((await quota.TryAcquireAsync("client", 1, Ct)).IsAllowed);
