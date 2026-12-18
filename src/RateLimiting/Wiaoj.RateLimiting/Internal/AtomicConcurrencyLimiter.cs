@@ -11,7 +11,10 @@ internal sealed class AtomicConcurrencyLimiter<TRequest>(
         ArgumentNullException.ThrowIfNull(request);
         cancellationToken.ThrowIfCancellationRequested();
         // No user code runs under the gate. The permit retains this snapshot, never the mutable request.
-        return this._reservations.TryAcquire(PartitionKey.Resolve(this._root, rules, request), cancellationToken);
+        var acquisition = this._reservations.TryAcquire(PartitionKey.Resolve(this._root, rules, request), cancellationToken);
+        return acquisition.TryGetValue(out RateLimitRejection rejection) && acquisition.RejectedScope is int index
+            ? new ConcurrencyAcquisition(rejection, index, PartitionKey.Depth(rules, index))
+            : acquisition;
     }
 }
 

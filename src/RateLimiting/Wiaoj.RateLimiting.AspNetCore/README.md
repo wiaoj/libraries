@@ -219,3 +219,51 @@ available, the middleware omits `Retry-After`, `RateLimit-Reset` and the JSON
 `retryAfter` field. A known remaining balance is still reported.
 An explicitly configured `OnRejectedAsync` replaces the response
 body, so the application's handler owns its format.
+
+
+## Typed endpoint admission
+
+Register a default typed limiter and choose the input using authenticated claims
+or a trusted lookup, not a caller-supplied partition header. Run routing,
+authentication and authorization before the limiter, then execute endpoints:
+
+```csharp
+builder.Services.AddWiaojRateLimiting(rate => {
+    rate.AddPolicy<Upload>(policy => policy.PartitionBy(x => x.Tenant)
+        .MaxConcurrency(2).UseTokenBucket(30, TimeSpan.FromMinutes(1)));
+    rate.WithAspNetCore(_ => { });
+});
+app.UseRouting();
+app.UseAuthentication();
+app.UseAuthorization();
+app.UseWiaojRateLimiting();
+
+app.MapPost("/uploads", HandleUploadAsync)
+    .RequireAuthorization("CanUpload")
+    .RequireRequestPolicy(context => new Upload(
+        context.User.FindFirst("tenant")?.Value
+            ?? throw new InvalidOperationException("An authorized upload must identify a tenant.")));
+```
+
+The authorization policy must establish the claim before projection. The limiter
+does not authenticate or validate claims. For a concurrency-only registration,
+bind it with `RequireConcurrencyPolicy`. For an explicit rate-only rule, use
+`RequireNamedRateLimit("rule")` with the configured key selector. An explicit binding
+replaces the global default or tiers on that endpoint; existing rate-only metadata
+and tier resolution remain unchanged on other endpoints. For exemptions, call Wiaoj's
+`RateLimitEndpointConventionBuilderExtensions.DisableRateLimiting(endpoint)` explicitly
+to distinguish it from the built-in ASP.NET Core rate limiter extension. A typed and named binding together is an invalid configuration.
+
+The middleware owns the permit until the awaited downstream pipeline returns or
+throws. A response that streams through that pipeline keeps the permit while it
+streams. A client disconnect does not free a permit early if the handler is still
+running and ignores cancellation. Detached work and transport-level flushing after
+the downstream pipeline returns are outside the lease lifetime.
+
+A typed capacity rejection uses the configured rejection status (429 by default).
+A typed fail-closed store decision uses 503. Rate-only bindings (including
+`RequireNamedRateLimit`) retain their existing configurable rejection status. Caller cancellation and unclassified
+exceptions propagate rather than producing 429. Retry-After is emitted only when
+the rule supplied a retry estimate. Typed admission metrics use fixed rule kinds
+and outcomes and a depth of 0–8 when a refusing rule supplies it; they never tag
+request identifiers, endpoint paths or partition values.

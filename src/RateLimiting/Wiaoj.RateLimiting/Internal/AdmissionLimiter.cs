@@ -65,7 +65,11 @@ internal sealed class AdmissionLimiter<TRequest> : IRequestLimiter<TRequest> whe
         // Evaluate each predicate and selector once. No user code or provider I/O runs under the reservation lock.
         string?[] keys = PartitionKey.Resolve(this._root, this._rules, request);
         var acquisition = this._reservations?.TryAcquire(keys, cancellationToken) ?? TimeOnly;
-        if(acquisition is not IConcurrencyPermit permit) return acquisition;
+        if(acquisition is not IConcurrencyPermit permit) {
+            return acquisition.TryGetValue(out RateLimitRejection refusal) && acquisition.RejectedScope is int index
+                ? new ConcurrencyAcquisition(refusal, index, PartitionKey.Depth(this._rules, index))
+                : acquisition;
+        }
 
         bool transferred = false;
         try {
@@ -81,7 +85,7 @@ internal sealed class AdmissionLimiter<TRequest> : IRequestLimiter<TRequest> whe
                     decision = await ChargeNamedAsync(quota, key, cost, cancellationToken).ConfigureAwait(false);
                 }
                 cancellationToken.ThrowIfCancellationRequested();
-                if(decision is RateLimitRejection rejection) return new ConcurrencyAcquisition(rejection, quota.Index);
+                if(decision is RateLimitRejection rejection) return new ConcurrencyAcquisition(rejection, quota.Index, PartitionKey.Depth(this._rules, quota.Index));
             }
             cancellationToken.ThrowIfCancellationRequested();
             transferred = true;

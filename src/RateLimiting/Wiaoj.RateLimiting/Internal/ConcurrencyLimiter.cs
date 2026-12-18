@@ -13,7 +13,7 @@ internal sealed class ConcurrencyLimiter<TRequest>(string name, int permits, int
             return new ConcurrencyAcquisition(lease);
         }
         return decision is RateLimitRejection rejection
-            ? rejection
+            ? new ConcurrencyAcquisition(rejection, selector is null ? 0 : 1, selector is null ? 0 : 1)
             : throw new InvalidOperationException("A refused acquisition must include a rejection.");
     }
 }
