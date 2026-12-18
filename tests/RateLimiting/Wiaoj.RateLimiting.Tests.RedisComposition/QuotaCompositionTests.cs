@@ -18,15 +18,7 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
         string[] sessions = [NewFixtureKey(), NewFixtureKey(), NewFixtureKey()];
         string control = NewFixtureKey();
 
-        var redis = new RedisBuilder("redis:7.4-alpine")
-            .WithDockerEndpoint(new Uri("unix:///var/run/docker.sock"))
-            .WithCreateParameterModifier(settings => {
-                var binding = settings.HostConfig?.PortBindings?.Values.Single().Single() ??
-                    throw new InvalidOperationException("Expected a single disposable Redis port.");
-                binding.HostIP = IPAddress.Loopback.ToString();
-            })
-            .WithCleanUp(true)
-            .Build();
+        var redis = CreateRedis();
         try {
             await redis.StartAsync(ct);
             int port = redis.GetMappedPublicPort(6379);
@@ -81,6 +73,69 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
             using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             await redis.DisposeAsync().AsTask().WaitAsync(cleanup.Token);
         }
+    }
+
+    private static RedisContainer CreateRedis() => new RedisBuilder("redis:7.4-alpine")
+            .WithDockerEndpoint(new Uri("unix:///var/run/docker.sock"))
+            .WithCreateParameterModifier(settings => {
+                var binding = settings.HostConfig?.PortBindings?.Values.Single().Single() ??
+                    throw new InvalidOperationException("Expected a single disposable Redis port.");
+                binding.HostIP = IPAddress.Loopback.ToString();
+            })
+            .WithCleanUp(true)
+            .Build();
+
+    [Fact]
+    public async Task MixedPoliciesShareRedisAcrossProcessesAndKeepConcurrencyLocal() {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromMinutes(2));
+        CancellationToken ct = deadline.Token;
+        string[] sessions = [NewFixtureKey(), NewFixtureKey(), NewFixtureKey()];
+        string control = NewFixtureKey();
+        await using var redis = CreateRedis();
+        await redis.StartAsync(ct);
+        int port = redis.GetMappedPublicPort(6379);
+        await using Child a = Child.Start(output);
+        await using Child b = Child.Start(output);
+        using HttpClient left = await a.ConnectAsync(port, control, sessions, ct);
+        using HttpClient right = await b.ConnectAsync(port, control, sessions, ct);
+        Assert.NotEqual(a.ProcessId, b.ProcessId);
+
+        async Task<string> Attempt(HttpClient client, int user, int tenant = 0, string policy = "FailClosed", string action = "try") {
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"/fixture/mixed/{policy}/{user}/{action}");
+            request.Headers.Add("X-Fixture-Control", control);
+            request.Headers.TryAddWithoutValidation("Authorization", sessions[tenant]);
+            using var response = await client.SendAsync(request, ct);
+            response.EnsureSuccessStatusCode();
+            return await response.Content.ReadAsStringAsync(ct);
+        }
+
+        Assert.Equal("held", await Attempt(left, 1, action: "hold"));
+        Assert.Equal("ConcurrencyLimitReached:2", await Attempt(left, 1));
+        Assert.Equal("allowed", await Attempt(right, 1));
+        Assert.Equal("released", await Attempt(left, 1, action: "release"));
+        Assert.Equal("QuotaExceeded:2", await Attempt(left, 1));
+        Assert.Equal("QuotaExceeded:2", await Attempt(right, 1));
+        Assert.Equal("allowed", await Attempt(left, 1, tenant: 1));
+        Assert.Equal("allowed", await Attempt(right, 2));
+        output.WriteLine("Local user permit blocked only the owning host. Both hosts exhausted one shared tenant/user quota.");
+
+        for(int round = 0; round < 50; round++) {
+            string[] results = await Task.WhenAll(Attempt(left, round, policy: "race"), Attempt(right, round, policy: "race"));
+            Assert.Single(results, result => result == "allowed");
+            Assert.Single(results, result => result == "QuotaExceeded:2");
+        }
+        output.WriteLine("50 distinct one-use quotas, one winner per pair of competing host requests.");
+
+        Assert.Equal("allowed", await Attempt(left, 10, policy: "FailOpen"));
+        await redis.StopAsync(ct);
+        Assert.Equal("StoreUnavailable:2", await Attempt(right, 11));
+        Assert.Equal("StoreUnavailable:2", await Attempt(right, 11));
+        Assert.Equal("allowed", await Attempt(left, 11, policy: "FailOpen"));
+        Assert.Equal("QuotaExceeded:3", await Attempt(left, 11, policy: "FailOpen"));
+        output.WriteLine("Redis stopped. FailClosed returned the permit and FailOpen still enforced its local child quota.");
+        await a.StopAsync(ct);
+        await b.StopAsync(ct);
     }
 
     private static async Task ExpectWorkAsync(HttpClient client, string session, HttpStatusCode expected, string? type, CancellationToken ct) {

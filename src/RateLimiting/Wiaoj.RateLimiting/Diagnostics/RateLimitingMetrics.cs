@@ -37,24 +37,34 @@ internal static class RateLimitingMetrics {
         unit: "{decision}",
         description: "Rate limit decisions allowed without a confirmed counter result.");
 
+    private static readonly Counter<long> StoreRejectionCounter = Meter.CreateCounter<long>(
+        name: "rate_limit.store.fail_closed",
+        unit: "{decision}",
+        description: "Rate limit decisions rejected because the backing store was unavailable.");
+
     private static readonly Counter<long> PartitionEvents = Meter.CreateCounter<long>("rate_limit.partition.events");
 
-    public static void RecordPartitions(string policy, int removed, bool saturated) {
-        if(removed > 0) {
-            PartitionEvents.Add(removed, new("rate_limit.policy", policy), new("rate_limit.outcome", "pruned"));
-        }
-        if(saturated) {
-            PartitionEvents.Add(1, new("rate_limit.policy", policy), new("rate_limit.outcome", "saturated"));
-        }
+    public static void RecordPartitions(string policy, int removed, bool saturated, string? requestType = null) {
+        if(!PartitionEvents.Enabled) return;
+        if(removed > 0) RecordEvent(PartitionEvents, removed, policy, "rate_limit.outcome", "pruned", requestType);
+        if(saturated) RecordEvent(PartitionEvents, 1, policy, "rate_limit.outcome", "saturated", requestType);
     }
 
-    public static void RecordStoreFallback(string policy, string reason) {
-        if(StoreFallbackCounter.Enabled) {
-            StoreFallbackCounter.Add(1, new("rate_limit.policy", policy), new("rate_limit.failure", reason));
-        }
+    public static void RecordStoreFallback(string policy, string reason, string? requestType = null) {
+        if(StoreFallbackCounter.Enabled) RecordEvent(StoreFallbackCounter, 1, policy, "rate_limit.failure", reason, requestType);
     }
 
-    public static void RecordDecision(string policy, string algorithm, in RateLimitDecision decision, int cost) {
+    public static void RecordStoreRejection(string policy, string reason, string? requestType = null) {
+        if(StoreRejectionCounter.Enabled) RecordEvent(StoreRejectionCounter, 1, policy, "rate_limit.failure", reason, requestType);
+    }
+
+    private static void RecordEvent(Counter<long> counter, long count, string policy, string tag, string value, string? requestType) {
+        TagList tags = new() { { "rate_limit.policy", policy }, { tag, value } };
+        if(requestType is not null) tags.Add("rate_limit.request_type", requestType);
+        counter.Add(count, tags);
+    }
+
+    public static void RecordDecision(string policy, string algorithm, in RateLimitDecision decision, int cost, string? requestType = null) {
         if(!DecisionsCounter.Enabled && !CostCounter.Enabled) {
             return;
         }
@@ -68,6 +78,7 @@ internal static class RateLimitingMetrics {
         if(!decision.IsAllowed) {
             tags.Add("rate_limit.rejection_reason", decision.RejectionReason.ToString());
         }
+        if(requestType is not null) tags.Add("rate_limit.request_type", requestType);
         DecisionsCounter.Add(1, tags);
 
         if(decision.IsAllowed && CostCounter.Enabled) {
@@ -75,6 +86,7 @@ internal static class RateLimitingMetrics {
                 { "rate_limit.policy", policy },
                 { "rate_limit.algorithm", algorithm }
             };
+            if(requestType is not null) costTags.Add("rate_limit.request_type", requestType);
             CostCounter.Add(cost, costTags);
         }
     }

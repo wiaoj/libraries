@@ -23,7 +23,6 @@ public static class RateLimitingServiceCollectionExtensions {
         services.AddOptions<RateLimitingOptions>();
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<IRateLimiter, DefaultRateLimiter>();
-        services.TryAddTransient(typeof(IRateLimiter<>), typeof(TypedRateLimiterWrapper<>));
 
         return new RateLimitingBuilder(services);
     }

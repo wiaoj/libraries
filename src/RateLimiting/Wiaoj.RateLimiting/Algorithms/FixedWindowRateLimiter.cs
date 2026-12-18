@@ -9,10 +9,12 @@ namespace Wiaoj.RateLimiting;
 /// <summary>
 /// A distributed fixed-window <see cref="IRateLimitAlgorithm"/> backed by <see cref="IDistributedCounterFactory"/>.
 /// </summary>
-public sealed class FixedWindowRateLimiter : IRateLimitAlgorithm {
+public sealed class FixedWindowRateLimiter : IStoreBackedRateLimitAlgorithm {
     private const string AlgorithmName = "FixedWindow";
     private readonly IDistributedCounterFactory _counterFactory;
     private readonly string _policyName;
+    private readonly string _counterName;
+    private readonly string? _requestType;
     private readonly int _limit;
     private readonly TimeSpan _window;
     private readonly ILogger<FixedWindowRateLimiter> _logger;
@@ -56,6 +58,16 @@ public sealed class FixedWindowRateLimiter : IRateLimitAlgorithm {
         string policyName,
         int limit,
         TimeSpan window,
+        ILogger<FixedWindowRateLimiter> logger)
+        : this(counterFactory, policyName, policyName, null, limit, window, logger) { }
+
+    internal FixedWindowRateLimiter(
+        IDistributedCounterFactory counterFactory,
+        string policyName,
+        string counterName,
+        string? requestType,
+        int limit,
+        TimeSpan window,
         ILogger<FixedWindowRateLimiter> logger) {
         Preca.ThrowIfNull(counterFactory);
         Preca.ThrowIfNullOrWhiteSpace(policyName);
@@ -65,16 +77,23 @@ public sealed class FixedWindowRateLimiter : IRateLimitAlgorithm {
 
         this._counterFactory = counterFactory;
         this._policyName = policyName;
+        this._counterName = counterName;
+        this._requestType = requestType;
         this._limit = limit;
         this._window = window;
         this._logger = logger;
     }
 
     /// <inheritdoc/>
-    public async ValueTask<RateLimitDecision> TryAcquireAsync(
-        string key,
-        int cost,
-        CancellationToken cancellationToken = default) {
+    public ValueTask<RateLimitDecision> TryAcquireAsync(string key, int cost, CancellationToken cancellationToken = default) =>
+        TryAcquireCoreAsync(key, cost, null, cancellationToken);
+
+    ValueTask<RateLimitDecision> IStoreBackedRateLimitAlgorithm.TryAcquireWithStoreFallbackAsync(
+        string key, int cost, Func<Exception, RateLimitDecision?>? onStoreFailure, CancellationToken cancellationToken) =>
+        TryAcquireCoreAsync(key, cost, onStoreFailure, cancellationToken);
+
+    private async ValueTask<RateLimitDecision> TryAcquireCoreAsync(string key, int cost,
+        Func<Exception, RateLimitDecision?>? onStoreFailure, CancellationToken cancellationToken) {
         Preca.ThrowIfNullOrEmpty(key);
         Preca.ThrowIfNegativeOrZero(cost);
 
@@ -82,25 +101,33 @@ public sealed class FixedWindowRateLimiter : IRateLimitAlgorithm {
 
         if(cost > this._limit) {
             RateLimitDecision oversized = RateLimitDecision.Denied(RateLimitRejectionReason.CostExceedsCapacity);
-            RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, oversized, this._policyName);
+            RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, oversized, this._policyName, this._requestType);
             return oversized;
         }
 
-        IDistributedCounter counter = this._counterFactory.Create(this._policyName, key);
+        IDistributedCounter counter = this._counterFactory.Create(this._counterName, key);
 
-        CounterLimitResult result = await counter
-            .TryIncrementAsync(cost, this._limit, CounterExpiry.From(this._window), cancellationToken)
-            .ConfigureAwait(false);
+        CounterLimitResult result;
+        try {
+            result = await counter
+                .TryIncrementAsync(cost, this._limit, CounterExpiry.From(this._window), cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch(Exception error) when(onStoreFailure is not null && error is not (OperationCanceledException or OutOfMemoryException)) {
+            cancellationToken.ThrowIfCancellationRequested();
+            if(onStoreFailure(error) is { } fallback) return fallback;
+            throw;
+        }
 
         if(result.IsAllowed) {
             RateLimitDecision allowedDecision = RateLimitDecision.Allowed(result.Remaining);
-            RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, allowedDecision, this._policyName);
+            RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, allowedDecision, this._policyName, this._requestType);
             return allowedDecision;
         }
 
         TimeSpan retryAfter = result.Ttl is { } ttl && ttl > TimeSpan.Zero ? ttl : this._window;
         RateLimitDecision deniedDecision = RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, retryAfter, result.Remaining);
-        RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, deniedDecision, this._policyName);
+        RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, deniedDecision, this._policyName, this._requestType);
 
         return deniedDecision;
     }

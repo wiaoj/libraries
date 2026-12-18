@@ -21,7 +21,7 @@ public sealed class RateLimiterPolicyAndDiTests {
             // Act
             services.AddWiaojRateLimiting(limiter => {
                 limiter.AddPolicy("auth", policy => policy.UseFixedWindow(5, TimeSpan.FromMinutes(1)));
-                limiter.AddPolicy<OrderPolicy>(policy => policy.UseSlidingWindow(10, TimeSpan.FromMinutes(1)));
+                limiter.AddPolicy<Order>(policy => policy.UseSlidingWindow(10, TimeSpan.FromMinutes(1)));
             });
 
             using ServiceProvider provider = services.BuildServiceProvider();
@@ -31,10 +31,9 @@ public sealed class RateLimiterPolicyAndDiTests {
             IRateLimiter limiter2 = provider.GetRequiredService<IRateLimiter>();
             Assert.Same(limiter1, limiter2);
 
-            // Assert: IRateLimiter<TPolicy> is Transient wrapper
-            IRateLimiter<OrderPolicy> typed1 = provider.GetRequiredService<IRateLimiter<OrderPolicy>>();
-            IRateLimiter<OrderPolicy> typed2 = provider.GetRequiredService<IRateLimiter<OrderPolicy>>();
-            Assert.NotSame(typed1, typed2);
+            IRequestLimiter<Order> typed1 = provider.GetRequiredService<IRequestLimiter<Order>>();
+            IRequestLimiter<Order> typed2 = provider.GetRequiredService<IRequestLimiter<Order>>();
+            Assert.Same(typed1, typed2);
         }
 
         [Fact]
@@ -62,25 +61,27 @@ public sealed class RateLimiterPolicyAndDiTests {
         }
 
         [Fact]
-        public async Task TypedPolicyWrapper_DelegatesToMatchingPolicyName() {
+        public async Task RequestPolicyCallback_PartitionsByTypedRequest() {
             // Arrange
             ServiceCollection services = new();
             services.AddDistributedCounter(dc => dc.UseInMemory());
 
             services.AddWiaojRateLimiting(limiter => {
-                limiter.AddPolicy<PaymentPolicy>(policy => policy.UseFixedWindow(limit: 1, window: TimeSpan.FromMinutes(1)));
+                limiter.AddPolicy<Payment>(policy => policy.PartitionBy(x => x.User).UseFixedWindow(limit: 1, window: TimeSpan.FromMinutes(1)));
             });
 
             using ServiceProvider provider = services.BuildServiceProvider();
-            IRateLimiter<PaymentPolicy> typedLimiter = provider.GetRequiredService<IRateLimiter<PaymentPolicy>>();
+            var typedLimiter = provider.GetRequiredService<IRequestLimiter<Payment>>();
             CancellationToken ct = TestContext.Current.CancellationToken;
-
-            // Act & Assert
-            RateLimitDecision d1 = await typedLimiter.TryAcquireAsync("user_100", ct);
-            RateLimitDecision d2 = await typedLimiter.TryAcquireAsync("user_100", ct);
-
-            Assert.True(d1.IsAllowed);
-            Assert.False(d2.IsAllowed);
+            var first = await typedLimiter.TryAcquireAsync(new("user_100"), cancellationToken: ct);
+            Assert.True(first.TryGetValue(out IConcurrencyPermit? permit));
+            permit.Dispose();
+            var denied = await typedLimiter.TryAcquireAsync(new("user_100"), cancellationToken: ct);
+            Assert.True(denied.TryGetValue(out RateLimitRejection rejection));
+            Assert.Equal(RateLimitRejectionReason.QuotaExceeded, rejection.Reason);
+            var other = await typedLimiter.TryAcquireAsync(new("user_101"), cancellationToken: ct);
+            Assert.True(other.TryGetValue(out IConcurrencyPermit? otherPermit));
+            otherPermit.Dispose();
         }
     }
 
@@ -183,6 +184,6 @@ public sealed class RateLimiterPolicyAndDiTests {
         }
     }
 
-    private sealed class OrderPolicy;
-    private sealed class PaymentPolicy;
+    private sealed record Order(int Id);
+    private sealed record Payment(string User);
 }

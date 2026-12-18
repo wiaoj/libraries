@@ -15,6 +15,10 @@ namespace Wiaoj.RateLimiting.Tests.RedisComposition;
 
 public sealed class QuotaHost {
     internal const string PipeVariable = "WIAOJ_QUOTA_FIXTURE_PIPE";
+    private sealed record Work(string Tenant, int User);
+    private sealed record OutageWork<TMode>(string Tenant, int User);
+    private sealed class FailOpenMode;
+    private sealed class FailClosedMode;
     private const string Local = "fixture-local";
     private const string Shared = "fixture-shared";
     private const string Tenant = "fixture-tenant";
@@ -58,6 +62,22 @@ public sealed class QuotaHost {
         builder.Services.AddWiaojRateLimiting(limiter => {
             limiter.AddPolicy(Local, policy => policy.UseTokenBucket(capacity: 2, window: Window));
             limiter.AddPolicy(Shared, policy => policy.UseFixedWindow(limit: 2, window: Window));
+            limiter.AddPolicy<Work>(root => {
+                root.MaxConcurrency(1);
+                root.PartitionBy(x => x.Tenant).PartitionBy(x => x.User).UseFixedWindow(1, Window);
+            });
+            AddOutagePolicy<FailClosedMode>(StoreFailureBehavior.FailClosed);
+            AddOutagePolicy<FailOpenMode>(StoreFailureBehavior.FailOpen);
+            void AddOutagePolicy<TMode>(StoreFailureBehavior behavior) {
+                limiter.AddPolicy<OutageWork<TMode>>(root => {
+                    root.MaxConcurrency(8);
+                    var tenant = root.PartitionBy(x => x.Tenant).MaxConcurrency(2);
+                    var user = tenant.PartitionBy(x => x.User).MaxConcurrency(1).UsePolicy(Shared)
+                        .OnStoreFailure(behavior, ex => ex is RedisConnectionException or TimeoutException);
+                    if(behavior == StoreFailureBehavior.FailOpen)
+                        user.When(_ => true, local => local.UseTokenBucket(1, Window));
+                });
+            }
         });
         await using WebApplication app = builder.Build();
         var state = new FixtureSignals();
@@ -71,6 +91,33 @@ public sealed class QuotaHost {
 
         bool HasControl(HttpContext context) =>
             string.Equals(context.Request.Headers["X-Fixture-Control"].ToString(), controlKey, StringComparison.Ordinal);
+        // Retain one real permit across HTTP requests so the parent can probe both processes.
+        IConcurrencyPermit? held = null;
+        using var cleanup = app.Lifetime.ApplicationStopping.Register(() => Interlocked.Exchange(ref held, null)?.Dispose());
+        app.MapPost("/fixture/mixed/{policy}/{user:int}/{action}", async (HttpContext context, string policy, int user, string action) => {
+            if(!HasControl(context) || context.User.FindFirstValue(Tenant) is not string tenant)
+                return Results.NotFound();
+            if(action == "release") {
+                Interlocked.Exchange(ref held, null)?.Dispose();
+                return Results.Text("released");
+            }
+            var result = policy switch {
+                "race" => await context.RequestServices.GetRequiredService<IRequestLimiter<Work>>()
+                    .TryAcquireAsync(new(tenant, user), cancellationToken: context.RequestAborted),
+                nameof(StoreFailureBehavior.FailOpen) => await context.RequestServices.GetRequiredService<IRequestLimiter<OutageWork<FailOpenMode>>>()
+                    .TryAcquireAsync(new(tenant, user), cancellationToken: context.RequestAborted),
+                nameof(StoreFailureBehavior.FailClosed) => await context.RequestServices.GetRequiredService<IRequestLimiter<OutageWork<FailClosedMode>>>()
+                    .TryAcquireAsync(new(tenant, user), cancellationToken: context.RequestAborted),
+                _ => throw new ArgumentOutOfRangeException(nameof(policy))
+            };
+            if(result is RateLimitRejection denial)
+                return Results.Text($"{denial.Reason}:{result.RejectedScope}");
+            if(result is not IConcurrencyPermit permit) throw new InvalidOperationException();
+            if(action == "hold" && Interlocked.CompareExchange(ref held, permit, null) is null)
+                return Results.Text("held");
+            permit.Dispose();
+            return Results.Text("allowed");
+        });
         app.MapPost("/fixture/next-fault/{mode}", (HttpContext context, string mode) => {
             if(!HasControl(context))
                 return Results.NotFound();

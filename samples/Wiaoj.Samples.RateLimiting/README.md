@@ -1,5 +1,33 @@
 # Rate limiting samples
 
+## Request policies
+
+Run the console consumer with local counter storage. No server is required.
+
+```powershell
+dotnet run --project samples/Wiaoj.Samples.RateLimiting -c Release --no-launch-profile -- --request-policy
+```
+
+`AddPolicy<Upload>(p => p.MaxConcurrency(1))` and `AddPolicy<Upload>().MaxConcurrency(1)` are alternative ways to register the same default policy. Resolve it with
+`GetRequiredService<IRequestLimiter<Upload>>()`.
+The call `UsePolicy("total")` inside it selects the separate algorithm registered
+with `AddPolicy("total", ...)`.
+
+`RequestPolicySample.cs` combines a root fixed window and concurrent limit, a
+tenant sliding window with two slots per tenant, and a user token bucket with one slot per tenant/user pair.
+While A/1 owns a permit, a second A/1 stops before spending quota. B/1 can
+proceed. Disposing the first permit frees the slot but does not restore tokens.
+
+```text
+ConcurrencyLimitReached at scope 2
+Accepted B/1
+QuotaExceeded at scope 2
+```
+
+The root treats a timeout as `StoreUnavailable` and never retries a possible
+debit. The tenant policy propagates exceptions. Use `--concurrency` for permits
+alone and `--partitions` for time quotas alone.
+
 ## Typed concurrency
 
 Run the console consumer without a server or external store. The sample holds

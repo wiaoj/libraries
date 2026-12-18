@@ -4,27 +4,36 @@ internal sealed record ConcurrencySettings(int Permits, int MaxActiveKeys);
 
 internal sealed class AtomicConcurrencyLimiter<TRequest>(
     string name, PartitionRule<TRequest, ConcurrencySettings>[] rules) : IConcurrencyLimiter<TRequest> where TRequest : notnull {
-    private readonly Lock _gate = new();
     private readonly string _root = PartitionKey.Root(name);
-    private readonly Scope[] _scopes = rules.Select((rule, index) => (rule, index))
-        .Where(pair => pair.rule.Settings is not null)
-        .Select(pair => new Scope(pair.index, pair.rule.Settings!)).ToArray();
+    private readonly ConcurrencyReservations _reservations = new(rules.Select(r => r.Settings));
 
     public ConcurrencyAcquisition TryAcquire(TRequest request, CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(request);
         cancellationToken.ThrowIfCancellationRequested();
         // No user code runs under the gate. The permit retains this snapshot, never the mutable request.
-        string?[] keys = PartitionKey.Resolve(this._root, rules, request);
+        return this._reservations.TryAcquire(PartitionKey.Resolve(this._root, rules, request), cancellationToken);
+    }
+}
+
+// Mixed and concurrency-only policies share the same all-or-none critical section.
+// The caller resolves a single immutable key snapshot before entering it.
+internal sealed class ConcurrencyReservations(IEnumerable<ConcurrencySettings?> limits) {
+    private readonly Lock _gate = new();
+    private readonly Scope[] _scopes = limits.Select((limit, index) => (limit, index))
+        .Where(pair => pair.limit is not null)
+        .Select(pair => new Scope(pair.index, pair.limit!)).ToArray();
+
+    internal ConcurrencyAcquisition TryAcquire(string?[] keys, CancellationToken cancellationToken) {
         lock(this._gate) {
             cancellationToken.ThrowIfCancellationRequested();
             foreach(Scope scope in this._scopes) {
                 if(keys[scope.Index] is not { } key) continue;
                 int active = scope.Counts.GetValueOrDefault(key);
                 if(active >= scope.Limit.Permits) {
-                    return new RateLimitRejection(RateLimitRejectionReason.ConcurrencyLimitReached, remaining: 0);
+                    return new(new RateLimitRejection(RateLimitRejectionReason.ConcurrencyLimitReached, remaining: 0), scope.Index);
                 }
                 if(active == 0 && scope.Counts.Count >= scope.Limit.MaxActiveKeys) {
-                    return new RateLimitRejection(RateLimitRejectionReason.PartitionLimitReached);
+                    return new(new RateLimitRejection(RateLimitRejectionReason.PartitionLimitReached), scope.Index);
                 }
             }
 
@@ -62,8 +71,8 @@ internal sealed class AtomicConcurrencyLimiter<TRequest>(
         internal Dictionary<string, int> Counts { get; } = new(StringComparer.Ordinal);
     }
 
-    private sealed class Permit(AtomicConcurrencyLimiter<TRequest> owner, string?[] keys) : IConcurrencyPermit {
-        private AtomicConcurrencyLimiter<TRequest>? _owner = owner;
+    private sealed class Permit(ConcurrencyReservations owner, string?[] keys) : IConcurrencyPermit {
+        private ConcurrencyReservations? _owner = owner;
 
         public void Dispose() {
             var current = Interlocked.Exchange(ref this._owner, null);

@@ -17,29 +17,31 @@ public sealed class PartitionedRateLimiterTests {
     private static ServiceProvider Create(Action<IPartitionedRateLimitPolicyBuilder<Request>> configure, FakeTimeProvider? clock = null) {
         ServiceCollection services = new();
         services.AddSingleton<TimeProvider>(clock ?? new FakeTimeProvider());
-        services.AddWiaojRateLimiting().AddPartitionedPolicy("catalog", configure);
+        services.AddWiaojRateLimiting().AddPartitionedPolicy(configure);
         return services.BuildServiceProvider(validateScopes: true);
     }
 
-    private static IPartitionedRateLimiter<Request> Resolve(IServiceProvider provider, string name = "catalog") =>
-        provider.GetRequiredKeyedService<IPartitionedRateLimiter<Request>>(name);
+    private static IPartitionedRateLimiter<Request> Resolve(IServiceProvider provider) =>
+        provider.GetRequiredService<IPartitionedRateLimiter<Request>>();
 
     [Fact]
-    public async Task RootOnly_AndLegacyRegistrations_HaveIndependentState() {
+    public async Task RootOnly_AndRequestRegistrations_HaveIndependentState() {
         ServiceCollection services = new();
         services.AddSingleton<TimeProvider>(new FakeTimeProvider());
         var builder = services.AddWiaojRateLimiting()
             .AddPolicy("catalog", p => p.UseTokenBucket(1, Window))
-            .AddPolicy<Marker>(p => p.UseTokenBucket(1, Window))
-            .AddPartitionedPolicy<Request>("catalog", p => p.UseTokenBucket(2, Window));
-        builder.AddPartitionedPolicy<Request>("second").UseTokenBucket(1, Window);
+            .AddPolicy<Request>(p => p.UseTokenBucket(1, Window))
+            .AddPartitionedPolicy<Request>(p => p.UseTokenBucket(2, Window));
+        builder.AddPartitionedPolicy<string>().UseTokenBucket(1, Window);
         using var provider = services.BuildServiceProvider(validateScopes: true);
 
         Assert.True((await Resolve(provider).TryAcquireAsync(new("A"), 2, Ct)).IsAllowed);
         Assert.False((await Resolve(provider).TryAcquireAsync(new("B"), 1, Ct)).IsAllowed);
-        Assert.True((await Resolve(provider, "second").TryAcquireAsync(new("B"), 1, Ct)).IsAllowed);
+        Assert.True((await provider.GetRequiredService<IPartitionedRateLimiter<string>>().TryAcquireAsync("B", 1, Ct)).IsAllowed);
         Assert.True((await provider.GetRequiredService<IRateLimiter>().TryAcquireAsync("catalog", "B", 1, Ct)).IsAllowed);
-        Assert.True((await provider.GetRequiredService<IRateLimiter<Marker>>().TryAcquireAsync("B", 1, Ct)).IsAllowed);
+        var result = await provider.GetRequiredService<IRequestLimiter<Request>>().TryAcquireAsync(new("B"), 1, Ct);
+        Assert.True(result.TryGetValue(out IConcurrencyPermit? permit));
+        permit.Dispose();
     }
 
     [Fact]
@@ -122,7 +124,7 @@ public sealed class PartitionedRateLimiterTests {
     [Fact]
     public void Configuration_RejectsInvalidTreesAndDuplicateRegistrations() {
         var builder = new ServiceCollection().AddWiaojRateLimiting();
-        void Add(Action<IPartitionedRateLimitPolicyBuilder<Request>> configure) => builder.AddPartitionedPolicy("test", configure);
+        void Add(Action<IPartitionedRateLimitPolicyBuilder<Request>> configure) => builder.AddPartitionedPolicy(configure);
         Assert.Throws<InvalidOperationException>(() => Add(_ => { }));
         Assert.Throws<InvalidOperationException>(() => Add(p => p.UseTokenBucket(1, Window).PartitionBy(x => x.User)));
         Assert.Throws<InvalidOperationException>(() => Add(p => p.UseTokenBucket(1, Window).UseTokenBucket(2, Window)));
@@ -153,13 +155,13 @@ public sealed class PartitionedRateLimiterTests {
         services.AddScoped<Marker>();
         int calls = 0;
         services.AddWiaojRateLimiting()
-            .AddPartitionedPolicy<Request>("catalog", (sp, p) => {
+            .AddPartitionedPolicy<Request>((sp, p) => {
                 calls++;
                 Assert.Same(TimeProvider.System, sp.GetRequiredService<TimeProvider>());
                 p.UseTokenBucket(10, Window);
             })
-            .AddPartitionedPolicy<Request>("bad", (sp, _) => sp.GetRequiredService<Marker>())
-            .AddPartitionedPolicy<Request>("empty", (_, _) => { });
+            .AddPartitionedPolicy<string>((sp, _) => sp.GetRequiredService<Marker>())
+            .AddPartitionedPolicy<int>((_, _) => { });
         using var provider = services.BuildServiceProvider(validateScopes: true);
         Assert.Equal(0, calls);
         using var scope = provider.CreateScope();
@@ -168,8 +170,8 @@ public sealed class PartitionedRateLimiterTests {
         await limiter.TryAcquireAsync(new("A"), 1, Ct);
         await limiter.TryAcquireAsync(new("B"), 1, Ct);
         Assert.Equal(1, calls);
-        Assert.Throws<InvalidOperationException>(() => Resolve(scope.ServiceProvider, "bad"));
-        Assert.Throws<InvalidOperationException>(() => Resolve(provider, "empty"));
+        Assert.Throws<InvalidOperationException>(() => scope.ServiceProvider.GetRequiredService<IPartitionedRateLimiter<string>>());
+        Assert.Throws<InvalidOperationException>(() => provider.GetRequiredService<IPartitionedRateLimiter<int>>());
     }
 
     [Fact]
@@ -214,7 +216,7 @@ public sealed class PartitionedRateLimiterTests {
 
     [Fact]
     public async Task Metrics_CountFinalDecisionsAndAcceptedCostOnce() {
-        var events = await CaptureMetrics("metrics-partition-decisions");
+        var events = await CaptureMetrics();
         Assert.Equal(1, events[("rate_limit.decisions", "allowed")]);
         Assert.Equal(2, events[("rate_limit.decisions", "denied")]);
         Assert.Equal(2, events[("rate_limit.cost.consumed", null)]);
@@ -224,23 +226,23 @@ public sealed class PartitionedRateLimiterTests {
 
     [Fact]
     public async Task Metrics_TagPartitionEventsWithPolicy() {
-        var events = await CaptureMetrics("metrics-partition-events");
+        var events = await CaptureMetrics();
         Assert.Equal(1, events[("rate_limit.partition.events", "saturated")]);
         Assert.Equal(3, events[("rate_limit.partition.events", "pruned")]);
     }
 
-    private static async Task<Dictionary<(string Name, string? Outcome), long>> CaptureMetrics(string policy) {
+    private static async Task<Dictionary<(string Name, string? Outcome), long>> CaptureMetrics() {
         const string secret = "private-tenant-id";
         FakeTimeProvider clock = new();
         ServiceCollection services = new();
         services.AddSingleton<TimeProvider>(clock);
-        services.AddWiaojRateLimiting().AddPartitionedPolicy<Request>(policy, root => {
+        services.AddWiaojRateLimiting().AddPartitionedPolicy<Request>(root => {
             root.UseTokenBucket(12, Window);
             root.PartitionBy(x => x.Tenant).UseTokenBucket(6, Window, 1)
                 .PartitionBy(x => x.User).UseTokenBucket(2, Window);
         });
         using var provider = services.BuildServiceProvider();
-        var limiter = Resolve(provider, policy);
+        var limiter = Resolve(provider);
         Dictionary<(string Name, string? Outcome), long> events = [];
         using MeterListener listener = new() {
             InstrumentPublished = (instrument, l) => {
@@ -255,7 +257,7 @@ public sealed class PartitionedRateLimiterTests {
                 if(tag.Key == "rate_limit.policy") owner = tag.Value as string;
                 if(tag.Key is "rate_limit.outcome" or "rate_limit.decision") outcome = tag.Value as string;
             }
-            if(owner != policy) return;
+            if(owner != nameof(Request)) return;
             if(outcome == "denied") {
                 string? reason = null;
                 foreach(var tag in tags) {

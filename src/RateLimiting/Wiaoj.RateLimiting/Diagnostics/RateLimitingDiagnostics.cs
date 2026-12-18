@@ -12,9 +12,9 @@ internal static class RateLimitingDiagnostics {
         string key,
         int cost,
         RateLimitDecision decision,
-        string policy = "Default") {
+        string policy = "Default", string? requestType = null) {
 
-        RateLimitingMetrics.RecordDecision(policy, algorithm, decision, cost);
+        RateLimitingMetrics.RecordDecision(policy, algorithm, decision, cost, requestType);
 
         if(decision.IsAllowed) {
             logger.LogAcquireAllowed(key, algorithm, cost, decision.Remaining);

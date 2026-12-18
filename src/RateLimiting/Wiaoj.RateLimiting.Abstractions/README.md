@@ -94,24 +94,7 @@ public interface IRateLimiter {
 
 ---
 
-### 4. `IRateLimiter<TPolicy>`
-
-A strongly-typed, marker-based wrapper for Dependency Injection:
-
-```csharp
-public interface IRateLimiter<TPolicy> where TPolicy : notnull {
-    ValueTask<RateLimitDecision> TryAcquireAsync(
-        string key, 
-        int cost, 
-        CancellationToken cancellationToken = default);
-}
-```
-
-Calls are automatically routed to the policy matching `typeof(TPolicy).Name`.
-
----
-
-### 5. `IRateLimitPolicyBuilder`
+### 4. `IRateLimitPolicyBuilder`
 
 A minimal builder contract for configuring an individual rate limit policy within the dependency injection container:
 
@@ -154,25 +137,16 @@ public sealed class PaymentService(IRateLimiter rateLimiter) {
 
 ---
 
-### Consuming `IRateLimiter<TPolicy>` with a Strongly-Typed Tag
+### Migrating marker-based policies
 
-```csharp
-using Wiaoj.RateLimiting;
+The generic marker wrapper was removed. For a caller-supplied string key,
+register a named algorithm such as `AddPolicy("login", ...)` in the runtime
+package and inject `IRateLimiter`. Use the old marker's simple type name as
+the explicit name if you need the same named counter identity.
 
-public sealed class LoginController(IRateLimiter<AuthRateLimitPolicy> rateLimiter) {
-
-    public async Task<bool> AuthenticateAsync(string clientIp, CancellationToken cancellationToken) {
-        RateLimitDecision decision = await rateLimiter.TryAcquireAsync(
-            clientIp, 
-            cost: 1, 
-            cancellationToken: cancellationToken);
-
-        return decision.IsAllowed;
-    }
-}
-
-public sealed class AuthRateLimitPolicy;
-```
+For typed request data, the runtime package supplies `AddPolicy<LoginRequest>`
+and `IRequestLimiter<LoginRequest>`. Select the quota key with
+`PartitionBy(request => request.ClientIp)` and dispose successful permits.
 
 ---
 

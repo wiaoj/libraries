@@ -4,6 +4,11 @@ using Wiaoj.DistributedCounter;
 using Wiaoj.RateLimiting;
 using Wiaoj.RateLimiting.AspNetCore;
 
+if(args.FirstOrDefault() == "--request-policy") {
+    await RequestPolicySample.RunAsync();
+    return;
+}
+
 if(args.FirstOrDefault() == "--concurrency") {
     ConcurrencySample.Run();
     return;

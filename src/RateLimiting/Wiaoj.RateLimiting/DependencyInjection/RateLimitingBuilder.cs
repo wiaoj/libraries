@@ -28,10 +28,6 @@ internal sealed class RateLimitingBuilder : IRateLimitingBuilder {
         return this;
     }
 
-    public IRateLimitingBuilder AddPolicy<TPolicy>(Action<IRateLimitPolicyBuilder> configure) where TPolicy : notnull {
-        return AddPolicy(typeof(TPolicy).Name, configure);
-    }
-
     public IRateLimitingBuilder UseDefaultPolicy(Action<IRateLimitPolicyBuilder> configure) {
         Preca.ThrowIfNull(configure);
 

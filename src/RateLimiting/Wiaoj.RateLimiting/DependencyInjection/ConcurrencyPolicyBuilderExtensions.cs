@@ -4,61 +4,58 @@ using Wiaoj.RateLimiting.Internal;
 
 namespace Wiaoj.RateLimiting;
 
-/// <summary>Registers named, process-local concurrency policies with independent permit ownership.</summary>
+/// <summary>Registers standalone concurrency policies as unkeyed singletons.</summary>
 public static class ConcurrencyPolicyBuilderExtensions {
-    /// <summary>Returns the policy builder. The completed configuration is validated on resolution.</summary>
+    /// <summary>Starts the default policy. The tree is validated at first resolution.</summary>
     public static IConcurrencyPolicyBuilder<TRequest> AddConcurrencyPolicy<TRequest>(
-        this IRateLimitingBuilder builder, string name) where TRequest : notnull {
-        Validate<TRequest>(builder, name);
+        this IRateLimitingBuilder builder) where TRequest : notnull =>
+        Start<TRequest>(builder);
+
+    /// <summary>Configures and validates the default policy immediately.</summary>
+    public static IRateLimitingBuilder AddConcurrencyPolicy<TRequest>(
+        this IRateLimitingBuilder builder, Action<IConcurrencyPolicyBuilder<TRequest>> configure) where TRequest : notnull {
+        ArgumentNullException.ThrowIfNull(configure);
+        Start(builder, configure);
+        return builder;
+    }
+
+    /// <summary>Configures the default policy once from singleton-safe dependencies.</summary>
+    public static IRateLimitingBuilder AddConcurrencyPolicy<TRequest>(
+        this IRateLimitingBuilder builder, Action<IServiceProvider, IConcurrencyPolicyBuilder<TRequest>> configure)
+        where TRequest : notnull {
+        ArgumentNullException.ThrowIfNull(configure);
+        return Configure(builder, configure);
+    }
+
+    private static IConcurrencyPolicyBuilder<TRequest> Start<TRequest>(IRateLimitingBuilder builder,
+        Action<IConcurrencyPolicyBuilder<TRequest>>? configure = null) where TRequest : notnull {
         ConcurrencyPolicyBuilder<TRequest> policy = new();
-        Register<TRequest>(builder, name, _ => policy.Compile());
+        PartitionRule<TRequest, ConcurrencySettings>[]? rules = null;
+        StandalonePolicyRegistration<IConcurrencyLimiter<TRequest>>.Register(builder,
+            _ => Create<TRequest>(rules ?? policy.Compile()),
+            configure is null ? null : () => {
+                configure(policy);
+                rules = policy.Compile();
+            });
         return policy;
     }
 
-    /// <summary>Configures and validates a policy immediately.</summary>
-    public static IRateLimitingBuilder AddConcurrencyPolicy<TRequest>(
-        this IRateLimitingBuilder builder, string name, Action<IConcurrencyPolicyBuilder<TRequest>> configure)
-        where TRequest : notnull {
-        ArgumentNullException.ThrowIfNull(configure);
-        Validate<TRequest>(builder, name);
-        ConcurrencyPolicyBuilder<TRequest> policy = new();
-        configure(policy);
-        var rules = policy.Compile();
-        Register<TRequest>(builder, name, _ => rules);
-        return builder;
-    }
-
-    /// <summary>Configures once at singleton activation. Resolve only application-wide dependencies.</summary>
-    public static IRateLimitingBuilder AddConcurrencyPolicy<TRequest>(
-        this IRateLimitingBuilder builder, string name, Action<IServiceProvider, IConcurrencyPolicyBuilder<TRequest>> configure)
-        where TRequest : notnull {
-        ArgumentNullException.ThrowIfNull(configure);
-        Validate<TRequest>(builder, name);
-        Register<TRequest>(builder, name, provider => {
+    private static IRateLimitingBuilder Configure<TRequest>(IRateLimitingBuilder builder,
+        Action<IServiceProvider, IConcurrencyPolicyBuilder<TRequest>> configure) where TRequest : notnull {
+        StandalonePolicyRegistration<IConcurrencyLimiter<TRequest>>.Register(builder, provider => {
             ConcurrencyPolicyBuilder<TRequest> policy = new();
             configure(provider, policy);
-            return policy.Compile();
+            return Create<TRequest>(policy.Compile());
         });
         return builder;
     }
 
-    private static void Validate<TRequest>(IRateLimitingBuilder builder, string name) where TRequest : notnull {
-        ArgumentNullException.ThrowIfNull(builder);
-        PartitionKey.ValidateName(name);
-        if(builder.Services.Any(x => x.ServiceType == typeof(IConcurrencyLimiter<TRequest>) && name.Equals(x.ServiceKey))) {
-            throw new InvalidOperationException("A concurrency policy with this name and request type is already registered.");
+    private static IConcurrencyLimiter<TRequest> Create<TRequest>(PartitionRule<TRequest, ConcurrencySettings>[] rules) where TRequest : notnull {
+        string name = RequestType<TRequest>.StorageName;
+        if(rules.Length == 1 || (rules.Length == 2 && rules[0].Settings is null && rules[1].Condition is null)) {
+            var leaf = rules[^1];
+            return new ConcurrencyLimiter<TRequest>(name, leaf.Settings!.Permits, leaf.Settings.MaxActiveKeys, leaf.Select);
         }
-    }
-
-    private static void Register<TRequest>(IRateLimitingBuilder builder, string name,
-        Func<IServiceProvider, PartitionRule<TRequest, ConcurrencySettings>[]> compile) where TRequest : notnull {
-        builder.Services.AddKeyedSingleton<IConcurrencyLimiter<TRequest>>(name, (provider, _) => {
-            var rules = compile(provider);
-            if(rules.Length == 1 || (rules.Length == 2 && rules[0].Settings is null && rules[1].Condition is null)) {
-                var leaf = rules[^1];
-                return new ConcurrencyLimiter<TRequest>(name, leaf.Settings!.Permits, leaf.Settings.MaxActiveKeys, leaf.Select);
-            }
-            return new AtomicConcurrencyLimiter<TRequest>(name, rules);
-        });
+        return new AtomicConcurrencyLimiter<TRequest>(name, rules);
     }
 }

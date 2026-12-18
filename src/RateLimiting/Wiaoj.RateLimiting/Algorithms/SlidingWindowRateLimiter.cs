@@ -9,10 +9,12 @@ namespace Wiaoj.RateLimiting;
 /// <summary>
 /// A distributed weighted sliding-window <see cref="IRateLimitAlgorithm"/> approximating a rolling lookback window.
 /// </summary>
-public sealed class SlidingWindowRateLimiter : IRateLimitAlgorithm, IRateLimitHeadroom {
+public sealed class SlidingWindowRateLimiter : IStoreBackedRateLimitAlgorithm, IRateLimitHeadroom {
     private const string AlgorithmName = "SlidingWindowWeighted";
     private readonly IDistributedCounterFactory _counterFactory;
     private readonly string _policyName;
+    private readonly string _counterName;
+    private readonly string? _requestType;
     private readonly int _limit;
     private readonly TimeSpan _window;
     private readonly TimeProvider _timeProvider;
@@ -75,6 +77,17 @@ public sealed class SlidingWindowRateLimiter : IRateLimitAlgorithm, IRateLimitHe
         int limit,
         TimeSpan window,
         TimeProvider timeProvider,
+        ILogger<SlidingWindowRateLimiter> logger)
+        : this(counterFactory, policyName, policyName, null, limit, window, timeProvider, logger) { }
+
+    internal SlidingWindowRateLimiter(
+        IDistributedCounterFactory counterFactory,
+        string policyName,
+        string counterName,
+        string? requestType,
+        int limit,
+        TimeSpan window,
+        TimeProvider timeProvider,
         ILogger<SlidingWindowRateLimiter> logger) {
         Preca.ThrowIfNull(counterFactory);
         Preca.ThrowIfNullOrWhiteSpace(policyName);
@@ -85,6 +98,8 @@ public sealed class SlidingWindowRateLimiter : IRateLimitAlgorithm, IRateLimitHe
 
         this._counterFactory = counterFactory;
         this._policyName = policyName;
+        this._counterName = counterName;
+        this._requestType = requestType;
         this._limit = limit;
         this._window = window;
         this._timeProvider = timeProvider;
@@ -92,10 +107,15 @@ public sealed class SlidingWindowRateLimiter : IRateLimitAlgorithm, IRateLimitHe
     }
 
     /// <inheritdoc/>
-    public async ValueTask<RateLimitDecision> TryAcquireAsync(
-        string key,
-        int cost,
-        CancellationToken cancellationToken = default) {
+    public ValueTask<RateLimitDecision> TryAcquireAsync(string key, int cost, CancellationToken cancellationToken = default) =>
+        TryAcquireCoreAsync(key, cost, null, cancellationToken);
+
+    ValueTask<RateLimitDecision> IStoreBackedRateLimitAlgorithm.TryAcquireWithStoreFallbackAsync(
+        string key, int cost, Func<Exception, RateLimitDecision?>? onStoreFailure, CancellationToken cancellationToken) =>
+        TryAcquireCoreAsync(key, cost, onStoreFailure, cancellationToken);
+
+    private async ValueTask<RateLimitDecision> TryAcquireCoreAsync(string key, int cost,
+        Func<Exception, RateLimitDecision?>? onStoreFailure, CancellationToken cancellationToken) {
         Preca.ThrowIfNullOrEmpty(key);
         Preca.ThrowIfNegativeOrZero(cost);
 
@@ -103,7 +123,7 @@ public sealed class SlidingWindowRateLimiter : IRateLimitAlgorithm, IRateLimitHe
 
         if(cost > this._limit) {
             RateLimitDecision oversized = RateLimitDecision.Denied(RateLimitRejectionReason.CostExceedsCapacity);
-            RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, oversized, this._policyName);
+            RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, oversized, this._policyName, this._requestType);
             return oversized;
         }
 
@@ -114,16 +134,25 @@ public sealed class SlidingWindowRateLimiter : IRateLimitAlgorithm, IRateLimitHe
         long elapsedTicks = nowTicks - (currentWindowId * windowTicks);
         double previousWeight = 1.0 - ((double)elapsedTicks / windowTicks);
 
-        IDistributedCounter currentCounter = this._counterFactory.Create(this._policyName, $"{key}:{currentWindowId}");
-        IDistributedCounter previousCounter = this._counterFactory.Create(this._policyName, $"{key}:{currentWindowId - 1}");
+        IDistributedCounter currentCounter = this._counterFactory.Create(this._counterName, $"{key}:{currentWindowId}");
+        IDistributedCounter previousCounter = this._counterFactory.Create(this._counterName, $"{key}:{currentWindowId - 1}");
 
         CounterExpiry expiry = CounterExpiry.From(this._window * 2);
 
-        long previousCount = (await previousCounter.GetValueAsync(cancellationToken).ConfigureAwait(false)).Value;
+        long previousCount;
+        CounterValue currentAfterIncrement;
+        try {
+            previousCount = (await previousCounter.GetValueAsync(cancellationToken).ConfigureAwait(false)).Value;
 
-        CounterValue currentAfterIncrement = await currentCounter
-            .IncrementAsync(cost, expiry, cancellationToken)
-            .ConfigureAwait(false);
+            currentAfterIncrement = await currentCounter
+                .IncrementAsync(cost, expiry, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch(Exception error) when(onStoreFailure is not null && error is not (OperationCanceledException or OutOfMemoryException)) {
+            cancellationToken.ThrowIfCancellationRequested();
+            if(onStoreFailure(error) is { } fallback) return fallback;
+            throw;
+        }
 
         double estimatedTotal = (previousCount * previousWeight) + currentAfterIncrement.Value;
 
@@ -133,13 +162,13 @@ public sealed class SlidingWindowRateLimiter : IRateLimitAlgorithm, IRateLimitHe
 
             TimeSpan retryAfter = TimeSpan.FromTicks(windowTicks - elapsedTicks);
             RateLimitDecision deniedDecision = RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, retryAfter, remaining: 0);
-            RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, deniedDecision, this._policyName);
+            RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, deniedDecision, this._policyName, this._requestType);
             return deniedDecision;
         }
 
         long remaining = (long)Math.Max(0, this._limit - estimatedTotal);
         RateLimitDecision allowedDecision = RateLimitDecision.Allowed(remaining);
-        RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, allowedDecision, this._policyName);
+        RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, allowedDecision, this._policyName, this._requestType);
         return allowedDecision;
     }
 
@@ -160,8 +189,8 @@ public sealed class SlidingWindowRateLimiter : IRateLimitAlgorithm, IRateLimitHe
         long elapsedTicks = nowTicks - (currentWindowId * windowTicks);
         double previousWeight = 1.0 - ((double)elapsedTicks / windowTicks);
 
-        IDistributedCounter currentCounter = this._counterFactory.Create(this._policyName, $"{key}:{currentWindowId}");
-        IDistributedCounter previousCounter = this._counterFactory.Create(this._policyName, $"{key}:{currentWindowId - 1}");
+        IDistributedCounter currentCounter = this._counterFactory.Create(this._counterName, $"{key}:{currentWindowId}");
+        IDistributedCounter previousCounter = this._counterFactory.Create(this._counterName, $"{key}:{currentWindowId - 1}");
 
         long previousCount = (await previousCounter.GetValueAsync(cancellationToken).ConfigureAwait(false)).Value;
         long currentCount = (await currentCounter.GetValueAsync(cancellationToken).ConfigureAwait(false)).Value;

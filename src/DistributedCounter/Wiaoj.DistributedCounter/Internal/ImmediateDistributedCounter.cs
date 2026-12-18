@@ -6,7 +6,12 @@ internal sealed class ImmediateDistributedCounter(CounterKey key, ICounterStorag
     public CounterStrategy Strategy => CounterStrategy.Immediate;
 
     public ValueTask<CounterValue> IncrementAsync(long amount, CounterExpiry expiry, CancellationToken cancellationToken) {
-        DistributedCounterMetrics.RecordIncrement(this.Key.Value, "Immediate", amount);
+        try {
+            DistributedCounterMetrics.RecordIncrement(this.Key.Value, "Immediate", amount);
+        }
+        catch(Exception error) when(error is not (OperationCanceledException or OutOfMemoryException)) {
+            // A synchronous meter listener must never masquerade as a failed storage operation.
+        }
         return storage.AtomicIncrementAsync(this.Key, amount, expiry, cancellationToken);
     }
 

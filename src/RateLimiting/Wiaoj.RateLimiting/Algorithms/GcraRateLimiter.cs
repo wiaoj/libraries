@@ -11,7 +11,7 @@ namespace Wiaoj.RateLimiting;
 /// A Generic Cell Rate Algorithm (GCRA) <see cref="IRateLimitAlgorithm"/> implemented on top of
 /// <see cref="IDistributedCounterFactory"/> using optimistic concurrency (Compare-And-Swap).
 /// </summary>
-public sealed class GcraRateLimiter : IRateLimitAlgorithm {
+public sealed class GcraRateLimiter : IStoreBackedRateLimitAlgorithm {
     private const string AlgorithmName = "Gcra";
     private readonly IDistributedCounterFactory _counterFactory;
     private readonly string _policyName;
@@ -98,10 +98,15 @@ public sealed class GcraRateLimiter : IRateLimitAlgorithm {
     }
 
     /// <inheritdoc/>
-    public async ValueTask<RateLimitDecision> TryAcquireAsync(
-        string key,
-        int cost,
-        CancellationToken cancellationToken = default) {
+    public ValueTask<RateLimitDecision> TryAcquireAsync(string key, int cost, CancellationToken cancellationToken = default) =>
+        TryAcquireCoreAsync(key, cost, null, cancellationToken);
+
+    ValueTask<RateLimitDecision> IStoreBackedRateLimitAlgorithm.TryAcquireWithStoreFallbackAsync(
+        string key, int cost, Func<Exception, RateLimitDecision?>? onStoreFailure, CancellationToken cancellationToken) =>
+        TryAcquireCoreAsync(key, cost, onStoreFailure, cancellationToken);
+
+    private async ValueTask<RateLimitDecision> TryAcquireCoreAsync(string key, int cost,
+        Func<Exception, RateLimitDecision?>? onStoreFailure, CancellationToken cancellationToken) {
         Preca.ThrowIfNullOrEmpty(key);
         Preca.ThrowIfNegativeOrZero(cost);
 
@@ -121,7 +126,16 @@ public sealed class GcraRateLimiter : IRateLimitAlgorithm {
             DateTimeOffset now = this._timeProvider.GetUtcNow();
             long nowTicks = now.UtcTicks;
 
-            CounterValue currentCounterVal = await counter.GetValueAsync(cancellationToken).ConfigureAwait(false);
+            CounterValue currentCounterVal;
+            try {
+                currentCounterVal = await counter.GetValueAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch(Exception error) when(onStoreFailure is not null && error is not (OperationCanceledException or OutOfMemoryException)) {
+                cancellationToken.ThrowIfCancellationRequested();
+                if(onStoreFailure(error) is { } fallback) return fallback;
+                throw;
+            }
+
             long existingTatTicks = currentCounterVal.Value;
 
             long baseline = Math.Max(existingTatTicks, nowTicks);
@@ -135,11 +149,19 @@ public sealed class GcraRateLimiter : IRateLimitAlgorithm {
                 return deniedDecision;
             }
 
-            bool success = await counter.TryCompareExchangeAsync(
-                expectedValue: currentCounterVal,
-                newValue: new CounterValue(newTatTicks),
-                expiry: expiry,
-                cancellationToken: cancellationToken).ConfigureAwait(false);
+            bool success;
+            try {
+                success = await counter.TryCompareExchangeAsync(
+                    expectedValue: currentCounterVal,
+                    newValue: new CounterValue(newTatTicks),
+                    expiry: expiry,
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
+            }
+            catch(Exception error) when(onStoreFailure is not null && error is not (OperationCanceledException or OutOfMemoryException)) {
+                cancellationToken.ThrowIfCancellationRequested();
+                if(onStoreFailure(error) is { } fallback) return fallback;
+                throw;
+            }
 
             if(success) {
                 DateTimeOffset newTat = new(newTatTicks, TimeSpan.Zero);

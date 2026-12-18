@@ -11,7 +11,7 @@ On Linux with the repository's .NET SDK and a local Docker daemon at `/var/run/d
 ```sh
 project=tests/RateLimiting/Wiaoj.RateLimiting.Tests.RedisComposition/Wiaoj.RateLimiting.Tests.RedisComposition.csproj
 dotnet build "$project" -c Release -p:GeneratePackageOnBuild=false
-dotnet test --project "$project" -c Release --no-build --no-restore --filter-class Wiaoj.RateLimiting.Tests.RedisComposition.QuotaCompositionTests --minimum-expected-tests 1 --output Detailed
+dotnet test --project "$project" -c Release --no-build --no-restore --filter-class Wiaoj.RateLimiting.Tests.RedisComposition.QuotaCompositionTests --minimum-expected-tests 2 --output Detailed
 ```
 
 This is an opt-in Docker suite, not part of the normal combined filter. Do not aim it at an existing
@@ -44,3 +44,17 @@ a timeout after commit. The second models ambiguous acknowledgment to the HTTP c
 not induce a real network partition or claim to characterize a network driver's reconnect behavior.
 Readiness is signaled through a private child-process pipe. All assertions are ordered by explicit
 responses and bounded deadlines; no throughput measurement or performance threshold is involved.
+
+## Mixed policy across two hosts
+
+`MixedPoliciesShareRedisAcrossProcessesAndKeepConcurrencyLocal` runs in a fresh
+Redis 7.4 container with two independent processes. The test holds a real
+`IConcurrencyPermit` on one host across requests. A local rejection leaves the
+second shared fixed-window debit available to the other host. Both hosts then
+observe exhaustion, while another tenant or user has its own balance.
+
+For each of 50 fresh user keys, the two hosts compete for a single shared debit.
+Exactly one request must succeed per key. The test then stops Redis and checks
+that `FailClosed` releases the permit and `FailOpen` still evaluates a child
+token bucket. This covers a stopped server with fail-fast client settings.
+It does not simulate a network partition or test reconnection.

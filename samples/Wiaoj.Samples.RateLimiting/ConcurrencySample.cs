@@ -3,10 +3,12 @@ using Wiaoj.RateLimiting;
 internal static class ConcurrencySample {
     private sealed record Write(string NamespaceId, int Catalog = 1, string Locale = "tr", bool IsBootstrap = false);
 
-    private static ServiceProvider CreateProvider() {
+    private enum Shape { Root, Partition, Nested }
+
+    private static ServiceProvider CreateProvider(Shape shape = Shape.Nested) {
         ServiceCollection services = new();
         services.AddWiaojRateLimiting(rate => {
-            rate.AddConcurrencyPolicy<Write>("nested", policy => {
+            if(shape == Shape.Nested) rate.AddConcurrencyPolicy<Write>(policy => {
                 policy.MaxConcurrency(8);
                 policy.When(x => x.IsBootstrap, bootstrap => bootstrap.MaxConcurrency(1));
                 policy.PartitionBy(x => x.NamespaceId, ns => {
@@ -14,8 +16,8 @@ internal static class ConcurrencySample {
                     ns.PartitionBy(x => (x.Catalog, x.Locale)).MaxConcurrency(1);
                 });
             });
-            rate.AddConcurrencyPolicy<Write>("all", p => p.MaxConcurrency(1));
-            rate.AddConcurrencyPolicy<Write>("writes", p =>
+            else if(shape == Shape.Root) rate.AddConcurrencyPolicy<Write>(p => p.MaxConcurrency(1));
+            else rate.AddConcurrencyPolicy<Write>(p =>
                 p.PartitionBy(x => x.NamespaceId).MaxConcurrency(1, maxActiveKeys: 2));
         });
         return services.BuildServiceProvider(validateScopes: true);
@@ -23,7 +25,7 @@ internal static class ConcurrencySample {
 
     public static void Run() {
         using var provider = CreateProvider();
-        var writes = provider.GetRequiredKeyedService<IConcurrencyLimiter<Write>>("nested");
+        var writes = provider.GetRequiredService<IConcurrencyLimiter<Write>>();
         Write a = new("A", IsBootstrap: true);
         if(writes.TryAcquire(a) is not IConcurrencyPermit first) throw new InvalidOperationException();
         using(first) {
@@ -50,9 +52,11 @@ internal static class ConcurrencySample {
 
     public static void Measure() {
         using var provider = CreateProvider();
-        var root = provider.GetRequiredKeyedService<IConcurrencyLimiter<Write>>("all");
-        var partition = provider.GetRequiredKeyedService<IConcurrencyLimiter<Write>>("writes");
-        var nested = provider.GetRequiredKeyedService<IConcurrencyLimiter<Write>>("nested");
+        using var rootProvider = CreateProvider(Shape.Root);
+        using var partitionProvider = CreateProvider(Shape.Partition);
+        var root = rootProvider.GetRequiredService<IConcurrencyLimiter<Write>>();
+        var partition = partitionProvider.GetRequiredService<IConcurrencyLimiter<Write>>();
+        var nested = provider.GetRequiredService<IConcurrencyLimiter<Write>>();
         var local = new LocalConcurrencyLimiter(1, 1);
         Write request = new("A");
         Report("Local", () => {
