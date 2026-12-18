@@ -125,9 +125,9 @@ public sealed class TokenBucketRateLimiterTests {
             TokenBucketRateLimiter limiter = new(2, TimeSpan.FromMinutes(1), clock);
             CancellationToken ct = TestContext.Current.CancellationToken;
             Assert.True((await limiter.TryAcquireAsync("A", 2, ct)).IsAllowed);
-            Assert.Equal(RateLimitDecision.DeniedFor(RateLimitRejectionReason.CostExceedsCapacity, remaining: 0), await limiter.TryAcquireAsync("A", 3, ct));
+            Assert.Equal(RateLimitDecision.Denied(RateLimitRejectionReason.CostExceedsCapacity, remaining: 0), await limiter.TryAcquireAsync("A", 3, ct));
             clock.Advance(TimeSpan.FromSeconds(30));
-            Assert.Equal(RateLimitDecision.DeniedFor(RateLimitRejectionReason.CostExceedsCapacity, remaining: 1), await limiter.TryAcquireAsync("A", 3, ct));
+            Assert.Equal(RateLimitDecision.Denied(RateLimitRejectionReason.CostExceedsCapacity, remaining: 1), await limiter.TryAcquireAsync("A", 3, ct));
             Assert.True((await limiter.TryAcquireAsync("A", 1, ct)).IsAllowed);
         }
 

@@ -118,7 +118,7 @@ public sealed class OrderedRateLimitingIntegrationTests {
         public ValueTask<RateLimitDecision> TryAcquireAsync(string policyName, string key, int cost, CancellationToken cancellationToken = default) {
             trace.Enqueue($"{policyName}:{key}:{cost}");
             bool denied = policyName == denyingPolicy && Interlocked.Increment(ref this._denials) == 1;
-            return ValueTask.FromResult(denied ? RateLimitDecision.Denied(retryAfter) : RateLimitDecision.Allowed());
+            return ValueTask.FromResult(denied ? RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, retryAfter) : RateLimitDecision.Allowed());
         }
 
         public ValueTask<RateLimitDecision> TryAcquireAsync(string key, int cost, CancellationToken cancellationToken = default) =>

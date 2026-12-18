@@ -37,8 +37,8 @@ public sealed class LocalConcurrencyLimiter {
             int active = this._active.GetValueOrDefault(key);
             if(active >= this._permitsPerKey || (active == 0 && this._active.Count >= this._maxActiveKeys)) {
                 decision = active == 0
-                    ? RateLimitDecision.DeniedFor(RateLimitRejectionReason.PartitionLimitReached)
-                    : RateLimitDecision.DeniedFor(RateLimitRejectionReason.ConcurrencyLimitReached, remaining: 0);
+                    ? RateLimitDecision.Denied(RateLimitRejectionReason.PartitionLimitReached)
+                    : RateLimitDecision.Denied(RateLimitRejectionReason.ConcurrencyLimitReached, remaining: 0);
                 lease = null;
                 return false;
             }

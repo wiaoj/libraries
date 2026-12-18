@@ -14,7 +14,7 @@ public sealed class NegativeCacheStressTests {
         public async Task ColdStart_100ParallelRequestsOnEmptyCache_ThreadSafelyCachesAndDeflectsSubsequentStorm() {
             // Arrange: 100 parallel requests arriving at the exact same millisecond on an empty cache
             FakeTimeProvider time = new(Epoch);
-            AtomicCountingAlgorithm inner = new(RateLimitDecision.Denied(TimeSpan.FromSeconds(5), remaining: 0));
+            AtomicCountingAlgorithm inner = new(RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, TimeSpan.FromSeconds(5), remaining: 0));
             NegativeCacheRateLimiter sut = new(inner, time);
             CancellationToken ct = TestContext.Current.CancellationToken;
 
@@ -50,7 +50,7 @@ public sealed class NegativeCacheStressTests {
         public async Task ExpirationBoundary_ParallelRequestsAtExactExpirationMoment_CleanlyRefreshesCache() {
             // Arrange
             FakeTimeProvider time = new(Epoch);
-            AtomicCountingAlgorithm inner = new(RateLimitDecision.Denied(TimeSpan.FromSeconds(3), remaining: 0));
+            AtomicCountingAlgorithm inner = new(RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, TimeSpan.FromSeconds(3), remaining: 0));
             NegativeCacheRateLimiter sut = new(inner, time);
             CancellationToken ct = TestContext.Current.CancellationToken;
 
@@ -93,7 +93,7 @@ public sealed class NegativeCacheStressTests {
 
             // Spammers are denied for 10 seconds
             for(int s = 1; s <= 5; s++) {
-                inner.SetOutcome($"spammer_{s}", RateLimitDecision.Denied(TimeSpan.FromSeconds(10), remaining: 0));
+                inner.SetOutcome($"spammer_{s}", RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, TimeSpan.FromSeconds(10), remaining: 0));
             }
 
             // Legitimate users are allowed

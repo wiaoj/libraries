@@ -15,7 +15,7 @@ public sealed class TokenBucketRateLimiter : IRateLimitAlgorithm {
     private const string AlgorithmName = "TokenBucket";
     private readonly int _capacity;
     private readonly double _refillPerSecond;
-    private static readonly RateLimitDecision Canceled = RateLimitDecision.DeniedFor(RateLimitRejectionReason.AcquisitionCanceled);
+    private static readonly RateLimitDecision Canceled = RateLimitDecision.Denied(RateLimitRejectionReason.AcquisitionCanceled);
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<TokenBucketRateLimiter> _logger;
     private readonly ConcurrentDictionary<string, BucketState> _state = new(StringComparer.Ordinal);
@@ -98,12 +98,12 @@ public sealed class TokenBucketRateLimiter : IRateLimitAlgorithm {
 
         // Waiting cannot make a request larger than a full bucket fit.
         if(cost > capacity) {
-            return (default, RateLimitDecision.DeniedFor(RateLimitRejectionReason.CostExceedsCapacity, remaining: (long)tokens), false);
+            return (default, RateLimitDecision.Denied(RateLimitRejectionReason.CostExceedsCapacity, remaining: (long)tokens), false);
         }
 
         if(tokens < cost) {
             TimeSpan retryAfter = TimeSpan.FromSeconds((cost - tokens) / refillPerSecond);
-            return (default, RateLimitDecision.DeniedFor(RateLimitRejectionReason.QuotaExceeded, retryAfter, (long)tokens), false);
+            return (default, RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, retryAfter, (long)tokens), false);
         }
 
         BucketState next = new(tokens - cost, now);

@@ -76,7 +76,7 @@ public sealed class WebhookRateLimitingMiddlewareTests {
         public async Task InvokeAsync_WhenRateLimiterDenies_SetsRateLimitedResultAndShortCircuitsNext() {
             TimeSpan retryAfter = TimeSpan.FromSeconds(15);
             SpyRateLimiter limiter = new() {
-                DecisionToReturn = RateLimitDecision.Denied(retryAfter, remaining: 0)
+                DecisionToReturn = RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, retryAfter, remaining: 0)
             };
             WebhookRateLimitingOptions options = new();
             WebhookRateLimitingMiddleware sut = new(limiter, options, NullLogger<WebhookRateLimitingMiddleware>.Instance);
@@ -139,7 +139,7 @@ public sealed class WebhookRateLimitingMiddlewareTests {
         [Fact]
         public async Task OversizedDelivery_IsNotRequeued() {
             SpyRateLimiter limiter = new() {
-                DecisionToReturn = RateLimitDecision.DeniedFor(RateLimitRejectionReason.CostExceedsCapacity)
+                DecisionToReturn = RateLimitDecision.Denied(RateLimitRejectionReason.CostExceedsCapacity)
             };
             WebhookRateLimitingMiddleware sut = new(limiter, new(), NullLogger<WebhookRateLimitingMiddleware>.Instance);
             WebhookDeliveryContext context = WebhookTestFactory.CreateContext();
@@ -152,7 +152,7 @@ public sealed class WebhookRateLimitingMiddlewareTests {
         [Fact]
         public async Task InvokeAsync_WhenDeniedWithoutExplicitRetryAfter_FallsBackToOneSecond() {
             SpyRateLimiter limiter = new() {
-                DecisionToReturn = RateLimitDecision.Denied(TimeSpan.Zero, remaining: 0)
+                DecisionToReturn = RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, TimeSpan.Zero, remaining: 0)
             };
             WebhookRateLimitingOptions options = new();
             WebhookRateLimitingMiddleware sut = new(limiter, options, NullLogger<WebhookRateLimitingMiddleware>.Instance);

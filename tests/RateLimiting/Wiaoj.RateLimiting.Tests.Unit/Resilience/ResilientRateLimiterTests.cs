@@ -34,7 +34,7 @@ public sealed class ResilientRateLimiterTests {
         [Fact]
         public async Task WhenInnerDenies_PropagatesDeniedDecision() {
             // Arrange
-            MockAlgorithm mock = new(RateLimitDecision.Denied(TimeSpan.FromSeconds(30), remaining: 0));
+            MockAlgorithm mock = new(RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, TimeSpan.FromSeconds(30), remaining: 0));
             ResilientRateLimiter resilient = new(mock);
             CancellationToken ct = TestContext.Current.CancellationToken;
 

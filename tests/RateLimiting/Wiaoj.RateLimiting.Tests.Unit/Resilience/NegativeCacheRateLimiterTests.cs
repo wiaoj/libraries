@@ -32,7 +32,7 @@ public sealed class NegativeCacheRateLimiterTests {
             Assert.Equal(TimeSpan.MaxValue, denied.RetryAfter);
             Assert.Equal(RateLimitRejectionReason.QuotaExceeded, denied.RejectionReason);
             clock.Advance(TimeSpan.FromSeconds(3));
-            Assert.Equal(denied with { RetryAfter = TimeSpan.MaxValue - TimeSpan.FromSeconds(3) },
+            Assert.Equal(RateLimitDecision.Denied(denied.RejectionReason, TimeSpan.MaxValue - TimeSpan.FromSeconds(3), denied.Remaining),
                 await cache.TryAcquireAsync("a", 1, ct));
         }
 
@@ -42,9 +42,9 @@ public sealed class NegativeCacheRateLimiterTests {
             MockRateLimitAlgorithm inner = new();
             var cache = new NegativeCacheRateLimiter(inner, clock);
             var ct = TestContext.Current.CancellationToken;
-            inner.SetOutcome(RateLimitDecision.Denied(TimeSpan.MaxValue));
+            inner.SetOutcome(RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, TimeSpan.MaxValue));
             await cache.TryAcquireAsync("long", 1, ct);
-            inner.SetOutcome(RateLimitDecision.Denied(TimeSpan.FromSeconds(5)));
+            inner.SetOutcome(RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, TimeSpan.FromSeconds(5)));
             await cache.TryAcquireAsync("short", 1, ct);
             inner.SetOutcome(RateLimitDecision.Allowed());
             clock.Advance(TimeSpan.FromSeconds(5));
@@ -59,7 +59,7 @@ public sealed class NegativeCacheRateLimiterTests {
             MockRateLimitAlgorithm inner = new();
             NegativeCacheRateLimiter cache = new(inner, clock);
             var ct = TestContext.Current.CancellationToken;
-            inner.SetOutcome(RateLimitDecision.DeniedFor(RateLimitRejectionReason.QuotaExceeded, TimeSpan.FromSeconds(5), 1));
+            inner.SetOutcome(RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, TimeSpan.FromSeconds(5), 1));
             await cache.TryAcquireAsync("a", 2, ct);
             clock.Advance(TimeSpan.FromSeconds(1));
             inner.SetOutcome(RateLimitDecision.Allowed(0));
@@ -83,7 +83,7 @@ public sealed class NegativeCacheRateLimiterTests {
             string key = "spammer_ip";
 
             // Configure inner to deny with 30s retry after
-            inner.SetOutcome(RateLimitDecision.Denied(TimeSpan.FromSeconds(30), remaining: 0));
+            inner.SetOutcome(RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, TimeSpan.FromSeconds(30), remaining: 0));
 
             // Act 1: First request hits inner algorithm
             RateLimitDecision d1 = await negativeCache.TryAcquireAsync(key, cost: 1, ct);
@@ -152,7 +152,7 @@ public sealed class NegativeCacheRateLimiterTests {
             string key = "cached_user";
 
             // Deny and cache for 10 minutes
-            inner.SetOutcome(RateLimitDecision.Denied(TimeSpan.FromMinutes(10)));
+            inner.SetOutcome(RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, TimeSpan.FromMinutes(10)));
             await negativeCache.TryAcquireAsync(key, cost: 1, ct);
             Assert.Equal(1, inner.CallCount);
 

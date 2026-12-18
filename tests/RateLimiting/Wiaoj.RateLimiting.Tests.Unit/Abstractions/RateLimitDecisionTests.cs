@@ -1,82 +1,127 @@
-﻿namespace Wiaoj.RateLimiting.Tests.Unit.Abstractions;
+﻿using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Wiaoj.RateLimiting.Tests.Unit.Abstractions;
 
 [Trait("Category", "Unit")]
 [Trait("Component", "Abstractions")]
 [Trait("Feature", "RateLimitDecision")]
 public sealed class RateLimitDecisionTests {
     [Fact]
-    public void WithRetryAfter_RejectsImpossibleAdvice() {
-        var oversized = RateLimitDecision.DeniedFor(RateLimitRejectionReason.CostExceedsCapacity, remaining: 2);
-        Assert.Throws<ArgumentException>(() => oversized with { RetryAfter = TimeSpan.FromSeconds(3) });
-        Assert.Throws<ArgumentException>(() => RateLimitDecision.Allowed() with { RetryAfter = TimeSpan.Zero });
-        Assert.Throws<ArgumentException>(() => new RateLimitDecision(true, TimeSpan.Zero, 2));
+    public void DirectCases_MatchWithoutProjection() {
+        RateLimitDecision allowed = new RateLimitAdmission(3);
+        RateLimitDecision denied = new RateLimitRejection(RateLimitRejectionReason.CostExceedsCapacity, remaining: 2);
+        Assert.True(allowed is RateLimitAdmission { Remaining: 3 });
+        Assert.True(denied is RateLimitRejection { Reason: RateLimitRejectionReason.CostExceedsCapacity, RetryAfter: null, Remaining: 2 });
+        Assert.False(allowed is RateLimitRejection);
+        Assert.False(denied is RateLimitAdmission);
+        Assert.True(default(RateLimitDecision) is RateLimitRejection { Reason: RateLimitRejectionReason.Unspecified });
+        Assert.Equal(RateLimitRejectionReason.None, allowed.RejectionReason);
+        Assert.Equal(RateLimitDecision.Allowed(3), allowed);
+        Assert.Equal(RateLimitDecision.Denied(RateLimitRejectionReason.CostExceedsCapacity, remaining: 2), denied);
+        Assert.Equal(default, RateLimitDecision.Denied(RateLimitRejectionReason.Unspecified));
+        Assert.NotEqual(RateLimitDecision.Denied(RateLimitRejectionReason.Unspecified, remaining: 2), denied);
     }
 
     [Fact]
-    public void WithAdmission_ClearsDenialStateAndPreservesValueEquality() {
-        RateLimitDecision[] denials = [
-            RateLimitDecision.DeniedFor(RateLimitRejectionReason.CostExceedsCapacity, remaining: 2),
-            RateLimitDecision.DeniedFor(RateLimitRejectionReason.QuotaExceeded, TimeSpan.FromSeconds(1), 2)
-        ];
-        foreach(var denied in denials) {
-            var admitted = denied with { IsAllowed = true };
-            var expected = RateLimitDecision.Allowed(2);
-            Assert.Equal(expected, admitted);
-            Assert.Equal(expected.GetHashCode(), admitted.GetHashCode());
-            Assert.Null(admitted.RetryAfter);
-            Assert.Equal(RateLimitRejectionReason.Unspecified, (admitted with { IsAllowed = false }).RejectionReason);
-            var json = System.Text.Json.JsonSerializer.Serialize(admitted);
-            Assert.Equal(admitted, System.Text.Json.JsonSerializer.Deserialize<RateLimitDecision>(json));
+    public void Cases_RejectInvalidMetadataAndExposeNoSetters() {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new RateLimitAdmission(-1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new RateLimitRejection(RateLimitRejectionReason.None));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new RateLimitRejection(RateLimitRejectionReason.QuotaExceeded, remaining: -1));
+        Assert.Throws<ArgumentException>(() => new RateLimitRejection(RateLimitRejectionReason.CostExceedsCapacity, TimeSpan.Zero));
+        foreach(var type in new[] { typeof(RateLimitDecision), typeof(RateLimitAdmission), typeof(RateLimitRejection) }) {
+            Assert.DoesNotContain(type.GetProperties(), property => property.CanWrite);
         }
     }
 
     [Fact]
-    public void ConstructorAndCopies_RejectNegativeMetadata() {
-        var decision = RateLimitDecision.Denied(TimeSpan.Zero);
-        var negative = TimeSpan.FromTicks(-1);
-        Assert.Throws<ArgumentOutOfRangeException>(() => decision with { RetryAfter = negative });
-        Assert.Throws<ArgumentOutOfRangeException>(() => decision with { Remaining = -1 });
-        Assert.Throws<ArgumentOutOfRangeException>(() => new RateLimitDecision(false, negative, 0));
-        Assert.Throws<ArgumentOutOfRangeException>(() => new RateLimitDecision(false, null, -1));
-    }
-
-    [Fact]
-    public void UnionCases_PreserveLegacyAndExplicitDecisions() {
-        RateLimitDecision allowed = RateLimitDecision.Allowed(3);
-        RateLimitDecision denied = RateLimitDecision.DeniedFor(RateLimitRejectionReason.CostExceedsCapacity, remaining: 2);
-        Assert.True(allowed.AsOutcome() is RateLimitAdmission { Remaining: 3 });
-        Assert.True(denied.AsOutcome() is RateLimitRejection { Reason: RateLimitRejectionReason.CostExceedsCapacity, RetryAfter: null, Remaining: 2 });
-        RateLimitOutcome explicitCase = new RateLimitRejection(RateLimitRejectionReason.StoreUnavailable);
-        Assert.True(explicitCase is RateLimitRejection { Reason: RateLimitRejectionReason.StoreUnavailable });
-        Assert.True(default(RateLimitOutcome) is RateLimitRejection { Reason: RateLimitRejectionReason.Unspecified });
-        Assert.Equal(RateLimitRejectionReason.None, allowed.RejectionReason);
-        Assert.Equal(RateLimitRejectionReason.Unspecified, default(RateLimitDecision).RejectionReason);
-        Assert.Equal(RateLimitRejectionReason.Unspecified, RateLimitDecision.Denied(default).RejectionReason);
-        Assert.Equal(new RateLimitDecision(false, null, 2), RateLimitDecision.DeniedFor(RateLimitRejectionReason.Unspecified, remaining: 2));
-        Assert.NotEqual(new RateLimitDecision(false, null, 2), denied);
-        var (ok, delay, left) = denied;
-        Assert.False(ok);
-        Assert.Null(delay);
-        Assert.Equal(2, left);
+    public void TypedMatching_DoesNotAllocate() {
+        static long Match(int count) {
+            long sum = 0;
+            for(int i = 0; i < count; i++) {
+                RateLimitDecision decision = (i & 1) == 0
+                    ? new RateLimitAdmission(i)
+                    : new RateLimitRejection(RateLimitRejectionReason.QuotaExceeded);
+                sum += decision switch {
+                    RateLimitAdmission admission => admission.Remaining.GetValueOrDefault(),
+                    RateLimitRejection { Reason: RateLimitRejectionReason.QuotaExceeded } => 1,
+                    _ => throw new InvalidOperationException()
+                };
+            }
+            return sum;
+        }
+        Match(10_000);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        long result = Match(100_000);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Equal(2_500_000_000L, result);
+        Assert.Equal(0, allocated);
     }
 
     [Fact]
     public void JsonRoundTrip_PreservesReasonAndAcceptsLegacyPayload() {
-        var denied = RateLimitDecision.DeniedFor(RateLimitRejectionReason.PartitionLimitReached, TimeSpan.FromSeconds(3));
-        var json = System.Text.Json.JsonSerializer.Serialize(denied);
-        Assert.Equal(denied, System.Text.Json.JsonSerializer.Deserialize<RateLimitDecision>(json));
-        var legacy = System.Text.Json.JsonSerializer.Deserialize<RateLimitDecision>("""{"IsAllowed":false,"Remaining":1}""");
+        var denied = RateLimitDecision.Denied(RateLimitRejectionReason.PartitionLimitReached, TimeSpan.FromSeconds(3));
+        var json = JsonSerializer.Serialize(denied);
+        Assert.Equal(denied, JsonSerializer.Deserialize<RateLimitDecision>(json));
+        var legacy = JsonSerializer.Deserialize<RateLimitDecision>("""{"IsAllowed":false,"Remaining":1}""");
         Assert.Equal(RateLimitRejectionReason.Unspecified, legacy.RejectionReason);
         Assert.Equal(1, legacy.Remaining);
     }
 
     [Fact]
-    public void DeniedFor_RejectsInvalidCombinations() {
-        Assert.Throws<ArgumentOutOfRangeException>(() => RateLimitDecision.DeniedFor(RateLimitRejectionReason.None));
-        Assert.Throws<ArgumentOutOfRangeException>(() => RateLimitDecision.DeniedFor((RateLimitRejectionReason)255));
-        Assert.Throws<ArgumentOutOfRangeException>(() => RateLimitDecision.DeniedFor(RateLimitRejectionReason.QuotaExceeded, remaining: -1));
-        Assert.Throws<ArgumentOutOfRangeException>(() => RateLimitDecision.DeniedFor(RateLimitRejectionReason.QuotaExceeded, TimeSpan.FromTicks(-1)));
-        Assert.Throws<ArgumentException>(() => RateLimitDecision.DeniedFor(RateLimitRejectionReason.CostExceedsCapacity, TimeSpan.Zero));
+    public void Json_WebOptionsPreserveFlatShapeAndStringReasons() {
+        JsonSerializerOptions options = new(JsonSerializerDefaults.Web) {
+            Converters = { new JsonStringEnumConverter<RateLimitRejectionReason>() }
+        };
+        RateLimitDecision decision = new RateLimitRejection(RateLimitRejectionReason.CostExceedsCapacity, remaining: 2);
+        string json = JsonSerializer.Serialize(decision, options);
+        using var document = JsonDocument.Parse(json);
+        Assert.Equal(4, document.RootElement.EnumerateObject().Count());
+        Assert.False(document.RootElement.GetProperty("isAllowed").GetBoolean());
+        Assert.Equal("CostExceedsCapacity", document.RootElement.GetProperty("rejectionReason").GetString());
+        Assert.Equal(2, document.RootElement.GetProperty("remaining").GetInt64());
+        Assert.Equal(JsonValueKind.Null, document.RootElement.GetProperty("retryAfter").ValueKind);
+        Assert.Equal(decision, JsonSerializer.Deserialize<RateLimitDecision>(json, options));
+        var allowed = RateLimitDecision.Allowed(3);
+        Assert.Equal(allowed, JsonSerializer.Deserialize<RateLimitDecision>(JsonSerializer.Serialize(allowed, options), options));
+    }
+
+    [Fact]
+    public void Json_SourceGeneratedConsumerRoundTripsBothCases() {
+        var metadata = DecisionConsumerContext.Default.RateLimitDecision;
+        RateLimitDecision[] decisions = [
+            new RateLimitAdmission(4),
+            new RateLimitRejection(RateLimitRejectionReason.QuotaExceeded, TimeSpan.FromSeconds(2), 1)
+        ];
+        foreach(var decision in decisions) {
+            string json = JsonSerializer.Serialize(decision, metadata);
+            Assert.Equal(decision, JsonSerializer.Deserialize(json, metadata));
+        }
+    }
+
+    [Fact]
+    public void Json_CasePayloadsPreserveTheirValues() {
+        RateLimitAdmission admitted = new(3);
+        RateLimitRejection denied = new(RateLimitRejectionReason.QuotaExceeded, TimeSpan.FromMinutes(1), 1);
+        Assert.Equal(admitted, JsonSerializer.Deserialize<RateLimitAdmission>(JsonSerializer.Serialize(admitted)));
+        Assert.Equal(denied, JsonSerializer.Deserialize<RateLimitRejection>(JsonSerializer.Serialize(denied)));
+    }
+
+    [Theory]
+    [InlineData("""{"IsAllowed":true,"RejectionReason":2}""")]
+    [InlineData("""{"IsAllowed":true,"RetryAfter":"00:00:01"}""")]
+    [InlineData("""{"IsAllowed":false,"RejectionReason":3,"RetryAfter":"00:00:01"}""")]
+    [InlineData("""{"IsAllowed":false,"Remaining":-1}""")]
+    public void Json_RejectsConflictingMetadata(string json) =>
+        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<RateLimitDecision>(json));
+
+    [Fact]
+    public void Denied_RejectsInvalidCombinations() {
+        Assert.Throws<ArgumentOutOfRangeException>(() => RateLimitDecision.Denied(RateLimitRejectionReason.None));
+        Assert.Throws<ArgumentOutOfRangeException>(() => RateLimitDecision.Denied((RateLimitRejectionReason)255));
+        Assert.Throws<ArgumentOutOfRangeException>(() => RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, remaining: -1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, TimeSpan.FromTicks(-1)));
+        Assert.Throws<ArgumentException>(() => RateLimitDecision.Denied(RateLimitRejectionReason.CostExceedsCapacity, TimeSpan.Zero));
     }
 
 
@@ -119,17 +164,17 @@ public sealed class RateLimitDecisionTests {
     public sealed class TheDeniedFactories {
 
         [Fact]
-        public void Denied_WithRetryAfterOnly_SetsAllowedFalseAndDefaultsRemainingToZero() {
+        public void Denied_WithReasonAndRetryAfter_SetsAllowedFalseAndLeavesRemainingUnknown() {
             // Arrange
             TimeSpan retryAfter = TimeSpan.FromSeconds(30);
 
             // Act
-            RateLimitDecision decision = RateLimitDecision.Denied(retryAfter);
+            RateLimitDecision decision = RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, retryAfter);
 
             // Assert
             Assert.False(decision.IsAllowed);
             Assert.Equal(retryAfter, decision.RetryAfter);
-            Assert.Equal(0, decision.Remaining);
+            Assert.Null(decision.Remaining);
         }
 
         [Theory]
@@ -141,7 +186,7 @@ public sealed class RateLimitDecisionTests {
             TimeSpan retryAfter = TimeSpan.FromMinutes(1);
 
             // Act
-            RateLimitDecision decision = RateLimitDecision.Denied(retryAfter, remainingCapacity);
+            RateLimitDecision decision = RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, retryAfter, remainingCapacity);
 
             // Assert
             Assert.False(decision.IsAllowed);
@@ -152,24 +197,24 @@ public sealed class RateLimitDecisionTests {
         [Fact]
         public void Denied_WithZeroTimeSpan_PreservesZeroDuration() {
             // Arrange & Act
-            RateLimitDecision decision = RateLimitDecision.Denied(TimeSpan.Zero);
+            RateLimitDecision decision = RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, TimeSpan.Zero);
 
             // Assert
             Assert.False(decision.IsAllowed);
             Assert.Equal(TimeSpan.Zero, decision.RetryAfter);
-            Assert.Equal(0, decision.Remaining);
+            Assert.Null(decision.Remaining);
         }
 
         [Fact]
         public void Denied_WithNegativeRetryAfter_ThrowsArgumentOutOfRangeException() {
             Assert.ThrowsAny<ArgumentOutOfRangeException>(
-                () => RateLimitDecision.Denied(TimeSpan.FromSeconds(-1)));
+                () => RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, TimeSpan.FromSeconds(-1)));
         }
 
         [Fact]
         public void Denied_WithNegativeRemaining_ThrowsArgumentOutOfRangeException() {
             Assert.ThrowsAny<ArgumentOutOfRangeException>(
-                () => RateLimitDecision.Denied(TimeSpan.FromSeconds(10), remaining: -1));
+                () => RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, TimeSpan.FromSeconds(10), remaining: -1));
         }
     }
 
@@ -189,8 +234,8 @@ public sealed class RateLimitDecisionTests {
         [Fact]
         public void InstancesWithIdenticalValues_AreEqualAndHaveMatchingHashCodes() {
             // Arrange
-            RateLimitDecision d1 = RateLimitDecision.Denied(TimeSpan.FromSeconds(15), remaining: 2);
-            RateLimitDecision d2 = RateLimitDecision.Denied(TimeSpan.FromSeconds(15), remaining: 2);
+            RateLimitDecision d1 = RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, TimeSpan.FromSeconds(15), remaining: 2);
+            RateLimitDecision d2 = RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, TimeSpan.FromSeconds(15), remaining: 2);
 
             // Assert
             Assert.Equal(d1, d2);
@@ -204,7 +249,7 @@ public sealed class RateLimitDecisionTests {
             // Arrange
             RateLimitDecision allowed1 = RateLimitDecision.Allowed(5);
             RateLimitDecision allowed2 = RateLimitDecision.Allowed(10);
-            RateLimitDecision denied = RateLimitDecision.Denied(TimeSpan.FromSeconds(5), 5);
+            RateLimitDecision denied = RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, TimeSpan.FromSeconds(5), 5);
 
             // Assert
             Assert.NotEqual(allowed1, allowed2);
@@ -214,37 +259,7 @@ public sealed class RateLimitDecisionTests {
         }
     }
 
-    public sealed class ThePatternMatchingAndDeconstruction {
-
-        [Fact]
-        public void PatternMatching_CorrectlyIdentifiesAllowedAndDeniedStates() {
-            // Arrange
-            RateLimitDecision allowed = RateLimitDecision.Allowed(10);
-            RateLimitDecision denied = RateLimitDecision.Denied(TimeSpan.FromSeconds(5));
-
-            // Act
-            bool isAllowedRecognized = allowed is { IsAllowed: true, Remaining: > 0 };
-            bool isDeniedRecognized = denied is { IsAllowed: false, RetryAfter: not null };
-
-            // Assert
-            Assert.True(isAllowedRecognized);
-            Assert.True(isDeniedRecognized);
-        }
-
-        [Fact]
-        public void PositionalDeconstruction_ExtractsAllPropertiesCorrectly() {
-            // Arrange
-            TimeSpan expectedRetry = TimeSpan.FromSeconds(45);
-            const long expectedRemaining = 3;
-            RateLimitDecision decision = RateLimitDecision.Denied(expectedRetry, expectedRemaining);
-
-            // Act: Deconstruct via record struct positional matching
-            (bool isAllowed, TimeSpan? retryAfter, long? remaining) = decision;
-
-            // Assert
-            Assert.False(isAllowed);
-            Assert.Equal(expectedRetry, retryAfter);
-            Assert.Equal(expectedRemaining, remaining);
-        }
-    }
 }
+
+[JsonSerializable(typeof(RateLimitDecision))]
+internal partial class DecisionConsumerContext : JsonSerializerContext;

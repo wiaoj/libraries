@@ -82,7 +82,7 @@ public sealed class LeakyBucketQueueRateLimiter : IRateLimitAlgorithm {
             MonotonicTimestamp timestamp = this._timeProvider.GetMonotonicTimestamp();
             long available = GcraMath.ComputeRemaining(this._state.GetValueOrDefault(key, timestamp), timestamp,
                 this._maxBacklogTicks, this._emissionIntervalTicks);
-            RateLimitDecision overCapacityDecision = RateLimitDecision.DeniedFor(
+            RateLimitDecision overCapacityDecision = RateLimitDecision.Denied(
                 RateLimitRejectionReason.CostExceedsCapacity, remaining: available);
             RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, overCapacityDecision);
             return ValueTask.FromResult(overCapacityDecision);
@@ -101,7 +101,7 @@ public sealed class LeakyBucketQueueRateLimiter : IRateLimitAlgorithm {
             if(backlog.Ticks > this._maxBacklogTicks) {
                 MonotonicTimestamp rejectAllowAt = newTat - TimeSpan.FromTicks(this._maxBacklogTicks);
                 TimeSpan retryAfter = TimeSpan.Max((rejectAllowAt - now), TimeSpan.Zero);
-                RateLimitDecision deniedDecision = RateLimitDecision.DeniedFor(RateLimitRejectionReason.QuotaExceeded, retryAfter, remaining: 0);
+                RateLimitDecision deniedDecision = RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, retryAfter, remaining: 0);
                 RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, deniedDecision);
                 return ValueTask.FromResult(deniedDecision);
             }
@@ -125,7 +125,7 @@ public sealed class LeakyBucketQueueRateLimiter : IRateLimitAlgorithm {
             }
         }
 
-        return ValueTask.FromResult(RateLimitDecision.DeniedFor(RateLimitRejectionReason.AcquisitionCanceled));
+        return ValueTask.FromResult(RateLimitDecision.Denied(RateLimitRejectionReason.AcquisitionCanceled));
     }
 
     private async Task<RateLimitDecision> WaitForTurnAndCompleteAsync(

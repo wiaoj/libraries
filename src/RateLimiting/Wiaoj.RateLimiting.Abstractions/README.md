@@ -16,22 +16,17 @@ dotnet add package Wiaoj.RateLimiting.Abstractions
 
 ## Core Types and Contracts
 
-### 1. `RateLimitDecision` (`readonly record struct`)
+### 1. `RateLimitDecision`
 
-Represents the immutable result of a rate limit check:
-
-- `IsAllowed` (`bool`): Indicates whether the request is allowed to proceed.
-- `RetryAfter` (`TimeSpan?`): An optional delay estimate. A missing estimate does not imply any particular cause.
-- `RejectionReason` identifies the cause independently of the delay. Allowed decisions return `None`. Legacy denials and a default decision return `Unspecified`.
-- `Remaining` (`long?`): The remaining capacity or token units for the key.
-
-Use `DeniedFor(reason, retryAfter: ..., remaining: ...)` to specify a cause. The distinct name preserves existing calls such as `Denied(default)`. The positional constructor and three-value deconstruction remain available. Equality includes the rejection reason. Changing a decision with `with { IsAllowed = true }` clears both the rejection reason and retry estimate. Constructors and copies reject negative balances, negative delays and retry advice on admissions or oversized costs. JSON adds `RejectionReason` and accepts existing three-field payloads.
+Match the C# 15 union directly. A `RateLimitAdmission` carries an optional remaining balance.
+A `RateLimitRejection` carries a reason, an optional retry estimate and an optional balance.
+A missing delay conveys no cause. An unknown balance is distinct from zero.
 
 ```csharp
-RateLimitDecision decision = RateLimitDecision.DeniedFor(
+RateLimitDecision decision = new RateLimitRejection(
     RateLimitRejectionReason.CostExceedsCapacity, remaining: 2);
 
-string message = decision.AsOutcome() switch {
+string message = decision switch {
     RateLimitAdmission => "Accepted",
     RateLimitRejection { Reason: RateLimitRejectionReason.CostExceedsCapacity } => "Reduce the cost",
     RateLimitRejection { RetryAfter: { } delay } => $"Retry after {delay}",
@@ -39,14 +34,23 @@ string message = decision.AsOutcome() switch {
 };
 ```
 
-`AsOutcome()` provides a C# 15 union view. Keep `RateLimitDecision` as the serialization contract.
-The typed cases carry the remaining balance, with reason and optional delay on rejection.
+`IsAllowed`, `Remaining`, `RetryAfter` and `RejectionReason` are read-only shortcuts.
+A default decision safely rejects with `Unspecified`. Use typed patterns to avoid boxing the case through `Value`.
 
-#### Static Factory Methods:
-- `RateLimitDecision.Allowed()`: Permitted with unknown remaining quota.
-- `RateLimitDecision.Allowed(long remaining)`: Permitted with explicit remaining units. Throws `ArgumentOutOfRangeException` if `remaining < 0`.
-- `RateLimitDecision.Denied(TimeSpan retryAfter)`: Denied with retry duration, sets remaining to 0. Throws `ArgumentOutOfRangeException` if `retryAfter < TimeSpan.Zero`.
-- `RateLimitDecision.Denied(TimeSpan retryAfter, long remaining)`: Denied with retry duration and remaining units. Throws `ArgumentOutOfRangeException` if `retryAfter < TimeSpan.Zero` or `remaining < 0`.
+#### Migrating from the positional decision
+
+This is a source and binary breaking change. Rebuild consumers and upgrade dependent packages together.
+
+| Previous usage | Replacement |
+| --- | --- |
+| `new RateLimitDecision(true, null, 5)` | `RateLimitDecision.Allowed(5)` or assign `new RateLimitAdmission(5)` |
+| `RateLimitDecision.Denied(delay)` | `RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, delay, remaining: 0)` to retain a zero balance |
+| `new RateLimitDecision(false, null, null)` | `RateLimitDecision.Denied(RateLimitRejectionReason.Unspecified)` |
+| Positional deconstruction | Match the case or read the individual properties |
+| Updating a decision with `with` | Construct a validated case with the desired values |
+
+Use the actual reason when known. Omitting `remaining` now means unknown. An oversized cost cannot carry retry advice.
+The System.Text.Json converter keeps the flat decision shape, honors naming and enum options and reads legacy three-field payloads. A legacy rejection maps to `Unspecified`.
 
 ---
 

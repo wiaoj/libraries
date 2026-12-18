@@ -101,7 +101,7 @@ balance and a null `RetryAfter` without debiting that bucket.
 
 ## Rejection reasons
 
-Inspect `decision.RejectionReason` or match `decision.AsOutcome()`. A missing delay only means that no estimate was supplied.
+Inspect `decision.RejectionReason` or match the decision directly with `decision is RateLimitRejection rejection`. A missing delay only means that no estimate was supplied.
 
 | Reason | Meaning |
 | --- | --- |

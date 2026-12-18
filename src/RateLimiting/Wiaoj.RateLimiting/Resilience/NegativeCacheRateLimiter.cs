@@ -15,7 +15,7 @@ public sealed class NegativeCacheRateLimiter : IRateLimitAlgorithm {
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<NegativeCacheRateLimiter> _logger;
     private readonly string _algorithmName;
-    private readonly record struct CachedDenial(long StartedAt, int Cost, RateLimitDecision Decision);
+    private readonly record struct CachedDenial(long StartedAt, int Cost, RateLimitRejection Rejection);
     private readonly ConcurrentDictionary<string, CachedDenial> _denialCache = new(StringComparer.Ordinal);
 
     /// <summary>
@@ -68,11 +68,11 @@ public sealed class NegativeCacheRateLimiter : IRateLimitAlgorithm {
 
         if(this._denialCache.TryGetValue(key, out CachedDenial cached)) {
             TimeSpan elapsed = this._timeProvider.GetElapsedTime(cached.StartedAt, now);
-            TimeSpan delay = cached.Decision.RetryAfter!.Value;
+            TimeSpan delay = cached.Rejection.RetryAfter!.Value;
             if(elapsed < delay && cost == cached.Cost) {
                 TimeSpan retryAfter = elapsed > TimeSpan.Zero ? delay - elapsed : delay;
                 this._logger.LogNegativeCacheHit(key, this._algorithmName, retryAfter.TotalSeconds);
-                return cached.Decision with { RetryAfter = retryAfter };
+                return RateLimitDecision.Denied(cached.Rejection.Reason, retryAfter, cached.Rejection.Remaining);
             }
 
             if(elapsed >= delay) {
@@ -82,9 +82,9 @@ public sealed class NegativeCacheRateLimiter : IRateLimitAlgorithm {
 
         RateLimitDecision decision = await this._inner.TryAcquireAsync(key, cost, cancellationToken).ConfigureAwait(false);
 
-        if(!decision.IsAllowed && decision.RetryAfter is { } retryAfterSpan && retryAfterSpan > TimeSpan.Zero) {
+        if(decision is RateLimitRejection { RetryAfter: { } estimate } rejection && estimate > TimeSpan.Zero) {
             // A retry delay can exceed the range of any calendar deadline.
-            this._denialCache[key] = new(now, cost, decision);
+            this._denialCache[key] = new(now, cost, rejection);
         }
 
         return decision;

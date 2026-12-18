@@ -37,7 +37,7 @@ internal sealed class BoundedTokenBuckets(string policy, BucketSettings settings
         if(node is null && this._buckets.Count >= settings.MaxKeys) {
             saturated = true;
             TimeSpan idle = now - this._expiry.First!.Value.State.LastRefill;
-            return RateLimitDecision.DeniedFor(RateLimitRejectionReason.PartitionLimitReached, settings.Window - idle);
+            return RateLimitDecision.Denied(RateLimitRejectionReason.PartitionLimitReached, settings.Window - idle);
         }
 
         if(node is null) {

@@ -18,7 +18,7 @@ internal static class PartitionSample {
         var limiter = provider.GetRequiredKeyedService<IPartitionedRateLimiter<Request>>("catalog");
         foreach(string tenant in new[] { "A", "A", "B" }) {
             RateLimitDecision decision = await limiter.TryAcquireAsync(new Request(tenant, 1));
-            Console.WriteLine($"{tenant}/1 allowed = {decision.IsAllowed}");
+            Console.WriteLine($"{tenant}/1 allowed = {decision is RateLimitAdmission}");
         }
     }
 }
