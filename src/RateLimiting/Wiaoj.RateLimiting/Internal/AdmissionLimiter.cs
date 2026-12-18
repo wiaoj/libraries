@@ -106,15 +106,7 @@ internal sealed class AdmissionLimiter<TRequest> : IRequestLimiter<TRequest> whe
 
     private Func<Exception, RateLimitDecision?>? CreateFallback(FailureSettings? failure) {
         if(failure is null || failure.Behavior == StoreFailureBehavior.Propagate) return null;
-        return error => {
-            if(error is OperationCanceledException or OutOfMemoryException || !failure.IsStoreFailure(error)) return null;
-            if(failure.Behavior == StoreFailureBehavior.FailClosed) {
-                RateLimitingMetrics.RecordStoreRejection(this._name, "classified_failure", RequestType<TRequest>.MetricName);
-                return RateLimitDecision.Denied(RateLimitRejectionReason.StoreUnavailable);
-            }
-            RateLimitingMetrics.RecordStoreFallback(this._name, "classified_failure", RequestType<TRequest>.MetricName);
-            return RateLimitDecision.Allowed();
-        };
+        return StoreFailureDecisions.Create(this._name, RequestType<TRequest>.MetricName, failure.Behavior, failure.IsStoreFailure);
     }
 
     public int PruneIdle() {

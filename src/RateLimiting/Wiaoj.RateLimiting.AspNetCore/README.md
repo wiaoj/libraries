@@ -261,8 +261,10 @@ running and ignores cancellation. Detached work and transport-level flushing aft
 the downstream pipeline returns are outside the lease lifetime.
 
 A typed capacity rejection uses the configured rejection status (429 by default).
-A typed fail-closed store decision uses 503. Rate-only bindings (including
-`RequireNamedRateLimit`) retain their existing configurable rejection status. Caller cancellation and unclassified
+Typed bindings and explicit `RequireNamedRateLimit` bindings return 503 when
+the policy reports `StoreUnavailable`. Named rate-only policies can opt in to
+a strict outcome with `OnStoreFailure(StoreFailureBehavior.FailClosed, classifier)`.
+Legacy named metadata, default and tier bindings retain their configured rejection status. Caller cancellation and unclassified
 exceptions propagate rather than producing 429. Retry-After is emitted only when
 the rule supplied a retry estimate. Typed admission metrics use fixed rule kinds
 and outcomes and a depth of 0–8 when a refusing rule supplies it; they never tag

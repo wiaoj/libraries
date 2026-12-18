@@ -117,7 +117,9 @@ internal sealed class RateLimitingMiddleware {
             return;
         }
 
-        await RejectAsync(context, options, decision, options.StatusCode).ConfigureAwait(false);
+        bool namedStoreUnavailable = named is not null && decision.RejectionReason == RateLimitRejectionReason.StoreUnavailable;
+        await RejectAsync(context, options, decision, namedStoreUnavailable ? StatusCodes.Status503ServiceUnavailable : options.StatusCode,
+            namedStoreUnavailable).ConfigureAwait(false);
     }
 
     private static void RecordAdmission(string kind, string outcome, int? depth = null) =>
