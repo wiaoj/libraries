@@ -157,7 +157,7 @@ dependencies in the provider callback. Inline buckets support `maxKeys` and
 By default exceptions propagate. Use `OnStoreFailure` on the same scope as
 `UsePolicy`, `UseFixedWindow` or `UseSlidingWindow` to classify provider exceptions explicitly. Choose a narrow predicate.
 Fixed window, sliding window and GCRA consult the predicate only around counter
-operations before a decision. Rate-limit logging, metrics and rollback errors
+operations before a decision. Rate-limit logging and metrics errors
 propagate. When `OnStoreFailure` is configured, the outermost resolved algorithm
 must implement `IStoreBackedRateLimitAlgorithm`. The first resolution throws
 `InvalidOperationException` for unsupported combinations, including a named
@@ -397,7 +397,9 @@ reports permit and active-key limits separately. Dispose every acquired lease.
 
 ### 2. `SlidingWindowRateLimiter` (Distributed / Storage-Backed)
 - Approximates a sliding lookback window by blending the previous window's count with the current window based on elapsed time weight.
-- Speculatively increments the current counter and executes a rollback decrement if the estimated total exceeds the limit.
+- Reads the previous bucket, then applies its exactly rounded weighted contribution to the budget for one atomic bounded increment of the current bucket. A confirmed denial neither charges the current bucket nor changes its expiration.
+- Compared to the earlier speculative approach: typical acceptance still reads once and writes once; a denial that reaches the store is one read plus one bounded check (no compensating write), and an insufficient previous-bucket budget is read-only.
+- The previous read and the current write are not a cross-window transaction. A late write to the previous bucket or clock skew may change the estimate. A timeout or cancellation after a submitted debit can leave its effect unknown; the algorithm does not retry or refund it.
 
 ### 3. `GcraRateLimiter` (Distributed / Storage-Backed)
 - Implements the Generic Cell Rate Algorithm (GCRA) by tracking a single Theoretical Arrival Time (TAT) in UTC ticks.
@@ -566,7 +568,7 @@ builder.Services.AddOpenTelemetry()
 
 ### Logging
 
-Source-generated structured log messages are emitted under the `Wiaoj.RateLimiting` category for decision outcomes, queue delays, speculative rollbacks, and storage failure fallbacks.
+Source-generated structured log messages are emitted under the `Wiaoj.RateLimiting` category for decision outcomes, queue delays and storage failure fallbacks.
 
 ---
 

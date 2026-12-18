@@ -36,7 +36,8 @@ public sealed class PolicyRegistrationTests {
         FakeCounterStorage storage = new(new FakeTimeProvider());
         rate.ConfigureCounters(c => c.Services.AddSingleton<ICounterStorage>(storage));
         var root = rate.AddPolicy<Upload>();
-        root.UseFixedWindow(10, Minute);
+        // The root stays local so the injected bounded-store failure reaches only the two classified windows.
+        root.UseTokenBucket(10, Minute);
         root.PartitionBy(x => x.Tenant).UseTokenBucket(10, Minute);
         root.When(_ => true, child => child.UseSlidingWindow(10, Minute)
             .OnStoreFailure(StoreFailureBehavior.FailOpen, ex => ex is TimeoutException));
@@ -47,7 +48,7 @@ public sealed class PolicyRegistrationTests {
         var first = await limiter.TryAcquireAsync(new("secret-partition"), 1, Ct);
         Assert.True(first.TryGetValue(out IConcurrencyPermit? permit));
         permit.Dispose();
-        storage.SimulateAtomicIncrementFailure(new TimeoutException());
+        storage.SimulateTryIncrementFailure(new TimeoutException());
         var second = await limiter.TryAcquireAsync(new("secret-partition"), 1, Ct);
         Assert.True(second.TryGetValue(out RateLimitRejection denial));
         Assert.Equal(RateLimitRejectionReason.StoreUnavailable, denial.Reason);
