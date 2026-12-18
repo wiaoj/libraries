@@ -185,6 +185,7 @@ public sealed class TypedPolicyHttpTests {
         WebApplicationBuilder builder = Builder();
         builder.Services.AddWiaojRateLimiting(rate => {
             rate.AddPolicy("legacy", p => p.UseTokenBucket(1, Window));
+            rate.AddPolicy("legacy-helper", p => p.UseTokenBucket(1, Window));
             rate.WithAspNetCore(_ => { });
         });
         await using WebApplication app = builder.Build();
@@ -193,9 +194,12 @@ public sealed class TypedPolicyHttpTests {
         group.MapGet("/protected", static () => "ok")
             .WithMetadata(new RateLimitMetadata { PolicyName = "legacy" });
         group.MapGet("/legacy-exempt", static () => "ok");
-        group.MapGet("/explicit-exempt", static () => "ok")
-            .DisableRateLimiting()
-            .WithMetadata(new RateLimitMetadata { PolicyName = "legacy" })
+        RouteGroupBuilder helperGroup = app.MapGroup("/helper").DisableRateLimiting();
+        helperGroup.MapGet("/protected", static () => "ok")
+            .WithMetadata(new RateLimitMetadata { PolicyName = "legacy-helper" });
+        helperGroup.MapGet("/legacy-exempt", static () => "ok");
+        helperGroup.MapGet("/explicit-exempt", static () => "ok")
+            .RequireNamedRateLimit("legacy-helper")
             .WithRateLimitCost(2);
         await app.StartAsync(Ct);
         using var client = Client(app, "fixture-a");
@@ -203,10 +207,16 @@ public sealed class TypedPolicyHttpTests {
         using var allowed = await client.GetAsync("/group/protected", Ct);
         using var denied = await client.GetAsync("/group/protected", Ct);
         using var legacyExempt = await client.GetAsync("/group/legacy-exempt", Ct);
-        using var explicitExempt = await client.GetAsync("/group/explicit-exempt", Ct);
+        using var helperAllowed = await client.GetAsync("/helper/protected", Ct);
+        using var helperDenied = await client.GetAsync("/helper/protected", Ct);
+        using var helperExempt = await client.GetAsync("/helper/legacy-exempt", Ct);
+        using var explicitExempt = await client.GetAsync("/helper/explicit-exempt", Ct);
         Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
         Assert.Equal(HttpStatusCode.TooManyRequests, denied.StatusCode);
         Assert.Equal(HttpStatusCode.OK, legacyExempt.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, helperAllowed.StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, helperDenied.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, helperExempt.StatusCode);
         Assert.Equal(HttpStatusCode.OK, explicitExempt.StatusCode);
     }
 

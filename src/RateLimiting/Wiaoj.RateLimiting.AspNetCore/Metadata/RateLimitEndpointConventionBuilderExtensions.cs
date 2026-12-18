@@ -72,6 +72,7 @@ public static class RateLimitEndpointConventionBuilderExtensions {
         Preca.ThrowIfNull(builder);
 
         builder.Add(endpointBuilder => {
+            endpointBuilder.Metadata.Add(new RateLimitMetadata { IsDisabled = true });
             endpointBuilder.Metadata.Add(new ExplicitRateLimitExemption());
         });
         return builder;

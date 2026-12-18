@@ -46,8 +46,12 @@ internal sealed class RateLimitingMiddleware {
         RateLimitMetadata? metadata = endpoint?.Metadata.GetMetadata<RateLimitMetadata>();
         DisableRateLimitingAttribute? disabledAttr = endpoint?.Metadata.GetMetadata<DisableRateLimitingAttribute>();
 
+        RequestPolicyMetadata? typed = endpoint?.Metadata.GetMetadata<RequestPolicyMetadata>();
+        NamedEndpointPolicy? named = endpoint?.Metadata.GetMetadata<NamedEndpointPolicy>();
+
         if(metadata?.IsDisabled == true || disabledAttr is not null
-            || endpoint?.Metadata.GetMetadata<ExplicitRateLimitExemption>() is not null) {
+            || ((typed is not null || named is not null)
+                && endpoint?.Metadata.GetMetadata<ExplicitRateLimitExemption>() is not null)) {
             await this._next(context).ConfigureAwait(false);
             return;
         }
@@ -66,8 +70,6 @@ internal sealed class RateLimitingMiddleware {
             cost = Math.Max(1, options.DefaultCostResolver(context));
         }
 
-        RequestPolicyMetadata? typed = endpoint?.Metadata.GetMetadata<RequestPolicyMetadata>();
-        NamedEndpointPolicy? named = endpoint?.Metadata.GetMetadata<NamedEndpointPolicy>();
         if(typed is not null) {
             if(endpoint!.Metadata.GetOrderedMetadata<RequestPolicyMetadata>().Count != 1)
                 throw new InvalidOperationException("An endpoint can use only one typed request policy.");
