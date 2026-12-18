@@ -15,6 +15,7 @@ namespace Wiaoj.RateLimiting.Tests.RedisComposition;
 
 public sealed class QuotaHost {
     internal const string PipeVariable = "WIAOJ_QUOTA_FIXTURE_PIPE";
+    private sealed record Work(string Tenant, int User);
     private const string Local = "fixture-local";
     private const string Shared = "fixture-shared";
     private const string Tenant = "fixture-tenant";
@@ -58,6 +59,21 @@ public sealed class QuotaHost {
         builder.Services.AddWiaojRateLimiting(limiter => {
             limiter.AddPolicy(Local, policy => policy.UseTokenBucket(capacity: 2, window: Window));
             limiter.AddPolicy(Shared, policy => policy.UseFixedWindow(limit: 2, window: Window));
+            limiter.AddPolicy("single", policy => policy.UseFixedWindow(1, Window));
+            limiter.AddAdmissionPolicy<Work>("race", root => {
+                root.MaxConcurrency(1);
+                root.PartitionBy(x => x.Tenant).PartitionBy(x => x.User).UsePolicy("single");
+            });
+            foreach(var behavior in new[] { StoreFailureBehavior.FailClosed, StoreFailureBehavior.FailOpen }) {
+                limiter.AddAdmissionPolicy<Work>(behavior.ToString(), root => {
+                    root.MaxConcurrency(8);
+                    var tenant = root.PartitionBy(x => x.Tenant).MaxConcurrency(2);
+                    var user = tenant.PartitionBy(x => x.User).MaxConcurrency(1).UsePolicy(Shared)
+                        .OnStoreFailure(behavior, ex => ex is RedisConnectionException or TimeoutException);
+                    if(behavior == StoreFailureBehavior.FailOpen)
+                        user.When(_ => true, local => local.UseTokenBucket(1, Window));
+                });
+            }
         });
         await using WebApplication app = builder.Build();
         var state = new FixtureSignals();
@@ -71,6 +87,26 @@ public sealed class QuotaHost {
 
         bool HasControl(HttpContext context) =>
             string.Equals(context.Request.Headers["X-Fixture-Control"].ToString(), controlKey, StringComparison.Ordinal);
+        // Retain one real permit across HTTP requests so the parent can probe both processes.
+        IConcurrencyPermit? held = null;
+        using var cleanup = app.Lifetime.ApplicationStopping.Register(() => Interlocked.Exchange(ref held, null)?.Dispose());
+        app.MapPost("/fixture/mixed/{policy}/{user:int}/{action}", async (HttpContext context, string policy, int user, string action) => {
+            if(!HasControl(context) || context.User.FindFirstValue(Tenant) is not string tenant)
+                return Results.NotFound();
+            if(action == "release") {
+                Interlocked.Exchange(ref held, null)?.Dispose();
+                return Results.Text("released");
+            }
+            var limiter = context.RequestServices.GetRequiredKeyedService<IAdmissionLimiter<Work>>(policy);
+            var result = await limiter.TryAcquireAsync(new Work(tenant, user), cancellationToken: context.RequestAborted);
+            if(result is RateLimitRejection denial)
+                return Results.Text($"{denial.Reason}:{result.RejectedScope}");
+            if(result is not IConcurrencyPermit permit) throw new InvalidOperationException();
+            if(action == "hold" && Interlocked.CompareExchange(ref held, permit, null) is null)
+                return Results.Text("held");
+            permit.Dispose();
+            return Results.Text("allowed");
+        });
         app.MapPost("/fixture/next-fault/{mode}", (HttpContext context, string mode) => {
             if(!HasControl(context))
                 return Results.NotFound();
