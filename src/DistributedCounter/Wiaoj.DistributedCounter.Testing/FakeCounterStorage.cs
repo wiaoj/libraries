@@ -13,6 +13,8 @@ public sealed class FakeCounterStorage : ICounterBatchOutcomeStorage {
     private readonly List<CounterUpdate> _flushedUpdates = [];
 
     private Exception? _atomicIncrementException;
+    private Exception? _tryIncrementException;
+    private Func<Exception>? _tryIncrementResponseFailure;
     private Exception? _getManyException;
     private CounterValue? _globalAtomicIncrementOverride;
 
@@ -153,6 +155,18 @@ public sealed class FakeCounterStorage : ICounterBatchOutcomeStorage {
         this._atomicIncrementException = ex;
     }
 
+    /// <summary>Configures subsequent bounded increments to fail before mutating the counter.</summary>
+    public void SimulateTryIncrementFailure(Exception ex) {
+        Preca.ThrowIfNull(ex);
+        this._tryIncrementException = ex;
+    }
+
+    /// <summary>Configures accepted bounded increments to mutate storage and then fail their response.</summary>
+    public void SimulateTryIncrementResponseFailure(Func<Exception> failResponse) {
+        ArgumentNullException.ThrowIfNull(failResponse);
+        this._tryIncrementResponseFailure = failResponse;
+    }
+
     /// <summary>
     /// Configures subsequent batch get operations to throw the specified exception.
     /// </summary>
@@ -171,6 +185,8 @@ public sealed class FakeCounterStorage : ICounterBatchOutcomeStorage {
             this._atomicIncrementOverrides.Clear();
             this._flushedUpdates.Clear();
             this._atomicIncrementException = null;
+            this._tryIncrementException = null;
+            this._tryIncrementResponseFailure = null;
             this._getManyException = null;
             this._globalAtomicIncrementOverride = null;
             Interlocked.Exchange(ref this._getCallCount, 0);
@@ -252,10 +268,12 @@ public sealed class FakeCounterStorage : ICounterBatchOutcomeStorage {
 
     /// <inheritdoc/>
     public ValueTask<CounterLimitResult> TryIncrementAsync(CounterKey key, long amount, long limit, CounterExpiry expiry, CancellationToken cancellationToken) {
-        Interlocked.Increment(ref this._tryIncrementCallCount); 
+        Interlocked.Increment(ref this._tryIncrementCallCount);
+        if(this._tryIncrementException is not null) throw this._tryIncrementException;
         DateTimeOffset now = this._timeProvider.GetUtcNow();
         DateTimeOffset? expiresAt = expiry.Value.HasValue ? now + expiry.Value.Value : null;
 
+        CounterLimitResult result;
         lock(this._data) {
             bool exists = this._data.TryGetValue(key.Value, out Entry current);
             bool isExpired = exists && current.ExpiresAt.HasValue && current.ExpiresAt.Value <= now;
@@ -273,8 +291,11 @@ public sealed class FakeCounterStorage : ICounterBatchOutcomeStorage {
 
             long nextValue = (long)candidate;
             this._data[key.Value] = new Entry(nextValue, activeExpiry);
-            return new ValueTask<CounterLimitResult>(new CounterLimitResult(IsAllowed: true, CurrentValue: nextValue, Remaining: long.CreateSaturating((Int128)limit - nextValue), Ttl: liveTtl));
+            result = new CounterLimitResult(IsAllowed: true, CurrentValue: nextValue,
+                Remaining: long.CreateSaturating((Int128)limit - nextValue), Ttl: liveTtl);
         }
+        if(this._tryIncrementResponseFailure is { } fail) throw fail();
+        return new ValueTask<CounterLimitResult>(result);
     }
 
     /// <inheritdoc/>

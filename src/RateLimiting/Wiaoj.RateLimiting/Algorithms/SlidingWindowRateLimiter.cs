@@ -132,21 +132,29 @@ public sealed class SlidingWindowRateLimiter : IStoreBackedRateLimitAlgorithm, I
 
         long currentWindowId = nowTicks / windowTicks;
         long elapsedTicks = nowTicks - (currentWindowId * windowTicks);
-        double previousWeight = 1.0 - ((double)elapsedTicks / windowTicks);
+        long remainingTicks = windowTicks - elapsedTicks;
 
-        IDistributedCounter currentCounter = this._counterFactory.Create(this._counterName, $"{key}:{currentWindowId}");
         IDistributedCounter previousCounter = this._counterFactory.Create(this._counterName, $"{key}:{currentWindowId - 1}");
 
         CounterExpiry expiry = CounterExpiry.From(this._window * 2);
-
-        long previousCount;
-        CounterValue currentAfterIncrement;
+        RateLimitDecision decision;
         try {
-            previousCount = (await previousCounter.GetValueAsync(cancellationToken).ConfigureAwait(false)).Value;
-
-            currentAfterIncrement = await currentCounter
-                .IncrementAsync(cost, expiry, cancellationToken)
-                .ConfigureAwait(false);
+            long previousCount = (await previousCounter.GetValueAsync(cancellationToken).ConfigureAwait(false)).Value;
+            cancellationToken.ThrowIfCancellationRequested();
+            long budget = CurrentBudget(this._limit, previousCount, remainingTicks, windowTicks);
+            if(cost > budget) {
+                decision = RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, TimeSpan.FromTicks(remainingTicks), remaining: 0);
+            }
+            else {
+                IDistributedCounter currentCounter = this._counterFactory.Create(this._counterName, $"{key}:{currentWindowId}");
+                CounterLimitResult result = await currentCounter
+                    .TryIncrementAsync(cost, budget, expiry, cancellationToken)
+                    .ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                decision = result.IsAllowed
+                    ? RateLimitDecision.Allowed(result.Remaining)
+                    : RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, TimeSpan.FromTicks(remainingTicks), remaining: 0);
+            }
         }
         catch(Exception error) when(onStoreFailure is not null && error is not (OperationCanceledException or OutOfMemoryException)) {
             cancellationToken.ThrowIfCancellationRequested();
@@ -154,27 +162,13 @@ public sealed class SlidingWindowRateLimiter : IStoreBackedRateLimitAlgorithm, I
             throw;
         }
 
-        double estimatedTotal = (previousCount * previousWeight) + currentAfterIncrement.Value;
-
-        if(estimatedTotal > this._limit) {
-            await currentCounter.DecrementAsync(cost, expiry, cancellationToken).ConfigureAwait(false);
-            RateLimitingDiagnostics.RecordRollback(this._logger, AlgorithmName, key, cost, "EstimatedTotalExceededLimit");
-
-            TimeSpan retryAfter = TimeSpan.FromTicks(windowTicks - elapsedTicks);
-            RateLimitDecision deniedDecision = RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, retryAfter, remaining: 0);
-            RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, deniedDecision, this._policyName, this._requestType);
-            return deniedDecision;
-        }
-
-        long remaining = (long)Math.Max(0, this._limit - estimatedTotal);
-        RateLimitDecision allowedDecision = RateLimitDecision.Allowed(remaining);
-        RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, allowedDecision, this._policyName, this._requestType);
-        return allowedDecision;
+        RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, decision, this._policyName, this._requestType);
+        return decision;
     }
 
     /// <inheritdoc/>
     /// <remarks>
-    /// Reads the current and previous windows' counters as <see cref="TryAcquireAsync"/> does and writes neither: the
+    /// Reads both window counters without charging either: the
     /// remaining cost is the limit less the same weighted estimate an acquire is refused by.
     /// </remarks>
     public async ValueTask<RateLimitHeadroom> PeekAsync(string key, CancellationToken cancellationToken = default) {
@@ -187,7 +181,7 @@ public sealed class SlidingWindowRateLimiter : IStoreBackedRateLimitAlgorithm, I
 
         long currentWindowId = nowTicks / windowTicks;
         long elapsedTicks = nowTicks - (currentWindowId * windowTicks);
-        double previousWeight = 1.0 - ((double)elapsedTicks / windowTicks);
+        long remainingTicks = windowTicks - elapsedTicks;
 
         IDistributedCounter currentCounter = this._counterFactory.Create(this._counterName, $"{key}:{currentWindowId}");
         IDistributedCounter previousCounter = this._counterFactory.Create(this._counterName, $"{key}:{currentWindowId - 1}");
@@ -195,9 +189,18 @@ public sealed class SlidingWindowRateLimiter : IStoreBackedRateLimitAlgorithm, I
         long previousCount = (await previousCounter.GetValueAsync(cancellationToken).ConfigureAwait(false)).Value;
         long currentCount = (await currentCounter.GetValueAsync(cancellationToken).ConfigureAwait(false)).Value;
 
-        double estimatedTotal = (previousCount * previousWeight) + currentCount;
-        long remaining = (long)Math.Max(0, this._limit - estimatedTotal);
+        long budget = CurrentBudget(this._limit, previousCount, remainingTicks, windowTicks);
+        long remaining = (long)Int128.Clamp((Int128)budget - currentCount, 0, this._limit);
 
         return RateLimitHeadroom.Of(this._limit, remaining, TimeSpan.FromTicks(windowTicks - elapsedTicks));
+    }
+
+    // Integer cost fits iff current + cost <= floor(limit - previous * remaining / window).
+    // Ceiling the contribution before subtraction avoids a floating-point boundary error.
+    private static long CurrentBudget(long limit, long previousCount, long remainingTicks, long windowTicks) {
+        Int128 weighted = (Int128)previousCount * remainingTicks;
+        Int128 integral = weighted / windowTicks;
+        if(weighted % windowTicks > 0) integral++;
+        return (long)Int128.Clamp(limit - integral, 0, long.MaxValue);
     }
 }

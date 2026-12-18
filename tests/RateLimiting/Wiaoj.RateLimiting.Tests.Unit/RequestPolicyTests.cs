@@ -80,15 +80,15 @@ public sealed class RequestPolicyTests {
         var limiter = Resolve(provider);
         var first = Grant(await limiter.TryAcquireAsync(new("A"), 1, Ct));
         Refused(await limiter.TryAcquireAsync(new("A"), 1, Ct), 2, RateLimitRejectionReason.ConcurrencyLimitReached);
-        Assert.Equal(1, storage.TryIncrementCallCount);
-        Assert.Equal(1, storage.AtomicIncrementCallCount);
+        Assert.Equal(2, storage.TryIncrementCallCount);
+        Assert.Equal(0, storage.AtomicIncrementCallCount);
         first.Dispose();
         first.Dispose();
         Refused(await limiter.TryAcquireAsync(new("A"), 1, Ct), 2, RateLimitRejectionReason.QuotaExceeded, Minute);
         Refused(await limiter.TryAcquireAsync(new("A", 2), 1, Ct), 1, RateLimitRejectionReason.QuotaExceeded, Minute);
         using var other = Grant(await limiter.TryAcquireAsync(new("B"), 1, Ct));
         Refused(await limiter.TryAcquireAsync(new("C"), 1, Ct), 0, RateLimitRejectionReason.QuotaExceeded, Minute);
-        Assert.Equal(5, storage.TryIncrementCallCount);
+        Assert.Equal(9, storage.TryIncrementCallCount);
         clock.Advance(Minute * 2);
         Assert.Equal(2, limiter.PruneIdle());
         using var recovered = Grant(await limiter.TryAcquireAsync(new("A"), 1, Ct));
@@ -236,7 +236,7 @@ public sealed class RequestPolicyTests {
     }
 
     [Fact]
-    public async Task CounterListenerTimeout_CannotSkipSlidingWindowDebit() {
+    public async Task BoundedSlidingWindowDebitDoesNotEmitPlainIncrementEvents() {
         FakeTimeProvider clock = new();
         FakeCounterStorage storage = new(clock);
         const string name = "sliding-listener";
@@ -263,8 +263,8 @@ public sealed class RequestPolicyTests {
         listener.Start();
         var limiter = Resolve(provider);
         Grant(await limiter.TryAcquireAsync(new("A"), 1, Ct)).Dispose();
-        Assert.Equal(1, callbacks);
-        Assert.Equal(1, storage.AtomicIncrementCallCount);
+        Assert.Equal(0, callbacks);
+        Assert.Equal(1, storage.TryIncrementCallCount);
         Refused(await limiter.TryAcquireAsync(new("A"), 1, Ct), 0, RateLimitRejectionReason.QuotaExceeded, Minute);
     }
 
@@ -272,7 +272,7 @@ public sealed class RequestPolicyTests {
     public async Task SlidingWindowStorageTimeout_UsesConfiguredFallback() {
         FakeTimeProvider clock = new();
         FakeCounterStorage storage = new(clock);
-        storage.SimulateAtomicIncrementFailure(new TimeoutException());
+        storage.SimulateTryIncrementFailure(new TimeoutException());
         using var provider = Build(clock, rate => {
             rate.ConfigureCounters(c => c.Services.AddSingleton<ICounterStorage>(storage));
             rate.AddPolicy("window", p => p.UseSlidingWindow(1, Minute));

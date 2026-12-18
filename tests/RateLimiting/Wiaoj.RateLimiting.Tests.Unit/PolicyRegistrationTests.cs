@@ -47,7 +47,7 @@ public sealed class PolicyRegistrationTests {
         var first = await limiter.TryAcquireAsync(new("secret-partition"), 1, Ct);
         Assert.True(first.TryGetValue(out IConcurrencyPermit? permit));
         permit.Dispose();
-        storage.SimulateAtomicIncrementFailure(new TimeoutException());
+        storage.SimulateTryIncrementFailure(new TimeoutException());
         var second = await limiter.TryAcquireAsync(new("secret-partition"), 1, Ct);
         Assert.True(second.TryGetValue(out RateLimitRejection denial));
         Assert.Equal(RateLimitRejectionReason.StoreUnavailable, denial.Reason);

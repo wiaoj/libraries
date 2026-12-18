@@ -4,7 +4,11 @@ using System.IO.Pipes;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using StackExchange.Redis;
 using Testcontainers.Redis;
+using Wiaoj.DistributedCounter;
+using Wiaoj.DistributedCounter.StackExchangeRedis;
 using Xunit;
 
 namespace Wiaoj.RateLimiting.Tests.RedisComposition;
@@ -136,6 +140,60 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
         output.WriteLine("Redis stopped. FailClosed returned the permit and FailOpen still enforced its local child quota.");
         await a.StopAsync(ct);
         await b.StopAsync(ct);
+    }
+
+    [Fact]
+    public async Task WeightedSlidingWindowHasOneWinnerAcrossTwoRedisConnectionsForFiftyRounds() {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromMinutes(2));
+        CancellationToken ct = deadline.Token;
+        await using var redis = CreateRedis();
+        await redis.StartAsync(ct);
+        var settings = new ConfigurationOptions { ConnectRetry = 0, BacklogPolicy = BacklogPolicy.FailFast };
+        settings.EndPoints.Add(new IPEndPoint(IPAddress.Loopback, redis.GetMappedPublicPort(6379)));
+        await using var leftConnection = await ConnectionMultiplexer.ConnectAsync(settings).WaitAsync(ct);
+        await using var rightConnection = await ConnectionMultiplexer.ConnectAsync(settings).WaitAsync(ct);
+        using var leftProvider = Provider(leftConnection);
+        using var rightProvider = Provider(rightConnection);
+        var leftFactory = leftProvider.GetRequiredService<IDistributedCounterFactory>();
+        var rightFactory = rightProvider.GetRequiredService<IDistributedCounterFactory>();
+        FixtureClock clock = new();
+        const string policy = "weighted-redis";
+        TimeSpan window = TimeSpan.FromMinutes(1);
+        SlidingWindowRateLimiter left = new(leftFactory, policy, 10, window, clock);
+        SlidingWindowRateLimiter right = new(rightFactory, policy, 10, window, clock);
+        string[] clients = Enumerable.Range(0, 50).Select(i => $"client-{i}").ToArray();
+        foreach(string client in clients) Assert.True((await left.TryAcquireAsync(client, 10, ct)).IsAllowed);
+
+        clock.UtcNow += TimeSpan.FromSeconds(66);
+        foreach(string client in clients) {
+            RateLimitDecision[] decisions = await Task.WhenAll(left.TryAcquireAsync(client, 1, ct).AsTask(),
+                right.TryAcquireAsync(client, 1, ct).AsTask());
+            Assert.Single(decisions, result => result.IsAllowed);
+            Assert.Single(decisions, result => result.RejectionReason == RateLimitRejectionReason.QuotaExceeded);
+            var current = leftFactory.Create(policy, $"{client}:{clock.UtcNow.UtcTicks / window.Ticks}");
+            Assert.Equal(1, (await current.GetValueAsync(ct)).Value);
+            var db = leftConnection.GetDatabase();
+            RedisKey redisKey = current.Key.Value;
+            TimeSpan? ttl = await db.KeyTimeToLiveAsync(redisKey).WaitAsync(ct);
+            Assert.NotNull(ttl);
+            Assert.False((await right.TryAcquireAsync(client, 1, ct)).IsAllowed);
+            TimeSpan? deniedTtl = await db.KeyTimeToLiveAsync(redisKey).WaitAsync(ct);
+            Assert.True(deniedTtl > TimeSpan.Zero && deniedTtl <= ttl);
+            Assert.Equal(1, (await current.GetValueAsync(ct)).Value);
+        }
+        output.WriteLine("50 weighted Redis quota races: one winner each; each repeated denial retained value and did not refresh TTL.");
+
+        static ServiceProvider Provider(ConnectionMultiplexer connection) {
+            ServiceCollection services = new();
+            services.AddDistributedCounter(c => c.UseRedis(connection));
+            return services.BuildServiceProvider();
+        }
+    }
+
+    private sealed class FixtureClock : TimeProvider {
+        internal DateTimeOffset UtcNow { get; set; } = new(2026, 1, 1, 12, 0, 0, TimeSpan.Zero);
+        public override DateTimeOffset GetUtcNow() => this.UtcNow;
     }
 
     private static async Task ExpectWorkAsync(HttpClient client, string session, HttpStatusCode expected, string? type, CancellationToken ct) {
