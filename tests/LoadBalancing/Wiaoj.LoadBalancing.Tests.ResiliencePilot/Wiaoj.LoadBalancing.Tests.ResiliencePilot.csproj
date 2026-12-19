@@ -8,8 +8,6 @@
     <ProjectReference Include="../../../src/RateLimiting/Wiaoj.RateLimiting/Wiaoj.RateLimiting.csproj" />
     <ProjectReference Include="../../../src/Resilience/Wiaoj.Resilience/Wiaoj.Resilience.csproj" />
     <Compile Include="../Wiaoj.LoadBalancing.Tests.Integration/Fixtures/LoopbackBackend.cs" Link="Fixtures/LoopbackBackend.cs" />
-    <ProjectReference Include="../../../src/LoadBalancing/Wiaoj.LoadBalancing.Http/Wiaoj.LoadBalancing.Http.csproj" />
-    <ProjectReference Include="../../../src/Resilience/Wiaoj.Resilience.Http/Wiaoj.Resilience.Http.csproj" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
 </Project>

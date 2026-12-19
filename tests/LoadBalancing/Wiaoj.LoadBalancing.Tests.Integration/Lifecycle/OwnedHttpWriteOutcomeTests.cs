@@ -12,7 +12,7 @@ using Wiaoj.Resilience;
 using Wiaoj.Resilience.Http;
 using Xunit;
 
-namespace Wiaoj.LoadBalancing.Tests.ResiliencePilot;
+namespace Wiaoj.LoadBalancing.Tests.Integration.Lifecycle;
 
 public sealed class OwnedHttpWriteOutcomeTests {
     private const string WriteClientName = "owned-write-fixture";

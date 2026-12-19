@@ -20,7 +20,7 @@
 
 ## Capacity-backed write companion
 
-[OwnedHttpWriteOutcomeTests.cs](OwnedHttpWriteOutcomeTests.cs) uses the existing public load-balanced HTTP
+[OwnedHttpWriteOutcomeTests.cs](../Wiaoj.LoadBalancing.Tests.Integration/Lifecycle/OwnedHttpWriteOutcomeTests.cs) uses the existing public load-balanced HTTP
 handler with one real write seat, a real Wiaoj HTTP retry handler, a local Kestrel origin, and the core
 pipeline deadline. The test application flushes one record and publishes it by rename before it returns
 headers. If the caller cancels or the virtual deadline expires while the attempt is still running, the
@@ -38,6 +38,9 @@ LoadBalancing Resilience adapter. The owned file proves fixture IO/reconciliatio
 remote exactly-once, or an application database's transaction guarantees. The real application must
 atomically associate its operation identity with its effect and choose its own retention and safe replay
 rules. Tests use ephemeral loopback and disposable local files; no external endpoint is contacted.
+
+The write companion is in the ordinary LoadBalancing integration suite, which runs in the Library regression
+matrix. The opt-in commands below run the GET pilot only.
 
 ## Run
 
