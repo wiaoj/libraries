@@ -17,6 +17,12 @@ public sealed class RedisCounterStorageTests {
         }
 
         [Fact]
+        public void RedisDoesNotAdvertiseAtomicMultiKeyIncrement() {
+            ICounterStorage storage = this._storage;
+            Assert.False(storage is IAtomicCounterIncrementStorage);
+        }
+
+        [Fact]
         public async Task AtomicIncrement_WithoutExpiry_IncrementsInRedisDirectly() {
             // Arrange
             CounterKey key = new($"redis:incr:{Guid.NewGuid():N}");
