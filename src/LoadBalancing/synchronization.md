@@ -17,6 +17,14 @@ gate; drain takes the outer pool gate and then the endpoint accounting gate
 without acquiring the capacity gate. No callbacks or inline drain continuations
 run under the capacity gate. If no ceiling is configured, no aggregate gate is created.
 
+Protected async pools reserve a provisional local lease and capture an
+admission ticket under their existing selection gate. The provider is awaited
+outside all pool locks. A grant revalidates the same endpoint registration,
+administrative generation and signal generation before the all-or-none ownership
+handoff to the caller. Monitors and drain are not blocked by a provider wait.
+They can revoke a provisional selection, while already transferred leases still
+follow the ordinary drain contract.
+
 Admission rechecks passive cooldown and captures the observation generation together before reserving the selected endpoint. An older lease can record a health change while ranking runs; the final check prevents that change from admitting a stale-generation request. Cooldown, capacity, routing, HTTP streaming and ownership behavior otherwise stay as documented. The CAS experiment's source and benchmark evidence were archived locally before this restore.
 
 The restored implementation passed **68 Windows Release tests** (39 unit and 29 integration), with zero failures or skips, and built with zero warnings or errors. Separate acquisition and HTTP lifecycle runs passed 20 and 25 tests respectively. The network-free console smoke test passed. CAS-specific tests now verify ordered membership replacement with isolated old-lease accounting and least-in-flight selection after the preceding reservation commits. Drain wakeup, concurrent round-robin distribution and policy schedule coverage were retained.

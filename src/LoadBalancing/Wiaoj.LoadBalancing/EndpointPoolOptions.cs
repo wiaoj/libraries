@@ -5,6 +5,10 @@ namespace Wiaoj.LoadBalancing;
 public sealed class EndpointPoolOptions {
     internal static EndpointPoolOptions Default { get; } = new();
 
+    /// <summary>Requires external capacity admission and prevents synchronous reservation of this pool.</summary>
+    /// <remarks>Use an <see cref="AsyncLoadBalancer{TEndpoint}"/> to configure the capacity authority explicitly.</remarks>
+    public bool RequireExternalCapacity { get; init; }
+
     /// <summary>Process-local maximum simultaneous leases across all endpoints of this pool.</summary>
     /// <remarks>Null leaves the aggregate pool uncapped. Outstanding leases on replaced endpoints still count.</remarks>
     public int? MaxInFlight {

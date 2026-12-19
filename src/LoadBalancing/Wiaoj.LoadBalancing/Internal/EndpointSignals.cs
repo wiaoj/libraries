@@ -12,6 +12,7 @@ internal sealed class EndpointSignals(EndpointPoolOptions options, bool isEnable
     private long _sampleAt;
     private bool _hasSample;
     private long _readinessGeneration;
+    private long _readinessRevision;
     private bool _ready;
     private bool _administrativelyEligible = isEnabled;
     private long _warmupPhase;
@@ -57,13 +58,20 @@ internal sealed class EndpointSignals(EndpointPoolOptions options, bool isEnable
             return GetExclusionLocked(inFlight);
     }
 
-    public EndpointSignalExclusion BeginObservation(int inFlight, out EndpointObservationToken observation) {
+    public EndpointSignalExclusion BeginObservation(int inFlight, out EndpointObservationToken observation, out long readinessRevision) {
         using(_gate.EnterScope()) {
             EndpointSignalExclusion exclusion = GetExclusionLocked(inFlight);
             observation = exclusion == EndpointSignalExclusion.None
                 ? new(_generation, options.TrackLatency ? options.TimeProvider.GetTimestamp() : 0) : default;
+            readinessRevision = _readinessRevision;
             return exclusion;
         }
+    }
+
+    public bool IsPendingAdmissionCurrent(EndpointObservationToken observation, long readinessRevision, int inFlight) {
+        using(_gate.EnterScope())
+            return inFlight > 0 && observation.Generation == _generation && readinessRevision == _readinessRevision &&
+                GetExclusionLocked(inFlight - 1) == EndpointSignalExclusion.None;
     }
 
     public void ResetReadiness() {
@@ -88,6 +96,7 @@ internal sealed class EndpointSignals(EndpointPoolOptions options, bool isEnable
                 return false;
 
             if(_ready != ready) {
+                _readinessRevision++;
                 transition = ready ? EndpointTransition.ReadinessEstablished : EndpointTransition.LostReadiness;
                 if(options.SlowStart is not null) {
                     SetWarmupPhase(ready && !_cooling && _administrativelyEligible
@@ -102,6 +111,7 @@ internal sealed class EndpointSignals(EndpointPoolOptions options, bool isEnable
 
     private void ResetReadinessLocked() {
         _readinessGeneration++;
+        _readinessRevision++;
         _ready = false;
         if(options.SlowStart is not null)
             SetWarmupPhase(null);

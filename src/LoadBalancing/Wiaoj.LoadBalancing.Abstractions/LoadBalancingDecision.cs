@@ -10,7 +10,9 @@ public enum LoadBalancingDecisionReason {
     /// <summary>The selected backend became unavailable while policy selection was in progress.</summary>
     SelectionBecameUnavailable,
     /// <summary>An endpoint was eligible, but aggregate local pool capacity is full.</summary>
-    PoolSaturated
+    PoolSaturated,
+    /// <summary>This pool does not permit synchronous acquisition because external capacity is required.</summary>
+    ExternalCapacityRequired
 }
 
 /// <summary>A bounded decision summary. Does not contain request context or backend addresses.</summary>
