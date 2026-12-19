@@ -22,11 +22,10 @@ cannot resolve generic parameters, arbitrary nested receivers or every framework
 violation and for a baseline entry that no longer reproduces. Regenerate it deliberately
 with `--write-baseline` after reviewing the diff.
 
-## Accepted exception
+## Baseline is empty
 
-The six `Wiaoj.Webhooks` `ILogger` extension classes stay in their package diagnostics
-namespaces. Moving them to `Microsoft.Extensions.Logging` makes the `LoggerMessage`
-source generator stop emitting the partial implementations (CS8795) in those projects,
-while the same move works in `Wiaoj.Polling`, `Wiaoj.Resilience`,
-`Wiaoj.BloomFilter` and `Wiaoj.DistributedCounter`. Resolve this with a generator fix or
-an explicit wrapper before removing those baseline entries.
+All recorded violations have been remediated. The former `Wiaoj.Webhooks` exception
+(the `LoggerMessage` generator emitted no implementations after the namespace move,
+CS8795) no longer reproduces on the current tree; the six classes were moved to
+`Microsoft.Extensions.Logging` and their consumers updated. Keep the baseline empty
+unless a reviewed exception is added deliberately.

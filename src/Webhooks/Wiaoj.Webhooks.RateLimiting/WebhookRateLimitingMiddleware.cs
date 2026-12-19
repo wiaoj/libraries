@@ -1,8 +1,7 @@
-﻿using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging;
 using Wiaoj.Extensions;
 using Wiaoj.Preconditions;
 using Wiaoj.RateLimiting;
-using Wiaoj.Webhooks.RateLimiting.Diagnostics;
 
 namespace Wiaoj.Webhooks.RateLimiting;
 

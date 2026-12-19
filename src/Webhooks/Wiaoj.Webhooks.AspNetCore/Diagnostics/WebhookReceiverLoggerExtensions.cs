@@ -1,8 +1,9 @@
 ﻿using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
-using Microsoft.Extensions.Logging;
 
-namespace Wiaoj.Webhooks.AspNetCore.Diagnostics;
+#pragma warning disable IDE0130 // Namespace does not match folder structure
+namespace Microsoft.Extensions.Logging;
+#pragma warning restore IDE0130 // Namespace does not match folder structure
 
 /// <summary>
 /// Structured zero-allocation logging extensions for the inbound webhook receiver engine.
@@ -21,14 +22,14 @@ public static partial class WebhookReceiverLoggerExtensions {
         "Duplicate inbound webhook intercepted. Skipping execution and returning 200 OK.");
 
     // RoutePattern.RawText comes from endpoint configuration and contains no bound request values.
-    internal static string? GetConfiguredRouteTemplate(HttpContext context) =>
-        (context.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText;
+    internal static string? GetConfiguredRouteTemplate(HttpContext context) {
+        return (context.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText;
+    }
 
     internal static void LogInboundWebhookReceivedForRoute(this ILogger logger, string eventName, string? routeTemplate) {
         if(string.IsNullOrEmpty(routeTemplate)) {
             InboundReceivedWithoutRoute(logger, eventName, null);
-        }
-        else {
+        } else {
             logger.LogInboundWebhookReceived(eventName, routeTemplate);
         }
     }
@@ -36,19 +37,19 @@ public static partial class WebhookReceiverLoggerExtensions {
     internal static void LogInboundSignatureVerificationFailedForRoute(this ILogger logger, string? routeTemplate) {
         if(string.IsNullOrEmpty(routeTemplate)) {
             SignatureFailedWithoutRoute(logger, null);
-        }
-        else {
+        } else {
             logger.LogInboundSignatureVerificationFailed(routeTemplate);
         }
     }
 
-    internal static void LogInboundDuplicateSkippedWithoutKey(this ILogger logger) => DuplicateSkippedWithoutKey(logger, null);
+    internal static void LogInboundDuplicateSkippedWithoutKey(this ILogger logger) {
+        DuplicateSkippedWithoutKey(logger, null);
+    }
 
     internal static void LogInboundMissingDiscriminator(this ILogger logger, string? routeTemplate) {
         if(string.IsNullOrEmpty(routeTemplate)) {
             logger.LogInformation("Inbound webhook contained no extractable event discriminator. Ignored with 200 OK.");
-        }
-        else {
+        } else {
             logger.LogInformation("Inbound webhook on route '{RouteTemplate}' contained no extractable event discriminator. Ignored with 200 OK.", routeTemplate);
         }
     }
@@ -56,8 +57,7 @@ public static partial class WebhookReceiverLoggerExtensions {
     internal static void LogInboundUnregisteredEvent(this ILogger logger, string? routeTemplate) {
         if(string.IsNullOrEmpty(routeTemplate)) {
             logger.LogInformation("Inbound webhook has no registered handler. Ignored with 200 OK.");
-        }
-        else {
+        } else {
             logger.LogInformation("Inbound webhook on route '{RouteTemplate}' has no registered handler. Ignored with 200 OK.", routeTemplate);
         }
     }

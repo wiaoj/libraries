@@ -1,8 +1,7 @@
-﻿using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging;
 using Wiaoj.Extensions;
 using Wiaoj.Preconditions;
 using Wiaoj.Resilience;
-using Wiaoj.Webhooks.Resilience.Diagnostics;
 
 namespace Wiaoj.Webhooks.Resilience;
 

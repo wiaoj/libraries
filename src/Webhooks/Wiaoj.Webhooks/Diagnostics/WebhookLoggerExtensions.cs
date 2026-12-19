@@ -1,6 +1,8 @@
-using Microsoft.Extensions.Logging;
+using Wiaoj.Webhooks;
 
-namespace Wiaoj.Webhooks.Diagnostics;
+#pragma warning disable IDE0130 // Namespace does not match folder structure
+namespace Microsoft.Extensions.Logging;
+#pragma warning restore IDE0130 // Namespace does not match folder structure
 
 /// <summary>
 /// High-performance, zero-allocation structured logging extension methods for the Wiaoj Webhooks engine.

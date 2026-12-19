@@ -1,6 +1,6 @@
-﻿using Microsoft.Extensions.Logging;
-
-namespace Wiaoj.Webhooks.Resilience.Diagnostics;
+﻿#pragma warning disable IDE0130 // Namespace does not match folder structure
+namespace Microsoft.Extensions.Logging;
+#pragma warning restore IDE0130 // Namespace does not match folder structure
 
 /// <summary>
 /// Structured compile-time zero-allocation logging extension methods for webhook circuit breaker middleware.
