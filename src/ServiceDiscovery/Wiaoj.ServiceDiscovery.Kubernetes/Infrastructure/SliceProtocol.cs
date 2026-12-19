@@ -51,13 +51,13 @@ internal static class SliceProtocol {
     internal static ServiceEndpoint[] ReadSlice(JsonElement slice, KubernetesEndpointSliceOptions options) {
         JsonElement metadata = slice.GetProperty("metadata");
         if (RequireText(metadata, "namespace", 63) != options.Namespace ||
-            !metadata.TryGetProperty("labels", out JsonElement labels) ||
+            !metadata.TryGetProperty("labels", out JsonElement labels) || labels.ValueKind == JsonValueKind.Null ||
             OptionalText(labels, ServiceLabel, 63) != options.ServiceName)
             return [];
-        if (metadata.TryGetProperty("deletionTimestamp", out JsonElement deletion) && deletion.ValueKind != JsonValueKind.Null)
+        if (OptionalText(metadata, "deletionTimestamp") is not null)
             return [];
         if (options.ServiceUid is { } uid &&
-            (!metadata.TryGetProperty("ownerReferences", out JsonElement owners) ||
+            (!metadata.TryGetProperty("ownerReferences", out JsonElement owners) || owners.ValueKind == JsonValueKind.Null ||
                 !owners.EnumerateArray().Any(owner =>
                     OptionalText(owner, "apiVersion") == "v1" &&
                     OptionalText(owner, "kind") == "Service" &&
@@ -68,36 +68,51 @@ internal static class SliceProtocol {
         AddressFamily family = RequireText(slice, "addressType", 16) switch {
             "IPv4" => AddressFamily.InterNetwork,
             "IPv6" => AddressFamily.InterNetworkV6,
-            _ => AddressFamily.Unknown
+            "FQDN" => AddressFamily.Unknown,
+            _ => throw new InvalidDataException("Invalid EndpointSlice address type.")
         };
-        if (family == AddressFamily.Unknown ||
-            (options.AddressFamily == EndpointAddressFamily.IPv4 && family != AddressFamily.InterNetwork) ||
-            (options.AddressFamily == EndpointAddressFamily.IPv6 && family != AddressFamily.InterNetworkV6))
-            return [];
+        bool familyAllowed = family != AddressFamily.Unknown &&
+            (options.AddressFamily != EndpointAddressFamily.IPv4 || family == AddressFamily.InterNetwork) &&
+            (options.AddressFamily != EndpointAddressFamily.IPv6 || family == AddressFamily.InterNetworkV6);
+
+        JsonElement endpointsJson = slice.GetProperty("endpoints");
+        if (endpointsJson.ValueKind != JsonValueKind.Array)
+            throw new InvalidDataException("EndpointSlice endpoints must be an array.");
 
         int? number = null;
-        if (!slice.TryGetProperty("ports", out JsonElement ports) || ports.ValueKind == JsonValueKind.Null)
-            return [];
-        foreach (JsonElement port in ports.EnumerateArray()) {
-            if (OptionalText(port, "name", 63) != options.PortName || OptionalText(port, "protocol") is not (null or "TCP") ||
-                !port.TryGetProperty("port", out JsonElement raw) || raw.ValueKind != JsonValueKind.Number ||
-                !raw.TryGetInt32(out int candidate) || candidate is < 1 or > 65535)
-                continue;
-            if (number is not null && number != candidate)
-                return [];
-            number = candidate;
+        bool ambiguousPort = false;
+        if (slice.TryGetProperty("ports", out JsonElement ports) && ports.ValueKind != JsonValueKind.Null) {
+            foreach (JsonElement port in ports.EnumerateArray()) {
+                string? name = OptionalText(port, "name", 63);
+                string? protocol = OptionalText(port, "protocol", 8);
+                if (port.TryGetProperty("port", out JsonElement raw) && raw.ValueKind != JsonValueKind.Null &&
+                    (raw.ValueKind != JsonValueKind.Number || !raw.TryGetInt32(out int validPort) || validPort is < 1 or > 65535))
+                    throw new InvalidDataException("Invalid EndpointSlice port.");
+                if (name != options.PortName || protocol is not (null or "TCP") || raw.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+                    continue;
+                int candidate = raw.GetInt32();
+                if (number is not null && number != candidate)
+                    ambiguousPort = true;
+                number = candidate;
+            }
         }
 
-        if (number is not int endpointPort)
-            return [];
         HashSet<ServiceEndpoint> endpoints = [];
-        foreach (JsonElement endpoint in slice.GetProperty("endpoints").EnumerateArray()) {
-            if (!endpoint.TryGetProperty("conditions", out JsonElement conditions) ||
-                !HasTrue(conditions, "ready") || HasTrue(conditions, "terminating"))
-                continue;
-            foreach (JsonElement address in endpoint.GetProperty("addresses").EnumerateArray()) {
-                if (address.GetString() is { Length: > 0 and <= 64 } literal &&
-                    !literal.Contains('%') && IPAddress.TryParse(literal, out IPAddress? ip) && ip.AddressFamily == family &&
+        foreach (JsonElement endpoint in endpointsJson.EnumerateArray()) {
+            JsonElement addresses = endpoint.GetProperty("addresses");
+            if (addresses.ValueKind != JsonValueKind.Array || addresses.GetArrayLength() == 0)
+                throw new InvalidDataException("EndpointSlice endpoint needs an addresses array.");
+            bool ready = false;
+            bool terminating = false;
+            if (endpoint.TryGetProperty("conditions", out JsonElement conditions) && conditions.ValueKind != JsonValueKind.Null) {
+                ready = ReadCondition(conditions, "ready");
+                terminating = ReadCondition(conditions, "terminating");
+            }
+            foreach (JsonElement address in addresses.EnumerateArray()) {
+                if (address.GetString() is not { Length: > 0 and <= 64 } literal)
+                    throw new InvalidDataException("Invalid EndpointSlice address field.");
+                if (familyAllowed && !ambiguousPort && number is int endpointPort && ready && !terminating &&
+                    literal.AsSpan().Trim().Length == literal.Length && !literal.Contains('%') && IPAddress.TryParse(literal, out IPAddress? ip) && ip.AddressFamily == family &&
                     (family == AddressFamily.InterNetwork ? IsDottedQuad(literal) : ip.ScopeId == 0 && !ip.IsIPv4MappedToIPv6) &&
                     IsEligibleUnicast(ip, options)) {
                     endpoints.Add(new ServiceEndpoint(ip.ToString(), endpointPort));
@@ -109,8 +124,13 @@ internal static class SliceProtocol {
         return endpoints.ToArray();
     }
 
-    private static bool HasTrue(JsonElement document, string property) =>
-        document.TryGetProperty(property, out JsonElement value) && value.ValueKind == JsonValueKind.True;
+    private static bool ReadCondition(JsonElement document, string property) {
+        if (!document.TryGetProperty(property, out JsonElement value) || value.ValueKind == JsonValueKind.Null)
+            return false;
+        if (value.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            throw new InvalidDataException("Invalid EndpointSlice readiness condition.");
+        return value.GetBoolean();
+    }
 
     private static bool IsEligibleUnicast(IPAddress ip, KubernetesEndpointSliceOptions options) =>
         // A Pod CIDR is a rule about the actual network, not an IPv4 address encoded into IPv6.

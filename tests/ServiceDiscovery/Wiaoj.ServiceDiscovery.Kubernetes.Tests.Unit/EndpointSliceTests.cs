@@ -152,10 +152,12 @@ public sealed class EndpointSliceTests {
 
     private sealed class ManualClock : TimeProvider {
         private TimeSpan _elapsed;
+        private TimeSpan _wallShift;
+        internal void ShiftWallClock(TimeSpan duration) => _wallShift += duration;
         internal void Advance(TimeSpan duration) => _elapsed += duration;
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
         public override long GetTimestamp() => _elapsed.Ticks;
-        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch + _elapsed;
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch + _elapsed + _wallShift;
     }
 
     [Fact]
@@ -168,6 +170,110 @@ public sealed class EndpointSliceTests {
         Assert.True(await snapshots.MoveNextAsync());
         Assert.True(snapshots.Current.IsWithdrawn);
         Assert.Equal(2, calls);
+    }
+
+    [Fact]
+    public async Task DelayedPaginatedListCannotPublishAfterDeadline() {
+        ManualClock clock = new();
+        int calls = 0;
+        var source = new KubernetesEndpointSliceSource(Options, clock, (_, _) => {
+            clock.Advance(TimeSpan.FromSeconds(8));
+            return Task.FromResult(++calls == 1
+                ? Reply(Page("late", "next", Slice("a", "10.96.0.2")))
+                : Reply(Page("late", "", Slice("b", "10.96.0.3"))));
+        });
+        await using var snapshots = source.WatchAsync(Stop).GetAsyncEnumerator();
+        Assert.True(await snapshots.MoveNextAsync());
+        Assert.True(snapshots.Current.IsWithdrawn);
+        Assert.Equal(2, calls);
+    }
+
+    [Theory]
+    [InlineData(-60)]
+    [InlineData(60)]
+    public async Task LateBufferedWatchFrameCannotRenewAfterDeadlineDespiteWallClockJump(int wallShiftMinutes) {
+        ManualClock clock = new();
+        int calls = 0;
+        var source = new KubernetesEndpointSliceSource(Options, clock, (_, _) =>
+            Task.FromResult(++calls == 1 ? Reply(Page("list", "", Slice("a", "10.96.0.2"))) :
+                new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(
+                    "\r\n{\"type\":\"BOOKMARK\",\"object\":{\"metadata\":{\"resourceVersion\":\"one\"}}}\r\n" +
+                    "{\"type\":\"BOOKMARK\",\"object\":{\"metadata\":{\"resourceVersion\":\"late\"}}}\r\n") }));
+        await using var snapshots = source.WatchAsync(Stop).GetAsyncEnumerator();
+        Assert.True(await snapshots.MoveNextAsync());
+        Assert.True(await snapshots.MoveNextAsync());
+        Assert.Equal("one", snapshots.Current.Revision);
+        clock.Advance(TimeSpan.FromSeconds(26));
+        clock.ShiftWallClock(TimeSpan.FromMinutes(wallShiftMinutes));
+        Assert.True(await snapshots.MoveNextAsync());
+        Assert.True(snapshots.Current.IsWithdrawn);
+    }
+
+    [Fact]
+    public async Task QuietRelistCannotRenewAfterThePriorMonotonicLeaseExpires() {
+        ManualClock clock = new();
+        int calls = 0;
+        var source = new KubernetesEndpointSliceSource(Options, clock, (path, _) => {
+            return ++calls switch {
+                1 => Task.FromResult(Reply(Page("one", "", Slice("a", "10.96.0.2")))),
+                2 => Quiet(),
+                3 => LateRelist(),
+                _ => throw new Xunit.Sdk.XunitException("Unexpected request.")
+            };
+
+            Task<HttpResponseMessage> Quiet() {
+                Assert.Contains("watch=true", path);
+                clock.Advance(TimeSpan.FromSeconds(24));
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("") });
+            }
+
+            Task<HttpResponseMessage> LateRelist() {
+                Assert.DoesNotContain("watch=true", path);
+                clock.Advance(TimeSpan.FromSeconds(22));
+                return Task.FromResult(Reply(Page("too-late", "", Slice("b", "10.96.0.3"))));
+            }
+        });
+        await using var snapshots = source.WatchAsync(Stop).GetAsyncEnumerator();
+        Assert.True(await snapshots.MoveNextAsync());
+        Assert.True(await snapshots.MoveNextAsync());
+        Assert.True(snapshots.Current.IsWithdrawn);
+        Assert.Equal(3, calls);
+    }
+
+    [Fact]
+    public async Task MalformedMatchedSliceIsNotAuthoritativeEmpty() {
+        var malformed = new {
+            metadata = new { uid = "a", @namespace = "discovery", labels = new Dictionary<string, string> { ["kubernetes.io/service-name"] = "preview" },
+                ownerReferences = new[] { new { apiVersion = "v1", kind = "Service", name = "preview", uid = "owner" } } },
+            addressType = "IPv4", ports = new[] { new { name = "http", protocol = "TCP", port = 8080 } },
+            endpoints = new[] { new { addresses = new[] { "10.96.0.2" }, conditions = new { ready = true, terminating = "not-a-boolean" } } }
+        };
+        var source = new KubernetesEndpointSliceSource(Options, null,
+            (_, _) => Task.FromResult(Reply(Page("bad", "", malformed))));
+        await using var snapshots = source.WatchAsync(Stop).GetAsyncEnumerator();
+        Assert.True(await snapshots.MoveNextAsync());
+        Assert.True(snapshots.Current.IsWithdrawn);
+    }
+
+    [Theory]
+    [InlineData(0, 0, 1000)]
+    [InlineData(1, 250, 2250)]
+    [InlineData(2, 1, 4001)]
+    [InlineData(int.MaxValue, 250, 16250)]
+    public void RecoveryDelayIsBoundedAndNotSynchronized(int failures, int jitter, int milliseconds) =>
+        Assert.Equal(TimeSpan.FromMilliseconds(milliseconds), KubernetesEndpointSliceSource.FailureBackoff(failures, jitter));
+
+    [Theory]
+    [InlineData("http://example.test/")]
+    [InlineData("https://example.test/prefix/..")]
+    [InlineData("https://example.test/#fragment")]
+    [InlineData("https://user@example.test/")]
+    [InlineData("https://example.test/?query=1")]
+    public void ApiOriginIsRootOnlyHttps(string origin) {
+        var options = new KubernetesEndpointSliceOptions {
+            Namespace = "discovery", ServiceName = "preview", PortName = "http", ApiServer = new Uri(origin)
+        };
+        Assert.Throws<ArgumentException>(() => new KubernetesEndpointSliceSource(options));
     }
 
     [Fact]

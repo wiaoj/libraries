@@ -17,7 +17,8 @@ public sealed class KubernetesEndpointSliceSource : IServiceEndpointSource {
     private static readonly TimeSpan ListDeadline = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan WatchDeadline = TimeSpan.FromSeconds(25);
     private static readonly TimeSpan SnapshotLease = TimeSpan.FromSeconds(45);
-    private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan QuietReconnectDelay = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan MaxTrustAge = TimeSpan.FromMinutes(2);
     private readonly KubernetesEndpointSliceOptions _options;
     private readonly TimeProvider _clock;
     private readonly string _scope;
@@ -37,71 +38,125 @@ public sealed class KubernetesEndpointSliceSource : IServiceEndpointSource {
     }
 
     public async IAsyncEnumerable<EndpointSnapshot> WatchAsync([EnumeratorCancellation] CancellationToken cancellationToken = default) {
+        int consecutiveFailures = 0;
         while (!cancellationToken.IsCancellationRequested) {
             await using var session = ObserveAsync(cancellationToken).GetAsyncEnumerator(cancellationToken);
-            while (await TryMoveAsync(session, cancellationToken).ConfigureAwait(false) is Observation.Value)
+            while (await TryMoveAsync(session, cancellationToken).ConfigureAwait(false) is Observation.Value) {
+                cancellationToken.ThrowIfCancellationRequested();
+                consecutiveFailures = 0;
                 yield return session.Current;
+            }
 
             cancellationToken.ThrowIfCancellationRequested();
             yield return EndpointSnapshot.Withdrawn(_clock.GetUtcNow());
-            await Task.Delay(RetryDelay, _clock, cancellationToken).ConfigureAwait(false);
+            await Task.Delay(FailureBackoff(consecutiveFailures, Random.Shared.Next(251)), _clock, cancellationToken).ConfigureAwait(false);
+            consecutiveFailures = Math.Min(consecutiveFailures + 1, MaxFailureExponent);
         }
         cancellationToken.ThrowIfCancellationRequested();
     }
 
     private async IAsyncEnumerable<EndpointSnapshot> ObserveAsync([EnumeratorCancellation] CancellationToken stop) {
-        using var initialDeadline = NewDeadline(ListDeadline, stop);
-        using EndpointSliceClient? client = _transportOverride is null
-            ? await EndpointSliceClient.OpenAsync(_options, initialDeadline.Token).ConfigureAwait(false)
-            : null;
-        Func<string, CancellationToken, Task<HttpResponseMessage>> send =
-            _transportOverride ?? client!.GetAsync;
+        EndpointSliceClient? client = null;
+        try {
+            long clientStarted = _clock.GetTimestamp();
+            long started = clientStarted;
+            using var initialDeadline = NewDeadline(ListDeadline, stop);
+            if (_transportOverride is null)
+                client = await EndpointSliceClient.OpenAsync(_options, initialDeadline.Token).ConfigureAwait(false);
 
-        // List into a private staging map; only the last page can make it observable.
-        var (slices, revision) = await ListAsync(send, initialDeadline.Token).ConfigureAwait(false);
-        initialDeadline.Token.ThrowIfCancellationRequested();
-        long lastObservation = _clock.GetTimestamp();
-        yield return Snapshot(slices, revision);
+            // A session owns its TLS handler. List into a staging map before publishing.
+            var (slices, revision) = await ListAsync(SendAsync, started, ListDeadline, initialDeadline.Token).ConfigureAwait(false);
+            var initial = Snapshot(slices, revision);
+            RequireTimely(started, ListDeadline, initialDeadline.Token);
+            long lastAuthority = _clock.GetTimestamp();
+            yield return initial;
 
-        while (true) {
-            using var watchDeadline = NewDeadline(WatchDeadline, stop);
-            var ct = watchDeadline.Token;
-            using var response = await send(SliceProtocol.WatchPath(_scope, revision), ct).ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
-            await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-            using var frames = new JsonFrames(stream, SliceProtocol.MaxWatchEventBytes);
-            int events = 0;
-            while (await frames.ReadAsync(ct).ConfigureAwait(false) is { } frame) {
-                if (++events > SliceProtocol.MaxWatchEvents)
-                    throw new InvalidDataException("Kubernetes watch event limit exceeded.");
-                revision = ParseFrame(frame, slices);
-                ct.ThrowIfCancellationRequested();
-                lastObservation = _clock.GetTimestamp();
-                yield return Snapshot(slices, revision);
+            while (true) {
+                TimeSpan remaining = RemainingLease(lastAuthority);
+                bool renewTrust = client is not null && _clock.GetElapsedTime(clientStarted) >= MaxTrustAge;
+                if (!renewTrust && remaining > WatchDeadline + ListDeadline + QuietReconnectDelay) {
+                    long watchStarted = _clock.GetTimestamp();
+                    using var watchDeadline = NewDeadline(WatchDeadline, stop);
+                    var ct = watchDeadline.Token;
+                    using var response = await SendAsync(SliceProtocol.WatchPath(_scope, revision), ct).ConfigureAwait(false);
+                    response.EnsureSuccessStatusCode();
+                    await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+                    using var frames = new JsonFrames(stream, SliceProtocol.MaxWatchEventBytes);
+                    int events = 0;
+                    while (await frames.ReadAsync(ct).ConfigureAwait(false) is { } frame) {
+                        RequireTimely(watchStarted, WatchDeadline, ct);
+                        _ = RemainingLease(lastAuthority);
+                        if (++events > SliceProtocol.MaxWatchEvents)
+                            throw new InvalidDataException("Kubernetes watch event limit exceeded.");
+                        revision = ParseFrame(frame, slices);
+                        var observation = Snapshot(slices, revision);
+                        RequireTimely(watchStarted, WatchDeadline, ct);
+                        _ = RemainingLease(lastAuthority);
+                        lastAuthority = _clock.GetTimestamp();
+                        yield return observation;
+                    }
+
+                    // Clean EOF is not an observation. Briefly back off and re-evaluate the lease
+                    // before resuming from the opaque cursor or performing a complete LIST.
+                    RequireTimely(watchStarted, WatchDeadline, ct);
+                    _ = RemainingLease(lastAuthority);
+                    await Task.Delay(QuietReconnectDelay, _clock, stop).ConfigureAwait(false);
+                    continue;
+                }
+
+                started = _clock.GetTimestamp();
+                TimeSpan budget = remaining < ListDeadline ? remaining : ListDeadline;
+                using var listDeadline = NewDeadline(budget, stop);
+                if (renewTrust) {
+                    var renewed = await EndpointSliceClient.OpenAsync(_options, listDeadline.Token).ConfigureAwait(false);
+                    client!.Dispose();
+                    client = renewed;
+                    clientStarted = started;
+                }
+                (slices, revision) = await ListAsync(SendAsync, started, budget, listDeadline.Token).ConfigureAwait(false);
+                var replacement = Snapshot(slices, revision);
+                RequireTimely(started, budget, listDeadline.Token);
+                _ = RemainingLease(lastAuthority);
+                lastAuthority = _clock.GetTimestamp();
+                yield return replacement;
             }
-
-            // Clean EOF doesn't renew the lease. Short reconnects retain the last opaque cursor.
-            await Task.Delay(RetryDelay, _clock, stop).ConfigureAwait(false);
-
-            if (_clock.GetElapsedTime(lastObservation) + WatchDeadline + ListDeadline + RetryDelay < SnapshotLease)
-                continue;
-
-            // Periodic complete list assures quiet servers without bookmark support can renew the lease.
-            using var listDeadline = NewDeadline(ListDeadline, stop);
-            (slices, revision) = await ListAsync(send, listDeadline.Token).ConfigureAwait(false);
-            listDeadline.Token.ThrowIfCancellationRequested();
-            lastObservation = _clock.GetTimestamp();
-            yield return Snapshot(slices, revision);
         }
+        finally {
+            client?.Dispose();
+        }
+
+        Task<HttpResponseMessage> SendAsync(string path, CancellationToken ct) =>
+            _transportOverride is { } send ? send(path, ct) : client!.GetAsync(path, ct);
+    }
+
+    private const int MaxFailureExponent = 4;
+
+    internal static TimeSpan FailureBackoff(int consecutiveFailures, int jitterMilliseconds) =>
+        TimeSpan.FromMilliseconds((1000 << Math.Clamp(consecutiveFailures, 0, MaxFailureExponent)) +
+            Math.Clamp(jitterMilliseconds, 0, 250));
+
+    private TimeSpan RemainingLease(long lastAuthority) {
+        var remaining = SnapshotLease - _clock.GetElapsedTime(lastAuthority);
+        if (remaining <= TimeSpan.Zero)
+            throw new TimeoutException("Kubernetes observation lease expired.");
+        return remaining;
+    }
+
+    private void RequireTimely(long started, TimeSpan deadline, CancellationToken ct) {
+        ct.ThrowIfCancellationRequested();
+        // Buffered or cancellation-insensitive streams may return before a timeout callback runs.
+        if (_clock.GetElapsedTime(started) >= deadline)
+            throw new TimeoutException("Kubernetes observation exceeded its deadline.");
     }
 
     private async Task<(Dictionary<string, ServiceEndpoint[]> Slices, string Revision)> ListAsync(
-        Func<string, CancellationToken, Task<HttpResponseMessage>> send, CancellationToken ct) {
+        Func<string, CancellationToken, Task<HttpResponseMessage>> send, long started, TimeSpan budget, CancellationToken ct) {
         Dictionary<string, ServiceEndpoint[]> slices = new(StringComparer.Ordinal);
         HashSet<string> visited = new(StringComparer.Ordinal);
         string? continuation = null;
         string? revision = null;
         for (int page = 0; page <= SliceProtocol.MaxSlices; page++) {
+            RequireTimely(started, budget, ct);
             using var response = await send(SliceProtocol.ListPath(_scope, continuation), ct).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
             await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
@@ -112,6 +167,7 @@ public sealed class KubernetesEndpointSliceSource : IServiceEndpointSource {
                 if (count > SliceProtocol.MaxPageBytes)
                     throw new InvalidDataException("Kubernetes list page exceeds its size limit.");
                 (revision, continuation) = ParsePage(buffer.AsMemory(0, count), slices, revision);
+                RequireTimely(started, budget, ct);
                 if (string.IsNullOrEmpty(continuation))
                     return (slices, revision);
                 if (!visited.Add(continuation))
@@ -203,7 +259,7 @@ public sealed class KubernetesEndpointSliceSource : IServiceEndpointSource {
         }
         catch (Exception ex) when (!stop.IsCancellationRequested &&
             ex is HttpRequestException or InvalidDataException or IOException or UnauthorizedAccessException or OperationCanceledException
-            or CryptographicException) {
+            or CryptographicException or TimeoutException) {
             return Observation.Lost;
         }
     }

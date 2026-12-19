@@ -26,6 +26,10 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
           global-json-file: global.json
+      - name: Verify membership, deadlines and loopback TLS
+        run: >-
+          dotnet test --project tests/ServiceDiscovery/Wiaoj.ServiceDiscovery.Kubernetes.Tests.Unit/Wiaoj.ServiceDiscovery.Kubernetes.Tests.Unit.csproj
+          -c Release --minimum-expected-tests 31
       - name: Install pinned kind and kubectl
         shell: bash
         run: |

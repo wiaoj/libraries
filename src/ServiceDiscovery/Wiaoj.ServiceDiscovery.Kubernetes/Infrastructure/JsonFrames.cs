@@ -34,8 +34,14 @@ internal sealed class JsonFrames(Stream stream, int maxBytes) : IDisposable {
             _chunk.AsSpan(_offset, count).CopyTo(_frame.GetSpan(count));
             _frame.Advance(count);
             _offset = newline == -1 ? end : end + 1;
-            if (newline != -1 && _frame.WrittenCount != 0)
-                return _frame.WrittenMemory;
+            if (newline != -1) {
+                int length = _frame.WrittenCount;
+                if (length != 0 && _frame.WrittenSpan[length - 1] == (byte)'\r')
+                    length--;
+                if (length != 0)
+                    return _frame.WrittenMemory[..length];
+                _frame.Clear();
+            }
         }
     }
 

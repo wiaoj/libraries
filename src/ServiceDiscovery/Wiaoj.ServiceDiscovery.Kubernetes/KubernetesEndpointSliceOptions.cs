@@ -22,20 +22,33 @@ public sealed class KubernetesEndpointSliceOptions {
     public string? CertificateAuthorityFile { get; init; } = MountedIdentity + "ca.crt";
 
     internal void Validate() {
-        if (!IsLabel(Namespace) || !IsLabel(ServiceName) || !IsLabel(PortName) || PortName.Length > 15)
+        if (!IsLabel(Namespace) || !IsLabel(ServiceName) || !IsLabel(PortName) || PortName.Length > 15 ||
+            !PortName.Any(char.IsAsciiLetterLower) || PortName.Contains("--", StringComparison.Ordinal))
             throw new ArgumentException("Namespace, service name and named port must be bounded DNS labels.");
-        if (ServiceUid is { Length: 0 or > 128 } || string.IsNullOrWhiteSpace(TokenFile)
+        if ((ServiceUid is not null && (string.IsNullOrWhiteSpace(ServiceUid) || ServiceUid.Length > 128 ||
+                ServiceUid.Any(char.IsWhiteSpace) || ServiceUid.Any(char.IsControl))) || string.IsNullOrWhiteSpace(TokenFile)
             || (CertificateAuthorityFile is not null && string.IsNullOrWhiteSpace(CertificateAuthorityFile))
             || !Enum.IsDefined(AddressFamily))
             throw new ArgumentException("Invalid EndpointSlice identity, credential path or address family.");
         if (AllowedPodNetworks.IsDefault || AllowedPodNetworks.Length > 64 ||
             AllowedPodNetworks.Any(network => network.BaseAddress is null || network.BaseAddress.IsIPv4MappedToIPv6 ||
-                network.BaseAddress.AddressFamily is not (System.Net.Sockets.AddressFamily.InterNetwork or System.Net.Sockets.AddressFamily.InterNetworkV6)))
+                network.BaseAddress.AddressFamily is not (System.Net.Sockets.AddressFamily.InterNetwork or System.Net.Sockets.AddressFamily.InterNetworkV6) ||
+                (network.BaseAddress.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6 && network.BaseAddress.ScopeId != 0)))
             throw new ArgumentException("Configure at most 64 unscoped Pod CIDRs.", nameof(AllowedPodNetworks));
         if (ApiServer is null || !ApiServer.IsAbsoluteUri || ApiServer.Scheme != Uri.UriSchemeHttps ||
             ApiServer.Host.Length == 0 || ApiServer.UserInfo.Length != 0 || ApiServer.AbsolutePath != "/" ||
-            ApiServer.Query.Length != 0 || ApiServer.Fragment.Length != 0)
+            ApiServer.Query.Length != 0 || ApiServer.Fragment.Length != 0 || !HasRootOriginSyntax(ApiServer))
             throw new ArgumentException("The Kubernetes API must be a configured HTTPS origin.");
+    }
+
+    private static bool HasRootOriginSyntax(Uri origin) {
+        const string scheme = "https://";
+        string literal = origin.OriginalString;
+        if (!literal.StartsWith(scheme, StringComparison.OrdinalIgnoreCase) || literal.Any(char.IsWhiteSpace) || literal.Any(char.IsControl))
+            return false;
+        ReadOnlySpan<char> authorityAndPath = literal.AsSpan(scheme.Length);
+        int separator = authorityAndPath.IndexOfAny("/?#\\".AsSpan());
+        return separator < 0 || authorityAndPath[separator..].SequenceEqual("/");
     }
 
     private static bool IsLabel(string? value) => value is { Length: > 0 and <= 63 } &&
