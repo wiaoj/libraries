@@ -31,6 +31,8 @@ public sealed class AsyncLoadBalancer<TEndpoint> : IAsyncLoadBalancer<TEndpoint>
         _options = options ?? LoadBalancerOptions<TEndpoint>.Default;
     }
 
+    internal LoadBalancingPoolId PoolId => _poolId;
+
     public async ValueTask<EndpointLeaseResult<TEndpoint>> AcquireAsync(
         LoadBalancingContext context, LoadBalancingAttemptId attemptId, CancellationToken cancellationToken = default) {
         Preca.ThrowIfNull(attemptId);

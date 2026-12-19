@@ -73,6 +73,53 @@ public sealed class LoadBalancingExecutor<TEndpoint> {
         }
     }
 
+    // Optional adapters may check a non-owning policy on the actual lease before any work starts.
+    internal async ValueTask<TOutcome> ExecuteOnceWithEndpointCheckAsync<TResult, TRejection, TOutcome>(
+        LoadBalancingContext context, LoadBalancingAttemptId attemptId, TimeSpan timeout,
+        Func<EndpointId, CancellationToken, ValueTask<EndpointCheckDecision<TRejection>>> check,
+        Func<TEndpoint, CancellationToken, ValueTask<LoadBalancingWorkResult<TResult>>> operation,
+        Func<LoadBalancingExecutionResult<TResult>, TOutcome> executionOutcome,
+        Func<EndpointId, TRejection, TOutcome> rejectedOutcome,
+        CancellationToken cancellationToken) {
+        ValidateExecution(attemptId, operation, timeout);
+        return await ExecuteWithinBudgetAsync(timeout, RunAsync,
+            executionOutcome(LoadBalancingExecutionResult<TResult>.DeadlineExceeded), cancellationToken).ConfigureAwait(false);
+
+        async Task<TOutcome> RunAsync(ExecutionBudget budget) {
+            budget.ThrowIfStopped();
+            var admission = await _loadBalancer.AcquireAsync(context, attemptId, budget.WorkToken).ConfigureAwait(false);
+            if(admission is EndpointLeaseRejected refused) {
+                budget.ThrowIfStopped();
+                return executionOutcome(LoadBalancingExecutionResult<TResult>.Denied(refused.Reason));
+            }
+            if(admission is not EndpointLeaseGranted<TEndpoint> granted)
+                throw new InvalidOperationException("The selector did not return an admission decision.");
+
+            var lease = granted.Lease;
+            EndpointId endpointId;
+            EndpointCheckDecision<TRejection> decision;
+            try {
+                budget.ThrowIfStopped();
+                endpointId = lease.EndpointId;
+                decision = await check(endpointId, budget.WorkToken).ConfigureAwait(false);
+                budget.ThrowIfStopped();
+                if(decision is not (EndpointCheckAllowed or EndpointCheckRejected<TRejection>))
+                    throw new InvalidOperationException("Endpoint policy did not return a decision.");
+            } catch {
+                await ReleaseAfterFailureAsync(lease).ConfigureAwait(false);
+                throw;
+            }
+
+            if(decision is EndpointCheckRejected<TRejection> rejection) {
+                await lease.DisposeAsync().ConfigureAwait(false);
+                return rejectedOutcome(endpointId, rejection.Reason);
+            }
+
+            return executionOutcome(await RunGrantedAsync(lease, operation, cleanupAbandonedResult: null, budget)
+                .ConfigureAwait(false));
+        }
+    }
+
     private async ValueTask<LoadBalancingExecutionResult<TResult>> ExecuteCoreAsync<TResult>(
         LoadBalancingContext context, LoadBalancingAttemptId attemptId, TimeSpan timeout,
         Func<TEndpoint, CancellationToken, ValueTask<LoadBalancingWorkResult<TResult>>> operation,
@@ -164,11 +211,7 @@ public sealed class LoadBalancingExecutor<TEndpoint> {
                 }
             }
         } catch {
-            try {
-                await lease.DisposeAsync().ConfigureAwait(false);
-            } catch(Exception) {
-                LoadBalancingInstrumentation.ExecutionFault(ExecutionFaultPhase.RejectedOrFailedRelease);
-            }
+            await ReleaseAfterFailureAsync(lease).ConfigureAwait(false);
             throw;
         }
 
@@ -180,6 +223,14 @@ public sealed class LoadBalancingExecutor<TEndpoint> {
             throw;
         }
         return LoadBalancingExecutionResult<TResult>.Completed(outcome.Value);
+    }
+
+    private static async ValueTask ReleaseAfterFailureAsync(IAsyncLoadBalancerLease<TEndpoint> lease) {
+        try {
+            await lease.DisposeAsync().ConfigureAwait(false);
+        } catch(Exception) {
+            LoadBalancingInstrumentation.ExecutionFault(ExecutionFaultPhase.RejectedOrFailedRelease);
+        }
     }
 
     private static async Task ObserveDetachedAsync<TOutcome, TResult>(Task<TOutcome> owner,

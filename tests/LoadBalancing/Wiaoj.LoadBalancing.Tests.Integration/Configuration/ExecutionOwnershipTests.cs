@@ -1,8 +1,9 @@
-using Microsoft.Extensions.DependencyInjection;
-using Wiaoj.LoadBalancing.RateLimiting;
-using Wiaoj.RateLimiting;
 using System.Collections.Concurrent;
 using System.Diagnostics.Metrics;
+using Microsoft.Extensions.DependencyInjection;
+using Wiaoj.LoadBalancing.Policies;
+using Wiaoj.LoadBalancing.RateLimiting;
+using Wiaoj.RateLimiting;
 using Xunit;
 
 namespace Wiaoj.LoadBalancing.Tests.Integration.Configuration;
@@ -427,6 +428,199 @@ public sealed class ExecutionOwnershipTests {
         pending.SetResult(new LogicalAdmissionAllowed());
         await clock.Disposed.Task.WaitAsync(TestGuard, Cancellation);
         Assert.Equal(0, selector.Calls);
+    }
+
+    [Fact]
+    public async Task EndpointNamedQuotaUsesAuthoritativePoolAndLeaseIdentityAcrossKeyedPools() {
+        const string policy = "endpoint-quota";
+        var clock = new ControlledClock();
+        var services = new ServiceCollection();
+        services.AddSingleton<TimeProvider>(clock);
+        services.AddWiaojRateLimiting(rate => rate.AddPolicy(policy, p => p.UseTokenBucket(1, TimeSpan.FromDays(1))));
+        var endpoint = EndpointId.From("same:backend");
+        services.AddLoadBalancing(root => {
+            root.AddKeyedPool<string>("first", pool => {
+                pool.ConfigurePool(new EndpointPoolOptions { RequireExternalCapacity = true });
+                pool.AddEndpoint(endpoint, "worker-one");
+            });
+            root.AddKeyedPool<string>("second", pool => {
+                pool.ConfigurePool(new EndpointPoolOptions { RequireExternalCapacity = true });
+                pool.AddEndpoint(endpoint, "worker-two");
+            });
+        });
+        await using var provider = services.BuildServiceProvider();
+        var limiter = provider.GetRequiredService<IRateLimiter>();
+        var firstPool = provider.GetRequiredKeyedService<EndpointPool<string>>("first");
+        var secondPool = provider.GetRequiredKeyedService<EndpointPool<string>>("second");
+        var authority = new EndpointPermitProvider();
+        var first = new NamedEndpointRateLimitedExecutor<string>(
+            new(firstPool, new RoundRobinPolicy<string>(), new("coord:a"), authority), limiter, policy, clock);
+        var second = new NamedEndpointRateLimitedExecutor<string>(
+            new(secondPool, new RoundRobinPolicy<string>(), new("coord:b"), authority), limiter, policy, clock);
+        int dispatched = 0;
+        var firstResult = await first.ExecuteOnceAsync(default, new("first-success"), Deadline, Run, Cancellation);
+        var denied = await first.ExecuteOnceAsync(default, new("first-denied"), Deadline, Run, Cancellation);
+        var secondResult = await second.ExecuteOnceAsync(default, new("second-success"), Deadline, Run, Cancellation);
+
+        Assert.Equal("worker-one", Assert.IsType<LoadBalancingExecutionResult<string>>(firstResult.Value).Value);
+        Assert.Equal("worker-two", Assert.IsType<LoadBalancingExecutionResult<string>>(secondResult.Value).Value);
+        var refusal = Assert.IsType<EndpointRateLimitRejected>(denied.Value);
+        Assert.Equal(endpoint, refusal.EndpointId);
+        Assert.Equal(RateLimitRejectionReason.QuotaExceeded, refusal.Rejection.Reason);
+        Assert.Equal(0L, refusal.Rejection.Remaining);
+        Assert.True(refusal.Rejection.RetryAfter > TimeSpan.Zero);
+        Assert.Equal(2, dispatched);
+        Assert.Equal(["coord:a", "coord:a", "coord:b"], authority.Requests.Select(request => request.PoolId.Value).ToArray());
+        Assert.All(authority.Requests, request => Assert.Equal(endpoint, request.EndpointId));
+        Assert.All(authority.Permits, permit => Assert.Equal(1, permit.Releases));
+        Assert.Equal(0, Assert.Single(firstPool.Endpoints).InFlight);
+        Assert.Equal(0, Assert.Single(secondPool.Endpoints).InFlight);
+
+        ValueTask<LoadBalancingWorkResult<string>> Run(string worker, CancellationToken _) {
+            dispatched++;
+            return ValueTask.FromResult(new LoadBalancingWorkResult<string>(worker));
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LateEndpointQuotaDoesNotDispatchAndReleasesTheAuthoritativeLeaseOnce(bool callerCancels) {
+        const string policy = "pending-endpoint-quota";
+        var clock = new ControlledClock();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var decision = new TaskCompletionSource<RateLimitDecision>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var services = new ServiceCollection();
+        services.AddWiaojRateLimiting(rate => rate.AddPolicy(policy, p => p.UseAlgorithm(_ =>
+            new FixtureEndpointAlgorithm(() => {
+                entered.TrySetResult();
+                return new(decision.Task);
+            }))));
+        await using var provider = services.BuildServiceProvider();
+        var pool = CreateEndpointQuotaPool();
+        var authority = new EndpointPermitProvider();
+        var executor = new NamedEndpointRateLimitedExecutor<string>(
+            new(pool, new RoundRobinPolicy<string>(), new("coord"), authority), provider.GetRequiredService<IRateLimiter>(), policy, clock);
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(Cancellation);
+        int dispatched = 0;
+        var waiting = executor.ExecuteOnceAsync(default, Attempt, Deadline, (_, _) =>
+            ValueTask.FromResult(new LoadBalancingWorkResult<int>(Interlocked.Increment(ref dispatched))), caller.Token).AsTask();
+        await entered.Task.WaitAsync(TestGuard, Cancellation);
+        Assert.Equal(1, clock.Created);
+        Assert.Equal(1, Assert.Single(pool.Endpoints).InFlight);
+        if(callerCancels) {
+            await caller.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting.WaitAsync(TestGuard, Cancellation));
+        } else {
+            clock.Expire();
+            var expired = await waiting.WaitAsync(TestGuard, Cancellation);
+            Assert.Equal(LoadBalancingExecutionStatus.DeadlineExceeded,
+                Assert.IsType<LoadBalancingExecutionResult<int>>(expired.Value).Status);
+        }
+
+        Assert.Equal(0, Assert.Single(authority.Permits).Releases);
+        decision.SetResult(RateLimitDecision.Allowed());
+        await clock.Disposed.Task.WaitAsync(TestGuard, Cancellation);
+        Assert.Equal(0, dispatched);
+        Assert.Equal(1, Assert.Single(authority.Permits).Releases);
+        Assert.Equal(0, Assert.Single(pool.Endpoints).InFlight);
+    }
+
+    [Fact]
+    public async Task EndpointQuotaGrantKeepsCapacityForAlreadyDispatchedWorkAfterDeadline() {
+        const string policy = "dispatched-endpoint-quota";
+        var clock = new ControlledClock();
+        var serviceCollection = new ServiceCollection();
+        serviceCollection.AddWiaojRateLimiting(rate => rate.AddPolicy(policy, p => p.UseTokenBucket(1, TimeSpan.FromDays(1))));
+        await using var provider = serviceCollection.BuildServiceProvider();
+        var pool = CreateEndpointQuotaPool();
+        var authority = new EndpointPermitProvider();
+        var executor = new NamedEndpointRateLimitedExecutor<string>(
+            new(pool, new RoundRobinPolicy<string>(), new("coord"), authority), provider.GetRequiredService<IRateLimiter>(), policy, clock);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var physicalWork = new TaskCompletionSource<LoadBalancingWorkResult<int>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var waiting = executor.ExecuteOnceAsync(default, Attempt, Deadline, (_, _) => {
+            entered.TrySetResult();
+            return new ValueTask<LoadBalancingWorkResult<int>>(physicalWork.Task);
+        }, Cancellation).AsTask();
+        await entered.Task.WaitAsync(TestGuard, Cancellation);
+        clock.Expire();
+        var result = await waiting.WaitAsync(TestGuard, Cancellation);
+        Assert.Equal(LoadBalancingExecutionStatus.DeadlineExceeded,
+            Assert.IsType<LoadBalancingExecutionResult<int>>(result.Value).Status);
+        Assert.Equal(1, Assert.Single(pool.Endpoints).InFlight);
+        Assert.Equal(0, Assert.Single(authority.Permits).Releases);
+        physicalWork.SetResult(new(1));
+        await clock.Disposed.Task.WaitAsync(TestGuard, Cancellation);
+        Assert.Equal(0, Assert.Single(pool.Endpoints).InFlight);
+        Assert.Equal(1, Assert.Single(authority.Permits).Releases);
+    }
+
+    [Fact]
+    public async Task EndpointQuotaExceptionIsPreservedAndAuthorityRefusalNeverDebits() {
+        const string policy = "faulting-endpoint-quota";
+        var error = new TimeoutException("store operation failed");
+        int checks = 0;
+        var services = new ServiceCollection();
+        services.AddWiaojRateLimiting(rate => rate.AddPolicy(policy, p => p.UseAlgorithm(_ =>
+            new FixtureEndpointAlgorithm(() => {
+                checks++;
+                return ValueTask.FromException<RateLimitDecision>(error);
+            }))));
+        await using var provider = services.BuildServiceProvider();
+        var limiter = provider.GetRequiredService<IRateLimiter>();
+        var pool = CreateEndpointQuotaPool();
+        var authority = new EndpointPermitProvider();
+        var executor = new NamedEndpointRateLimitedExecutor<string>(
+            new(pool, new RoundRobinPolicy<string>(), new("coord"), authority), limiter, policy);
+        var actual = await Assert.ThrowsAsync<TimeoutException>(() =>
+            executor.ExecuteOnceAsync<int>(default, Attempt, Deadline, NeverDispatch, Cancellation).AsTask());
+        Assert.Same(error, actual);
+        Assert.Equal(1, checks);
+        Assert.Equal(1, Assert.Single(authority.Permits).Releases);
+        Assert.Equal(0, Assert.Single(pool.Endpoints).InFlight);
+
+        var denied = new NamedEndpointRateLimitedExecutor<string>(
+            new(pool, new RoundRobinPolicy<string>(), new("coord"), new EndpointPermitProvider(refuse: true)), limiter, policy);
+        var unavailable = await denied.ExecuteOnceAsync<int>(default, new("no-authority"), Deadline, NeverDispatch, Cancellation);
+        Assert.Equal(EndpointLeaseRejectionReason.Unavailable,
+            Assert.IsType<LoadBalancingExecutionResult<int>>(unavailable.Value).AdmissionDenial);
+        Assert.Equal(1, checks);
+        Assert.Equal(0, Assert.Single(pool.Endpoints).InFlight);
+
+        static ValueTask<LoadBalancingWorkResult<int>> NeverDispatch(string _, CancellationToken __) =>
+            throw new InvalidOperationException("Admission or quota did not grant.");
+    }
+
+    private static EndpointPool<string> CreateEndpointQuotaPool() =>
+        new([new(EndpointId.From("backend"), "worker")], new EndpointPoolOptions { RequireExternalCapacity = true });
+
+    private sealed class FixtureEndpointAlgorithm(Func<ValueTask<RateLimitDecision>> decide) : IRateLimitAlgorithm {
+        public ValueTask<RateLimitDecision> TryAcquireAsync(string key, int cost, CancellationToken cancellationToken = default) =>
+            decide();
+    }
+
+    private sealed class EndpointPermitProvider(bool refuse = false) : ILoadBalancingCapacityProvider {
+        public List<EndpointPermit> Permits { get; } = [];
+        public List<LoadBalancingCapacityRequest> Requests { get; } = [];
+        public ValueTask<LoadBalancingCapacityResult> ReserveAsync(LoadBalancingCapacityRequest request,
+            CancellationToken cancellationToken = default) {
+            Requests.Add(request);
+            if(refuse)
+                return ValueTask.FromResult(LoadBalancingCapacityResult.Unavailable);
+            var permit = new EndpointPermit();
+            Permits.Add(permit);
+            return ValueTask.FromResult(LoadBalancingCapacityResult.Granted(permit));
+        }
+    }
+
+    private sealed class EndpointPermit : IAsyncDisposable {
+        private int _releases;
+        public int Releases => Volatile.Read(ref _releases);
+        public ValueTask DisposeAsync() {
+            Interlocked.Increment(ref _releases);
+            return ValueTask.CompletedTask;
+        }
     }
 
     private sealed class UnavailableStoreAlgorithm : IStoreBackedRateLimitAlgorithm {

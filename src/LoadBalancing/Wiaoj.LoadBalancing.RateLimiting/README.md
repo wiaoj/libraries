@@ -87,3 +87,24 @@ operation settles.
 This is a named, rate-only guard: it does not bind an endpoint quota, hold
 workload permits, run a circuit, or retry. Registration-local endpoint quota
 has its existing separate entry point.
+
+## Named endpoint quota after authoritative capacity
+
+To opt in to a single rate-only endpoint check, construct
+`NamedEndpointRateLimitedExecutor<TEndpoint>` from the configured
+`AsyncLoadBalancer<TEndpoint>`, an existing `IRateLimiter` and a named policy
+dedicated to endpoint quotas. Do not reuse that named policy for arbitrary
+logical keys. The key uses the selector's existing persistent authority
+pool identity and the actual leased endpoint ID, never the DI key, URI,
+caller payload or a copied policy key. Independent pools using the same
+limiter must have distinct configured pool IDs even when their endpoints
+use the same identifiers.
+
+Capacity is acquired first. One unit is charged to the selected endpoint;
+a refused quota returns its original reason, remaining allowance and retry
+advice, releases the lease and does not dispatch or select again. An
+unclassified provider exception propagates after lease cleanup. If the
+caller stops waiting during the quota check, a late grant releases rather
+than starting work. Dispatched work keeps its lease until actual settlement.
+Keep provider and callbacks alive for settlement; use non-owning results.
+This is not a composed logical+endpoint, permit, retry or HTTP adapter.
