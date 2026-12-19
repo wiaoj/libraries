@@ -28,15 +28,20 @@ public sealed class RedisCircuitProcessWorker {
         options.BacklogPolicy = BacklogPolicy.FailFast;
         string prefix = Assert.IsType<string>(await input.ReadLineAsync(ct));
         await using ConnectionMultiplexer connection = await ConnectionMultiplexer.ConnectAsync(options).WaitAsync(ct);
+        const string policyName = "redis-circuit-process";
         var services = new ServiceCollection();
-        services.AddDistributedCounter(counter => counter.UseRedis(connection));
-        await using ServiceProvider provider = services.BuildServiceProvider();
         FakeTimeProvider clock = new(new DateTimeOffset(2026, 9, 10, 1, 2, 3, TimeSpan.Zero));
-        ConsecutiveFailuresCircuitBreaker breaker = new(provider.GetRequiredService<IDistributedCounterFactory>(), new() {
-            BreakDuration = BreakDuration,
-            FailureThreshold = 2,
-            KeyPrefix = prefix
-        }, clock);
+        services.AddSingleton<TimeProvider>(clock);
+        services.AddDistributedCounter(counter => counter.UseRedis(connection));
+        // Use the same registration as a real consumer: the Resilience builder
+        // selects immediate storage for circuit state, not the counter default.
+        services.AddWiaojResilience(resilience => resilience.AddConsecutiveBreaker(policyName, options => {
+            options.BreakDuration = BreakDuration;
+            options.FailureThreshold = 2;
+            options.KeyPrefix = prefix;
+        }));
+        await using ServiceProvider provider = services.BuildServiceProvider();
+        ICircuitBreaker breaker = provider.GetRequiredService<ICircuitBreakerFactory>().Create(policyName);
         var downstream = new DenyingTier();
         var composite = new CompositeCircuitBreaker(breaker, downstream);
         await Write(Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
