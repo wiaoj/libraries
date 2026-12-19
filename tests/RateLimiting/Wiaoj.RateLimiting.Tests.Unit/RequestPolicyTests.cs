@@ -29,7 +29,7 @@ public sealed class RequestPolicyTests {
         Assert.True(result.TryGetValue(out RateLimitRejection rejection));
         Assert.Equal(scope, result.RejectedScope);
         Assert.Equal(reason, rejection.Reason);
-        Assert.Equal(retry, rejection.RetryAfter);
+        Assert.Equal(retry, rejection.RetryAdvice?.Delay);
     }
 
     private sealed class Probe(Func<string, int, CancellationToken, ValueTask<RateLimitDecision>> acquire) : IRateLimitAlgorithm {

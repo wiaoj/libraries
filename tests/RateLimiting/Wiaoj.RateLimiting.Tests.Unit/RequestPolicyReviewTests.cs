@@ -120,7 +120,7 @@ public sealed class RequestPolicyReviewTests {
             Assert.True(result.TryGetValue(out RateLimitRejection refusal));
             Assert.Equal(RateLimitRejectionReason.StoreUnavailable, refusal.Reason);
             Assert.Equal(0, result.RejectedScope);
-            Assert.Null(refusal.RetryAfter);
+            Assert.Null(refusal.RetryAdvice?.Delay);
             Assert.Equal(("rate_limit.store.fail_closed/classified_failure", name),
                 Assert.Single(events, metric => metric.Event.StartsWith("rate_limit.store.", StringComparison.Ordinal)));
         }

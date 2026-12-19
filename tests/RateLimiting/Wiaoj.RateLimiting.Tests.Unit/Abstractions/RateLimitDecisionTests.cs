@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace Wiaoj.RateLimiting.Tests.Unit.Abstractions;
@@ -11,8 +11,8 @@ public sealed class RateLimitDecisionTests {
     public void DirectCases_MatchWithoutProjection() {
         RateLimitDecision allowed = new RateLimitAdmission(3);
         RateLimitDecision denied = new RateLimitRejection(RateLimitRejectionReason.CostExceedsCapacity, remaining: 2);
-        Assert.True(allowed is RateLimitAdmission { Remaining: 3 });
-        Assert.True(denied is RateLimitRejection { Reason: RateLimitRejectionReason.CostExceedsCapacity, RetryAfter: null, Remaining: 2 });
+        Assert.True(allowed is RateLimitAdmission { RemainingQuota: { Value: 3 } });
+        Assert.True(denied is RateLimitRejection { Reason: RateLimitRejectionReason.CostExceedsCapacity, RetryAdvice: null, RemainingQuota: { Value: 2 } });
         Assert.False(allowed is RateLimitRejection);
         Assert.False(denied is RateLimitAdmission);
         Assert.True(default(RateLimitDecision) is RateLimitRejection { Reason: RateLimitRejectionReason.Unspecified });
@@ -43,7 +43,7 @@ public sealed class RateLimitDecisionTests {
                     ? new RateLimitAdmission(i)
                     : new RateLimitRejection(RateLimitRejectionReason.QuotaExceeded);
                 sum += decision switch {
-                    RateLimitAdmission admission => admission.Remaining.GetValueOrDefault(),
+                    RateLimitAdmission admission => admission.RemainingQuota?.Value ?? 0,
                     RateLimitRejection { Reason: RateLimitRejectionReason.QuotaExceeded } => 1,
                     _ => throw new InvalidOperationException()
                 };

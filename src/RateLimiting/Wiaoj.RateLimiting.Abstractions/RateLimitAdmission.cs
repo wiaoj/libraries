@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 namespace Wiaoj.RateLimiting;
 
 /// <summary>Permission to proceed, optionally with the available balance.</summary>
+[JsonConverter(typeof(RateLimitAdmissionJsonConverter))]
 public readonly record struct RateLimitAdmission {
     /// <summary>Creates an admission with an optional nonnegative balance.</summary>
     [JsonConstructor]
@@ -14,7 +15,4 @@ public readonly record struct RateLimitAdmission {
     /// <summary>The remaining balance when known, as a non-negative value object.</summary>
     [JsonIgnore]
     public RemainingQuota? RemainingQuota { get; }
-
-    /// <summary>The remaining balance when known.</summary>
-    public long? Remaining => this.RemainingQuota?.Value;
 }
