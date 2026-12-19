@@ -37,6 +37,7 @@ public sealed class ServiceDiscoveryEndpointPoolBridge<TEndpoint> {
     private readonly IEndpointPool<TEndpoint> _pool;
     private readonly Func<ServiceEndpoint, TEndpoint> _map;
     private readonly TimeProvider _timeProvider;
+    private readonly object _gate = new();
 
     private long _incarnation = long.MinValue;
     private string? _revision;
@@ -70,7 +71,13 @@ public sealed class ServiceDiscoveryEndpointPoolBridge<TEndpoint> {
         CancellationToken cancellationToken = default) {
         Preca.ThrowIfNull(snapshot);
         cancellationToken.ThrowIfCancellationRequested();
+        lock(this._gate) {
+            return this.ApplyCore(incarnation, snapshot, cancellationToken);
+        }
+    }
 
+    private ServiceDiscoveryBridgeResult ApplyCore(long incarnation, EndpointSnapshot snapshot,
+        CancellationToken cancellationToken) {
         if(incarnation < this._incarnation)
             return new(ServiceDiscoveryBridgeOutcome.StaleIncarnation, 0);
         if(incarnation > this._incarnation) {
@@ -78,9 +85,6 @@ public sealed class ServiceDiscoveryEndpointPoolBridge<TEndpoint> {
             this._revision = null;
             this._withdrawn = false;
         }
-
-        if(this._withdrawn)
-            return new(ServiceDiscoveryBridgeOutcome.Withdrawn, 0);
 
         if(snapshot.IsWithdrawn) {
             if(this._withdrawn)
@@ -118,6 +122,12 @@ public sealed class ServiceDiscoveryEndpointPoolBridge<TEndpoint> {
     /// <returns>What happened to the pool.</returns>
     public ServiceDiscoveryBridgeResult MarkUnavailable(long incarnation, CancellationToken cancellationToken = default) {
         cancellationToken.ThrowIfCancellationRequested();
+        lock(this._gate) {
+            return this.MarkUnavailableCore(incarnation);
+        }
+    }
+
+    private ServiceDiscoveryBridgeResult MarkUnavailableCore(long incarnation) {
         if(incarnation < this._incarnation)
             return new(ServiceDiscoveryBridgeOutcome.StaleIncarnation, 0);
         if(incarnation > this._incarnation) {
