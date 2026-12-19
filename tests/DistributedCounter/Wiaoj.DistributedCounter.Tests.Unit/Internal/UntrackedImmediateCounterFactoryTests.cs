@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using Wiaoj.DistributedCounter.Internal;
@@ -46,6 +47,42 @@ public sealed class UntrackedImmediateCounterFactoryTests {
         Assert.Equal(0, (await last.GetValueAsync(ct)).Value);
         clock.Advance(TimeSpan.FromMinutes(5));
         Assert.Equal(0, (await untracked.CreateUntrackedImmediate("window", 0).GetValueAsync(ct)).Value);
+    }
+
+    [Fact]
+    public async Task StorageOverridesRejectUntrackedAcquisitionWithoutResolvingProviders() {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        var options = Options.Create(new DistributedCounterOptions());
+        int customResolutions = 0, keyedResolutions = 0;
+        ServiceCollection services = new();
+        services.AddKeyedTransient<ICounterStorage>("keyed", (_, _) => {
+            keyedResolutions++;
+            return new InMemoryCounterStorage();
+        });
+        await using ServiceProvider provider = services.BuildServiceProvider();
+        options.Value.AddImmediateCounter("custom", cfg => cfg.UseStorage(_ => {
+            customResolutions++;
+            return new InMemoryCounterStorage();
+        }));
+        options.Value.AddImmediateCounter("keyed", cfg => cfg.UseKeyedStorage("keyed"));
+        options.Value.AddImmediateCounter("typed", cfg => cfg.UseStorage<InMemoryCounterStorage>());
+        InMemoryCounterStorage defaultStorage = new();
+        DistributedCounterFactory factory = new(defaultStorage, new DefaultCounterKeyBuilder(), options, provider);
+
+        foreach(string name in new[] { "custom", "keyed", "typed" })
+            Assert.Throws<InvalidOperationException>(() => factory.CreateUntrackedImmediate(name, "key"));
+        Assert.Equal(0, customResolutions);
+        Assert.Equal(0, keyedResolutions);
+        Assert.Empty(((IBufferedCounterSource)factory).GetAllTrackedCounters());
+
+        foreach(string name in new[] { "custom", "keyed", "typed" }) {
+            IDistributedCounter tracked = factory.Create(name, "key");
+            await tracked.IncrementAsync(2, CounterExpiry.Infinite, ct);
+            Assert.Equal(2, (await tracked.GetValueAsync(ct)).Value);
+            Assert.Equal(0, (await defaultStorage.GetAsync(tracked.Key, ct)).Value);
+        }
+        Assert.Equal(1, customResolutions);
+        Assert.Equal(1, keyedResolutions);
     }
 
     [Fact]

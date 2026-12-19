@@ -90,8 +90,12 @@ internal sealed class DistributedCounterFactory : IDistributedCounterFactory, IU
             throw new InvalidOperationException("Untracked handles require an immediate counter strategy.");
         }
 
+        if(config is not null && (config.StorageFactory is not null || config.StorageKey is not null || config.StorageType is not null)) {
+            throw new InvalidOperationException("Untracked handles require the factory's shared default storage.");
+        }
+
         CounterKey resolvedKey = this._keyBuilder.Build(name, key, this._options);
-        return new ImmediateDistributedCounter(resolvedKey, this.ResolveStorage(config));
+        return new ImmediateDistributedCounter(resolvedKey, this._defaultStorage);
     }
 
     IEnumerable<BufferedDistributedCounter> IBufferedCounterSource.GetBufferedCounters() {
