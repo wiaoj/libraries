@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using Wiaoj.ServiceDiscovery;
 
@@ -105,6 +106,25 @@ public sealed class ServiceDiscoveryEndpointPoolBridgeTests {
 
         Assert.Throws<OperationCanceledException>(() => bridge.Apply(1, Complete("r1", new ServiceEndpoint("worker", 80)), cancelled.Token));
         Assert.Empty(pool.Updates);
+    }
+
+    [Fact]
+    public void RegistrationResolvesTheKeyedPoolAndApplies() {
+        ServiceCollection services = new();
+        RecordingPool pool = new();
+        services.AddSingleton<TimeProvider>(new FakeTimeProvider(Now));
+        services.AddKeyedSingleton<IEndpointPool<string>>("payments", pool);
+        services.AddLoadBalancingServiceDiscoveryBridge<string>(options => {
+            options.Map = endpoint => $"{endpoint.Host}:{endpoint.Port}";
+            options.PoolKey = "payments";
+        });
+        using ServiceProvider provider = services.BuildServiceProvider();
+
+        ServiceDiscoveryEndpointPoolBridge<string> bridge =
+            provider.GetRequiredService<ServiceDiscoveryEndpointPoolBridge<string>>();
+        bridge.Apply(1, Complete("r1", new ServiceEndpoint("worker", 80)));
+
+        Assert.Single(pool.Updates);
     }
 
     private sealed class FakeSource(params EndpointSnapshot[] snapshots) : IServiceEndpointSource {
