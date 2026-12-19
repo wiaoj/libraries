@@ -157,6 +157,110 @@ public sealed class ExecutionOwnershipTests {
     }
 
     [Fact]
+    public async Task SuccessfulOwnedValueTransfersToCallerWithoutCleanup() {
+        var lease = new Lease(new());
+        var selector = new Selector((_, _, _) => ValueTask.FromResult(LoadBalancingAdmissionResult<string>.Granted(lease)));
+        var executor = new LoadBalancingExecutor<string>(selector, new ControlledClock());
+        object expected = new();
+        int cleanups = 0;
+        var returned = await executor.ExecuteOwnedOnceAsync(default, Attempt, Deadline,
+            (_, _) => ValueTask.FromResult(new LoadBalancingWorkResult<object>(expected)), _ => {
+                Interlocked.Increment(ref cleanups);
+                return ValueTask.CompletedTask;
+            }, Cancellation);
+
+        Assert.Equal(LoadBalancingExecutionStatus.Completed, returned.Status);
+        Assert.Same(expected, returned.Value);
+        Assert.Equal(1, lease.Releases);
+        Assert.Equal(0, cleanups);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task StopAbandonsReadyOrLateOwnedValueOnceEvenIfCleanupFaults(bool workIsAlreadyReady) {
+        var clock = new ControlledClock();
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(Cancellation);
+        var lease = new Lease(new(), beforeRelease: workIsAlreadyReady ? caller.Cancel : null);
+        var selector = new Selector((_, _, _) => ValueTask.FromResult(LoadBalancingAdmissionResult<string>.Granted(lease)));
+        var executor = new LoadBalancingExecutor<string>(selector, clock);
+        object expected = new();
+        var work = new TaskCompletionSource<LoadBalancingWorkResult<object>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cleanupEntered = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var asyncCleanup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reported = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var meter = new MeterListener();
+        AsyncLocal<bool> observe = new() { Value = true };
+        meter.InstrumentPublished = (instrument, listener) => {
+            if(instrument.Meter.Name == "Wiaoj.LoadBalancing" && instrument.Name == "wiaoj.load_balancing.execution.faults")
+                listener.EnableMeasurementEvents(instrument);
+        };
+        meter.SetMeasurementEventCallback<long>((_, _, tags, _) => {
+            if(!observe.Value)
+                return;
+            foreach(var tag in tags)
+                if(tag.Key == "phase" && Equals(tag.Value, "AbandonedResultCleanup"))
+                    reported.TrySetResult();
+        });
+        meter.Start();
+        int cleanups = 0;
+
+        var waiting = executor.ExecuteOwnedOnceAsync<object>(default, Attempt, Deadline,
+            (_, _) => workIsAlreadyReady ? ValueTask.FromResult(new LoadBalancingWorkResult<object>(expected)) : new(work.Task),
+            owned => {
+                Interlocked.Increment(ref cleanups);
+                cleanupEntered.TrySetResult(owned);
+                if(workIsAlreadyReady)
+                    throw new InvalidOperationException("Synchronous abandoned cleanup fault.");
+                return new ValueTask(asyncCleanup.Task);
+            }, caller.Token).AsTask();
+        try {
+            if(workIsAlreadyReady) {
+                var failure = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting.WaitAsync(TestGuard, Cancellation));
+                Assert.Equal(caller.Token, failure.CancellationToken);
+            } else {
+                clock.Expire();
+                Assert.Equal(LoadBalancingExecutionStatus.DeadlineExceeded,
+                    (await waiting.WaitAsync(TestGuard, Cancellation)).Status);
+                Assert.False(cleanupEntered.Task.IsCompleted);
+                work.TrySetResult(new LoadBalancingWorkResult<object>(expected));
+            }
+            Assert.Same(expected, await cleanupEntered.Task.WaitAsync(TestGuard, Cancellation));
+            if(!workIsAlreadyReady)
+                asyncCleanup.TrySetException(new InvalidOperationException("Asynchronous abandoned cleanup fault."));
+            await reported.Task.WaitAsync(TestGuard, Cancellation);
+        } finally {
+            work.TrySetResult(new LoadBalancingWorkResult<object>(expected));
+            asyncCleanup.TrySetResult();
+        }
+        Assert.Equal(1, lease.Releases);
+        Assert.Equal(1, cleanups);
+    }
+
+    [Fact]
+    public async Task LeaseReleaseFailureAbandonsProducedValueWithoutReplacingTheReleaseError() {
+        var releaseFailure = new InvalidOperationException("lease release");
+        var lease = new Lease(new(), releaseFailure);
+        var selector = new Selector((_, _, _) => ValueTask.FromResult(LoadBalancingAdmissionResult<string>.Granted(lease)));
+        var executor = new LoadBalancingExecutor<string>(selector, new ControlledClock());
+        object expected = new();
+        object? abandoned = null;
+        int cleanups = 0;
+        var actual = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            executor.ExecuteOwnedOnceAsync(default, Attempt, Deadline,
+                (_, _) => ValueTask.FromResult(new LoadBalancingWorkResult<object>(expected)), value => {
+                    abandoned = value;
+                    cleanups++;
+                    return ValueTask.FromException(new InvalidOperationException("result cleanup"));
+                }, Cancellation).AsTask());
+
+        Assert.Same(releaseFailure, actual);
+        Assert.Same(expected, abandoned);
+        Assert.Equal(1, cleanups);
+        Assert.Equal(1, lease.Releases);
+    }
+
+    [Fact]
     public async Task DetachedDisposalFaultIsObservedAndWorkFaultWinsACleanupFault() {
         using var meter = new MeterListener();
         var fault = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -212,7 +316,7 @@ public sealed class ExecutionOwnershipTests {
         }
     }
 
-    private sealed class Lease(ConcurrentQueue<string> events, Exception? releaseError = null)
+    private sealed class Lease(ConcurrentQueue<string> events, Exception? releaseError = null, Action? beforeRelease = null)
         : IAsyncLoadBalancerLease<string>, IEndpointObservation {
         public TaskCompletionSource Released { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public int Releases { get; private set; }
@@ -225,6 +329,7 @@ public sealed class ExecutionOwnershipTests {
         public ValueTask DisposeAsync() {
             Releases++;
             events.Enqueue("release");
+            beforeRelease?.Invoke();
             Released.TrySetResult();
             return releaseError is null ? ValueTask.CompletedTask : ValueTask.FromException(releaseError);
         }

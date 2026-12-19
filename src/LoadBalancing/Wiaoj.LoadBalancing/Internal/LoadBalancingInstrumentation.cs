@@ -263,5 +263,5 @@ internal enum CoalescingTelemetryEvent {
 }
 
 internal enum ExecutionFaultPhase {
-    Observation, RejectedOrFailedRelease, DetachedOwner, CancellationCallbacks
+    Observation, RejectedOrFailedRelease, DetachedOwner, CancellationCallbacks, AbandonedResultCleanup
 }

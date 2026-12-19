@@ -109,10 +109,16 @@ cancellation reports its original token; an expired deadline returns
 A late detached failure is observed and counted in
 `wiaoj.load_balancing.execution.faults` without logging request identifiers.
 
-Callbacks must return their awaitable promptly and complete it only after
-the physical operation settles. The caller must keep dependencies alive until
-that point, even if their wait has ended. This is not a host shutdown/drain
-service and does not add retries, quotas, circuits, HTTP or provider wiring.
+The selector and operation must return their awaitables promptly; their
+synchronous prefixes cannot be preempted. The operation completes it only
+after physical work settles. Use `ExecuteOnceAsync` for non-owning values or
+`ExecuteOwnedOnceAsync` with an explicit cleanup callback for owned results.
+The callback runs once for a completed value not transferred to the waiter,
+including if lease release fails. A cleanup fault does not change the primary
+result and is counted separately. Cleanup must also return its awaitable promptly.
+Keep dependencies alive through settlement and cleanup even if the caller's
+wait ends. This is not a host shutdown/drain service and does not add retries,
+quotas, circuits, HTTP or provider wiring.
 
 For DI, the modular overloads configure each pool without repeating its key
 inside endpoint callbacks:
