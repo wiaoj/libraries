@@ -61,7 +61,7 @@ cookies, plain HTTP and automatic credential discovery are not supported.
   opaque resourceVersion. An empty final inventory is authoritative. A present
   zero-backend `endpoints: []` or `endpoints: null` contributes no members; a
   missing field or other type in a matched slice invalidates the observation.
-  A watch update on a zero-backend slice alone preserves the prior lease, even
+  A zero-backend watch update or sparse deletion tombstone alone preserves the prior lease, even
   when it arrives on a new timely WATCH. Ordinary observations on a new WATCH
   may use that stream's request-start anchor; buffered frames on the same
   stream share its anchor and do not extend its original expiry. From
@@ -75,7 +75,7 @@ cookies, plain HTTP and automatic credential discovery are not supported.
   unspecified, link-local, broadcast, multicast, benchmark, reserved, scoped
   and IPv4-translated addresses are rejected. `AllowedPodNetworks` can further
   restrict eligible unicast addresses to up to 64 operator-defined Pod CIDRs. An
-  empty allowlist preserves normal private, CGNAT and public unicast scope. FQDN address types are not supported. Structurally malformed required
+  empty allowlist preserves normal private, CGNAT and public unicast scope. FQDN addresses are validated as Kubernetes DNS1123 names but are never selected or resolved. Structurally malformed required
   fields in a matched slice invalidate the observation; a well-formed but
   ineligible endpoint does not. A Service that opts in to
   `publishNotReadyAddresses` cannot use EndpointSlice ready as proof of app health.

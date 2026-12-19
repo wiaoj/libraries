@@ -46,3 +46,21 @@ ports:
     protocol: TCP
     port: 8080
 endpoints: []
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: preview-long-fqdn
+  namespace: discovery
+  labels:
+    kubernetes.io/service-name: preview
+    endpointslice.kubernetes.io/managed-by: wiaoj-integration-test
+addressType: FQDN
+ports:
+  - name: http--endpoint-discovery-listener
+    protocol: TCP
+    port: 8080
+endpoints:
+  - addresses: ["an-endpoint-with-a-long-but-valid-first-dns-label.another-cluster-discovery-label.example"]
+    conditions:
+      ready: true

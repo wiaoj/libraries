@@ -47,9 +47,11 @@ public sealed class KubernetesEndpointSliceOptions {
             return false;
         ReadOnlySpan<char> authorityAndPath = literal.AsSpan(scheme.Length);
         int separator = authorityAndPath.IndexOfAny("/?#\\".AsSpan());
-        return separator < 0 || authorityAndPath[separator..].SequenceEqual("/");
+        ReadOnlySpan<char> authority = separator < 0 ? authorityAndPath : authorityAndPath[..separator];
+        return !authority.EndsWith(":".AsSpan(), StringComparison.Ordinal) &&
+            (separator < 0 || authorityAndPath[separator..].SequenceEqual("/"));
     }
 
-    private static bool IsLabel(string? value) => value is { Length: > 0 and <= 63 } &&
+    internal static bool IsLabel(string? value) => value is { Length: > 0 and <= 63 } &&
         Regex.IsMatch(value, "\\A[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\z", RegexOptions.CultureInvariant);
 }

@@ -112,8 +112,15 @@ internal static class SliceProtocol {
                 terminating = ReadCondition(conditions, "terminating");
             }
             foreach (JsonElement address in addresses.EnumerateArray()) {
-                if (address.GetString() is not { Length: > 0 and <= 64 } literal)
-                    throw new InvalidDataException("Invalid EndpointSlice address field.");
+                string? literal = address.GetString();
+                if (family == AddressFamily.Unknown) {
+                    // FQDN is a distinct Kubernetes wire type, never a selectable IP endpoint.
+                    if (!IsFullyQualifiedDnsName(literal))
+                        throw new InvalidDataException("Invalid EndpointSlice FQDN field.");
+                    continue;
+                }
+                if (literal is not { Length: > 0 and <= 64 })
+                    throw new InvalidDataException("Invalid EndpointSlice IP address field.");
                 if (familyAllowed && !ambiguousPort && number is int endpointPort && ready && !terminating &&
                     literal.AsSpan().Trim().Length == literal.Length && !literal.Contains('%') && IPAddress.TryParse(literal, out IPAddress? ip) && ip.AddressFamily == family &&
                     (family == AddressFamily.InterNetwork ? IsDottedQuad(literal) : ip.ScopeId == 0 && !ip.IsIPv4MappedToIPv6) &&
@@ -140,6 +147,15 @@ internal static class SliceProtocol {
         (ip.AddressFamily == AddressFamily.InterNetwork || !IPAddressClassifier.TryGetIPv4(ip, out _)) &&
         (IPAddressClassifier.Classify(ip) is IPAddressScope.Public or IPAddressScope.Private or IPAddressScope.CarrierGradeNat) &&
         (options.AllowedPodNetworks.IsEmpty || options.AllowedPodNetworks.Any(network => network.Contains(ip)));
+
+    private static bool IsFullyQualifiedDnsName(string? value) {
+        // The optional root dot is not counted toward Kubernetes' 253-byte DNS1123 subdomain cap.
+        if (value is not { Length: > 0 and <= 254 })
+            return false;
+        string name = value.EndsWith('.') ? value[..^1] : value;
+        return name.Length <= 253 && name.Contains('.') &&
+            name.Split('.').All(KubernetesEndpointSliceOptions.IsLabel);
+    }
 
     private static bool IsDottedQuad(string value) {
         string[] octets = value.Split('.');

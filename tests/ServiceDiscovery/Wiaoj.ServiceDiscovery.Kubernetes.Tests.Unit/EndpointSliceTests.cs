@@ -285,6 +285,55 @@ public sealed class EndpointSliceTests {
         Assert.Equal(3, calls);
     }
 
+    [Theory]
+    [InlineData("an-endpoint-with-a-long-but-valid-first-dns-label.another-cluster-discovery-label.example")]
+    [InlineData("an-endpoint-with-a-long-but-valid-first-dns-label.another-cluster-discovery-label.example.")]
+    public async Task ValidLongFqdnSliceDoesNotHideReadyIpSlice(string fqdn) {
+        var source = new KubernetesEndpointSliceSource(Options, null, (_, _) => Task.FromResult(
+            Reply(Page("list", "", Slice("ip", "10.96.0.2"), Slice("dns", fqdn, family: "FQDN")))));
+        await using var snapshots = source.WatchAsync(Stop).GetAsyncEnumerator();
+        Assert.True(await snapshots.MoveNextAsync());
+        Assert.False(snapshots.Current.IsWithdrawn);
+        Assert.Equal("10.96.0.2", Assert.Single(snapshots.Current.Endpoints).Host);
+    }
+
+    [Theory]
+    [InlineData("uppercase.Example")]
+    [InlineData("single-label")]
+    [InlineData("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example")]
+    [InlineData("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")]
+    public async Task MalformedFqdnStillWithdraws(string fqdn) {
+        var source = new KubernetesEndpointSliceSource(Options, null, (_, _) => Task.FromResult(
+            Reply(Page("list", "", Slice("dns", fqdn, family: "FQDN")))));
+        await using var snapshots = source.WatchAsync(Stop).GetAsyncEnumerator();
+        Assert.True(await snapshots.MoveNextAsync());
+        Assert.True(snapshots.Current.IsWithdrawn);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SparseDeleteDoesNotRenewAndMalformedDeleteWithdraws(bool malformed) {
+        ManualClock clock = new();
+        int calls = 0;
+        using var deleted = JsonDocument.Parse(malformed
+            ? "{\"metadata\":{\"uid\":\"deleted\",\"resourceVersion\":\"watch\"},\"endpoints\":{}}"
+            : "{\"metadata\":{\"uid\":\"deleted\",\"resourceVersion\":\"watch\"}}");
+        var source = new KubernetesEndpointSliceSource(Options, clock, (_, _) => Task.FromResult(++calls == 1
+            ? Reply(Page("list", "", Slice("ready", "10.96.0.2"), Slice("deleted", "10.96.0.3")))
+            : Watch(new { type = "DELETED", @object = deleted.RootElement })));
+        await using var snapshots = source.WatchAsync(Stop).GetAsyncEnumerator();
+        Assert.True(await snapshots.MoveNextAsync());
+        var expiry = snapshots.Current.ValidUntil;
+        clock.Advance(TimeSpan.FromSeconds(2));
+        Assert.True(await snapshots.MoveNextAsync());
+        Assert.Equal(malformed, snapshots.Current.IsWithdrawn);
+        if (!malformed) {
+            Assert.Equal("10.96.0.2", Assert.Single(snapshots.Current.Endpoints).Host);
+            Assert.Equal(expiry, snapshots.Current.ValidUntil);
+        }
+    }
+
     [Fact]
     public async Task NullEndpointSliceCoexistsWithReadySliceInAuthoritativeList() {
         var source = new KubernetesEndpointSliceSource(Options, null, (_, _) => Task.FromResult(
@@ -390,6 +439,8 @@ public sealed class EndpointSliceTests {
     [InlineData("http://example.test/")]
     [InlineData("https://example.test/prefix/..")]
     [InlineData("https://example.test/#fragment")]
+    [InlineData("https://example.test:/")]
+    [InlineData("https://[::1]:/")]
     [InlineData("https://user@example.test/")]
     [InlineData("https://example.test/?query=1")]
     public void ApiOriginIsRootOnlyHttps(string origin) {

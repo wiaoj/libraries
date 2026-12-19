@@ -90,7 +90,7 @@ public sealed class KubernetesEndpointSliceSource : IServiceEndpointSource {
                             throw new InvalidDataException("Kubernetes watch event limit exceeded.");
                         var update = ParseFrame(frame, slices);
                         revision = update.Revision;
-                        long leaseAnchor = update.EmptySlice ? lastAuthority : watchStarted;
+                        long leaseAnchor = update.KeepsPriorLease ? lastAuthority : watchStarted;
                         var observation = Snapshot(slices, revision, leaseAnchor);
                         RequireTimely(watchStarted, WatchDeadline, ct);
                         _ = RemainingLease(lastAuthority);
@@ -182,7 +182,7 @@ public sealed class KubernetesEndpointSliceSource : IServiceEndpointSource {
         throw new InvalidDataException("Kubernetes list pagination limit exceeded.");
     }
 
-    private (string Revision, bool EmptySlice) ParseFrame(ReadOnlyMemory<byte> frame, Dictionary<string, ServiceEndpoint[]> slices) {
+    private (string Revision, bool KeepsPriorLease) ParseFrame(ReadOnlyMemory<byte> frame, Dictionary<string, ServiceEndpoint[]> slices) {
         try {
             using var document = JsonDocument.Parse(frame);
             JsonElement message = document.RootElement;
@@ -192,9 +192,12 @@ public sealed class KubernetesEndpointSliceSource : IServiceEndpointSource {
             JsonElement item = message.GetProperty("object");
             JsonElement metadata = item.GetProperty("metadata");
             string revision = SliceProtocol.Revision(metadata);
-            bool emptySlice = item.TryGetProperty("endpoints", out JsonElement endpoints) &&
-                (endpoints.ValueKind == JsonValueKind.Null ||
-                    (endpoints.ValueKind == JsonValueKind.Array && endpoints.GetArrayLength() == 0));
+            bool hasEndpoints = item.TryGetProperty("endpoints", out JsonElement endpoints);
+            if (kind == "DELETED" && hasEndpoints && endpoints.ValueKind is not (JsonValueKind.Null or JsonValueKind.Array))
+                throw new InvalidDataException("Invalid EndpointSlice deletion field.");
+            bool keepsPriorLease = (hasEndpoints && (endpoints.ValueKind == JsonValueKind.Null ||
+                    (endpoints.ValueKind == JsonValueKind.Array && endpoints.GetArrayLength() == 0))) ||
+                (kind == "DELETED" && !hasEndpoints);
             switch (kind) {
                 case "ADDED":
                 case "MODIFIED":
@@ -208,7 +211,7 @@ public sealed class KubernetesEndpointSliceSource : IServiceEndpointSource {
                 default:
                     throw new InvalidDataException("Kubernetes API returned an unknown watch event.");
             }
-            return (revision, emptySlice);
+            return (revision, keepsPriorLease);
         }
         catch (Exception ex) when (IsShapeError(ex)) {
             throw new InvalidDataException("Malformed Kubernetes watch frame.", ex);

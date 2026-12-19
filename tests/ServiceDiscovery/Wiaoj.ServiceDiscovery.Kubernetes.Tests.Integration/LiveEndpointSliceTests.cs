@@ -39,6 +39,10 @@ public sealed class LiveEndpointSliceTests {
             using var wire = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
             var zero = wire.RootElement.GetProperty("items").EnumerateArray().Single(
                 item => item.GetProperty("metadata").GetProperty("name").GetString() == "preview-zero-backends");
+            var fqdn = wire.RootElement.GetProperty("items").EnumerateArray().Single(
+                item => item.GetProperty("metadata").GetProperty("name").GetString() == "preview-long-fqdn");
+            Assert.Equal("FQDN", fqdn.GetProperty("addressType").GetString());
+            Assert.True(fqdn.GetProperty("endpoints")[0].GetProperty("addresses")[0].GetString()!.Length > 64);
             var endpoints = zero.GetProperty("endpoints");
             Assert.True(endpoints.ValueKind == JsonValueKind.Null ||
                 (endpoints.ValueKind == JsonValueKind.Array && endpoints.GetArrayLength() == 0));
