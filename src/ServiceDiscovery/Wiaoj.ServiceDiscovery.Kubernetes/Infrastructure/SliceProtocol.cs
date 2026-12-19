@@ -48,13 +48,26 @@ internal static class SliceProtocol {
     internal static string Revision(JsonElement metadata) => RequireText(metadata, "resourceVersion");
     internal static string Uid(JsonElement metadata) => RequireText(metadata, "uid", 128);
 
-    internal static ServiceEndpoint[] ReadSlice(JsonElement slice, KubernetesEndpointSliceOptions options) {
+    internal static ServiceEndpoint[] ReadSlice(JsonElement slice, KubernetesEndpointSliceOptions options) =>
+        ReadSlice(slice, options, validatingDeletion: false, out _);
+
+    internal static bool ValidateDeletionScope(JsonElement slice, KubernetesEndpointSliceOptions options) {
+        // Metadata-only tombstones remove their UID but are not proof of current scope membership.
+        if (!slice.GetProperty("metadata").TryGetProperty("namespace", out _))
+            return false;
+        _ = ReadSlice(slice, options, validatingDeletion: true, out bool recognized);
+        return recognized;
+    }
+
+    private static ServiceEndpoint[] ReadSlice(JsonElement slice, KubernetesEndpointSliceOptions options,
+        bool validatingDeletion, out bool recognized) {
+        recognized = false;
         JsonElement metadata = slice.GetProperty("metadata");
         if (RequireText(metadata, "namespace", 63) != options.Namespace ||
             !metadata.TryGetProperty("labels", out JsonElement labels) || labels.ValueKind == JsonValueKind.Null ||
             OptionalText(labels, ServiceLabel, 63) != options.ServiceName)
             return [];
-        if (OptionalText(metadata, "deletionTimestamp") is not null)
+        if (OptionalText(metadata, "deletionTimestamp") is not null && !validatingDeletion)
             return [];
         if (options.ServiceUid is { } uid &&
             (!metadata.TryGetProperty("ownerReferences", out JsonElement owners) || owners.ValueKind == JsonValueKind.Null ||
@@ -65,6 +78,7 @@ internal static class SliceProtocol {
                     OptionalText(owner, "uid", 128) == uid)))
             return [];
 
+        recognized = true;
         AddressFamily family = RequireText(slice, "addressType", 16) switch {
             "IPv4" => AddressFamily.InterNetwork,
             "IPv6" => AddressFamily.InterNetworkV6,
@@ -121,7 +135,7 @@ internal static class SliceProtocol {
                 }
                 if (literal is not { Length: > 0 and <= 64 })
                     throw new InvalidDataException("Invalid EndpointSlice IP address field.");
-                if (familyAllowed && !ambiguousPort && number is int endpointPort && ready && !terminating &&
+                if (!validatingDeletion && familyAllowed && !ambiguousPort && number is int endpointPort && ready && !terminating &&
                     literal.AsSpan().Trim().Length == literal.Length && !literal.Contains('%') && IPAddress.TryParse(literal, out IPAddress? ip) && ip.AddressFamily == family &&
                     (family == AddressFamily.InterNetwork ? IsDottedQuad(literal) : ip.ScopeId == 0 && !ip.IsIPv4MappedToIPv6) &&
                     IsEligibleUnicast(ip, options)) {

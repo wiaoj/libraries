@@ -204,6 +204,7 @@ public sealed class KubernetesEndpointSliceSource : IServiceEndpointSource {
                     slices[SliceProtocol.Uid(metadata)] = SliceProtocol.ReadSlice(item, _options);
                     break;
                 case "DELETED":
+                    keepsPriorLease = keepsPriorLease || !SliceProtocol.ValidateDeletionScope(item, _options);
                     slices.Remove(SliceProtocol.Uid(metadata));
                     break;
                 case "BOOKMARK":

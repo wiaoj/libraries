@@ -424,6 +424,33 @@ public sealed class EndpointSliceTests {
         }
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("[{}]")]
+    [InlineData("[null]")]
+    public async Task FullScopedDeleteRenewsOnlyAfterStructuralValidation(string? malformedEndpoints) {
+        ManualClock clock = new();
+        int calls = 0;
+        // False readiness is a valid structure, even though it cannot select anything.
+        var deleted = System.Text.Json.JsonSerializer.SerializeToNode(
+            Slice("deleted", "10.96.0.3", ready: false, revision: "watch"))!.AsObject();
+        if (malformedEndpoints is not null)
+            deleted["endpoints"] = System.Text.Json.Nodes.JsonNode.Parse(malformedEndpoints);
+        var source = new KubernetesEndpointSliceSource(Options, clock, (_, _) => Task.FromResult(++calls == 1
+            ? Reply(Page("list", "", Slice("ready", "10.96.0.2"), Slice("deleted", "10.96.0.3")))
+            : Watch(new { type = "DELETED", @object = deleted })));
+        await using var snapshots = source.WatchAsync(Stop).GetAsyncEnumerator();
+        Assert.True(await snapshots.MoveNextAsync());
+        var first = snapshots.Current;
+        clock.Advance(TimeSpan.FromSeconds(2));
+        Assert.True(await snapshots.MoveNextAsync());
+        Assert.Equal(malformedEndpoints is not null, snapshots.Current.IsWithdrawn);
+        if (malformedEndpoints is null) {
+            Assert.Equal("10.96.0.2", Assert.Single(snapshots.Current.Endpoints).Host);
+            Assert.Equal(first.ValidUntil.AddSeconds(2), snapshots.Current.ValidUntil);
+        }
+    }
+
     [Fact]
     public async Task NullEndpointSliceCoexistsWithReadySliceInAuthoritativeList() {
         var source = new KubernetesEndpointSliceSource(Options, null, (_, _) => Task.FromResult(

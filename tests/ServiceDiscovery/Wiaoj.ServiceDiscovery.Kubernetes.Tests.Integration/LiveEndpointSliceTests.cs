@@ -58,6 +58,12 @@ public sealed class LiveEndpointSliceTests {
             "[{\"op\":\"replace\",\"path\":\"/endpoints/0/conditions/ready\",\"value\":false}]");
         await Until(snapshots, s => !s.IsWithdrawn && s.Endpoints.IsEmpty, forbidWithdrawal: true);
 
+        await Kubectl(kubeconfig, ct, "patch", "endpointslice", "preview-discovery", "--type=json", "-p",
+            "[{\"op\":\"replace\",\"path\":\"/endpoints/0/conditions/ready\",\"value\":true}]");
+        await Until(snapshots, s => !s.IsWithdrawn && s.Endpoints.Length == 1, forbidWithdrawal: true);
+        await Kubectl(kubeconfig, ct, "delete", "endpointslice", "preview-discovery");
+        await Until(snapshots, s => !s.IsWithdrawn && s.Endpoints.IsEmpty, forbidWithdrawal: true);
+
         await Kubectl(kubeconfig, ct, "delete", "rolebinding", "endpoint-slice-reader");
         await Until(snapshots, s => s.IsWithdrawn, forbidWithdrawal: false);
         using var denied = await authorizedClient.GetAsync(scopedList, ct);
