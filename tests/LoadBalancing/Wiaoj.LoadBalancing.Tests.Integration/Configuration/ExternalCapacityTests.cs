@@ -53,7 +53,7 @@ public sealed class ExternalCapacityTests {
         Assert.Equal(PoolId, request.PoolId);
         Assert.Equal(1, Assert.Single(pool.Endpoints).InFlight);
         var second = await selector.AcquireAsync(default, new("second"), Cancellation);
-        Assert.Equal(LoadBalancingAdmissionStatus.Busy, second.Status);
+        Assert.Equal(LoadBalancingAdmissionRejectionReason.Busy, Assert.IsType<LoadBalancingAdmissionRejected>(second.Value).Reason);
 
         await cancel.CancelAsync();
         Assert.False(admission.IsCompleted);
@@ -108,8 +108,7 @@ public sealed class ExternalCapacityTests {
             Assert.Equal(cancellation.Token, failure.CancellationToken);
         } else {
             var denial = await admission;
-            Assert.Equal(LoadBalancingAdmissionStatus.Unavailable, denial.Status);
-            Assert.Null(denial.Lease);
+            Assert.Equal(LoadBalancingAdmissionRejectionReason.Unavailable, Assert.IsType<LoadBalancingAdmissionRejected>(denial.Value).Reason);
         }
         Assert.Equal(1, permit.Releases);
         Assert.Equal(0, Assert.Single(pool.Endpoints).InFlight);
@@ -143,8 +142,7 @@ public sealed class ExternalCapacityTests {
         var stale = new Permit();
         pending.Response.SetResult(LoadBalancingCapacityResult.Granted(stale));
         var refusal = await call;
-        Assert.Equal(LoadBalancingAdmissionStatus.Unavailable, refusal.Status);
-        Assert.Null(refusal.Lease);
+        Assert.Equal(LoadBalancingAdmissionRejectionReason.Unavailable, Assert.IsType<LoadBalancingAdmissionRejected>(refusal.Value).Reason);
         Assert.Equal(1, stale.Releases);
         Assert.Equal(0, Assert.Single(pool.Endpoints).InFlight);
 
@@ -157,12 +155,12 @@ public sealed class ExternalCapacityTests {
     }
 
     [Theory]
-    [InlineData("endpoint", LoadBalancingAdmissionStatus.Granted, 2)]
-    [InlineData("all-endpoints", LoadBalancingAdmissionStatus.Busy, 2)]
-    [InlineData("pool", LoadBalancingAdmissionStatus.Busy, 1)]
-    [InlineData("unavailable", LoadBalancingAdmissionStatus.Unavailable, 1)]
+    [InlineData("endpoint", null, 2)]
+    [InlineData("all-endpoints", LoadBalancingAdmissionRejectionReason.Busy, 2)]
+    [InlineData("pool", LoadBalancingAdmissionRejectionReason.Busy, 1)]
+    [InlineData("unavailable", LoadBalancingAdmissionRejectionReason.Unavailable, 1)]
     public async Task OnlyEndpointBusyAllowsBoundedReselection(
-        string response, LoadBalancingAdmissionStatus expected, int expectedRequests) {
+        string response, LoadBalancingAdmissionRejectionReason? expectedRejection, int expectedRequests) {
         var pool = CreatePool(new EndpointDefinition<Uri>(Primary, new("https://primary.example")),
             new EndpointDefinition<Uri>(Secondary, new("https://secondary.example")));
         var calls = new List<LoadBalancingCapacityRequest>();
@@ -180,14 +178,16 @@ public sealed class ExternalCapacityTests {
         });
         LoadBalancingAttemptId attempt = new("operation");
         var result = await Create(pool, provider).AcquireAsync(default, attempt, Cancellation);
-        Assert.Equal(expected, result.Status);
         Assert.Equal(expectedRequests, calls.Count);
         Assert.Equal(expectedRequests, calls.Select(request => request.EndpointId).Distinct().Count());
         Assert.All(calls, request => {
             Assert.Equal(PoolId, request.PoolId);
             Assert.Equal(attempt, request.AttemptId);
         });
-        if(result.Lease is { } lease) {
+        if(expectedRejection is { } rejection) {
+            Assert.Equal(rejection, Assert.IsType<LoadBalancingAdmissionRejected>(result.Value).Reason);
+        } else {
+            var lease = GetLease(result);
             Assert.Equal(Secondary, lease.EndpointId);
             Assert.Equal(0, pool.Endpoints[0].InFlight);
             await lease.DisposeAsync();
@@ -223,7 +223,7 @@ public sealed class ExternalCapacityTests {
         new(pool, new RoundRobinPolicy<Uri>(), PoolId, provider);
 
     private static IAsyncLoadBalancerLease<Uri> GetLease(LoadBalancingAdmissionResult<Uri> result) =>
-        result.Lease ?? throw new InvalidOperationException($"Expected a lease, got {result.Status}.");
+        Assert.IsType<LoadBalancingAdmissionGranted<Uri>>(result.Value).Lease;
 
     private sealed class PendingAuthority : ILoadBalancingCapacityProvider {
         public TaskCompletionSource<LoadBalancingCapacityRequest> Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);

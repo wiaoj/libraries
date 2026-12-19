@@ -66,14 +66,19 @@ var pool = new EndpointPool<Uri>(endpoints, new EndpointPoolOptions
 IAsyncLoadBalancer<Uri> selector = new AsyncLoadBalancer<Uri>(
     pool, new RoundRobinPolicy<Uri>(), new LoadBalancingPoolId("payments"), capacityProvider);
 var admission = await selector.AcquireAsync(context, attemptId, cancellationToken);
-if (admission.TryGetLease(out var lease))
+if (admission is LoadBalancingAdmissionGranted<Uri> grant)
 {
-    await using (lease)
+    await using (var lease = grant.Lease)
     {
         await SendAndConsumeResponseAsync(lease.Endpoint, cancellationToken);
     }
 }
 ```
+
+The admission result is a C# 15 union. A `LoadBalancingAdmissionRejected` case
+carries only its refusal reason: `Busy`, `NoEligibleEndpoint` or
+`Unavailable`. It never holds a lease. Caller cancellation is reported separately.
+A default/empty union is an invalid selector result, not a grant or a refusal.
 
 Pending calls hold provisional local capacity, but do not hold the pool lock
 across the provider call. A grant only transfers after checking the selected

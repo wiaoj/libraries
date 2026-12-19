@@ -76,11 +76,23 @@ public sealed class LoadBalancingExecutor<TEndpoint> {
         Func<TResult, ValueTask>? cleanupAbandonedResult, ExecutionBudget budget) {
         budget.ThrowIfStopped();
         var admission = await _loadBalancer.AcquireAsync(context, attemptId, budget.WorkToken).ConfigureAwait(false);
-        if(!admission.TryGetLease(out var lease)) {
-            budget.ThrowIfStopped();
-            return LoadBalancingExecutionResult<TResult>.Denied(admission.Status);
-        }
+        return admission switch {
+            LoadBalancingAdmissionRejected rejected => Denied(rejected),
+            LoadBalancingAdmissionGranted<TEndpoint> granted =>
+                await RunGrantedAsync(granted.Lease, operation, cleanupAbandonedResult, budget).ConfigureAwait(false),
+            null => throw new InvalidOperationException("The selector did not return an admission decision."),
+        };
 
+        LoadBalancingExecutionResult<TResult> Denied(LoadBalancingAdmissionRejected rejected) {
+            budget.ThrowIfStopped();
+            return LoadBalancingExecutionResult<TResult>.Denied(rejected.Reason);
+        }
+    }
+
+    private static async ValueTask<LoadBalancingExecutionResult<TResult>> RunGrantedAsync<TResult>(
+        IAsyncLoadBalancerLease<TEndpoint> lease,
+        Func<TEndpoint, CancellationToken, ValueTask<LoadBalancingWorkResult<TResult>>> operation,
+        Func<TResult, ValueTask>? cleanupAbandonedResult, ExecutionBudget budget) {
         LoadBalancingWorkResult<TResult> outcome;
         try {
             // Even a noncooperating selector that grants after the deadline cannot start work late.

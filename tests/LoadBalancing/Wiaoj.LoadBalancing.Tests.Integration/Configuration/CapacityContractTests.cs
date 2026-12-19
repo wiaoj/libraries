@@ -54,26 +54,24 @@ public sealed class CapacityContractTests {
         Assert.True(capacity.TryGetReservation(out var reservation));
         Assert.Same(owner, reservation);
 
-        var admission = LoadBalancingAdmissionResult<string>.Granted(owner);
-        Assert.Equal(LoadBalancingAdmissionStatus.Granted, admission.Status);
-        Assert.True(admission.TryGetLease(out var lease));
+        LoadBalancingAdmissionResult<string> admission = new LoadBalancingAdmissionGranted<string>(owner);
+        var lease = Assert.IsType<LoadBalancingAdmissionGranted<string>>(admission.Value).Lease;
         Assert.Same(owner, lease);
-        Assert.Equal("worker", lease!.Endpoint);
+        Assert.Equal("worker", lease.Endpoint);
         Assert.Equal(0, owner.Releases);
         await lease.DisposeAsync();
         Assert.Equal(1, owner.Releases);
 
-        var unavailable = LoadBalancingAdmissionResult<string>.Unavailable;
-        var busy = LoadBalancingAdmissionResult<string>.Busy;
-        var ineligible = LoadBalancingAdmissionResult<string>.NoEligibleEndpoint;
-        Assert.Equal(LoadBalancingAdmissionStatus.Unavailable, unavailable.Status);
-        Assert.Equal(LoadBalancingAdmissionStatus.Busy, busy.Status);
-        Assert.Equal(LoadBalancingAdmissionStatus.NoEligibleEndpoint, ineligible.Status);
-        foreach(var result in new[] { unavailable, busy, ineligible }) {
-            Assert.False(result.TryGetLease(out var refusal));
-            Assert.Null(refusal);
-        }
-        Assert.ThrowsAny<ArgumentNullException>(() => LoadBalancingAdmissionResult<string>.Granted(null!));
+        Assert.ThrowsAny<ArgumentNullException>(() => new LoadBalancingAdmissionGranted<string>(null!));
+    }
+
+    [Fact]
+    public void RefusalsExposeOnlyTheirTypedReasons() {
+        Assert.Equal(LoadBalancingAdmissionRejectionReason.Unavailable, LoadBalancingAdmissionResult<string>.Unavailable.Reason);
+        Assert.Equal(LoadBalancingAdmissionRejectionReason.Busy, LoadBalancingAdmissionResult<string>.Busy.Reason);
+        Assert.Equal(LoadBalancingAdmissionRejectionReason.NoEligibleEndpoint, LoadBalancingAdmissionResult<string>.NoEligibleEndpoint.Reason);
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new LoadBalancingAdmissionRejected((LoadBalancingAdmissionRejectionReason)99));
     }
 
     [Fact]
