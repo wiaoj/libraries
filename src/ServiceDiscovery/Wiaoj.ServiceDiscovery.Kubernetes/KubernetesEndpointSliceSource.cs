@@ -4,6 +4,7 @@ using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
@@ -42,13 +43,15 @@ public sealed class KubernetesEndpointSliceSource : IServiceEndpointSource {
         int consecutiveFailures = 0;
         while (!cancellationToken.IsCancellationRequested) {
             await using var session = ObserveAsync(cancellationToken).GetAsyncEnumerator(cancellationToken);
-            while (await TryMoveAsync(session, cancellationToken).ConfigureAwait(false) is Observation.Value) {
+            ObservationLoss? loss;
+            while ((loss = await TryMoveAsync(session, cancellationToken).ConfigureAwait(false)) is null) {
                 cancellationToken.ThrowIfCancellationRequested();
                 consecutiveFailures = 0;
                 yield return session.Current;
             }
 
             cancellationToken.ThrowIfCancellationRequested();
+            EndpointSliceTelemetry.Withdrawn(loss.Value);
             yield return EndpointSnapshot.Withdrawn(_clock.GetUtcNow());
             await Task.Delay(FailureBackoff(consecutiveFailures, Random.Shared.Next(251)), _clock, cancellationToken).ConfigureAwait(false);
             consecutiveFailures = Math.Min(consecutiveFailures + 1, MaxFailureExponent);
@@ -71,12 +74,14 @@ public sealed class KubernetesEndpointSliceSource : IServiceEndpointSource {
             var initial = Snapshot(members, revision, started);
             RequireTimely(started, ListDeadline, initialDeadline.Token);
             long lastAuthority = started;
+            EndpointSliceTelemetry.ListCompleted(initial, _clock.GetElapsedTime(started));
             yield return initial;
 
             while (true) {
                 TimeSpan remaining = RemainingLease(lastAuthority);
                 bool renewTrust = client is not null && _clock.GetElapsedTime(clientStarted) >= MaxTrustAge;
                 if (!renewTrust && remaining > WatchDeadline + ListDeadline + QuietReconnectDelay) {
+                    EndpointSliceTelemetry.WatchOpened();
                     long watchStarted = _clock.GetTimestamp();
                     using var watchDeadline = NewDeadline(WatchDeadline, stop);
                     var ct = watchDeadline.Token;
@@ -125,6 +130,7 @@ public sealed class KubernetesEndpointSliceSource : IServiceEndpointSource {
                 RequireTimely(started, budget, listDeadline.Token);
                 _ = RemainingLease(lastAuthority);
                 lastAuthority = started;
+                EndpointSliceTelemetry.ListCompleted(replacement, _clock.GetElapsedTime(started));
                 yield return replacement;
             }
         }
@@ -192,8 +198,14 @@ public sealed class KubernetesEndpointSliceSource : IServiceEndpointSource {
             using var document = JsonDocument.Parse(frame);
             JsonElement message = document.RootElement;
             string kind = SliceProtocol.RequireText(message, "type", 16);
-            if (kind == "ERROR")
-                throw new InvalidDataException("Kubernetes API ended the watch with an error.");
+            if (kind == "ERROR") {
+                ObservationLoss reason = ObservationLoss.ApiRejected;
+                if (message.TryGetProperty("object", out JsonElement status) && status.ValueKind == JsonValueKind.Object &&
+                    status.TryGetProperty("code", out JsonElement code) && code.ValueKind == JsonValueKind.Number &&
+                    code.TryGetInt32(out int number))
+                    reason = StatusLoss((HttpStatusCode)number);
+                throw new WatchStatusException(reason);
+            }
             JsonElement item = message.GetProperty("object");
             JsonElement metadata = item.GetProperty("metadata");
             string revision = SliceProtocol.Revision(metadata);
@@ -276,16 +288,34 @@ public sealed class KubernetesEndpointSliceSource : IServiceEndpointSource {
         return combined;
     }
 
-    private enum Observation { Value, Lost }
-
-    private static async ValueTask<Observation> TryMoveAsync(IAsyncEnumerator<EndpointSnapshot> session, CancellationToken stop) {
+    private static async ValueTask<ObservationLoss?> TryMoveAsync(IAsyncEnumerator<EndpointSnapshot> session, CancellationToken stop) {
         try {
-            return await session.MoveNextAsync().ConfigureAwait(false) ? Observation.Value : Observation.Lost;
+            return await session.MoveNextAsync().ConfigureAwait(false) ? null : ObservationLoss.StreamEnded;
         }
         catch (Exception ex) when (!stop.IsCancellationRequested &&
             ex is HttpRequestException or InvalidDataException or IOException or UnauthorizedAccessException or OperationCanceledException
             or CryptographicException or TimeoutException) {
-            return Observation.Lost;
+            return ex switch {
+                WatchStatusException status => status.Reason,
+                HttpRequestException { StatusCode: { } code } => StatusLoss(code),
+                TimeoutException or OperationCanceledException => ObservationLoss.Timeout,
+                UnauthorizedAccessException or CryptographicException => ObservationLoss.Identity,
+                InvalidDataException => ObservationLoss.InvalidObservation,
+                _ => ObservationLoss.Transport
+            };
         }
+    }
+
+    private static ObservationLoss StatusLoss(HttpStatusCode status) => status switch {
+        HttpStatusCode.Unauthorized => ObservationLoss.Unauthenticated,
+        HttpStatusCode.Forbidden => ObservationLoss.Forbidden,
+        HttpStatusCode.Gone => ObservationLoss.CursorExpired,
+        HttpStatusCode.TooManyRequests => ObservationLoss.Throttled,
+        HttpStatusCode.RequestTimeout or HttpStatusCode.GatewayTimeout => ObservationLoss.Timeout,
+        _ => ObservationLoss.ApiRejected
+    };
+
+    private sealed class WatchStatusException(ObservationLoss reason) : IOException("Kubernetes API ended the watch with an error.") {
+        internal ObservationLoss Reason { get; } = reason;
     }
 }
