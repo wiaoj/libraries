@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using StackExchange.Redis;
 using Wiaoj.DistributedCounter.StackExchangeRedis.Tests.Integration.Fixtures;
 
@@ -100,6 +101,33 @@ public sealed class RedisIncrementReceiptWitnessTests(RedisTestFixture fixture) 
             }
             Assert.Equal(["replay", "2"], await ApplyAsync(db, key, "long1", "1", 0, 30_000, ct));
             Assert.Equal(["capacity"], await ApplyAsync(db, key, "fresh", "1", 0, 30_000, ct));
+        }
+        finally {
+            await db.KeyDeleteAsync(key);
+        }
+    }
+
+    [Fact]
+    public async Task ExpiredBalanceDoesNotEraseOrReapplyALiveReceipt() {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        CancellationToken ct = timeout.Token;
+        IDatabase db = fixture.Connection.GetDatabase();
+        RedisKey key = FreshKey();
+        try {
+            Assert.Equal(["applied", "11"], await ApplyAsync(db, key, "expired-balance", "11", 750, 30_000, ct));
+            RedisValue seeded = await db.StringGetAsync(key).WaitAsync(ct);
+            using JsonDocument envelope = JsonDocument.Parse(seeded.ToString());
+            long deadline = envelope.RootElement.GetProperty("balance")[1].GetInt64();
+            Assert.True(deadline > 0);
+            const string timeMs = "local t = redis.call('TIME'); return tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)";
+            while((long)await db.ScriptEvaluateAsync(timeMs).WaitAsync(ct) < deadline)
+                await Task.Delay(20, ct);
+
+            Assert.Equal(["replay", "11"], await ApplyAsync(db, key, "expired-balance", "11", 750, 30_000, ct));
+            Assert.Equal(seeded, await db.StringGetAsync(key).WaitAsync(ct)); // Replay cannot resurrect or refresh the value.
+            Assert.Equal(["applied", "2"], await ApplyAsync(db, key, "fresh-balance", "2", 750, 30_000, ct));
+            Assert.Equal(["replay", "11"], await ApplyAsync(db, key, "expired-balance", "11", 750, 30_000, ct));
         }
         finally {
             await db.KeyDeleteAsync(key);
