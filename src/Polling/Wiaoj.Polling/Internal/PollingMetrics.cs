@@ -1,11 +1,15 @@
+using System.Reflection;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 
 namespace Wiaoj.Polling.Internal;
 
 internal sealed class PollingMetrics : IDisposable {
-    private readonly Meter _meter = new(PollingTelemetry.MeterName);
-    private readonly ActivitySource _activitySource = new(PollingTelemetry.ActivitySourceName);
+    private static readonly string Version =
+        typeof(PollingMetrics).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+        ?? typeof(PollingMetrics).Assembly.GetName().Version?.ToString() ?? "1.0.0";
+    private readonly Meter _meter = new(PollingTelemetry.MeterName, Version);
+    private readonly ActivitySource _activitySource = new(PollingTelemetry.ActivitySourceName, Version);
 
     private readonly Counter<long> _ticks;
     private readonly Histogram<double> _tickDurationMs;

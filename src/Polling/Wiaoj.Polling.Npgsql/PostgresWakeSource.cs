@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Diagnostics;
 using System.Net.Sockets;
 using System.Text;
@@ -9,7 +10,10 @@ namespace Wiaoj.Polling.Npgsql;
 
 /// <summary>Translates PostgreSQL notifications into immediate, best-effort polling hints.</summary>
 internal sealed partial class PostgresWakeSource : IWakeSource {
-    private static readonly ActivitySource Activities = new(PostgresPollingTelemetry.ActivitySourceName);
+    private static readonly string Version =
+        typeof(PostgresWakeSource).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+        ?? typeof(PostgresWakeSource).Assembly.GetName().Version?.ToString() ?? "1.0.0";
+    private static readonly ActivitySource Activities = new(PostgresPollingTelemetry.ActivitySourceName, Version);
     private const int KeepAliveSeconds = 30;
     private static readonly TimeSpan InitialRetryDelay = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan MaximumRetryDelay = TimeSpan.FromSeconds(30);

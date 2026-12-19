@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Diagnostics.Metrics;
 
 namespace Wiaoj.ServiceDiscovery.Kubernetes;
@@ -19,7 +20,10 @@ internal static class EndpointSliceTelemetry {
     private const string Prefix = "service_discovery.kubernetes.";
     private static readonly long[] WithdrawalCounts = new long[(int)ObservationLoss.StreamEnded + 1];
     private static readonly TaskCompletionSource Registration = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private static readonly Meter Meter = new("Wiaoj.ServiceDiscovery.Kubernetes");
+    private static readonly string Version =
+        typeof(EndpointSliceTelemetry).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+        ?? typeof(EndpointSliceTelemetry).Assembly.GetName().Version?.ToString() ?? "1.0.0";
+    private static readonly Meter Meter = new("Wiaoj.ServiceDiscovery.Kubernetes", Version);
     private static int _registrationQueued;
     private static long _lists;
     private static long _watches;

@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using Microsoft.Extensions.Logging;
@@ -8,8 +9,11 @@ namespace Wiaoj.LoadBalancing.Internal;
 internal static partial class LoadBalancingInstrumentation {
     // Instrumentation must never change an operation's outcome; fatal runtime exceptions still propagate.
     internal const string Name = "Wiaoj.LoadBalancing";
-    private static readonly ActivitySource Source = new(Name);
-    private static readonly Meter Meter = new(Name);
+    private static readonly string Version =
+        typeof(LoadBalancingInstrumentation).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+        ?? typeof(LoadBalancingInstrumentation).Assembly.GetName().Version?.ToString() ?? "1.0.0";
+    private static readonly ActivitySource Source = new(Name, Version);
+    private static readonly Meter Meter = new(Name, Version);
     private static readonly Counter<long> Attempts = Meter.CreateCounter<long>("wiaoj.load_balancing.selection.attempts", "{attempt}");
     private static readonly Counter<long> Exclusions = Meter.CreateCounter<long>("wiaoj.load_balancing.selection.exclusions", "{endpoint}");
     private static long _activeLeaseCount;

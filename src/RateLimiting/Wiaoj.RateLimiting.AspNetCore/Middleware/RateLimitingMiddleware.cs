@@ -1,3 +1,4 @@
+using System.Reflection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Net.Http.Headers;
 using Microsoft.AspNetCore.Mvc;
@@ -16,7 +17,10 @@ namespace Wiaoj.RateLimiting.AspNetCore.Middleware;
 /// ASP.NET Core middleware that enforces rate limiting using endpoint metadata, named policies, and RFC standards.
 /// </summary>
 internal sealed class RateLimitingMiddleware {
-    private static readonly Meter Meter = new("Wiaoj.RateLimiting.AspNetCore");
+    private static readonly string Version =
+        typeof(RateLimitingMiddleware).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+        ?? typeof(RateLimitingMiddleware).Assembly.GetName().Version?.ToString() ?? "1.0.0";
+    private static readonly Meter Meter = new("Wiaoj.RateLimiting.AspNetCore", Version);
     private static readonly Counter<long> TypedAdmissions = Meter.CreateCounter<long>("rate_limit.http.typed_admissions");
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly RequestDelegate _next;
