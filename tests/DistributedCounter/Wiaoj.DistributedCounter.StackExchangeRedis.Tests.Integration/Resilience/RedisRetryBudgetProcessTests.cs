@@ -56,6 +56,9 @@ public sealed class RedisRetryBudgetProcessTests(RedisTestFixture fixture) {
         timeout.CancelAfter(TimeSpan.FromSeconds(90));
         CancellationToken ct = timeout.Token;
         ConfigurationOptions relayOptions = ConfigurationOptions.Parse(fixture.ConnectionString);
+        // Keep the sender waiting while the observer proves the commit. The peer and
+        // the existing disconnect test still use their original command timeouts.
+        relayOptions.AsyncTimeout = 45_000;
         await using RedisTestRelay relay = new(RedisCounterProcessWorker.LoopbackEndpoint(relayOptions));
         relayOptions.EndPoints.Clear();
         relayOptions.EndPoints.Add(IPAddress.Loopback, relay.Port);
@@ -68,6 +71,7 @@ public sealed class RedisRetryBudgetProcessTests(RedisTestFixture fixture) {
         RedisKey physicalKey = prefix + scope;
         RedisKey controlKey = prefix + controlScope;
         IDatabase observer = fixture.Connection.GetDatabase();
+        Exception? testFailure = null;
 
         try {
             string[] ready = await Task.WhenAll(
@@ -123,10 +127,16 @@ public sealed class RedisRetryBudgetProcessTests(RedisTestFixture fixture) {
             TimeSpan ttl = Assert.IsType<TimeSpan>(await observer.KeyTimeToLiveAsync(physicalKey));
             Assert.InRange(ttl, TimeSpan.FromMilliseconds(1), TimeSpan.FromMinutes(2));
             await Task.WhenAll(faulted.FinishAsync(ct), peer.FinishAsync(ct));
+        } catch(Exception error) {
+            testFailure = error;
+            throw;
         } finally {
-            await observer.KeyDeleteAsync(physicalKey);
-            await observer.KeyDeleteAsync(controlKey);
-            await observer.KeyDeleteAsync(prefix + warmupScope);
+            try {
+                RedisKey[] cleanupKeys = [physicalKey, controlKey, prefix + warmupScope];
+                await observer.KeyDeleteAsync(cleanupKeys).WaitAsync(TimeSpan.FromSeconds(5));
+            } catch(Exception cleanupFailure) when(testFailure is not null) {
+                testFailure.Data["RedisBudgetKeyCleanupFailure"] = cleanupFailure;
+            }
         }
     }
 }
