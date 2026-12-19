@@ -18,6 +18,27 @@
 | No eligible endpoint | Return a distinct no-route result with no upstream HTTP status. |
 | Oversized body, other transport failure, caller cancellation or deadline | Propagate failure without another attempt. |
 
+## Capacity-backed write companion
+
+[OwnedHttpWriteOutcomeTests.cs](OwnedHttpWriteOutcomeTests.cs) uses the existing public load-balanced HTTP
+handler with one real write seat, a real Wiaoj HTTP retry handler, a local Kestrel origin, and the core
+pipeline deadline. The test application flushes one record and publishes it by rename before it returns
+headers. If the caller cancels or the virtual deadline expires while the attempt is still running, the
+waiter stops but the actual HTTP attempt keeps its seat. A separate status request reads the same stable
+operation ID directly from that application's committed record. Only after the original response settles
+does the seat become reusable.
+
+A safe GET is a positive retry control. A committed POST publishes one record and is sent once, including
+when its late response is 503. The write uses no fallback or hedge. A late 503 therefore does not prove
+that the write failed, and a timeout does not justify replay. The fixture explicitly leaves the transport
+running; neither public resilience nor HTTP can make cancellation proof of remote disposition.
+
+This is a runnable consumer composition using the current public HTTP handler, not the future optional
+LoadBalancing Resilience adapter. The owned file proves fixture IO/reconciliation, not crash-recovery,
+remote exactly-once, or an application database's transaction guarantees. The real application must
+atomically associate its operation identity with its effect and choose its own retention and safe replay
+rules. Tests use ephemeral loopback and disposable local files; no external endpoint is contacted.
+
 ## Run
 
 From repository root with the pinned .NET SDK:
