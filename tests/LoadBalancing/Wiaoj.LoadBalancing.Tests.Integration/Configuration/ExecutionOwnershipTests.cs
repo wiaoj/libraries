@@ -1,3 +1,6 @@
+using Microsoft.Extensions.DependencyInjection;
+using Wiaoj.LoadBalancing.RateLimiting;
+using Wiaoj.RateLimiting;
 using System.Collections.Concurrent;
 using System.Diagnostics.Metrics;
 using Xunit;
@@ -327,6 +330,93 @@ public sealed class ExecutionOwnershipTests {
         Assert.Equal(1, anotherLease.Releases);
     }
 
+    [Fact]
+    public async Task NamedLogicalPolicyChargesOnceAndRefusesBeforeSelection() {
+        const string policy = "logical-upload";
+        var clock = new ControlledClock();
+        var services = new ServiceCollection();
+        services.AddSingleton<TimeProvider>(clock);
+        services.AddWiaojRateLimiting(rate => rate.AddPolicy(policy, p => p.UseTokenBucket(1, TimeSpan.FromDays(1))));
+        await using var provider = services.BuildServiceProvider();
+        var limiter = provider.GetRequiredService<IRateLimiter>();
+        var lease = new Lease(new());
+        var selector = new Selector((_, _, _) => Grant(lease));
+        var executor = new LoadBalancingExecutor<string>(selector, clock);
+        int workCalls = 0;
+        var granted = await RunAsync();
+        Assert.Equal(1, Assert.IsType<LoadBalancingExecutionResult<int>>(granted.Value).Value);
+        var denied = await RunAsync();
+        Assert.Equal(RateLimitRejectionReason.QuotaExceeded,
+            Assert.IsType<LogicalAdmissionRejected<RateLimitRejection>>(denied.Value).Reason.Reason);
+        Assert.Equal(1, workCalls);
+        Assert.Equal(1, selector.Calls);
+        Assert.Equal(1, lease.Releases);
+
+        ValueTask<LogicalLoadBalancingResult<int, RateLimitRejection>> RunAsync() =>
+            executor.ExecuteWithNamedRateLimitAsync(limiter, policy, "tenant", 1, default, Attempt, Deadline,
+                (_, _) => ValueTask.FromResult(new LoadBalancingWorkResult<int>(++workCalls)), Cancellation);
+    }
+
+    [Fact]
+    public async Task NamedFailClosedStorePolicyPreservesUnavailableAndNeverSelects() {
+        const string policy = "strict";
+        var services = new ServiceCollection();
+        services.AddWiaojRateLimiting(rate => rate.AddPolicy(policy, p => p
+            .UseAlgorithm(_ => new UnavailableStoreAlgorithm())
+            .OnStoreFailure(StoreFailureBehavior.FailClosed, error => error is TimeoutException)));
+        await using var provider = services.BuildServiceProvider();
+        var selector = new Selector((_, _, _) => throw new InvalidOperationException("Quota refused before selection."));
+        var executor = new LoadBalancingExecutor<string>(selector, new ControlledClock());
+        var result = await executor.ExecuteWithNamedRateLimitAsync<string, int>(provider.GetRequiredService<IRateLimiter>(),
+            policy, "tenant", 1, default, Attempt, Deadline,
+            static (_, _) => throw new InvalidOperationException("Quota refused before dispatch."), Cancellation);
+        var denial = Assert.IsType<LogicalAdmissionRejected<RateLimitRejection>>(result.Value).Reason;
+        Assert.Equal(RateLimitRejectionReason.StoreUnavailable, denial.Reason);
+        Assert.Null(denial.RetryAfter);
+        Assert.Equal(0, selector.Calls);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LateLogicalGrantCannotStartSelectionAfterCallerStops(bool callerCancels) {
+        var clock = new ControlledClock();
+        var pending = new TaskCompletionSource<LogicalAdmissionDecision<int>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var selector = new Selector((_, _, _) => throw new InvalidOperationException("Late grant cannot select."));
+        var executor = new LoadBalancingExecutor<string>(selector, clock);
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(Cancellation);
+        var waiting = executor.ExecuteOnceWithLogicalAdmissionAsync<int, int>(default, Attempt, Deadline,
+            _ => new(pending.Task), static (_, _) => throw new InvalidOperationException("Late grant cannot dispatch."),
+            caller.Token).AsTask();
+        Assert.Equal(1, clock.Created);
+        if(callerCancels) {
+            await caller.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting.WaitAsync(TestGuard, Cancellation));
+        } else {
+            clock.Expire();
+            var result = await waiting.WaitAsync(TestGuard, Cancellation);
+            Assert.Equal(LoadBalancingExecutionStatus.DeadlineExceeded,
+                Assert.IsType<LoadBalancingExecutionResult<int>>(result.Value).Status);
+        }
+
+        pending.SetResult(new LogicalAdmissionAllowed());
+        await clock.Disposed.Task.WaitAsync(TestGuard, Cancellation);
+        Assert.Equal(0, selector.Calls);
+    }
+
+    private sealed class UnavailableStoreAlgorithm : IStoreBackedRateLimitAlgorithm {
+        public ValueTask<RateLimitDecision> TryAcquireAsync(string key, int cost, CancellationToken cancellationToken = default) =>
+            ValueTask.FromException<RateLimitDecision>(new TimeoutException("Fixture store unavailable."));
+
+        public ValueTask<RateLimitDecision> TryAcquireWithStoreFallbackAsync(string key, int cost,
+            Func<Exception, RateLimitDecision?>? onStoreFailure, CancellationToken cancellationToken = default) {
+            cancellationToken.ThrowIfCancellationRequested();
+            var error = new TimeoutException("Fixture store unavailable.");
+            return onStoreFailure?.Invoke(error) is { } decision
+                ? ValueTask.FromResult(decision) : ValueTask.FromException<RateLimitDecision>(error);
+        }
+    }
+
     private static ValueTask<EndpointLeaseResult<string>> Grant(IAsyncLoadBalancerLease<string> lease) =>
         ValueTask.FromResult<EndpointLeaseResult<string>>(new EndpointLeaseGranted<string>(lease));
 
@@ -363,21 +453,25 @@ public sealed class ExecutionOwnershipTests {
         private ControlledTimer? _timer;
         public TimeSpan Due { get; private set; }
         public int Created { get; private set; }
+        public TaskCompletionSource Disposed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) {
             Due = dueTime;
             Created++;
-            return _timer = new ControlledTimer(callback, state);
+            return _timer = new ControlledTimer(callback, state, Disposed);
         }
         public void Expire() => (_timer ?? throw new InvalidOperationException("No deadline scheduled.")).Expire();
 
-        private sealed class ControlledTimer(TimerCallback callback, object? state) : ITimer {
+        private sealed class ControlledTimer(TimerCallback callback, object? state, TaskCompletionSource disposed) : ITimer {
             private int _invoked;
             public void Expire() {
                 if(Interlocked.Exchange(ref _invoked, 1) == 0)
                     callback(state);
             }
             public bool Change(TimeSpan dueTime, TimeSpan period) => throw new NotSupportedException("One fixed deadline.");
-            public void Dispose() => Interlocked.Exchange(ref _invoked, 1);
+            public void Dispose() {
+                Interlocked.Exchange(ref _invoked, 1);
+                disposed.TrySetResult();
+            }
             public ValueTask DisposeAsync() {
                 Dispose();
                 return ValueTask.CompletedTask;
