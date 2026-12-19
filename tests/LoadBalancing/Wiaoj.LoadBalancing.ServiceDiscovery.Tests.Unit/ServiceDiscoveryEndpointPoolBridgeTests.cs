@@ -11,11 +11,15 @@ public sealed class ServiceDiscoveryEndpointPoolBridgeTests {
     private static readonly DateTimeOffset Now = new(2026, 12, 19, 12, 0, 0, TimeSpan.Zero);
 
     private sealed class RecordingPool : IEndpointPool<string> {
+        private readonly object _gate = new();
         public List<EndpointDefinition<string>[]> Updates { get; } = [];
         public TaskCompletionSource FirstUpdate { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public IReadOnlyList<IEndpointState<string>> Endpoints => [];
         public void UpdateEndpoints(IEnumerable<EndpointDefinition<string>> definitions) {
-            this.Updates.Add(definitions.ToArray());
+            EndpointDefinition<string>[] update = definitions.ToArray();
+            lock(this._gate) {
+                this.Updates.Add(update);
+            }
             this.FirstUpdate.TrySetResult();
         }
         public bool SetEnabled(EndpointId endpointId, bool isEnabled) => false;
@@ -159,6 +163,35 @@ public sealed class ServiceDiscoveryEndpointPoolBridgeTests {
         Assert.Equal(ServiceDiscoveryBridgeOutcome.Withdrawn, replay.Outcome);
         Assert.Equal(ServiceDiscoveryBridgeOutcome.Applied, reconnect.Outcome);
         Assert.Equal(3, pool.Updates.Count);
+    }
+
+    [Fact]
+    public async Task OverlappingBridgesNeverPublishAPartialMembership() {
+        RecordingPool pool = new();
+        FakeTimeProvider time = new(Now);
+        var left = new ServiceDiscoveryEndpointPoolBridge<string>(pool, endpoint => $"left:{endpoint.Host}", time);
+        var right = new ServiceDiscoveryEndpointPoolBridge<string>(pool, endpoint => $"right:{endpoint.Host}", time);
+
+        await Task.WhenAll(Enumerable.Range(0, 50).Select(i => Task.Run(() => {
+            left.Apply(1, EndpointSnapshot.Complete($"l{i}", Now, Now.AddMinutes(1), [new ServiceEndpoint("left-worker", 80)]));
+            right.Apply(1, EndpointSnapshot.Complete($"r{i}", Now, Now.AddMinutes(1), [new ServiceEndpoint("right-worker", 80)]));
+        })));
+
+        Assert.All(pool.Updates, update => {
+            EndpointDefinition<string> single = Assert.Single(update);
+            Assert.True(single.Id.Value is "left-worker:80" or "right-worker:80");
+        });
+    }
+
+    [Fact]
+    public void AddressReplacementIsPublishedAsOneCompleteUpdate() {
+        var (bridge, pool, _) = Create();
+        bridge.Apply(1, Complete("r1", new ServiceEndpoint("worker-a", 80)));
+
+        bridge.Apply(1, Complete("r2", new ServiceEndpoint("worker-b", 80)));
+
+        Assert.Equal(2, pool.Updates.Count);
+        Assert.Equal("worker-b:80", Assert.Single(pool.Updates[^1]).Id.Value);
     }
 
     private sealed class FakeSource(params EndpointSnapshot[] snapshots) : IServiceEndpointSource {
