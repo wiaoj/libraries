@@ -1,3 +1,4 @@
+using System.Text;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -48,6 +49,35 @@ public sealed class ConfiguredDiscoveryHostTests {
         builder.Configuration["Discovery:container:Endpoints:0:Host"] = "new-address";
         EndpointSnapshot first = await ReadAsync(host.Services.GetRequiredKeyedService<IServiceEndpointSource>("container"));
         Assert.Equal("preview", Assert.Single(first.Endpoints).Host);
+        await host.StopAsync(Stop);
+    }
+
+    [Fact]
+    public async Task HigherPriorityDisabledOverrideDoesNotAdmitInheritedEndpoints() {
+        var builder = CreateBuilder(); // the first appsettings.json configures both scopes
+        using var overlay = new MemoryStream(Encoding.UTF8.GetBytes("""
+            {
+              "Discovery": {
+                "container": { "Disabled": true, "Endpoints": [] },
+                "invalidPort": { "Disabled": true }
+              }
+            }
+            """));
+        builder.Configuration.AddJsonStream(overlay);
+        Assert.Equal("Preview", builder.Configuration["Discovery:container:Endpoints:0:Host"]);
+
+        foreach(string scope in new[] { "container", "invalidPort", "windows" }) {
+            builder.Services.AddConfiguredServiceDiscovery(scope, builder.Configuration.GetSection($"Discovery:{scope}"));
+        }
+        using IHost host = builder.Build();
+        await host.StartAsync(Stop);
+        foreach (string scope in new[] { "container", "invalidPort" }) {
+            EndpointSnapshot disabled = await ReadAsync(host.Services.GetRequiredKeyedService<IServiceEndpointSource>(scope));
+            Assert.False(disabled.IsWithdrawn);
+            Assert.Empty(disabled.Endpoints);
+        }
+        EndpointSnapshot local = await ReadAsync(host.Services.GetRequiredKeyedService<IServiceEndpointSource>("windows"));
+        Assert.Equal(new ServiceEndpoint("localhost", 5080), Assert.Single(local.Endpoints));
         await host.StopAsync(Stop);
     }
 

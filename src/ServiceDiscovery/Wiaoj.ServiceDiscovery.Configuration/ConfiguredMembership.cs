@@ -14,6 +14,12 @@ internal static class ConfiguredMembership {
 
     internal static bool TryCreate(ConfiguredServiceDiscoveryOptions options,
             out ImmutableArray<ServiceEndpoint> endpoints, out string? failure) {
+        if(options.Disabled) {
+            endpoints = [];
+            failure = null;
+            return true;
+        }
+
         endpoints = default;
         if(options.Endpoints is not { } entries) {
             failure = "Endpoints must be present; use an empty array to declare zero members.";

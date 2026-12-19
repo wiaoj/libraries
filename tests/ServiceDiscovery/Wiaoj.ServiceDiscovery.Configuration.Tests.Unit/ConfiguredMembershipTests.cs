@@ -37,6 +37,12 @@ public sealed class ConfiguredMembershipTests {
     }
 
     [Fact]
+    public void DisabledStateOverridesUnusableInheritedEntries() =>
+        Assert.Empty(ConfiguredMembership.Create("disabled", new() {
+            Disabled = true, Endpoints = [null]
+        }));
+
+    [Fact]
     public async Task LeaseRenewsWithStableRevisionAndStopsWithCancellation() {
         var clock = new FakeTimeProvider(DateTimeOffset.UnixEpoch);
         var source = new StaticConfiguredEndpointSource([new("worker", 8080)], clock);

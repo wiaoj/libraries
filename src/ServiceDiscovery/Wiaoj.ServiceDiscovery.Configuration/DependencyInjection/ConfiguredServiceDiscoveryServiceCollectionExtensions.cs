@@ -29,7 +29,13 @@ public static class ConfiguredServiceDiscoveryServiceCollectionExtensions {
             IValidateOptions<ConfiguredServiceDiscoveryOptions>, ConfiguredMembershipValidator>());
         services.AddOptions<ConfiguredServiceDiscoveryOptions>(name)
             // Bind only during normal named options creation; do not subscribe to section changes.
-            .Configure(options => section.Bind(options, binder => binder.ErrorOnUnknownConfiguration = true))
+            .Configure(options => {
+                // A later provider cannot erase indexed children with an empty array.
+                // An explicit disabled state takes precedence without reading inherited entries.
+                options.Disabled = section.GetValue<bool>(nameof(ConfiguredServiceDiscoveryOptions.Disabled));
+                if(!options.Disabled)
+                    section.Bind(options, binder => binder.ErrorOnUnknownConfiguration = true);
+            })
             .ValidateOnStart();
         services.AddKeyedSingleton<IServiceEndpointSource>(name, (sp, _) =>
             new StaticConfiguredEndpointSource(

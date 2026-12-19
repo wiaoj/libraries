@@ -9,7 +9,7 @@ contact a container daemon, resolve DNS ahead of use, or check endpoint health.
   "Discovery": {
     "local-preview": { "Endpoints": [{ "Host": "localhost", "Port": 5080 }] },
     "compose-preview": { "Endpoints": [{ "Host": "preview", "Port": 8080 }] },
-    "disabled-preview": { "Endpoints": [] }
+    "disabled-preview": { "Disabled": true }
   }
 }
 ```
@@ -37,11 +37,14 @@ service's DNS name and container port when both containers share the network.
 From the host, use the host address and published port. `localhost` in a
 container means that container itself.
 
-Typed named options are validated on startup. A missing or null endpoint list,
-missing fields, noncanonical/invalid addresses, invalid ports or duplicates
-after canonical normalization are configuration errors. At most 1,024 entries
-are supported per scope. An explicit empty array is authoritative zero; before
-observation, after stop, or after expiry the view is unknown.
+Typed named options are validated on startup. For an enabled scope, a missing
+or null endpoint list, missing fields, invalid addresses or ports, or duplicates
+after canonical normalization are errors. At most 1,024 entries are supported
+per scope. An empty list with no inherited indexed entries is authoritative
+zero. .NET merges array entries by configuration key; a later
+`"Endpoints": []` does **not** erase earlier entries. Set `"Disabled": true`
+in the later provider to force authoritative zero and ignore inherited
+endpoints. Before observation, after stop, or after expiry the view is unknown.
 
 Configuration is read once for each named scope and changes require restart.
 The provider periodically renews only the configured set, never learns about
