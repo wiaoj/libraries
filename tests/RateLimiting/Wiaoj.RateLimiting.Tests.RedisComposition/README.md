@@ -11,7 +11,7 @@ On Linux with the repository's .NET SDK and a local Docker daemon at `/var/run/d
 ```sh
 project=tests/RateLimiting/Wiaoj.RateLimiting.Tests.RedisComposition/Wiaoj.RateLimiting.Tests.RedisComposition.csproj
 dotnet build "$project" -c Release -p:GeneratePackageOnBuild=false
-dotnet test --project "$project" -c Release --no-build --no-restore --filter-class Wiaoj.RateLimiting.Tests.RedisComposition.QuotaCompositionTests --minimum-expected-tests 5 --output Detailed
+dotnet test --project "$project" -c Release --no-build --no-restore --filter-class Wiaoj.RateLimiting.Tests.RedisComposition.QuotaCompositionTests --minimum-expected-tests 7 --output Detailed
 ```
 
 This is an opt-in Docker suite, not part of the normal combined filter. Do not aim it at an existing
