@@ -5,8 +5,6 @@ using System.Text.RegularExpressions;
 
 namespace Wiaoj.ServiceDiscovery.Kubernetes;
 
-public enum EndpointAddressFamily { DualStack, IPv4, IPv6 }
-
 /// <summary>Trusted operator configuration for one Kubernetes Service's EndpointSlices.</summary>
 public sealed class KubernetesEndpointSliceOptions {
     private const string MountedIdentity = "/var/run/secrets/kubernetes.io/serviceaccount/";
