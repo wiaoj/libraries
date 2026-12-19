@@ -29,7 +29,6 @@ FRAMEWORK_NAMESPACES = {
     'IServiceCollection': 'Microsoft.Extensions.DependencyInjection',
     'IHttpClientBuilder': 'Microsoft.Extensions.DependencyInjection',
     'ModelBuilder': 'Microsoft.EntityFrameworkCore',
-    'ILogger': 'Microsoft.Extensions.Logging',
 }
 
 Violation = tuple[str, str, str, str]  # path, receiver, declared, expected
