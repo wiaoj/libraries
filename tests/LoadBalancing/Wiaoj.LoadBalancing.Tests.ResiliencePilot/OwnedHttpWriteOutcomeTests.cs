@@ -34,9 +34,11 @@ public sealed class OwnedHttpWriteOutcomeTests {
         string committedFile = Path.Combine(store.FullName, "order.committed");
         Attempt? active = null;
         int controlGets = 0;
+        LoopbackBackend? backend = null;
+        Exception? scenarioFailure = null;
 
         try {
-            await using var backend = await LoopbackBackend.StartAsync(async context => {
+            backend = await LoopbackBackend.StartAsync(async context => {
                 HttpRequest request = context.Request;
                 if(HttpMethods.IsGet(request.Method) && request.Path == "/retry-control") {
                     context.Response.StatusCode = Interlocked.Increment(ref controlGets) == 1
@@ -165,10 +167,42 @@ public sealed class OwnedHttpWriteOutcomeTests {
                 Assert.Equal(0, Assert.Single(balancer.Endpoints).InFlight);
                 File.Delete(committedFile);
             }
+        } catch(Exception error) {
+            scenarioFailure = error;
+            throw;
         } finally {
-            File.Delete(pendingFile);
-            File.Delete(committedFile);
-            store.Delete();
+            await CleanupAsync(backend, pendingFile, committedFile, store, scenarioFailure);
+        }
+    }
+
+    private static async Task CleanupAsync(LoopbackBackend? backend, string pendingFile, string committedFile,
+        DirectoryInfo store, Exception? primary) {
+        List<Exception> failures = [];
+        if(backend is not null) {
+            try {
+                await backend.DisposeAsync();
+            } catch(Exception error) {
+                failures.Add(error);
+            }
+        }
+
+        TryClean(() => File.Delete(pendingFile));
+        TryClean(() => File.Delete(committedFile));
+        TryClean(store.Delete);
+        if(failures.Count != 0) {
+            var cleanup = new AggregateException("Owned write fixture cleanup failed.", failures);
+            if(primary is null) {
+                throw cleanup;
+            }
+            primary.Data["OwnedWriteFixtureCleanup"] = cleanup;
+        }
+
+        void TryClean(Action action) {
+            try {
+                action();
+            } catch(Exception error) {
+                failures.Add(error);
+            }
         }
     }
 
