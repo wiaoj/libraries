@@ -62,6 +62,39 @@ public sealed class TokenBucketHeadroomTests {
         Assert.True((await quota.TryAcquireAsync("touched", 2, Ct)).IsAllowed);
     }
 
+    [Theory]
+    [InlineData(-1, 6, 1, false)]
+    [InlineData(0, 7, 0, true)]
+    [InlineData(1, 7, 0, true)]
+    public async Task EmptyBucketRefillsExactlyAtTheConfiguredTick(int offset, int remaining, int resetTicks, bool allowed) {
+        FakeTimeProvider clock = new();
+        TimeSpan window = TimeSpan.FromMilliseconds(102);
+        TokenBucketRateLimiter quota = new(7, window, clock);
+        Assert.True((await quota.TryAcquireAsync("client", 7, Ct)).IsAllowed);
+        clock.Advance(window + TimeSpan.FromTicks(offset));
+
+        Assert.Equal(new RateLimitHeadroom(7, remaining, TimeSpan.FromTicks(resetTicks)), await quota.PeekAsync("client", Ct));
+        var decision = await quota.TryAcquireAsync("client", 7, Ct);
+        Assert.Equal(allowed, decision.IsAllowed);
+        if(!allowed) Assert.Equal(TimeSpan.FromTicks(1), decision.RetryAfter);
+    }
+
+    [Fact]
+    public async Task LongWindowCannotRoundUpToFullOneTickEarly() {
+        FakeTimeProvider clock = new();
+        // The last two tick counts are indistinguishable as doubles.
+        TimeSpan window = TimeSpan.FromTicks(10_000_000_000_000_000L);
+        TokenBucketRateLimiter quota = new(7, window, clock);
+        Assert.True((await quota.TryAcquireAsync("client", 7, Ct)).IsAllowed);
+        clock.Advance(window - TimeSpan.FromTicks(1));
+        Assert.Equal(new RateLimitHeadroom(7, 6, TimeSpan.FromTicks(1)), await quota.PeekAsync("client", Ct));
+        var denied = await quota.TryAcquireAsync("client", 7, Ct);
+        Assert.False(denied.IsAllowed);
+        Assert.Equal(TimeSpan.FromTicks(1), denied.RetryAfter);
+        clock.Advance(TimeSpan.FromTicks(1));
+        Assert.True((await quota.TryAcquireAsync("client", 7, Ct)).IsAllowed);
+    }
+
     [Fact]
     public async Task MaxWindowAndCallerCancellationKeepTheirExactBoundary() {
         TokenBucketRateLimiter quota = new(1, TimeSpan.MaxValue, new FakeTimeProvider());

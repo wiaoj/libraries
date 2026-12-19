@@ -27,18 +27,14 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
         this._timeProvider = timeProvider;
     }
 
-    // ExpiresAt uses DateTimeOffset.MaxValue as the "never expires" sentinel (mirrors CounterExpiry.Infinite),
-    // rather than a nullable DateTimeOffset — keeps the struct comparable without null-branching on every read.
-    private readonly record struct CounterEntry(long Value, DateTimeOffset ExpiresAt);
-
-    /// <summary>
-    /// Converts an entry's <c>ExpiresAt</c> sentinel into the nullable TTL shape <see cref="CounterLimitResult.Ttl"/>
-    /// expects — <see langword="null"/> for <see cref="DateTimeOffset.MaxValue"/> (never expires), mirroring
-    /// Redis's <c>PTTL</c> semantics where a key with no expiry reports "no TTL" rather than a duration.
-    /// </summary>
-    private static TimeSpan? ToTtl(DateTimeOffset expiresAt, DateTimeOffset now) {
-        return expiresAt == DateTimeOffset.MaxValue ? null : expiresAt - now;
+    // Only null denotes a persistent key; the last representable instant is a valid finite deadline.
+    private readonly record struct CounterEntry(long Value, DateTimeOffset? ExpiresAt) {
+        internal bool IsLiveAt(DateTimeOffset now) => ExpiresAt is not { } deadline || now < deadline;
+        internal TimeSpan? RemainingAt(DateTimeOffset now) => ExpiresAt - now;
     }
+
+    private static DateTimeOffset? Deadline(CounterExpiry expiry, DateTimeOffset now) =>
+        expiry.Value is { } ttl ? now.Add(ttl) : null;
 
     /// <inheritdoc/>
     public ValueTask<CounterValue> AtomicIncrementAsync(CounterKey key, long amount, CounterExpiry expiry, CancellationToken cancellationToken) {
@@ -46,12 +42,12 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
 
         DateTimeOffset now = this._timeProvider.GetUtcNow();
         using var lease = this.EnterShared(cancellationToken);
-        DateTimeOffset expiresAt = expiry.Value.HasValue ? now.Add(expiry.Value.Value) : DateTimeOffset.MaxValue;
+        DateTimeOffset? expiresAt = Deadline(expiry, now);
 
         CounterEntry entry = this._counters.AddOrUpdate(
             key.Value,
             static (_, state) => new CounterEntry(state.amount, state.expiresAt),
-            static (_, current, state) => current.ExpiresAt <= state.now
+            static (_, current, state) => !current.IsLiveAt(state.now)
                 ? new CounterEntry(state.amount, state.expiresAt)
                 : new CounterEntry(checked(current.Value + state.amount), current.ExpiresAt),
             (amount, expiresAt, now));
@@ -65,7 +61,7 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
 
         DateTimeOffset now = this._timeProvider.GetUtcNow();
         using var lease = this.EnterShared(cancellationToken);
-        if(this._counters.TryGetValue(key.Value, out CounterEntry entry) && entry.ExpiresAt > now) {
+        if(this._counters.TryGetValue(key.Value, out CounterEntry entry) && entry.IsLiveAt(now)) {
             return new ValueTask<CounterValue>(entry.Value);
         }
         return new ValueTask<CounterValue>(CounterValue.Zero);
@@ -87,11 +83,11 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
         DateTimeOffset now = this._timeProvider.GetUtcNow();
         using var lease = this.EnterShared(cancellationToken);
 
-        if(!this._counters.TryGetValue(key.Value, out CounterEntry entry) || entry.ExpiresAt <= now) {
+        if(!this._counters.TryGetValue(key.Value, out CounterEntry entry) || !entry.IsLiveAt(now)) {
             return new ValueTask<TimeSpan?>((TimeSpan?)null);
         }
 
-        return new ValueTask<TimeSpan?>(ToTtl(entry.ExpiresAt, now));
+        return new ValueTask<TimeSpan?>(entry.RemainingAt(now));
     }
 
     /// <inheritdoc/>
@@ -108,7 +104,7 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
 
         DateTimeOffset now = this._timeProvider.GetUtcNow();
         using var lease = this.EnterShared(cancellationToken);
-        DateTimeOffset expiresAt = expiry.Value.HasValue ? now.Add(expiry.Value.Value) : DateTimeOffset.MaxValue;
+        DateTimeOffset? expiresAt = Deadline(expiry, now);
         this._counters[key.Value] = new CounterEntry(value.Value, expiresAt);
         return ValueTask.CompletedTask;
     }
@@ -142,14 +138,11 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
             cancellationToken.ThrowIfCancellationRequested();
             for(int i = 0; i < count; i++) {
                 CounterUpdate update = plan[i];
-                if(this._counters.TryGetValue(update.Key.Value, out CounterEntry current) && current.ExpiresAt > now) {
+                if(this._counters.TryGetValue(update.Key.Value, out CounterEntry current) && current.IsLiveAt(now)) {
                     next[i] = new(checked(current.Value + update.Amount), current.ExpiresAt);
                 }
                 else {
-                    DateTimeOffset expiry = update.Expiry.Value is { } ttl ? now.Add(ttl) : DateTimeOffset.MaxValue;
-                    if(update.Expiry.Value.HasValue && expiry == DateTimeOffset.MaxValue)
-                        throw new ArgumentOutOfRangeException(nameof(updates), "A finite expiration cannot equal the infinite sentinel.");
-                    next[i] = new(update.Amount, expiry);
+                    next[i] = new(update.Amount, Deadline(update.Expiry, now));
                 }
             }
 
@@ -200,12 +193,12 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
 
             CounterUpdate update = span[i];
             long amount = update.Amount;
-            DateTimeOffset expiresAt = update.Expiry.Value.HasValue ? now.Add(update.Expiry.Value.Value) : DateTimeOffset.MaxValue;
+            DateTimeOffset? expiresAt = Deadline(update.Expiry, now);
 
             CounterEntry entry = this._counters.AddOrUpdate(
                 update.Key.Value,
                 static (_, state) => new CounterEntry(state.amount, state.expiresAt),
-                static (_, current, state) => current.ExpiresAt <= state.now
+                static (_, current, state) => !current.IsLiveAt(state.now)
                     ? new CounterEntry(state.amount, state.expiresAt)
                     : new CounterEntry(checked(current.Value + state.amount), current.ExpiresAt),
                 (amount, expiresAt, now));
@@ -255,7 +248,7 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
         using var lease = this.EnterShared(cancellationToken);
 
         foreach(CounterKey key in requested) {
-            long val = this._counters.TryGetValue(key.Value, out CounterEntry v) && v.ExpiresAt > now ? v.Value : 0;
+            long val = this._counters.TryGetValue(key.Value, out CounterEntry v) && v.IsLiveAt(now) ? v.Value : 0;
             result[key] = new CounterValue(val);
         }
         return new ValueTask<IDictionary<CounterKey, CounterValue>>(result);
@@ -272,7 +265,7 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
 
         for(int i = 0; i < span.Length; i++) {
             string keyVal = span[i].Value;
-            long val = this._counters.TryGetValue(keyVal, out CounterEntry v) && v.ExpiresAt > now ? v.Value : 0;
+            long val = this._counters.TryGetValue(keyVal, out CounterEntry v) && v.IsLiveAt(now) ? v.Value : 0;
             dest[i] = new CounterValue(val);
         }
 
@@ -285,17 +278,17 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
 
         DateTimeOffset now = this._timeProvider.GetUtcNow();
         using var lease = this.EnterShared(cancellationToken);
-        DateTimeOffset expiresAt = expiry.Value.HasValue ? now.Add(expiry.Value.Value) : DateTimeOffset.MaxValue;
+        DateTimeOffset? expiresAt = Deadline(expiry, now);
 
         while(!cancellationToken.IsCancellationRequested) {
             bool exists = this._counters.TryGetValue(key.Value, out CounterEntry current);
 
-            bool isExpired = exists && current.ExpiresAt <= now;
+            bool isExpired = exists && !current.IsLiveAt(now);
             long startValue = (!exists || isExpired) ? 0 : current.Value;
 
             Int128 candidate = (Int128)startValue + amount;
             if(candidate < long.MinValue || candidate > long.MaxValue || candidate > limit) {
-                TimeSpan? deniedTtl = (exists && !isExpired) ? ToTtl(current.ExpiresAt, now) : null;
+                TimeSpan? deniedTtl = (exists && !isExpired) ? current.RemainingAt(now) : null;
                 return new ValueTask<CounterLimitResult>(
                     new CounterLimitResult(IsAllowed: false, CurrentValue: startValue, Remaining: 0, Ttl: deniedTtl));
             }
@@ -307,18 +300,18 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
                 if(isExpired) {
                     if(this._counters.TryUpdate(key.Value, nextEntry, current)) {
                         return new ValueTask<CounterLimitResult>(
-                            new CounterLimitResult(IsAllowed: true, CurrentValue: nextValue, Remaining: long.CreateSaturating((Int128)limit - nextValue), Ttl: ToTtl(nextEntry.ExpiresAt, now)));
+                            new CounterLimitResult(IsAllowed: true, CurrentValue: nextValue, Remaining: long.CreateSaturating((Int128)limit - nextValue), Ttl: nextEntry.RemainingAt(now)));
                     }
                 }
                 else if(this._counters.TryAdd(key.Value, nextEntry)) {
                     return new ValueTask<CounterLimitResult>(
-                        new CounterLimitResult(IsAllowed: true, CurrentValue: nextValue, Remaining: long.CreateSaturating((Int128)limit - nextValue), Ttl: ToTtl(nextEntry.ExpiresAt, now)));
+                        new CounterLimitResult(IsAllowed: true, CurrentValue: nextValue, Remaining: long.CreateSaturating((Int128)limit - nextValue), Ttl: nextEntry.RemainingAt(now)));
                 }
             }
             else {
                 if(this._counters.TryUpdate(key.Value, nextEntry, current)) {
                     return new ValueTask<CounterLimitResult>(
-                        new CounterLimitResult(IsAllowed: true, CurrentValue: nextValue, Remaining: long.CreateSaturating((Int128)limit - nextValue), Ttl: ToTtl(nextEntry.ExpiresAt, now)));
+                        new CounterLimitResult(IsAllowed: true, CurrentValue: nextValue, Remaining: long.CreateSaturating((Int128)limit - nextValue), Ttl: nextEntry.RemainingAt(now)));
                 }
             }
         }
@@ -332,16 +325,16 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
 
         DateTimeOffset now = this._timeProvider.GetUtcNow();
         using var lease = this.EnterShared(cancellationToken);
-        DateTimeOffset expiresAt = expiry.Value.HasValue ? now.Add(expiry.Value.Value) : DateTimeOffset.MaxValue;
+        DateTimeOffset? expiresAt = Deadline(expiry, now);
 
         while(!cancellationToken.IsCancellationRequested) {
             bool exists = this._counters.TryGetValue(key.Value, out CounterEntry current);
-            bool isExpired = exists && current.ExpiresAt <= now;
+            bool isExpired = exists && !current.IsLiveAt(now);
             long startValue = (!exists || isExpired) ? 0 : current.Value;
 
             Int128 candidate = (Int128)startValue - amount;
             if(candidate < long.MinValue || candidate > long.MaxValue || candidate < minLimit) {
-                TimeSpan? deniedTtl = (exists && !isExpired) ? ToTtl(current.ExpiresAt, now) : null;
+                TimeSpan? deniedTtl = (exists && !isExpired) ? current.RemainingAt(now) : null;
                 return new ValueTask<CounterLimitResult>(
                     new CounterLimitResult(IsAllowed: false, CurrentValue: startValue, Remaining: 0, Ttl: deniedTtl));
             }
@@ -353,18 +346,18 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
                 if(isExpired) {
                     if(this._counters.TryUpdate(key.Value, nextEntry, current)) {
                         return new ValueTask<CounterLimitResult>(
-                            new CounterLimitResult(IsAllowed: true, CurrentValue: nextValue, Remaining: long.CreateSaturating((Int128)nextValue - minLimit), Ttl: ToTtl(nextEntry.ExpiresAt, now)));
+                            new CounterLimitResult(IsAllowed: true, CurrentValue: nextValue, Remaining: long.CreateSaturating((Int128)nextValue - minLimit), Ttl: nextEntry.RemainingAt(now)));
                     }
                 }
                 else if(this._counters.TryAdd(key.Value, nextEntry)) {
                     return new ValueTask<CounterLimitResult>(
-                        new CounterLimitResult(IsAllowed: true, CurrentValue: nextValue, Remaining: long.CreateSaturating((Int128)nextValue - minLimit), Ttl: ToTtl(nextEntry.ExpiresAt, now)));
+                        new CounterLimitResult(IsAllowed: true, CurrentValue: nextValue, Remaining: long.CreateSaturating((Int128)nextValue - minLimit), Ttl: nextEntry.RemainingAt(now)));
                 }
             }
             else {
                 if(this._counters.TryUpdate(key.Value, nextEntry, current)) {
                     return new ValueTask<CounterLimitResult>(
-                        new CounterLimitResult(IsAllowed: true, CurrentValue: nextValue, Remaining: long.CreateSaturating((Int128)nextValue - minLimit), Ttl: ToTtl(nextEntry.ExpiresAt, now)));
+                        new CounterLimitResult(IsAllowed: true, CurrentValue: nextValue, Remaining: long.CreateSaturating((Int128)nextValue - minLimit), Ttl: nextEntry.RemainingAt(now)));
                 }
             }
         }
@@ -384,11 +377,11 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
 
         DateTimeOffset now = this._timeProvider.GetUtcNow();
         using var lease = this.EnterShared(cancellationToken);
-        DateTimeOffset expiresAt = expiry.Value.HasValue ? now.Add(expiry.Value.Value) : DateTimeOffset.MaxValue;
+        DateTimeOffset? expiresAt = Deadline(expiry, now);
 
         while(!cancellationToken.IsCancellationRequested) {
             bool exists = this._counters.TryGetValue(key.Value, out CounterEntry current);
-            bool isExpired = exists && current.ExpiresAt <= now;
+            bool isExpired = exists && !current.IsLiveAt(now);
             long startValue = (!exists || isExpired) ? 0 : current.Value;
 
             if(startValue != expectedValue.Value) {

@@ -29,7 +29,7 @@ internal sealed class BoundedTokenBuckets(string policy, BucketSettings settings
     private RateLimitDecision ChargeUnderLock(string key, int cost, MonotonicTimestamp now, out bool saturated) {
         saturated = false;
         this._buckets.TryGetValue(key, out LinkedListNode<Entry>? node);
-        var result = TokenBucketRateLimiter.Charge(node?.Value.State, cost, settings.Capacity, this._refillPerSecond, now);
+        var result = TokenBucketRateLimiter.Charge(node?.Value.State, cost, settings.Capacity, this._refillPerSecond, settings.Window, now);
         if(!result.Update) {
             return result.Decision;
         }

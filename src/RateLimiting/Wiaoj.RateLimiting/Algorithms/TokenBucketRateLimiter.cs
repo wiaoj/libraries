@@ -81,8 +81,8 @@ public sealed class TokenBucketRateLimiter : IRateLimitAlgorithm, IRateLimitHead
 
         RateLimitDecision decision = this._state.CompareAndSwap(
             key,
-            (cost, capacity: this._capacity, refillPerSec: this._refillPerSecond, now),
-            static (current, state) => Charge(current, state.cost, state.capacity, state.refillPerSec, state.now),
+            (cost, capacity: this._capacity, refillPerSec: this._refillPerSecond, window: this._window, now),
+            static (current, state) => Charge(current, state.cost, state.capacity, state.refillPerSec, state.window, state.now),
             Canceled,
             cancellationToken);
 
@@ -91,8 +91,8 @@ public sealed class TokenBucketRateLimiter : IRateLimitAlgorithm, IRateLimitHead
     }
 
     internal static (BucketState Next, RateLimitDecision Decision, bool Update) Charge(
-        BucketState? current, int cost, int capacity, double refillPerSecond, MonotonicTimestamp now) {
-        double tokens = AvailableTokens(current, capacity, refillPerSecond, now);
+        BucketState? current, int cost, int capacity, double refillPerSecond, TimeSpan window, MonotonicTimestamp now) {
+        double tokens = AvailableTokens(current, capacity, refillPerSecond, window, now, out var emptyReset);
 
         // Waiting cannot make a request larger than a full bucket fit.
         if(cost > capacity) {
@@ -100,7 +100,8 @@ public sealed class TokenBucketRateLimiter : IRateLimitAlgorithm, IRateLimitHead
         }
 
         if(tokens < cost) {
-            TimeSpan retryAfter = TimeSpan.FromSeconds((cost - tokens) / refillPerSecond);
+            TimeSpan retryAfter = cost == capacity && emptyReset is { } untilFull
+                ? untilFull : TimeSpan.FromSeconds((cost - tokens) / refillPerSecond);
             return (default, RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, retryAfter, (long)tokens), false);
         }
 
@@ -116,17 +117,29 @@ public sealed class TokenBucketRateLimiter : IRateLimitAlgorithm, IRateLimitHead
 
         BucketState? current = this._state.TryGetValue(key, out var snapshot) ? snapshot : null;
         MonotonicTimestamp now = this._timeProvider.GetMonotonicTimestamp();
-        double available = AvailableTokens(current, this._capacity, this._refillPerSecond, now);
+        double available = AvailableTokens(current, this._capacity, this._refillPerSecond, this._window, now, out var emptyReset);
+        if(emptyReset is { } untilFull)
+            return ValueTask.FromResult(RateLimitHeadroom.Of(this._capacity, (long)available, untilFull));
         double fractionToRefill = (this._capacity - available) / this._capacity;
         long ticks = long.CreateSaturating(Math.Ceiling(fractionToRefill * this._window.Ticks));
         return ValueTask.FromResult(RateLimitHeadroom.Of(this._capacity, (long)available, TimeSpan.FromTicks(ticks)));
     }
 
     private static double AvailableTokens(BucketState? current, int capacity, double refillPerSecond,
-        MonotonicTimestamp now) {
+        TimeSpan window, MonotonicTimestamp now, out TimeSpan? emptyReset) {
+        emptyReset = null;
         if(current is not { } existing) return capacity;
-        double elapsed = Math.Max(0, (now - existing.LastRefill).TotalSeconds);
-        return Math.Min(capacity, existing.Tokens + (elapsed * refillPerSecond));
+        TimeSpan elapsed = now - existing.LastRefill;
+        if(elapsed >= window) return capacity;
+        if(elapsed < TimeSpan.Zero) elapsed = TimeSpan.Zero;
+        double available = existing.Tokens + elapsed.TotalSeconds * refillPerSecond;
+        if(existing.Tokens == 0) {
+            emptyReset = window - elapsed;
+            // A long window may round window-minus-one-tick up to full in binary64.
+            // From empty we know that it cannot be full before the exact deadline.
+            if(available >= capacity) return Math.BitDecrement((double)capacity);
+        }
+        return Math.Min(capacity, available);
     }
 
     internal int RetainedEntryCount => this._state.Count;
