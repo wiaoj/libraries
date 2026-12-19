@@ -326,7 +326,9 @@ internal sealed class HttpResiliencePipelineBuilder : IHttpResiliencePipelineBui
                         }
 
                         if(budget is not null) {
-                            if(!await WaitAndAuthorizeRetryAsync(budget, delay, timeProvider, cancellationToken).ConfigureAwait(false)) {
+                            BudgetAdmission admission = await WaitAndAuthorizeRetryAsync(budget, delay, timeProvider, cancellationToken).ConfigureAwait(false);
+                            if(admission is not BudgetAdmission.Allowed) {
+                                HttpResilienceTracing.RecordBudgetSuppressed(activity, admission is BudgetAdmission.Error);
                                 HttpResilienceTracing.MarkHttpFailure(activity, current.StatusCode, retryCount);
                                 returnToCaller = true;
                                 return current;
@@ -379,7 +381,9 @@ internal sealed class HttpResiliencePipelineBuilder : IHttpResiliencePipelineBui
                     if(budget is null) {
                         await WaitForRetryAsync(delay, timeProvider, cancellationToken).ConfigureAwait(false);
                     } else {
-                        if(!await WaitAndAuthorizeRetryAsync(budget, delay, timeProvider, cancellationToken).ConfigureAwait(false)) {
+                        BudgetAdmission admission = await WaitAndAuthorizeRetryAsync(budget, delay, timeProvider, cancellationToken).ConfigureAwait(false);
+                        if(admission is not BudgetAdmission.Allowed) {
+                            HttpResilienceTracing.RecordBudgetSuppressed(activity, admission is BudgetAdmission.Error);
                             ExceptionDispatchInfo.Throw(caughtException);
                         }
 
@@ -405,7 +409,7 @@ internal sealed class HttpResiliencePipelineBuilder : IHttpResiliencePipelineBui
         }
     }
 
-    private static async ValueTask<bool> WaitAndAuthorizeRetryAsync(
+    private static async ValueTask<BudgetAdmission> WaitAndAuthorizeRetryAsync(
         IRetryBudget budget, TimeSpan delay, TimeProvider timeProvider, CancellationToken cancellationToken) {
         await WaitForRetryAsync(delay, timeProvider, cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
@@ -415,11 +419,17 @@ internal sealed class HttpResiliencePipelineBuilder : IHttpResiliencePipelineBui
         } catch(Exception error) when(error is not (OutOfMemoryException or AccessViolationException)) {
             // A write whose outcome is not confirmed cannot authorize an extra request.
             cancellationToken.ThrowIfCancellationRequested();
-            return false;
+            return BudgetAdmission.Error;
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        return admitted;
+        return admitted ? BudgetAdmission.Allowed : BudgetAdmission.NotAdmitted;
+    }
+
+    private enum BudgetAdmission {
+        Allowed,
+        NotAdmitted,
+        Error
     }
 
     private static bool RequiresBuffering(HttpContent? content) {
