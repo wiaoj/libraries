@@ -192,14 +192,13 @@ public sealed class KubernetesEndpointSliceSource : IServiceEndpointSource {
             JsonElement item = message.GetProperty("object");
             JsonElement metadata = item.GetProperty("metadata");
             string revision = SliceProtocol.Revision(metadata);
-            bool emptySlice = false;
+            bool emptySlice = item.TryGetProperty("endpoints", out JsonElement endpoints) &&
+                (endpoints.ValueKind == JsonValueKind.Null ||
+                    (endpoints.ValueKind == JsonValueKind.Array && endpoints.GetArrayLength() == 0));
             switch (kind) {
                 case "ADDED":
                 case "MODIFIED":
                     slices[SliceProtocol.Uid(metadata)] = SliceProtocol.ReadSlice(item, _options);
-                    emptySlice = item.TryGetProperty("endpoints", out JsonElement endpoints) &&
-                        (endpoints.ValueKind == JsonValueKind.Null ||
-                            (endpoints.ValueKind == JsonValueKind.Array && endpoints.GetArrayLength() == 0));
                     break;
                 case "DELETED":
                     slices.Remove(SliceProtocol.Uid(metadata));

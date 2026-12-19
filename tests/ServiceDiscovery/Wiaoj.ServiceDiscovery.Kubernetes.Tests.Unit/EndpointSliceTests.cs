@@ -295,15 +295,17 @@ public sealed class EndpointSliceTests {
         Assert.Equal("10.96.0.2", Assert.Single(snapshots.Current.Endpoints).Host);
     }
 
-    [Fact]
-    public async Task NullEndpointModificationRemovesOnlyItsSliceWithoutExtendingLease() {
+    [Theory]
+    [InlineData("MODIFIED")]
+    [InlineData("DELETED")]
+    public async Task NullEndpointChangeRemovesOnlyItsSliceWithoutExtendingLease(string eventType) {
         ManualClock clock = new();
         int calls = 0;
         object cleared = Slice("cleared", "10.96.0.3", zeroBackends: true, revision: "watch");
         var source = new KubernetesEndpointSliceSource(Options, clock, (_, _) => {
             if (++calls == 1)
                 return Task.FromResult(Reply(Page("list", "", Slice("ready", "10.96.0.2"), Slice("cleared", "10.96.0.3"))));
-            return Task.FromResult(Watch(new { type = "MODIFIED", @object = cleared }));
+            return Task.FromResult(Watch(new { type = eventType, @object = cleared }));
         });
         await using var snapshots = source.WatchAsync(Stop).GetAsyncEnumerator();
         Assert.True(await snapshots.MoveNextAsync());
