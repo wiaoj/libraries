@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Reflection;
 
 namespace Wiaoj.Webhooks.Publishing.Diagnostics;
 
@@ -14,7 +15,12 @@ internal static class WebhookPublishingActivitySource {
     /// <summary>
     /// The shared <see cref="ActivitySource"/> instance.
     /// </summary>
-    public static readonly ActivitySource Instance = new(Name, "1.0.0");
+    private static readonly string Version =
+        typeof(WebhookPublishingActivitySource).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+        ?? typeof(WebhookPublishingActivitySource).Assembly.GetName().Version?.ToString()
+        ?? "1.0.0";
+
+    public static readonly ActivitySource Instance = new(Name, Version);
 
     /// <summary>
     /// Starts a new activity representing an event publishing operation.
