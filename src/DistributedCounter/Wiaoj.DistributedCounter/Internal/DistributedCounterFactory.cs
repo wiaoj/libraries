@@ -102,7 +102,7 @@ internal sealed class DistributedCounterFactory : IDistributedCounterFactory, IB
             ICounterStorage storage = ResolveStorage(config);
 
             if(strategy == CounterStrategy.Immediate) {
-                return new ImmediateDistributedCounter(key, storage);
+                return new ImmediateDistributedCounter(key, storage) { RegistrationName = name };
             }
 
             BufferedDistributedCounter buffered = new(key, storage);

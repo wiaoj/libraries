@@ -135,6 +135,39 @@ public sealed class AtomicFixedWindowTierTests {
         Assert.Equal(1, (await store.GetAsync(buffered.Key, Ct)).Value);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WarmedPhysicalAliasCannotSubstituteAnotherRegistration(bool buffered) {
+        using var alternate = Provider(new FakeTimeProvider());
+        var alternateStore = alternate.GetRequiredService<ICounterStorage>();
+        using var provider = Provider(new FakeTimeProvider(), services => {
+            services.AddSingleton<ICounterKeyBuilder, PartialAliasingKeys>();
+            services.Configure<DistributedCounterOptions>(options => {
+                options.Registrations[User].StorageFactory = _ => alternateStore;
+                if(buffered) options.Registrations[User].Strategy = CounterStrategy.Buffered;
+            });
+        });
+        var limiter = provider.GetRequiredService<IRateLimiter>();
+        var store = provider.GetRequiredService<ICounterStorage>();
+        var factory = provider.GetRequiredService<IDistributedCounterFactory>();
+        var warmed = factory.Create(Tenant, Identity);
+        await warmed.SetAsync(1, CounterExpiry.From(Window * 2), Ct);
+        var earlier = factory.Create(Root, Identity);
+        await earlier.SetAsync(1, CounterExpiry.From(Window), Ct);
+        // Ordinary lookups preserve the cached handle; atomic preparation must verify its registration.
+        Assert.Same(warmed, factory.Create(User, Identity));
+        CounterKey[] keys = [earlier.Key, warmed.Key];
+        var before = await Read(store, keys);
+
+        await Assert.ThrowsAsync<NotSupportedException>(() => limiter.TryAcquireAtomicFixedWindowTiersAsync(
+            [Tiers[0], Tiers[2]], 1, Ct).AsTask());
+
+        Assert.Equal(before, await Read(store, keys));
+        Assert.Equal(0, (await alternateStore.GetAsync(warmed.Key, Ct)).Value);
+        Assert.Null(await alternateStore.GetTtlAsync(warmed.Key, Ct));
+    }
+
     [Fact]
     public async Task SynchronizedOppositeOrdersHaveOneWinnerAndNeverChargeTheLosingSibling() {
         ContentionClock clock = new(Ct);
@@ -217,6 +250,14 @@ public sealed class AtomicFixedWindowTierTests {
         public CounterKey Build<TKey>(string name, TKey key, DistributedCounterOptions options) => new("alias");
         public CounterKey Build<TTag>(string name, DistributedCounterOptions options) => new("alias");
         public CounterKey Build<TTag, TKey>(TKey key, DistributedCounterOptions options) => new("alias");
+    }
+
+    private sealed class PartialAliasingKeys : ICounterKeyBuilder {
+        public CounterKey Build(string name, DistributedCounterOptions options) => Key(name);
+        public CounterKey Build<TKey>(string name, TKey key, DistributedCounterOptions options) => Key(name);
+        public CounterKey Build<TTag>(string name, DistributedCounterOptions options) => Key(name);
+        public CounterKey Build<TTag, TKey>(TKey key, DistributedCounterOptions options) => Key(typeof(TTag).Name);
+        private static CounterKey Key(string name) => new(name is Tenant or User ? "shared-physical" : name);
     }
 
     private sealed class LostAcknowledgmentStorage(IAtomicCounterLimitStorage inner) : IAtomicCounterLimitStorage {

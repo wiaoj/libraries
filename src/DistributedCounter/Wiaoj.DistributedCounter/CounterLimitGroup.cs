@@ -50,6 +50,10 @@ public sealed class CounterLimitGroup {
                 throw new NotSupportedException("Atomic groups require immediate counters; buffered deltas cannot be included.");
             if(counter.Key.IsEmpty || !keys.Add(counter.Key))
                 throw new ArgumentException("Atomic groups require distinct, initialized physical keys.", nameof(targets));
+            // The legacy cache is shared by physical key. A warm alias must not lend
+            // its immediate strategy or provider to a different logical registration.
+            if(!string.Equals(counter.RegistrationName, target.Name, StringComparison.Ordinal))
+                throw new NotSupportedException("A resolved counter key already belongs to another registration.");
             if(counter.Storage is not IAtomicCounterLimitStorage candidate)
                 throw new NotSupportedException("The selected counter provider does not support atomic groups.");
             if(storage is not null && !ReferenceEquals(storage, candidate))
@@ -61,7 +65,8 @@ public sealed class CounterLimitGroup {
         return new CounterLimitGroup(storage!, updates);
     }
 
-    /// <summary>Submits this plan once. A provider exception is not a no-write rejection or a signal to replay.</summary>
+    /// <summary>Submits one group operation per call, without an internal retry.</summary>
+    /// <remarks>The plan may be reused for a new operation. A provider exception is not proof of no write.</remarks>
     /// <param name="resultDestination">One output slot per target, written in input order only on commit.</param>
     /// <param name="cancellationToken">Cancellation observed before the provider's commit boundary prevents a write.</param>
     /// <returns>The selected provider's known atomic group decision.</returns>
