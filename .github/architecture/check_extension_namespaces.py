@@ -80,7 +80,7 @@ def scan(root: Path) -> tuple[list[Violation], list[str]]:
                 unresolved.append(f'{path}: cannot resolve receiver {receiver}')
                 continue
             if expected != declared:
-                violations.append((str(path.relative_to(root)), receiver, declared, expected))
+                violations.append((path.relative_to(root).as_posix(), receiver, declared, expected))
     return violations, unresolved
 
 
