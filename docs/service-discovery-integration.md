@@ -14,6 +14,10 @@ policy, perform retries on application requests, or identify a worker incarnatio
    reconciliation, and only eligible IP endpoints. Vendor configuration and credentials remain
    in this adapter.
 
+3. **Configured endpoints** for development, a host with explicitly configured addresses, or
+   a Compose network, with validated named startup options. The source does not discover
+   health or container topology; its explicit endpoint inventory is restarted to change it.
+
 The eventual [LoadBalancing adapter (#642)](https://github.com/wiaoj/libraries/issues/642)
 is not part of this integration. Do not put selection, capacity or retry decisions into either
 package to make the two layers easier to merge.
@@ -27,4 +31,4 @@ Verify that known-empty, unknown, and expired membership are distinct, a withdra
 subscription cannot leave stale routes active, and a scoped service account cannot list
 after the fixture's RoleBinding is revoked. Report what was exercised in that fixture
 separately from production and dual-stack reachability. Package publication is a separate
-decision; neither project should enter the release train through this integration.
+decision; none of these packages should enter the release train through this integration.

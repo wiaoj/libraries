@@ -47,5 +47,6 @@ src/experiments/Sketches/HyperLogLog/Wiaoj.Sketches.HyperLogLog.Verifier.csproj
 src/experiments/Sketches/Wiaoj.Sketches.csproj
 
 # Service discovery is under development; do not include it in the release train.
+src/ServiceDiscovery/Wiaoj.ServiceDiscovery.Configuration/Wiaoj.ServiceDiscovery.Configuration.csproj
 src/ServiceDiscovery/Wiaoj.ServiceDiscovery/Wiaoj.ServiceDiscovery.csproj
 src/ServiceDiscovery/Wiaoj.ServiceDiscovery.Kubernetes/Wiaoj.ServiceDiscovery.Kubernetes.csproj
