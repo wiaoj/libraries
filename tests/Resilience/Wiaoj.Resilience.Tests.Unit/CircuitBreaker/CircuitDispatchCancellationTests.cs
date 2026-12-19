@@ -73,7 +73,9 @@ public sealed class CircuitDispatchCancellationTests {
         } finally {
             finish.TrySetResult();
             try {
-                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => execution.WaitAsync(TimeSpan.FromSeconds(5)));
+                // A fresh bounded drain is intentional: the test/caller may already have cancelled.
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                    execution.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken.None));
             } catch(Exception cleanup) when(primary is not null) {
                 primary.Data["CircuitDispatchCleanup"] = cleanup;
             }
