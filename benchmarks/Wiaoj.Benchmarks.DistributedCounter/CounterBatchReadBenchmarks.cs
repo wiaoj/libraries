@@ -49,8 +49,11 @@ public class CounterBatchReadBenchmarks {
         }
     }
 
-    [Benchmark]
+    [Benchmark(Baseline = true)]
     public ValueTask<CounterValueCollection> GetValues() => this._service.GetValuesAsync(this._names, CancellationToken.None);
+
+    [Benchmark]
+    public ValueTask<CounterAggregate> GetAggregate() => this._service.GetAggregateAsync(this._names, CancellationToken.None);
 
     [GlobalCleanup]
     public void Cleanup() => this._provider.Dispose();
