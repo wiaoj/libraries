@@ -7,7 +7,6 @@ using Microsoft.Extensions.Options;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Wiaoj.Ddd.DomainEvents;
-using Wiaoj.Ddd.EntityFrameworkCore.Internal.Loggers;
 using Wiaoj.Ddd.EntityFrameworkCore.Outbox;
 using Wiaoj.Ddd;
 using Wiaoj.Serialization;

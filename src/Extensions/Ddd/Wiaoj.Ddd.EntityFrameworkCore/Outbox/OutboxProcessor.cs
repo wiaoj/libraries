@@ -7,7 +7,6 @@ using System.Diagnostics;
 using Wiaoj.Ddd.DomainEvents;
 using Wiaoj.Ddd.EntityFrameworkCore.Internal;
 using Wiaoj.Ddd.EntityFrameworkCore.Internal.Claim;
-using Wiaoj.Ddd.EntityFrameworkCore.Internal.Loggers;
 using Wiaoj.Ddd;
 using Wiaoj.Serialization;
 
