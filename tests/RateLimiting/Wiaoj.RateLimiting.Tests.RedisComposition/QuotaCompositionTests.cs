@@ -6,6 +6,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using StackExchange.Redis;
+using Wiaoj.RateLimiting.StackExchangeRedis;
 using Testcontainers.Redis;
 using Wiaoj.DistributedCounter;
 using Wiaoj.DistributedCounter.StackExchangeRedis;
@@ -348,6 +349,108 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
         await using var second = await ConnectionMultiplexer.ConnectAsync(redis.GetConnectionString()).WaitAsync(ct);
         await RedisBucketProviderProof.VerifyAsync(first.GetDatabase(), second.GetDatabase(), NewFixtureKey(), ct);
     }
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RedisBucketConfirmedDebitWithoutAcknowledgementIsNotRetried(bool cancelAfterDispatch) {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromMinutes(1));
+        CancellationToken ct = deadline.Token;
+        await using var redis = CreateRedis();
+        await redis.StartAsync(ct);
+        await using var observer = await ConnectionMultiplexer.ConnectAsync(redis.GetConnectionString()).WaitAsync(ct);
+        IDatabase state = observer.GetDatabase();
+        await using RedisTestRelay relay = new(new IPEndPoint(IPAddress.Loopback, redis.GetMappedPublicPort(6379)));
+        ConfigurationOptions settings = new() {
+            AsyncTimeout = 20_000,
+            BacklogPolicy = BacklogPolicy.FailFast,
+            ReconnectRetryPolicy = new LinearRetry(100),
+            ConnectRetry = 0
+        };
+        settings.EndPoints.Add(IPAddress.Loopback, relay.Port);
+        await using var sender = await ConnectionMultiplexer.ConnectAsync(settings).WaitAsync(ct);
+        await sender.GetDatabase().PingAsync().WaitAsync(ct);
+
+        const string policyName = "loss-confirmation";
+        const string partition = "fixture-resource";
+        string scope = NewFixtureKey();
+        RedisKey key = RedisTokenBucketKey.Create(scope, policyName, partition);
+        using ServiceProvider host = RedisBucketHost(sender, scope, policyName);
+        var limiter = host.GetRequiredService<IRateLimiter>();
+        using CancellationTokenSource alreadyCanceled = new();
+        alreadyCanceled.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            limiter.TryAcquireAsync(policyName, partition, 1, alreadyCanceled.Token).AsTask());
+        Assert.True((await state.StringGetAsync(key).WaitAsync(ct)).IsNull);
+
+        relay.SuppressReplies();
+        using var sendToken = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        Task<RateLimitDecision> ambiguous = limiter.TryAcquireAsync(policyName, partition, 1, sendToken.Token).AsTask();
+        RedisValue committed;
+        DateTime? expires;
+        try {
+            using var witnessDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            witnessDeadline.CancelAfter(TimeSpan.FromSeconds(10));
+            while((committed = await state.StringGetAsync(key).WaitAsync(witnessDeadline.Token)).IsNull)
+                await Task.Delay(TimeSpan.FromMilliseconds(20), witnessDeadline.Token);
+            expires = await state.KeyExpireTimeAsync(key).WaitAsync(witnessDeadline.Token);
+            Assert.StartsWith("v1:4:86400000:259200000:", committed.ToString());
+            Assert.NotNull(expires);
+            Assert.False(ambiguous.IsCompleted, "The independent observer must confirm the commit before the sender returns.");
+            if(cancelAfterDispatch) {
+                sendToken.Cancel();
+                AssertUnconfirmed(await ambiguous.WaitAsync(ct));
+            }
+        }
+        finally { relay.Partition(); }
+
+        AssertUnconfirmed(await ambiguous.WaitAsync(ct));
+        relay.Restore();
+        using(var reconnect = CancellationTokenSource.CreateLinkedTokenSource(ct)) {
+            reconnect.CancelAfter(TimeSpan.FromSeconds(10));
+            while(true) {
+                try { await sender.GetDatabase().PingAsync().WaitAsync(reconnect.Token); break; }
+                catch(RedisException) { await Task.Delay(TimeSpan.FromMilliseconds(20), reconnect.Token); }
+            }
+        }
+
+        // Confirm the same client can submit a distinct new debit, without replaying the old one.
+        Assert.True((await limiter.TryAcquireAsync(policyName, "another-resource", 1, ct)).IsAllowed);
+        Assert.Equal(committed, await state.StringGetAsync(key).WaitAsync(ct));
+        Assert.Equal(expires, await state.KeyExpireTimeAsync(key).WaitAsync(ct));
+
+        static void AssertUnconfirmed(RateLimitDecision decision) {
+            Assert.False(decision.IsAllowed);
+            Assert.Equal(RateLimitRejectionReason.StoreUnavailable, decision.RejectionReason);
+            Assert.Null(decision.RetryAfter);
+            Assert.Null(decision.Remaining);
+        }
+    }
+
+    [Fact]
+    public void RedisBucketRejectsDecoratorsBeforeResolvingOrUsingRedis() {
+        foreach(bool configureFirst in new[] { false, true }) {
+            ServiceCollection services = new();
+            // No multiplexer exists, so a factory invocation would fail for a different reason.
+            services.AddWiaojRateLimiting(rate => rate.AddPolicy("fixture", policy => {
+                if(configureFirst) policy.WithFailOpen();
+                policy.UseStackExchangeRedisTokenBucket("fixture", 4, CounterParityScenario.RedisBucketPeriod);
+                if(!configureFirst) policy.WithFailOpen();
+            }));
+            using var provider = services.BuildServiceProvider();
+            var error = Assert.Throws<InvalidOperationException>(() => provider.GetRequiredService<IRateLimiter>());
+            Assert.Contains("does not support decorators", error.Message, StringComparison.Ordinal);
+        }
+    }
+
+    private static ServiceProvider RedisBucketHost(IConnectionMultiplexer connection, string scope, string policy) {
+        ServiceCollection services = new();
+        services.AddSingleton(connection);
+        services.AddWiaojRateLimiting(rate => rate.AddPolicy(policy,
+            builder => builder.UseStackExchangeRedisTokenBucket(scope, 4, CounterParityScenario.RedisBucketPeriod)));
+        return services.BuildServiceProvider();
+    }
+
     private static RedisContainer CreateRedis() => new RedisBuilder("redis:7.4-alpine")
             .WithDockerEndpoint(new Uri("unix:///var/run/docker.sock"))
             .WithCreateParameterModifier(settings => {
@@ -534,6 +637,7 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
             hasAbsoluteExpiry: true);
         output.WriteLine("Redis parity: 50 fixed-window and 50 GCRA races, with exact stored values and unchanged absolute expiry.");
         await VerifyBurstRefillBaselineAsync(command => Send(left, command), command => Send(right, command));
+        await VerifyRedisAdapterBurstAsync();
         await CounterParityScenario.VerifyTypedAsync((tenant, command) => Send(left, command, tenant),
             (tenant, command) => Send(right, command, tenant));
         output.WriteLine("Redis two-process typed parity: root time budget, nested tenant/user, independent region sibling and host-local permits.");
@@ -579,6 +683,37 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
             }
         }
         output.WriteLine("Redis recovery: the original two host processes rejected all three policies while the same Redis container was stopped, reconnected, and observed exact quota values after recovery.");
+
+        async Task VerifyRedisAdapterBurstAsync() {
+            await using ConnectionMultiplexer observer = await ConnectionMultiplexer.ConnectAsync(redis.GetConnectionString()).WaitAsync(ct);
+            IDatabase db = observer.GetDatabase();
+            const string key = "adapter-shared-burst";
+            CounterParityScenario.Command burst = new(CounterParityScenario.Algorithm.Gcra,
+                CounterParityScenario.Operation.Acquire, key, CounterParityScenario.Limit, RedisBucket: true);
+            RedisKey redisKey = RedisTokenBucketKey.Create(control, CounterParityScenario.RedisBucket, $"alpha:{key}");
+            Assert.Equal(RateLimitRejectionReason.CostExceedsCapacity,
+                (await Send(left, burst with { Cost = burst.Cost + 1 })).Reason);
+            Assert.True((await db.StringGetAsync(redisKey).WaitAsync(ct)).IsNull);
+
+            TaskCompletionSource start = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            Task<CounterParityScenario.Observation> a = AcquireAsync(left), b = AcquireAsync(right);
+            start.SetResult();
+            var results = await Task.WhenAll(a, b);
+            Assert.Single(results, result => result.Allowed == true);
+            Assert.Single(results, result => result.Reason == RateLimitRejectionReason.QuotaExceeded);
+            RedisValue spent = await db.StringGetAsync(redisKey).WaitAsync(ct);
+            DateTime? deadline = await db.KeyExpireTimeAsync(redisKey).WaitAsync(ct);
+            Assert.StartsWith("v1:4:86400000:0:", spent.ToString());
+            Assert.NotNull(deadline);
+            Assert.Equal(RateLimitRejectionReason.QuotaExceeded, (await Send(right, burst)).Reason);
+            Assert.Equal(spent, await db.StringGetAsync(redisKey).WaitAsync(ct));
+            Assert.Equal(deadline, await db.KeyExpireTimeAsync(redisKey).WaitAsync(ct));
+
+            async Task<CounterParityScenario.Observation> AcquireAsync(HttpClient client) {
+                await start.Task;
+                return await Send(client, burst);
+            }
+        }
 
         async Task WaitUntilConnected(HttpClient client, CancellationToken token) {
             while(true) {

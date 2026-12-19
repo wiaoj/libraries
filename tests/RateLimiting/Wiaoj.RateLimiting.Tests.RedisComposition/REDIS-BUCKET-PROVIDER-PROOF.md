@@ -26,19 +26,25 @@ bucket is full again. Logical-time tests use a separate test-only script
 prefix; the provider-clock race accepts no time argument. The logical-time
 tests do not advance Redis expiry.
 
-## Before any runtime API
+## Runtime seam and acceptance
 
 The scalar DistributedCounter CAS can commit a replacement, but does not
 sample provider time or perform the read/refill/spend in one operation.
 Grouped counter limits under #571/#582 also do not expose this operation.
-A narrow provider capability must own routing, clock and commit outcome.
-Unsupported providers must be rejected explicitly; no silent local fallback.
-Keep command bounds and policy key ownership in the provider seam, not in
-an application-supplied script or clock.
+The optional rate-owned StackExchange.Redis adapter now uses the same
+transition with provider TIME, never the logical-clock test prefix.
+No generic counter API is involved; the host owns the multiplexer.
 
 Cancellation before dispatch can mean no spend. A timeout or cancellation
-after dispatch cannot prove the spend was not committed. Treat it as
-indeterminate, do not retry or debit locally, and do not fabricate retry
-advice. The proof intentionally does not test dropped acknowledgements or
-claim to transfer those guarantees from prior counter fixtures. Both fault
-coverage and a stable provider capability are necessary before exposing an API.
+after dispatch cannot prove the spend was not committed. The adapter reports
+StoreUnavailable without retry advice. It neither reissues the command nor
+substitutes a local debit. The policy builder rejects decorators so a guard
+cannot admit a request while the physical debit is unresolved.
+
+The adapter acceptance gates the two HTTP processes against a shared burst.
+Separately, the test-only relay suppresses the writer's reply while an
+observer on a direct connection confirms the commit. Tests then cut the
+socket or cancel the waiter, reconnect, confirm a distinct later debit, and
+verify the first debit and deadline are unchanged. This is evidence of one
+adapter invocation across those controlled cases, not exactly-once delivery,
+durability, resharding, or cluster failover behavior.
