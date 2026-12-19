@@ -316,7 +316,7 @@ concurrent acquire may spend it at once.
 
 ### OpenTelemetry Tracing (`Wiaoj.RateLimiting`):
 
-`IRateLimiter.TryAcquireAsync` emits a `rate_limit.acquire` span tagged with `rate_limit.policy`, `rate_limit.key`, `rate_limit.cost`, `rate_limit.decision`, `rate_limit.remaining`, and `rate_limit.rejection_reason` on denial. The `rate_limit.retry_after_ms` tag is optional. Denied decision metrics also carry the bounded rejection reason.
+`IRateLimiter.TryAcquireAsync` emits a `rate_limit.acquire` span tagged with `rate_limit.policy`, `rate_limit.cost`, `rate_limit.decision`, `rate_limit.remaining`, and `rate_limit.rejection_reason` on denial. The `rate_limit.retry_after_ms` tag is optional. Denied decision metrics also carry the bounded rejection reason. Partition identities are not emitted in the built-in traces or logs. Fail-open logs report the event rather than the provider exception text, which may contain storage keys.
 
 A denial is deliberately **not** an `Error` status: exceeding a quota is the limiter working as designed and is returned as a value rather than thrown, so the operation did not fail.
 

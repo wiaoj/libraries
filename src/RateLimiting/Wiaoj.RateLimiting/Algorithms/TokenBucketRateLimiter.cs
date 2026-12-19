@@ -117,7 +117,7 @@ public sealed class TokenBucketRateLimiter : IRateLimitAlgorithm, IRateLimitHead
             Canceled,
             cancellationToken);
 
-        RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, decision);
+        RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, cost, decision);
         return ValueTask.FromResult(decision);
     }
 

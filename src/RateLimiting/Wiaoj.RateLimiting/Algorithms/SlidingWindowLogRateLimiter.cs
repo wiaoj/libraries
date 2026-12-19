@@ -109,7 +109,7 @@ public sealed class SlidingWindowLogRateLimiter : IRateLimitAlgorithm, IRateLimi
 
         if(cost > this._limit) {
             RateLimitDecision oversized = RateLimitDecision.Denied(RateLimitRejectionReason.CostExceedsCapacity);
-            this.RecordDecision(key, cost, oversized);
+            this.RecordDecision(cost, oversized);
             return ValueTask.FromResult(oversized);
         }
 
@@ -123,7 +123,7 @@ public sealed class SlidingWindowLogRateLimiter : IRateLimitAlgorithm, IRateLimi
                     cancellationToken.ThrowIfCancellationRequested();
                     RateLimitDecision saturated = RateLimitDecision.Denied(RateLimitRejectionReason.PartitionLimitReached);
                     RateLimitingMetrics.RecordPartitions(capacity.PolicyName, removed: 0, saturated: true);
-                    this.RecordDecision(key, cost, saturated);
+                    this.RecordDecision(cost, saturated);
                     return ValueTask.FromResult(saturated);
                 }
                 log = tracked;
@@ -146,13 +146,13 @@ public sealed class SlidingWindowLogRateLimiter : IRateLimitAlgorithm, IRateLimi
             }
 
             RateLimitDecision deniedDecision = RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, retryAfter, remaining: 0);
-            this.RecordDecision(key, cost, deniedDecision);
+            this.RecordDecision(cost, deniedDecision);
             return ValueTask.FromResult(deniedDecision);
         }
 
         long remaining = Math.Max(0, this._limit - totalCost);
         RateLimitDecision allowedDecision = RateLimitDecision.Allowed(remaining);
-        this.RecordDecision(key, cost, allowedDecision);
+        this.RecordDecision(cost, allowedDecision);
         return ValueTask.FromResult(allowedDecision);
     }
 
@@ -189,11 +189,11 @@ public sealed class SlidingWindowLogRateLimiter : IRateLimitAlgorithm, IRateLimi
         this._maintenance.Reset(this._state);
     }
 
-    private void RecordDecision(string key, int cost, RateLimitDecision decision) {
+    private void RecordDecision(int cost, RateLimitDecision decision) {
         if(this._keyCapacity is { } capacity)
             RateLimitingMetrics.RecordDecision(capacity.PolicyName, AlgorithmName, decision, cost);
         else
-            RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, decision);
+            RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, cost, decision);
     }
 
     private sealed class KeyCapacity(int maximum, string policyName) {
