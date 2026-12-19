@@ -1,4 +1,4 @@
-﻿using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Wiaoj.DistributedCounter;
 using Wiaoj.Preconditions;
@@ -11,7 +11,7 @@ namespace Wiaoj.RateLimiting;
 /// A Generic Cell Rate Algorithm (GCRA) <see cref="IRateLimitAlgorithm"/> implemented on top of
 /// <see cref="IDistributedCounterFactory"/> using optimistic concurrency (Compare-And-Swap).
 /// </summary>
-public sealed class GcraRateLimiter : IStoreBackedRateLimitAlgorithm {
+public sealed class GcraRateLimiter : IStoreBackedRateLimitAlgorithm, IRateLimitHeadroom {
     private const string AlgorithmName = "Gcra";
     private readonly IDistributedCounterFactory _counterFactory;
     private readonly string _policyName;
@@ -173,5 +173,20 @@ public sealed class GcraRateLimiter : IStoreBackedRateLimitAlgorithm {
         }
 
         return RateLimitDecision.Denied(RateLimitRejectionReason.AcquisitionCanceled);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>Reads the stored theoretical arrival time without mutating it.</remarks>
+    public async ValueTask<RateLimitHeadroom> PeekAsync(string key, CancellationToken cancellationToken = default) {
+        Preca.ThrowIfNullOrEmpty(key);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        IDistributedCounter counter = this._counterFactory.Create(this._policyName, key);
+        CounterValue current = await counter.GetValueAsync(cancellationToken).ConfigureAwait(false);
+        DateTimeOffset now = this._timeProvider.GetUtcNow();
+        DateTimeOffset tat = new(current.Value, TimeSpan.Zero);
+        long remaining = GcraMath.ComputeRemaining(tat, now, this._burstToleranceTicks, this._emissionIntervalTicks);
+        long untilFull = Math.Max(0, tat.UtcTicks - now.UtcTicks);
+        return RateLimitHeadroom.Of(this._limit, remaining, TimeSpan.FromTicks(untilFull));
     }
 }
