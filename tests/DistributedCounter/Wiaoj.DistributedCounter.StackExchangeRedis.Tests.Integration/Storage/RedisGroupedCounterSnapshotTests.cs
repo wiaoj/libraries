@@ -30,7 +30,13 @@ public sealed class RedisGroupedCounterSnapshotTests {
         await VerifyOrderExpiryAndNoMutationAsync(storage, db, ct);
         await VerifyRouteRejectionBeforeDispatchAsync(connectionString, ct);
         await VerifyTornControlAndConservationAsync(storage, otherStorage, ct);
-        IServer server = connection.GetServer(connection.GetEndPoints()[0]);
+        // INFO commandstats requires StackExchange.Redis AllowAdmin. Scope it to an
+        // independent observer connected only to this disposable container, never
+        // to either adapter client or the reply-suppressed connection.
+        ConfigurationOptions observerOptions = ConfigurationOptions.Parse(connectionString);
+        observerOptions.AllowAdmin = true;
+        await using ConnectionMultiplexer commandCounter = await ConnectionMultiplexer.ConnectAsync(observerOptions).WaitAsync(ct);
+        IServer server = commandCounter.GetServer(commandCounter.GetEndPoints()[0]);
         await VerifyDispatchedCancellationAsync(storage, db, server, connectionString, ct);
     }
 
