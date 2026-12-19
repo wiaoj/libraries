@@ -236,7 +236,7 @@ Ideal for stateless containers, serverless functions, or multi-tenant architectu
 using Wiaoj.BloomFilter.StackExchangeRedis;
 builder.Services.AddBloomFilter(bf => {
     // Shared Redis connection
-    bf.UseRedis("localhost:6379");
+    bf.UseRedisConnection("localhost:6379");
 
     // Live remote filter in Redis
     bf.AddDistributedFilter<TransactionTag>(
@@ -282,7 +282,7 @@ Ideal for ultra-high-throughput APIs (e.g. rate-limiters, WAF, bot protection):
 ```csharp
 using Wiaoj.BloomFilter.StackExchangeRedis;
 builder.Services.AddBloomFilter(bf => {
-    bf.UseRedis("localhost:6379");
+    bf.UseRedisConnection("localhost:6379");
 
     // Hybrid filter
     bf.AddSynchronizedFilter<BlacklistTag>(
