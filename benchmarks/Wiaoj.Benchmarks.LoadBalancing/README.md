@@ -8,7 +8,7 @@ dotnet run --project benchmarks/Wiaoj.Benchmarks.LoadBalancing -c Release -p:Gen
 
 Each case uses 8 weighted endpoints, one worker, RoundRobin and 256 successful
 acquire/dispose operations per invocation. The unconfigured case is the
-same-process baseline. The two comparison cases set an endpoint default, or
+same-revision baseline. Capacity accounting is local to the application process; the comparison does not require benchmark jobs to share a process. The two comparison cases set an endpoint default, or
 that default plus a pool ceiling. Every lease settles before the next
 acquisition; this is not a saturation or contention stress test. No HTTP
 client, readiness probe or external capacity provider participates.
