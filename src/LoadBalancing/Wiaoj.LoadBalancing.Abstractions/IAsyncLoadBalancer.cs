@@ -9,7 +9,7 @@ public interface IAsyncLoadBalancer<TEndpoint> {
     /// Cancellation propagates separately. A caller owns and must release a returned lease even if the token
     /// has been canceled. Request quota and circuit decisions do not belong to this contract.
     /// </remarks>
-    ValueTask<LoadBalancingAdmissionResult<TEndpoint>> AcquireAsync(
+    ValueTask<EndpointLeaseResult<TEndpoint>> AcquireAsync(
         LoadBalancingContext context, LoadBalancingAttemptId attemptId, CancellationToken cancellationToken = default);
 }
 
@@ -20,7 +20,7 @@ public interface IAsyncLoadBalancerLease<out TEndpoint> : IAsyncDisposable {
 }
 
 /// <summary>The possible reasons an endpoint lease was not granted.</summary>
-public enum LoadBalancingAdmissionRejectionReason {
+public enum EndpointLeaseRejectionReason {
     Unavailable,
     Busy,
     NoEligibleEndpoint
@@ -28,22 +28,22 @@ public enum LoadBalancingAdmissionRejectionReason {
 
 /// <summary>A C# union containing an owned endpoint lease or a refusal reason.</summary>
 /// <remarks>The default value is not a decision. A selector must return one of the two cases.</remarks>
-public readonly union LoadBalancingAdmissionResult<TEndpoint>(
-    LoadBalancingAdmissionGranted<TEndpoint>, LoadBalancingAdmissionRejected) {
+public readonly union EndpointLeaseResult<TEndpoint>(
+    EndpointLeaseGranted<TEndpoint>, EndpointLeaseRejected) {
     /// <summary>The admission authority or the selected registration was unavailable.</summary>
-    public static LoadBalancingAdmissionRejected Unavailable { get; } = new(LoadBalancingAdmissionRejectionReason.Unavailable);
+    public static EndpointLeaseRejected Unavailable { get; } = new(EndpointLeaseRejectionReason.Unavailable);
 
     /// <summary>No capacity became available for this operation.</summary>
-    public static LoadBalancingAdmissionRejected Busy { get; } = new(LoadBalancingAdmissionRejectionReason.Busy);
+    public static EndpointLeaseRejected Busy { get; } = new(EndpointLeaseRejectionReason.Busy);
 
     /// <summary>There was no eligible endpoint.</summary>
-    public static LoadBalancingAdmissionRejected NoEligibleEndpoint { get; } = new(LoadBalancingAdmissionRejectionReason.NoEligibleEndpoint);
+    public static EndpointLeaseRejected NoEligibleEndpoint { get; } = new(EndpointLeaseRejectionReason.NoEligibleEndpoint);
 }
 
 /// <summary>Transfers ownership of the non-null lease to the receiver.</summary>
-public sealed class LoadBalancingAdmissionGranted<TEndpoint> {
+public sealed class EndpointLeaseGranted<TEndpoint> {
     /// <summary>Creates a grant carrying the lease its receiver must release.</summary>
-    public LoadBalancingAdmissionGranted(IAsyncLoadBalancerLease<TEndpoint> lease) {
+    public EndpointLeaseGranted(IAsyncLoadBalancerLease<TEndpoint> lease) {
         Preca.ThrowIfNull(lease);
         Lease = lease;
     }
@@ -53,14 +53,14 @@ public sealed class LoadBalancingAdmissionGranted<TEndpoint> {
 }
 
 /// <summary>Refuses admission without transferring ownership of any lease.</summary>
-public sealed class LoadBalancingAdmissionRejected {
+public sealed class EndpointLeaseRejected {
     /// <summary>Creates a refusal with a known rejection reason.</summary>
-    public LoadBalancingAdmissionRejected(LoadBalancingAdmissionRejectionReason reason) {
-        Reason = reason is LoadBalancingAdmissionRejectionReason.Unavailable or
-            LoadBalancingAdmissionRejectionReason.Busy or LoadBalancingAdmissionRejectionReason.NoEligibleEndpoint
+    public EndpointLeaseRejected(EndpointLeaseRejectionReason reason) {
+        Reason = reason is EndpointLeaseRejectionReason.Unavailable or
+            EndpointLeaseRejectionReason.Busy or EndpointLeaseRejectionReason.NoEligibleEndpoint
             ? reason : throw new ArgumentOutOfRangeException(nameof(reason));
     }
 
     /// <summary>The reason admission did not succeed.</summary>
-    public LoadBalancingAdmissionRejectionReason Reason { get; }
+    public EndpointLeaseRejectionReason Reason { get; }
 }

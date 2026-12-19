@@ -31,12 +31,12 @@ public sealed class AsyncLoadBalancer<TEndpoint> : IAsyncLoadBalancer<TEndpoint>
         _options = options ?? LoadBalancerOptions<TEndpoint>.Default;
     }
 
-    public async ValueTask<LoadBalancingAdmissionResult<TEndpoint>> AcquireAsync(
+    public async ValueTask<EndpointLeaseResult<TEndpoint>> AcquireAsync(
         LoadBalancingContext context, LoadBalancingAttemptId attemptId, CancellationToken cancellationToken = default) {
         Preca.ThrowIfNull(attemptId);
         cancellationToken.ThrowIfCancellationRequested();
         var snapshot = _pool.Endpoints;
-        var ticket = new PendingCapacityAdmission<TEndpoint>();
+        var ticket = new ProvisionalEndpointLeaseTicket<TEndpoint>();
         HashSet<EndpointId>? providerDenied = null;
         for(int remaining = snapshot.Count; remaining > 0; remaining--) {
             cancellationToken.ThrowIfCancellationRequested();
@@ -44,11 +44,11 @@ public sealed class AsyncLoadBalancer<TEndpoint> : IAsyncLoadBalancer<TEndpoint>
                 snapshot, providerDenied, ticket)) {
                 cancellationToken.ThrowIfCancellationRequested();
                 if(decision.Reason == LoadBalancingDecisionReason.SelectionBecameUnavailable)
-                    return LoadBalancingAdmissionResult<TEndpoint>.Unavailable;
+                    return EndpointLeaseResult<TEndpoint>.Unavailable;
                 return providerDenied is not null || decision.Saturated > 0 ||
                     decision.Reason == LoadBalancingDecisionReason.PoolSaturated
-                    ? LoadBalancingAdmissionResult<TEndpoint>.Busy
-                    : LoadBalancingAdmissionResult<TEndpoint>.NoEligibleEndpoint;
+                    ? EndpointLeaseResult<TEndpoint>.Busy
+                    : EndpointLeaseResult<TEndpoint>.NoEligibleEndpoint;
             }
 
             IAsyncDisposable? external = null;
@@ -59,11 +59,11 @@ public sealed class AsyncLoadBalancer<TEndpoint> : IAsyncLoadBalancer<TEndpoint>
                 external = outcome.Reservation;
                 cancellationToken.ThrowIfCancellationRequested();
                 if(external is not null) {
-                    bool current = _pool.IsPendingAdmissionCurrent(ticket);
+                    bool current = _pool.IsProvisionalLeaseCurrent(ticket);
                     cancellationToken.ThrowIfCancellationRequested();
                     if(!current)
-                        return LoadBalancingAdmissionResult<TEndpoint>.Unavailable;
-                    var granted = new LoadBalancingAdmissionGranted<TEndpoint>(new JointCapacityLease<TEndpoint>(local, external));
+                        return EndpointLeaseResult<TEndpoint>.Unavailable;
+                    var granted = new EndpointLeaseGranted<TEndpoint>(new JointCapacityLease<TEndpoint>(local, external));
                     // Ownership of both leases is transferred as one handoff.
                     local = null;
                     external = null;
@@ -71,9 +71,9 @@ public sealed class AsyncLoadBalancer<TEndpoint> : IAsyncLoadBalancer<TEndpoint>
                 }
 
                 if(outcome.Status != LoadBalancingCapacityStatus.Busy)
-                    return LoadBalancingAdmissionResult<TEndpoint>.Unavailable;
+                    return EndpointLeaseResult<TEndpoint>.Unavailable;
                 if(outcome.BusyScope != LoadBalancingCapacityBusyScope.Endpoint)
-                    return LoadBalancingAdmissionResult<TEndpoint>.Busy;
+                    return EndpointLeaseResult<TEndpoint>.Busy;
                 (providerDenied ??= []).Add(local.EndpointId);
             } finally {
                 if(local is not null)
@@ -82,8 +82,8 @@ public sealed class AsyncLoadBalancer<TEndpoint> : IAsyncLoadBalancer<TEndpoint>
         }
         cancellationToken.ThrowIfCancellationRequested();
         return providerDenied is not null
-            ? LoadBalancingAdmissionResult<TEndpoint>.Busy
-            : LoadBalancingAdmissionResult<TEndpoint>.NoEligibleEndpoint;
+            ? EndpointLeaseResult<TEndpoint>.Busy
+            : EndpointLeaseResult<TEndpoint>.NoEligibleEndpoint;
     }
 
     private async ValueTask ReleaseUntransferredAsync(ILoadBalancerLease<TEndpoint> local, IAsyncDisposable? external) {

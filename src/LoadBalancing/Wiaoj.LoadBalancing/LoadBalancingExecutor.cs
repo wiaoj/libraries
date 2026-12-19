@@ -77,13 +77,13 @@ public sealed class LoadBalancingExecutor<TEndpoint> {
         budget.ThrowIfStopped();
         var admission = await _loadBalancer.AcquireAsync(context, attemptId, budget.WorkToken).ConfigureAwait(false);
         return admission switch {
-            LoadBalancingAdmissionRejected rejected => Denied(rejected),
-            LoadBalancingAdmissionGranted<TEndpoint> granted =>
+            EndpointLeaseRejected rejected => Denied(rejected),
+            EndpointLeaseGranted<TEndpoint> granted =>
                 await RunGrantedAsync(granted.Lease, operation, cleanupAbandonedResult, budget).ConfigureAwait(false),
             null => throw new InvalidOperationException("The selector did not return an admission decision."),
         };
 
-        LoadBalancingExecutionResult<TResult> Denied(LoadBalancingAdmissionRejected rejected) {
+        LoadBalancingExecutionResult<TResult> Denied(EndpointLeaseRejected rejected) {
             budget.ThrowIfStopped();
             return LoadBalancingExecutionResult<TResult>.Denied(rejected.Reason);
         }

@@ -54,24 +54,24 @@ public sealed class CapacityContractTests {
         Assert.True(capacity.TryGetReservation(out var reservation));
         Assert.Same(owner, reservation);
 
-        LoadBalancingAdmissionResult<string> admission = new LoadBalancingAdmissionGranted<string>(owner);
-        var lease = Assert.IsType<LoadBalancingAdmissionGranted<string>>(admission.Value).Lease;
+        EndpointLeaseResult<string> admission = new EndpointLeaseGranted<string>(owner);
+        var lease = Assert.IsType<EndpointLeaseGranted<string>>(admission.Value).Lease;
         Assert.Same(owner, lease);
         Assert.Equal("worker", lease.Endpoint);
         Assert.Equal(0, owner.Releases);
         await lease.DisposeAsync();
         Assert.Equal(1, owner.Releases);
 
-        Assert.ThrowsAny<ArgumentNullException>(() => new LoadBalancingAdmissionGranted<string>(null!));
+        Assert.ThrowsAny<ArgumentNullException>(() => new EndpointLeaseGranted<string>(null!));
     }
 
     [Fact]
     public void RefusalsExposeOnlyTheirTypedReasons() {
-        Assert.Equal(LoadBalancingAdmissionRejectionReason.Unavailable, LoadBalancingAdmissionResult<string>.Unavailable.Reason);
-        Assert.Equal(LoadBalancingAdmissionRejectionReason.Busy, LoadBalancingAdmissionResult<string>.Busy.Reason);
-        Assert.Equal(LoadBalancingAdmissionRejectionReason.NoEligibleEndpoint, LoadBalancingAdmissionResult<string>.NoEligibleEndpoint.Reason);
+        Assert.Equal(EndpointLeaseRejectionReason.Unavailable, EndpointLeaseResult<string>.Unavailable.Reason);
+        Assert.Equal(EndpointLeaseRejectionReason.Busy, EndpointLeaseResult<string>.Busy.Reason);
+        Assert.Equal(EndpointLeaseRejectionReason.NoEligibleEndpoint, EndpointLeaseResult<string>.NoEligibleEndpoint.Reason);
         Assert.Throws<ArgumentOutOfRangeException>(() =>
-            new LoadBalancingAdmissionRejected((LoadBalancingAdmissionRejectionReason)99));
+            new EndpointLeaseRejected((EndpointLeaseRejectionReason)99));
     }
 
     [Fact]
