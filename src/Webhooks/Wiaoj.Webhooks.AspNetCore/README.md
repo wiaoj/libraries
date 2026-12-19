@@ -103,7 +103,7 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddWiaojWebhooks(webhooks =>
 {
-    webhooks.AddInbound(inbound =>
+    webhooks.AddInboundReceiver(inbound =>
     {
         inbound.AddPolicy("Stripe", policy => policy
             .UseHmacSha256(headerName: "Stripe-Signature")
@@ -113,6 +113,18 @@ builder.Services.AddWiaojWebhooks(webhooks =>
     });
 });
 ```
+
+Use the same named receiver policies without registering the outbound engine:
+```csharp
+builder.Services.AddInboundReceiver()
+    .AddPolicy("events", policy => policy.WithEventFromHeader("X-Event"));
+```
+
+The fluent overload returns `IWebhookInboundBuilder`. The callback overload returns its parent
+(`IServiceCollection` for standalone registration or `IWebhookBuilder` for nested registration).
+Existing `AddInbound(...)` and `AddInboundWebhooks(...)` callbacks remain compatible and configure
+the same named policies. `AddInboundReceiver` is intentionally a different name so existing
+untyped lambdas do not face ambiguous overloads.
 
 ### 2. Map Inbound Webhook Endpoint
 
