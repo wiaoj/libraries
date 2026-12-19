@@ -2,12 +2,14 @@
 
 	<ItemGroup>
 		<PackageReference Include="coverlet.MTP" />
+		<PackageReference Include="Microsoft.Extensions.Configuration" />
 		<PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
 		<PackageReference Include="xunit.v3" />
 	</ItemGroup>
 
 	<ItemGroup>
 		<ProjectReference Include="..\..\..\src\LoadBalancing\Wiaoj.LoadBalancing.ServiceDiscovery\Wiaoj.LoadBalancing.ServiceDiscovery.csproj" />
+		<ProjectReference Include="..\..\..\src\ServiceDiscovery\Wiaoj.ServiceDiscovery.Configuration\Wiaoj.ServiceDiscovery.Configuration.csproj" />
 	</ItemGroup>
 
 	<ItemGroup>

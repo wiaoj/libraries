@@ -1,7 +1,9 @@
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Wiaoj.ServiceDiscovery;
+using Wiaoj.ServiceDiscovery.Configuration;
 
 namespace Wiaoj.LoadBalancing.ServiceDiscovery.Tests.Unit;
 
@@ -181,6 +183,28 @@ public sealed class ServiceDiscoveryEndpointPoolBridgeTests {
         await service.StopAsync(TestContext.Current.CancellationToken);
 
         Assert.Single(pool.Updates);
+    }
+
+    [Fact]
+    public async Task ConfiguredProviderFeedsTheBridge() {
+        var (bridge, pool, time) = Create();
+        ServiceCollection services = new();
+        services.AddSingleton<TimeProvider>(time);
+        IConfiguration configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> {
+            ["catalog:Endpoints:0:Host"] = "worker-a",
+            ["catalog:Endpoints:0:Port"] = "8080"
+        }).Build();
+        services.AddConfiguredServiceDiscovery("catalog", configuration.GetSection("catalog"));
+        using ServiceProvider provider = services.BuildServiceProvider();
+        IServiceEndpointSource source = provider.GetRequiredKeyedService<IServiceEndpointSource>("catalog");
+
+        using CancellationTokenSource stop = new();
+        Task run = bridge.RunAsync(source, incarnation: 1, stop.Token).AsTask();
+        await pool.FirstUpdate.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        stop.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
+
+        Assert.Equal("worker-a:8080", Assert.Single(pool.Updates)[0].Id.Value);
     }
 
     private sealed class BlockingSource(EndpointSnapshot snapshot) : IServiceEndpointSource {
