@@ -4,7 +4,9 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Wiaoj.Results.AspNetCore.Internal;
 
-namespace Wiaoj.Results.AspNetCore;
+#pragma warning disable IDE0130 // Namespace does not match folder structure
+namespace Wiaoj.Results;
+#pragma warning restore IDE0130
 
 /// <summary>Converts results to HTTP responses using explicitly supplied JSON metadata.</summary>
 /// <remarks>
