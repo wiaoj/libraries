@@ -6,8 +6,8 @@ namespace Wiaoj.Resilience.Internal;
 internal sealed class DefaultResiliencePipelineFactory : IResiliencePipelineFactory {
     private readonly IServiceProvider _serviceProvider;
     private readonly PipelineResilienceOptions _options;
-    private readonly ConcurrentDictionary<string, IResiliencePipeline> _resolvedPipelines = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<Type, IResiliencePipeline> _resolvedTypedPipelines = new();
+    private readonly ConcurrentDictionary<string, Lazy<IResiliencePipeline>> _resolvedPipelines = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<Type, Lazy<IResiliencePipeline>> _resolvedTypedPipelines = new();
     private readonly Lazy<IResiliencePipeline?> _defaultPipeline;
 
     public DefaultResiliencePipelineFactory(
@@ -22,25 +22,50 @@ internal sealed class DefaultResiliencePipelineFactory : IResiliencePipelineFact
     }
 
     public IResiliencePipeline Create<TPolicy>() where TPolicy : notnull {
-        return this._resolvedTypedPipelines.GetOrAdd(typeof(TPolicy), policyType => {
-            if(this._options.TypedPolicies.TryGetValue(policyType, out Func<IServiceProvider, IResiliencePipeline>? factory)) {
-                return factory(this._serviceProvider);
-            }
+        Type policyType = typeof(TPolicy);
+        if(this._resolvedTypedPipelines.TryGetValue(policyType, out Lazy<IResiliencePipeline>? published)) {
+            return published.Value;
+        }
 
-            throw new KeyNotFoundException($"Resilience pipeline policy for type '{policyType.FullName ?? policyType.Name}' was not found. Ensure it is registered via AddWiaojResilience.");
-        });
+        if(this._options.TypedPolicies.TryGetValue(policyType, out Func<IServiceProvider, IResiliencePipeline>? factory)) {
+            return this.Resolve(policyType, this._resolvedTypedPipelines, factory);
+        }
+
+        throw new KeyNotFoundException($"Resilience pipeline policy for type '{policyType.FullName ?? policyType.Name}' was not found. Ensure it is registered via AddWiaojResilience.");
     }
 
     public IResiliencePipeline Create(string policyName) {
         Preca.ThrowIfNullOrWhiteSpace(policyName);
 
-        return this._resolvedPipelines.GetOrAdd(policyName, name => {
-            if(this._options.Policies.TryGetValue(name, out Func<IServiceProvider, IResiliencePipeline>? factory)) {
-                return factory(this._serviceProvider);
-            }
+        if(this._resolvedPipelines.TryGetValue(policyName, out Lazy<IResiliencePipeline>? published)) {
+            return published.Value;
+        }
 
-            throw new KeyNotFoundException($"Resilience pipeline policy '{name}' was not found. Ensure it is registered via AddWiaojResilience.");
-        });
+        if(this._options.Policies.TryGetValue(policyName, out Func<IServiceProvider, IResiliencePipeline>? factory)) {
+            return this.Resolve(policyName, this._resolvedPipelines, factory);
+        }
+
+        throw new KeyNotFoundException($"Resilience pipeline policy '{policyName}' was not found. Ensure it is registered via AddWiaojResilience.");
+    }
+
+    private IResiliencePipeline Resolve<TKey>(TKey key, ConcurrentDictionary<TKey, Lazy<IResiliencePipeline>> registrations,
+        Func<IServiceProvider, IResiliencePipeline> factory) where TKey : notnull {
+        return registrations.GetOrAdd(key, static (cacheKey, state) => {
+            // GetOrAdd may construct multiple Lazy objects, but losing entries never run the user's factory.
+            Lazy<IResiliencePipeline>? entry = null;
+            entry = new Lazy<IResiliencePipeline>(() => {
+                try {
+                    return state.Factory(state.Provider);
+                }
+                catch {
+                    // Only the initializing factory may remove its own failed entry. For example,
+                    // a recursive lookup rejected by Lazy.Value must not evict a successful outer build.
+                    state.Registrations.TryRemove(new KeyValuePair<TKey, Lazy<IResiliencePipeline>>(cacheKey, entry!));
+                    throw;
+                }
+            });
+            return entry;
+        }, (Registrations: registrations, Factory: factory, Provider: this._serviceProvider)).Value;
     }
 
     public IResiliencePipeline Create() {

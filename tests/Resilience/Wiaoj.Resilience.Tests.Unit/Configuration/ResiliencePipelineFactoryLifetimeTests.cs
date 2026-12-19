@@ -10,6 +10,12 @@ public sealed class ResiliencePipelineFactoryLifetimeTests {
     [InlineData(false)]
     [InlineData(true)]
     public async Task Contended_first_lookup_runs_only_the_published_factory(bool typed) {
+        for(int round = 0; round < 50; round++) {
+            await AssertSinglePublicationAsync(typed);
+        }
+    }
+
+    private static async Task AssertSinglePublicationAsync(bool typed) {
         CancellationToken ct = TestContext.Current.CancellationToken;
         using var release = new ManualResetEventSlim();
         var firstBuildStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -93,6 +99,44 @@ public sealed class ResiliencePipelineFactoryLifetimeTests {
         Assert.Same(typed, factory.Create<Policy>());
         Assert.True(typedWrapper.TryDescribeSteps(out IReadOnlyList<ResiliencePipelineStepDescription> steps));
         Assert.Equal(ResiliencePipelineStepKind.Timeout, Assert.Single(steps).Kind);
+        Assert.Equal(2, attempts);
+    }
+    [Fact]
+    public void Recursive_lookup_cannot_remove_a_successfully_published_outer_pipeline() {
+        var services = new ServiceCollection();
+        int builds = 0;
+        services.AddWiaojResilience(resilience =>
+            resilience.AddPipelinePolicy("recursive", sp => {
+                builds++;
+                IResiliencePipelineFactory factory = sp.GetRequiredService<IResiliencePipelineFactory>();
+                Assert.Throws<InvalidOperationException>(() => factory.Create("recursive"));
+                return ResiliencePipeline.Builder.Build();
+            }));
+        using ServiceProvider provider = services.BuildServiceProvider();
+        IResiliencePipelineFactory factory = provider.GetRequiredService<IResiliencePipelineFactory>();
+        Assert.Same(factory.Create("recursive"), factory.Create("recursive"));
+        Assert.Equal(1, builds);
+    }
+
+    [Fact]
+    public void Failed_typed_initialization_can_be_retried_without_replacing_a_named_scope() {
+        int attempts = 0;
+        var error = new InvalidOperationException("Temporary typed initialization error.");
+        var services = new ServiceCollection();
+        services.AddWiaojResilience(resilience => {
+            resilience.AddPipeline(nameof(Policy), pipeline => pipeline.AddRetry());
+            resilience.AddPipelinePolicy<Policy>(_ => ++attempts == 1
+                ? throw error
+                : ResiliencePipeline.Builder.Build());
+        });
+        using ServiceProvider provider = services.BuildServiceProvider();
+        IResiliencePipelineFactory factory = provider.GetRequiredService<IResiliencePipelineFactory>();
+        IResiliencePipeline named = factory.Create(nameof(Policy));
+
+        Assert.Same(error, Assert.Throws<InvalidOperationException>(() => factory.Create<Policy>()));
+        IResiliencePipeline recovered = factory.Create<Policy>();
+        Assert.Same(recovered, factory.Create<Policy>());
+        Assert.Same(named, factory.Create(nameof(Policy)));
         Assert.Equal(2, attempts);
     }
 }

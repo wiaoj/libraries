@@ -617,3 +617,22 @@ This view describes the supported core pipeline only, not an external
 fallback/deadline wrapper, an HTTP handler chain, or the internals of a
 custom strategy. A snapshot is allocated only on inspection; inspecting
 configuration is a diagnostic operation, not part of request execution.
+
+### Pipeline registration is a startup boundary
+
+Configure composite pipelines during service registration. Named and typed
+pipelines have separate scopes and publish one initialized instance per scope
+per service provider, even when callers resolve a policy concurrently for the
+first time. A failed named/typed initialization is not cached: a future lookup
+can try again. Callbacks are synchronous; do not create cyclic policy
+dependencies or block on a separate task resolving a policy that depends on
+the currently building policy. A direct recursive lookup is rejected
+without removing an otherwise successful registration.
+
+The singleton pipeline factory does not monitor option changes. Treat provider
+choice, policy names/types and shared keys as startup/host-lifecycle decisions;
+do not edit the option dictionaries after the provider is built. Restart or
+replace the provider through the host when configuration changes. Existing
+pipeline instances, including in-flight operations and their strategy/budget
+identities, are not updated in place. This does not implement a hot-reload
+contract, last-known-good activation, or a change to default-policy resolution.
