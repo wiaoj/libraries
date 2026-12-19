@@ -13,7 +13,7 @@ public sealed class AtomicInMemoryTransferTests {
         FakeTimeProvider clock = new();
         using var storage = new InMemoryCounterStorage(clock);
         CounterValue[] output = [111, 222];
-        CounterTransfer move = new(Source, Target, 3, 2, 9, CounterExpiry.FromMinutes(8));
+        CounterTransfer move = CounterTransfer.Create(Source, Target, 3, 2, 9, CounterExpiry.FromMinutes(8));
         var missing = await storage.TryTransferAsync(move, output, Ct);
         Rejected(missing, Source, CounterTransferRejectionReason.SourceMissing);
         Assert.Equal(new CounterValue[] { 111, 222 }, output);
@@ -46,7 +46,7 @@ public sealed class AtomicInMemoryTransferTests {
         await storage.SetAsync(Target, destination, CounterExpiry.FromMinutes(3), Ct);
         var before = new CounterValue[] { 12, 34 };
         CounterValue[] output = [.. before];
-        CounterTransfer transfer = new(Source, Target, amount, 0, ceiling, CounterExpiry.Infinite);
+        CounterTransfer transfer = CounterTransfer.Create(Source, Target, amount, 0, ceiling, CounterExpiry.Infinite);
         CounterKey failing = reason == CounterTransferRejectionReason.FloorNotMet || source == long.MinValue
             ? Source : Target;
 
@@ -62,12 +62,12 @@ public sealed class AtomicInMemoryTransferTests {
     public async Task IncompatibleInputCancellationAndDestinationCreationAreExplicit() {
         using var storage = new InMemoryCounterStorage(new FakeTimeProvider());
         await storage.SetAsync(Source, 2, CounterExpiry.Infinite, Ct);
-        CounterTransfer move = new(Source, Target, 1, 0, null, CounterExpiry.FromMinutes(3));
+        CounterTransfer move = CounterTransfer.Create(Source, Target, 1, 0, null, CounterExpiry.FromMinutes(3));
         CounterValue[] output = [123, 456];
-        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
-            storage.TryTransferAsync(move with { Amount = 0 }, output, Ct).AsTask());
-        await Assert.ThrowsAsync<ArgumentException>(() =>
-            storage.TryTransferAsync(move with { Destination = Source }, output, Ct).AsTask());
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            CounterTransfer.Create(Source, Target, 0, 0, null, CounterExpiry.FromMinutes(3)));
+        Assert.Throws<ArgumentException>(() =>
+            CounterTransfer.Create(Source, Source, 1, 0, null, CounterExpiry.FromMinutes(3)));
         await Assert.ThrowsAsync<ArgumentException>(() =>
             storage.TryTransferAsync(move, Memory<CounterValue>.Empty, Ct).AsTask());
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
@@ -98,7 +98,7 @@ public sealed class AtomicInMemoryTransferTests {
                 int admitted = 0;
                 for(int i = 0; i < 32; i++) {
                     await Task.Yield();
-                    var move = new CounterTransfer(from, to, 1, 0, Units * 2, CounterExpiry.Infinite);
+                    var move = CounterTransfer.Create(from, to, 1, 0, Units * 2, CounterExpiry.Infinite);
                     var outcome = await storage.TryTransferAsync(move, results, Ct);
                     if(outcome.IsCommitted) {
                         admitted++;
@@ -142,7 +142,7 @@ public sealed class AtomicInMemoryTransferTests {
         using var storage = new InMemoryCounterStorage(clock);
         await storage.SetAsync(Source, 10, CounterExpiry.FromSeconds(5), Ct);
         CounterValue[] output = new CounterValue[2];
-        CounterTransfer transfer = new(Source, Target, 4, 0, null, CounterExpiry.Infinite);
+        CounterTransfer transfer = CounterTransfer.Create(Source, Target, 4, 0, null, CounterExpiry.Infinite);
 
         clock.PauseNextSample();
         Task<CounterTransferResult> pending = Task.Run(
@@ -167,7 +167,7 @@ public sealed class AtomicInMemoryTransferTests {
         await storage.SetAsync(Source, 6, CounterExpiry.Infinite, Ct);
         await storage.SetAsync(Target, 4, CounterExpiry.Infinite, Ct);
         CounterValue staleSource = await storage.GetAsync(Source, Ct);
-        CounterTransfer move = new(Source, Target, 2, 0, null, CounterExpiry.Infinite);
+        CounterTransfer move = CounterTransfer.Create(Source, Target, 2, 0, null, CounterExpiry.Infinite);
         Assert.True((await storage.TryTransferAsync(move, new CounterValue[2], Ct)).IsCommitted);
         CounterValue freshTarget = await storage.GetAsync(Target, Ct);
         Assert.Equal(12L, staleSource.Value + freshTarget.Value);
