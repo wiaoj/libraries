@@ -48,7 +48,7 @@ public sealed class RedisGroupedCounterTransferTests {
         RedisGroupedCounterWriter group = storage.OpenGroup("bounds");
         const long Large = 9_007_199_254_740_993;
         CounterExpiry initial = CounterExpiry.FromMinutes(2);
-        CounterTransfer transfer = new(Available, Reserved, 3, Large - 3, 10, CounterExpiry.FromMinutes(1));
+        CounterTransfer transfer = CounterTransfer.Create(Available, Reserved, 3, Large - 3, 10, CounterExpiry.FromMinutes(1));
         var absent = await group.TryTransferAsync(transfer, ct);
         Rejected(absent, 0, GroupRejectionReason.SourceMissing);
         Assert.False(await observer.KeyExistsAsync(group.PackedKey).WaitAsync(ct));
@@ -84,7 +84,7 @@ public sealed class RedisGroupedCounterTransferTests {
         }, ct);
         RedisValue unchanged = await observer.StringGetAsync(overflow.PackedKey).WaitAsync(ct);
         long overflowExpiry = await ExpiryTimeAsync(observer, overflow, ct);
-        Rejected(await overflow.TryTransferAsync(new(Available, Reserved, 1, 0, null, initial), ct), 1,
+        Rejected(await overflow.TryTransferAsync(CounterTransfer.Create(Available, Reserved, 1, 0, null, initial), ct), 1,
             GroupRejectionReason.Int64Overflow);
         Assert.Equal(unchanged, await observer.StringGetAsync(overflow.PackedKey).WaitAsync(ct));
         Assert.Equal(overflowExpiry, await ExpiryTimeAsync(observer, overflow, ct));
@@ -94,7 +94,7 @@ public sealed class RedisGroupedCounterTransferTests {
         // right remains live, so only the grouped script decides liveness without refreshing it.
         RedisValue stored = """g1:{"available":["4",1],"reserved":["7",0]}""";
         Assert.True(await observer.StringSetAsync(expired.PackedKey, stored).WaitAsync(ct));
-        Rejected(await expired.TryTransferAsync(new(Available, Reserved, 1, 0, null, initial), ct), 0,
+        Rejected(await expired.TryTransferAsync(CounterTransfer.Create(Available, Reserved, 1, 0, null, initial), ct), 0,
             GroupRejectionReason.SourceMissing);
         Assert.Equal(stored, await observer.StringGetAsync(expired.PackedKey).WaitAsync(ct));
 
@@ -102,7 +102,7 @@ public sealed class RedisGroupedCounterTransferTests {
         await creation.IncrementAsync(new RedisGroupedCounterWriter.Entry[] {
             new(creation, Available, 4, CounterExpiry.Infinite)
         }, ct);
-        var created = await creation.TryTransferAsync(new(Available, Reserved, 1, 0, null, initial), ct);
+        var created = await creation.TryTransferAsync(CounterTransfer.Create(Available, Reserved, 1, 0, null, initial), ct);
         Assert.Equal(new long[] { 3, 1 }, created.Values);
         using JsonDocument createdValues = Parse(await observer.StringGetAsync(creation.PackedKey).WaitAsync(ct));
         (long sourceExpiry, long newExpiry) = Deadlines(createdValues);
@@ -127,7 +127,7 @@ public sealed class RedisGroupedCounterTransferTests {
             async Task RunDirectionAsync(RedisGroupedCounterWriter writer, CounterKey source, CounterKey destination) {
                 await start.WaitAsync(ct);
                 for(int i = 0; i < 8; i++) {
-                    var result = await writer.TryTransferAsync(new(source, destination, 1, 0, Initial * 2, CounterExpiry.Infinite), ct);
+                    var result = await writer.TryTransferAsync(CounterTransfer.Create(source, destination, 1, 0, Initial * 2, CounterExpiry.Infinite), ct);
                     Assert.Equal(RedisGroupedCounterWriter.Status.Committed, result.Status);
                     Assert.NotNull(result.Values);
                     Assert.Equal(Initial * 2, result.Values[0] + result.Values[1]);
@@ -177,7 +177,7 @@ public sealed class RedisGroupedCounterTransferTests {
         relay.SuppressReplies();
         using CancellationTokenSource caller = CancellationTokenSource.CreateLinkedTokenSource(ct);
         Task<RedisGroupedCounterWriter.Outcome> pending =
-            writer.TryTransferAsync(new(Available, Reserved, 2, 0, null, CounterExpiry.Infinite), caller.Token).AsTask();
+            writer.TryTransferAsync(CounterTransfer.Create(Available, Reserved, 2, 0, null, CounterExpiry.Infinite), caller.Token).AsTask();
         try {
             using CancellationTokenSource observation = CancellationTokenSource.CreateLinkedTokenSource(ct);
             observation.CancelAfter(TimeSpan.FromSeconds(7));

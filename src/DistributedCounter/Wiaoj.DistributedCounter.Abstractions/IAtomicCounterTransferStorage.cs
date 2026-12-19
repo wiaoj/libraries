@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using Wiaoj.Preconditions;
 
 namespace Wiaoj.DistributedCounter;
 
@@ -24,11 +25,50 @@ public interface IAtomicCounterTransferStorage : ICounterStorage {
 
 /// <summary>
 /// Describes the two sides of a transfer. The source must be present and unexpired and retain its deadline;
-/// the destination keeps its live deadline or starts at zero with <paramref name="DestinationInitialExpiry"/>.
-/// The resulting source must be at least <paramref name="SourceMinimum"/>; the optional destination ceiling is inclusive.
+/// the destination keeps its live deadline or starts at zero with <see cref="DestinationInitialExpiry"/>.
+/// The resulting source must be at least <see cref="SourceMinimum"/>; the optional destination ceiling is inclusive.
 /// </summary>
-public readonly record struct CounterTransfer(CounterKey Source, CounterKey Destination, long Amount,
-    long SourceMinimum, long? DestinationCeiling, CounterExpiry DestinationInitialExpiry);
+public readonly record struct CounterTransfer {
+    private CounterTransfer(CounterKey source, CounterKey destination, long amount, long sourceMinimum,
+        long? destinationCeiling, CounterExpiry destinationInitialExpiry) {
+        this.Source = source;
+        this.Destination = destination;
+        this.Amount = amount;
+        this.SourceMinimum = sourceMinimum;
+        this.DestinationCeiling = destinationCeiling;
+        this.DestinationInitialExpiry = destinationInitialExpiry;
+    }
+
+    /// <summary>Creates a transfer after checking the invariants every provider relies on.</summary>
+    /// <param name="source">The initialized key debited.</param>
+    /// <param name="destination">The initialized distinct key credited.</param>
+    /// <param name="amount">A strictly positive number of units.</param>
+    /// <param name="sourceMinimum">The inclusive floor for the resulting source value.</param>
+    /// <param name="destinationCeiling">The optional inclusive ceiling for the resulting destination value.</param>
+    /// <param name="destinationInitialExpiry">The expiry installed when the destination is missing or expired.</param>
+    /// <exception cref="ArgumentException">A key is uninitialized or both keys are equal.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The amount is not positive.</exception>
+    public static CounterTransfer Create(CounterKey source, CounterKey destination, long amount,
+        long sourceMinimum = 0, long? destinationCeiling = null, CounterExpiry destinationInitialExpiry = default) {
+        Preca.ThrowIf(source.IsEmpty || destination.IsEmpty, static () => new ArgumentException("Transfer keys must be initialized."));
+        Preca.ThrowIf(source == destination, static () => new ArgumentException("Transfer keys must be distinct."));
+        Preca.ThrowIf(amount <= 0, static () => new ArgumentOutOfRangeException(nameof(amount), "The transfer amount must be positive."));
+        return new(source, destination, amount, sourceMinimum, destinationCeiling, destinationInitialExpiry);
+    }
+
+    /// <summary>The initialized key debited.</summary>
+    public CounterKey Source { get; }
+    /// <summary>The initialized distinct key credited.</summary>
+    public CounterKey Destination { get; }
+    /// <summary>A strictly positive number of units.</summary>
+    public long Amount { get; }
+    /// <summary>The inclusive floor for the resulting source value.</summary>
+    public long SourceMinimum { get; }
+    /// <summary>The optional inclusive ceiling for the resulting destination value.</summary>
+    public long? DestinationCeiling { get; }
+    /// <summary>The expiry installed when the destination is missing or expired.</summary>
+    public CounterExpiry DestinationInitialExpiry { get; }
+}
 
 /// <summary>A committed transfer or a known pre-commit rejection.</summary>
 /// <remarks>The default value is a rejection carrying <see cref="CounterTransferRejectionReason.Unspecified"/>.</remarks>

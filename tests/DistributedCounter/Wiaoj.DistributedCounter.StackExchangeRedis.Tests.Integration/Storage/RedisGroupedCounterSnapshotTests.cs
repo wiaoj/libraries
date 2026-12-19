@@ -113,7 +113,7 @@ public sealed class RedisGroupedCounterSnapshotTests {
         Assert.Equal(RedisGroupedCounterWriter.Status.Committed, seeded.Status);
 
         var staleSource = await ReadAsync(left, ct, Available);
-        var transferred = await right.TryTransferAsync(new(Available, Reserved, 1, 0, null, CounterExpiry.Infinite), ct);
+        var transferred = await right.TryTransferAsync(CounterTransfer.Create(Available, Reserved, 1, 0, null, CounterExpiry.Infinite), ct);
         Assert.Equal(RedisGroupedCounterWriter.Status.Committed, transferred.Status);
         var freshDestination = await ReadAsync(left, ct, Reserved);
         Assert.Equal(Units * 2 + 1, Required(staleSource[0]) + Required(freshDestination[0]));
@@ -126,7 +126,7 @@ public sealed class RedisGroupedCounterSnapshotTests {
         async Task MoveAsync(RedisGroupedCounterWriter route, CounterKey source, CounterKey destination) {
             await start.WaitAsync(ct);
             for(int i = 0; i < 16; i++) {
-                var transfer = await route.TryTransferAsync(new(source, destination, 1, 0, Units * 2, CounterExpiry.Infinite), ct);
+                var transfer = await route.TryTransferAsync(CounterTransfer.Create(source, destination, 1, 0, Units * 2, CounterExpiry.Infinite), ct);
                 Assert.Equal(RedisGroupedCounterWriter.Status.Committed, transfer.Status);
                 if(i == 0) {
                     if(Interlocked.Increment(ref firstTransfers) == 2) admitted.TrySetResult();
