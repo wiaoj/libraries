@@ -93,7 +93,7 @@ var capacity = new PackageCapacityAuthority();
 IAsyncLoadBalancer<string> asyncSelector = new AsyncLoadBalancer<string>(protectedPool,
     new RoundRobinPolicy<string>(), new LoadBalancingPoolId("package-async"), capacity);
 var decision = await asyncSelector.AcquireAsync(default, new LoadBalancingAttemptId("admitted"));
-if(decision is not LoadBalancingAdmissionResult<string>.Granted grant)
+if(decision is not LoadBalancingAdmissionGranted<string> grant)
     throw new InvalidOperationException("Expected a public typed grant.");
 await using(var owned = grant.Lease) {
     if(owned.EndpointId != id || owned.Endpoint != "async-worker" ||
@@ -104,7 +104,7 @@ if(protectedPool.Endpoints.Single().InFlight != 0 || capacity.Releases != 1)
     throw new InvalidOperationException("Disposing the packaged lease did not release exactly one reservation.");
 
 var rejection = await asyncSelector.AcquireAsync(default, new LoadBalancingAttemptId("rejected"));
-if(rejection is not LoadBalancingAdmissionResult<string>.Rejected {
+if(rejection is not LoadBalancingAdmissionRejected {
     Reason: LoadBalancingAdmissionRejectionReason.Busy
 })
     throw new InvalidOperationException("Expected a public typed busy refusal.");

@@ -43,13 +43,30 @@ public sealed class ExecutionOwnershipTests {
     [InlineData(LoadBalancingAdmissionRejectionReason.Unavailable)]
     public async Task AdmissionDenialDoesNotDispatchOrRetry(LoadBalancingAdmissionRejectionReason reason) {
         var selector = new Selector((_, _, _) => ValueTask.FromResult<LoadBalancingAdmissionResult<string>>(
-            new LoadBalancingAdmissionResult<string>.Rejected(reason)));
+            new LoadBalancingAdmissionRejected(reason)));
         var executor = new LoadBalancingExecutor<string>(selector, new ControlledClock());
         var result = await executor.ExecuteOnceAsync<int>(default, Attempt, Deadline,
             static (_, _) => throw new InvalidOperationException("Denied admission must not run work."), Cancellation);
         Assert.Equal(LoadBalancingExecutionStatus.AdmissionDenied, result.Status);
         Assert.Equal(reason, result.AdmissionDenial);
         Assert.Throws<InvalidOperationException>(() => result.Value);
+        Assert.Equal(1, selector.Calls);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EmptyAdmissionIsASelectorErrorAndNeverDispatches(bool nullCase) {
+        LoadBalancingAdmissionResult<string> malformed = nullCase
+            ? new LoadBalancingAdmissionResult<string>((LoadBalancingAdmissionGranted<string>)null!)
+            : default;
+        var selector = new Selector((_, _, _) => ValueTask.FromResult(malformed));
+        var executor = new LoadBalancingExecutor<string>(selector, new ControlledClock());
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            executor.ExecuteOnceAsync<int>(default, Attempt, Deadline,
+                static (_, _) => throw new InvalidOperationException("Empty admission must not dispatch."),
+                Cancellation).AsTask());
+        Assert.Equal("The selector did not return an admission decision.", error.Message);
         Assert.Equal(1, selector.Calls);
     }
 
@@ -72,7 +89,7 @@ public sealed class ExecutionOwnershipTests {
             Assert.Equal(LoadBalancingExecutionStatus.DeadlineExceeded, stopped.Status);
             Assert.False(lease.Released.Task.IsCompleted);
         } finally {
-            pending.TrySetResult(new LoadBalancingAdmissionResult<string>.Granted(lease));
+            pending.TrySetResult(new LoadBalancingAdmissionGranted<string>(lease));
         }
         await lease.Released.Task.WaitAsync(TestGuard, Cancellation);
         Assert.Equal(0, workCalls);
@@ -311,7 +328,7 @@ public sealed class ExecutionOwnershipTests {
     }
 
     private static ValueTask<LoadBalancingAdmissionResult<string>> Grant(IAsyncLoadBalancerLease<string> lease) =>
-        ValueTask.FromResult<LoadBalancingAdmissionResult<string>>(new LoadBalancingAdmissionResult<string>.Granted(lease));
+        ValueTask.FromResult<LoadBalancingAdmissionResult<string>>(new LoadBalancingAdmissionGranted<string>(lease));
 
     private sealed class Selector(Func<LoadBalancingContext, LoadBalancingAttemptId, CancellationToken,
         ValueTask<LoadBalancingAdmissionResult<string>>> acquire) : IAsyncLoadBalancer<string> {

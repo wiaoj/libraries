@@ -54,15 +54,15 @@ public sealed class CapacityContractTests {
         Assert.True(capacity.TryGetReservation(out var reservation));
         Assert.Same(owner, reservation);
 
-        LoadBalancingAdmissionResult<string> admission = new LoadBalancingAdmissionResult<string>.Granted(owner);
-        var lease = Assert.IsType<LoadBalancingAdmissionResult<string>.Granted>(admission).Lease;
+        LoadBalancingAdmissionResult<string> admission = new LoadBalancingAdmissionGranted<string>(owner);
+        var lease = Assert.IsType<LoadBalancingAdmissionGranted<string>>(admission.Value).Lease;
         Assert.Same(owner, lease);
         Assert.Equal("worker", lease.Endpoint);
         Assert.Equal(0, owner.Releases);
         await lease.DisposeAsync();
         Assert.Equal(1, owner.Releases);
 
-        Assert.ThrowsAny<ArgumentNullException>(() => new LoadBalancingAdmissionResult<string>.Granted(null!));
+        Assert.ThrowsAny<ArgumentNullException>(() => new LoadBalancingAdmissionGranted<string>(null!));
     }
 
     [Fact]
@@ -71,7 +71,7 @@ public sealed class CapacityContractTests {
         Assert.Equal(LoadBalancingAdmissionRejectionReason.Busy, LoadBalancingAdmissionResult<string>.Busy.Reason);
         Assert.Equal(LoadBalancingAdmissionRejectionReason.NoEligibleEndpoint, LoadBalancingAdmissionResult<string>.NoEligibleEndpoint.Reason);
         Assert.Throws<ArgumentOutOfRangeException>(() =>
-            new LoadBalancingAdmissionResult<string>.Rejected((LoadBalancingAdmissionRejectionReason)99));
+            new LoadBalancingAdmissionRejected((LoadBalancingAdmissionRejectionReason)99));
     }
 
     [Fact]

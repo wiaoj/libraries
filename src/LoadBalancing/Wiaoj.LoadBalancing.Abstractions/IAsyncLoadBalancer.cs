@@ -26,41 +26,41 @@ public enum LoadBalancingAdmissionRejectionReason {
     NoEligibleEndpoint
 }
 
-/// <summary>A closed asynchronous admission decision: ownership of an endpoint lease, or a refusal.</summary>
-public abstract class LoadBalancingAdmissionResult<TEndpoint> {
-    private LoadBalancingAdmissionResult() { }
-
+/// <summary>A C# union containing an owned endpoint lease or a refusal reason.</summary>
+/// <remarks>The default value is not a decision. A selector must return one of the two cases.</remarks>
+public readonly union LoadBalancingAdmissionResult<TEndpoint>(
+    LoadBalancingAdmissionGranted<TEndpoint>, LoadBalancingAdmissionRejected) {
     /// <summary>The admission authority or the selected registration was unavailable.</summary>
-    public static Rejected Unavailable { get; } = new(LoadBalancingAdmissionRejectionReason.Unavailable);
+    public static LoadBalancingAdmissionRejected Unavailable { get; } = new(LoadBalancingAdmissionRejectionReason.Unavailable);
 
     /// <summary>No capacity became available for this operation.</summary>
-    public static Rejected Busy { get; } = new(LoadBalancingAdmissionRejectionReason.Busy);
+    public static LoadBalancingAdmissionRejected Busy { get; } = new(LoadBalancingAdmissionRejectionReason.Busy);
 
     /// <summary>There was no eligible endpoint.</summary>
-    public static Rejected NoEligibleEndpoint { get; } = new(LoadBalancingAdmissionRejectionReason.NoEligibleEndpoint);
+    public static LoadBalancingAdmissionRejected NoEligibleEndpoint { get; } = new(LoadBalancingAdmissionRejectionReason.NoEligibleEndpoint);
+}
 
-    /// <summary>Transfers ownership of the non-null lease to the receiver.</summary>
-    public sealed class Granted : LoadBalancingAdmissionResult<TEndpoint> {
-        /// <summary>Creates a grant carrying the lease its receiver must release.</summary>
-        public Granted(IAsyncLoadBalancerLease<TEndpoint> lease) {
-            Preca.ThrowIfNull(lease);
-            Lease = lease;
-        }
-
-        /// <summary>The selected endpoint and owned capacity.</summary>
-        public IAsyncLoadBalancerLease<TEndpoint> Lease { get; }
+/// <summary>Transfers ownership of the non-null lease to the receiver.</summary>
+public sealed class LoadBalancingAdmissionGranted<TEndpoint> {
+    /// <summary>Creates a grant carrying the lease its receiver must release.</summary>
+    public LoadBalancingAdmissionGranted(IAsyncLoadBalancerLease<TEndpoint> lease) {
+        Preca.ThrowIfNull(lease);
+        Lease = lease;
     }
 
-    /// <summary>Refuses admission without transferring ownership of any lease.</summary>
-    public sealed class Rejected : LoadBalancingAdmissionResult<TEndpoint> {
-        /// <summary>Creates a refusal with a known rejection reason.</summary>
-        public Rejected(LoadBalancingAdmissionRejectionReason reason) {
-            Reason = reason is LoadBalancingAdmissionRejectionReason.Unavailable or
-                LoadBalancingAdmissionRejectionReason.Busy or LoadBalancingAdmissionRejectionReason.NoEligibleEndpoint
-                ? reason : throw new ArgumentOutOfRangeException(nameof(reason));
-        }
+    /// <summary>The selected endpoint and owned capacity.</summary>
+    public IAsyncLoadBalancerLease<TEndpoint> Lease { get; }
+}
 
-        /// <summary>The reason admission did not succeed.</summary>
-        public LoadBalancingAdmissionRejectionReason Reason { get; }
+/// <summary>Refuses admission without transferring ownership of any lease.</summary>
+public sealed class LoadBalancingAdmissionRejected {
+    /// <summary>Creates a refusal with a known rejection reason.</summary>
+    public LoadBalancingAdmissionRejected(LoadBalancingAdmissionRejectionReason reason) {
+        Reason = reason is LoadBalancingAdmissionRejectionReason.Unavailable or
+            LoadBalancingAdmissionRejectionReason.Busy or LoadBalancingAdmissionRejectionReason.NoEligibleEndpoint
+            ? reason : throw new ArgumentOutOfRangeException(nameof(reason));
     }
+
+    /// <summary>The reason admission did not succeed.</summary>
+    public LoadBalancingAdmissionRejectionReason Reason { get; }
 }
