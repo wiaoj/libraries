@@ -2,7 +2,7 @@ name: Service discovery Kubernetes API acceptance
 
 on:
   pull_request:
-    branches: [main, feat/service-discovery-core]
+    branches: [main, feat/service-discovery, feat/service-discovery-core]
     paths:
       - 'src/ServiceDiscovery/**'
       - 'tests/ServiceDiscovery/**'
