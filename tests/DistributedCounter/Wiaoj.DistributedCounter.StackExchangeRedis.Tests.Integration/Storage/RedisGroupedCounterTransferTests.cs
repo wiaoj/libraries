@@ -61,9 +61,11 @@ public sealed class RedisGroupedCounterTransferTests {
         long expiresAt = await ExpiryTimeAsync(observer, group, ct);
         Assert.True(expiresAt > 0);
 
-        Rejected(await group.TryTransferAsync(transfer with { SourceMinimum = Large - 2 }, ct), 0,
+        Rejected(await group.TryTransferAsync(CounterTransfer.Create(Available, Reserved, transfer.Amount,
+            Large - 2, transfer.DestinationCeiling, transfer.DestinationInitialExpiry), ct), 0,
             GroupRejectionReason.FloorNotMet);
-        Rejected(await group.TryTransferAsync(transfer with { DestinationCeiling = 9 }, ct), 1,
+        Rejected(await group.TryTransferAsync(CounterTransfer.Create(Available, Reserved, transfer.Amount,
+            transfer.SourceMinimum, 9, transfer.DestinationInitialExpiry), ct), 1,
             GroupRejectionReason.CeilingExceeded);
         var cancelled = await group.TryTransferAsync(transfer, new CancellationToken(true));
         Assert.Equal(RedisGroupedCounterWriter.Status.NotDispatched, cancelled.Status);
