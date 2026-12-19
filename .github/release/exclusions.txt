@@ -25,6 +25,7 @@ src/BloomFilter/Wiaoj.BloomFilter.StackExchangeRedis/Wiaoj.BloomFilter.StackExch
 src/Endpoints/Wiaoj.Endpoints/Wiaoj.Endpoints.csproj
 src/Mediator/Wiaoj.Mediator/Wiaoj.Mediator.csproj
 src/Modulith/Wiaoj.Modulith.AspNetCore/Wiaoj.Modulith.AspNetCore.csproj
+src/RateLimiting/Wiaoj.RateLimiting.StackExchangeRedis/Wiaoj.RateLimiting.StackExchangeRedis.csproj
 src/Modulith/Wiaoj.Modulith/Wiaoj.Modulith.csproj
 src/Webhooks/Wiaoj.Webhooks.Abstractions/Wiaoj.Webhooks.Abstractions.csproj
 src/Webhooks/Wiaoj.Webhooks.AspNetCore/Wiaoj.Webhooks.AspNetCore.csproj
