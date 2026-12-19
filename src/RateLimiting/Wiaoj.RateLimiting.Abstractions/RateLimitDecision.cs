@@ -7,33 +7,32 @@ namespace Wiaoj.RateLimiting;
 [Union]
 [JsonConverter(typeof(RateLimitDecisionJsonConverter))]
 public readonly record struct RateLimitDecision : IUnion {
-    private readonly RateLimitRejectionReason _reason;
+    private readonly RateLimitAdmission _admission;
+    private readonly RateLimitRejection _rejection;
+    private readonly bool _admitted;
 
     /// <summary>Creates an admission.</summary>
     public RateLimitDecision(RateLimitAdmission admission) {
-        IsAllowed = true;
-        Remaining = admission.Remaining;
+        this._admission = admission;
+        this._admitted = true;
     }
 
     /// <summary>Creates a rejection.</summary>
-    public RateLimitDecision(RateLimitRejection rejection) {
-        this._reason = rejection.Reason == RateLimitRejectionReason.Unspecified ? default : rejection.Reason;
-        RetryAfter = rejection.RetryAfter;
-        Remaining = rejection.Remaining;
-    }
+    public RateLimitDecision(RateLimitRejection rejection) => this._rejection = rejection;
 
     /// <summary>Whether the request may proceed.</summary>
-    public bool IsAllowed { get; }
+    public bool IsAllowed => this._admitted;
 
     /// <summary>Optional retry estimate from the rejecting rule.</summary>
-    public TimeSpan? RetryAfter { get; }
+    public TimeSpan? RetryAfter => this._admitted ? null : this._rejection.RetryAfter;
 
     /// <summary>The remaining balance when known.</summary>
-    public long? Remaining { get; }
+    public long? Remaining => this._admitted ? this._admission.Remaining : this._rejection.Remaining;
 
     /// <summary>None on admission, otherwise the rejection cause.</summary>
-    public RateLimitRejectionReason RejectionReason => IsAllowed ? RateLimitRejectionReason.Admitted
-        : this._reason == default ? RateLimitRejectionReason.Unspecified : this._reason;
+    public RateLimitRejectionReason RejectionReason => this._admitted
+        ? RateLimitRejectionReason.Admitted
+        : this._rejection.Reason;
 
     /// <summary>Admits with an unknown balance.</summary>
     public static RateLimitDecision Allowed() => new RateLimitAdmission();
@@ -46,20 +45,20 @@ public readonly record struct RateLimitDecision : IUnion {
         => new RateLimitRejection(reason, retryAfter, remaining);
 
     /// <summary>Boxed case for untyped consumers. Prefer typed patterns.</summary>
-    public object Value => IsAllowed ? new RateLimitAdmission(Remaining) : new RateLimitRejection(RejectionReason, RetryAfter, Remaining);
+    public object Value => this._admitted ? this._admission : this._rejection;
 
     /// <summary>Every decision, including default, has a case.</summary>
     public bool HasValue => true;
 
     /// <summary>Extracts the admission without boxing.</summary>
     public bool TryGetValue(out RateLimitAdmission value) {
-        value = IsAllowed ? new(Remaining) : default;
-        return IsAllowed;
+        value = this._admission;
+        return this._admitted;
     }
 
     /// <summary>Extracts the rejection without boxing.</summary>
     public bool TryGetValue(out RateLimitRejection value) {
-        value = IsAllowed ? default : new(RejectionReason, RetryAfter, Remaining);
-        return !IsAllowed;
+        value = this._rejection;
+        return !this._admitted;
     }
 }
