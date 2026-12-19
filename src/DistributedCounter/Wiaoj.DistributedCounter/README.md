@@ -267,3 +267,33 @@ execution isolation or the Redis server version. The in-memory method does
 not flush pending buffered deltas or route across factory scopes; use the
 resolved authoritative storage only. Existing per-item/buffered behavior
 remains unchanged.
+
+## Opt-in atomic transfers: in-memory provider
+
+For an inventory reservation, resolve the available and reserved keys to the
+same storage instance. Only use the transfer capability when that instance
+advertises it; do not fall back to a debit followed by a separate credit.
+
+```csharp
+if (resolvedStorage is not IAtomicCounterTransferStorage transfers)
+    throw new NotSupportedException("Atomic transfer is not supported by this provider.");
+
+CounterTransfer move = new(availableKey, reservedKey, 3, SourceMinimum: 0,
+    DestinationCeiling: 50, DestinationInitialExpiry: CounterExpiry.FromMinutes(10));
+CounterValue[] committedValues = new CounterValue[2];
+CounterGroupLimitResult result = await transfers.TryTransferAsync(move, committedValues, cancellationToken);
+```
+
+The source must exist and be live at the single InMemory clock sample taken
+before waiting for the publication gate. Liveness is not re-evaluated at
+physical publication. Both live counters keep their absolute
+deadlines; a missing or expired destination starts at zero with the given
+initial expiry. The source floor and optional destination ceiling are inclusive,
+and values and amount use exact signed Int64 arithmetic. Both keys and both
+output slots are unchanged on a known rejection or pre-commit cancellation.
+Use the returned key and reason to distinguish an absent source, insufficient
+available units, a full destination, or an unrepresentable value.
+
+This does not flush buffers, cross storage instances, or deduplicate retries.
+Do not automatically replay an indeterminate submitted mutation. The scalar
+Redis adapter does not offer this capability.
