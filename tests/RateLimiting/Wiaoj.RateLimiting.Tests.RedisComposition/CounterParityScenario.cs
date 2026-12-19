@@ -9,6 +9,7 @@ internal static class CounterParityScenario {
     internal const int Limit = 4;
     private const string LocalBurstBaseline = "provider-parity-local-burst";
     internal const string RedisBucket = "fixture-redis-token-bucket";
+    internal const string RedisGcraReference = "fixture-redis-gcra-reference";
     internal static readonly TimeSpan RedisBucketPeriod = TimeSpan.FromDays(1);
     internal static readonly TimeSpan Window = TimeSpan.FromMinutes(1);
     internal static readonly DateTimeOffset Now = DateTimeOffset.UnixEpoch;
@@ -16,7 +17,7 @@ internal static class CounterParityScenario {
     internal enum Operation { Acquire, PreCancel, Read, Reset, Hold, Release }
     internal enum Shape { Named, Root, Nested }
     internal sealed record Command(Algorithm Algorithm, Operation Operation, string Key, int Cost,
-        Shape RuleShape = Shape.Named, int Region = 0, long ClockOffsetTicks = 0, bool LocalBurstBaseline = false, bool RedisBucket = false);
+        Shape RuleShape = Shape.Named, int Region = 0, long ClockOffsetTicks = 0, bool LocalBurstBaseline = false, bool RedisBucket = false, bool RedisGcraReference = false);
     internal sealed record Observation(bool? Allowed = null, RateLimitRejectionReason? Reason = null,
         long? Value = null, TimeSpan? Ttl = null, bool Canceled = false, DateTime? ExpiresAt = null, int? RefusedScope = null,
         TimeSpan? RetryAfter = null);
@@ -171,7 +172,8 @@ internal static class CounterParityScenario {
 
     internal static async Task<Observation> ExecuteAsync(IServiceProvider services, string tenant, Command command, CancellationToken ct,
         Func<CounterKey, CancellationToken, Task<DateTime?>>? readAbsoluteExpiry = null) {
-        string policy = command.RedisBucket ? RedisBucket : command.LocalBurstBaseline ? LocalBurstBaseline : Policy(command.Algorithm);
+        string policy = command.RedisBucket ? RedisBucket : command.RedisGcraReference ? RedisGcraReference
+            : command.LocalBurstBaseline ? LocalBurstBaseline : Policy(command.Algorithm);
         string key = $"{tenant}:{command.Key}";
         if(command.Operation is Operation.Read or Operation.Reset) {
             string storageKey = command.Algorithm == Algorithm.Weighted ? $"{key}:{Now.UtcTicks / Window.Ticks}" : key;

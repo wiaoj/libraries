@@ -135,3 +135,22 @@ The typed matrix checks cross-host identity through observable admissions and
 refusal scopes; the named matrix reads the actual stored counter and TTL.
 The held-permit ordering is deterministic and is not a concurrent release/reset
 race or a claim that Redis distributes the permits.
+
+### Live Redis token bucket comparison (#585)
+
+The same two .NET host processes compare the real Redis token-bucket adapter
+against Redis-backed GCRA with capacity four and a one-day refill period.
+Both paths accept the exact same full-cost requests over the same loopback
+HTTP route. Each simultaneous pair must have one winner and one confirmed
+denial, and an independent read verifies the stored debit. One burst per path
+warms the code; alternating path order reduces systematic order effects.
+The remaining 32 pairs per path report 64 HTTP samples (p50/p95), including
+Kestrel, scheduling, and JSON. There is no pass threshold or production
+throughput claim.
+
+Separately, the test seeds two isolated adapter keys with depleted records
+representing (1) one elapsed unit and (2) a fully idle bucket. Both processes
+exercise the normal adapter and its real Redis TIME, not the logical proof's
+test clock. The concurrent recovered unit/full burst is spent once and the
+observed stored credit and expiry are checked. This controlled setup is not
+a claim that an adapter state survives eviction or cluster failover.

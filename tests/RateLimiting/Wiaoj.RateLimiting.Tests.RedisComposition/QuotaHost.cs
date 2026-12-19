@@ -64,6 +64,8 @@ public sealed class QuotaHost {
             CounterParityScenario.Register(limiter);
             limiter.AddPolicy(CounterParityScenario.RedisBucket, policy =>
                 policy.UseStackExchangeRedisTokenBucket(controlKey, CounterParityScenario.Limit, CounterParityScenario.RedisBucketPeriod));
+            limiter.AddPolicy(CounterParityScenario.RedisGcraReference, policy =>
+                policy.UseGcra(CounterParityScenario.Limit, CounterParityScenario.RedisBucketPeriod));
             CounterParityScenario.RegisterTyped(limiter);
             limiter.AddPolicy(Local, policy => policy.UseTokenBucket(capacity: 2, window: Window));
             limiter.AddPolicy(Shared, policy => policy.UseFixedWindow(limit: 2, window: Window));

@@ -730,33 +730,107 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
         async Task VerifyRedisAdapterBurstAsync() {
             await using ConnectionMultiplexer observer = await ConnectionMultiplexer.ConnectAsync(redis.GetConnectionString()).WaitAsync(ct);
             IDatabase db = observer.GetDatabase();
-            const string key = "adapter-shared-burst";
+            const int pairedRounds = 32;
+            long periodMs = (long)CounterParityScenario.RedisBucketPeriod.TotalMilliseconds;
+            int capacity = CounterParityScenario.Limit;
+            List<double> adapterTimes = [], gcraTimes = [];
             CounterParityScenario.Command burst = new(CounterParityScenario.Algorithm.Gcra,
-                CounterParityScenario.Operation.Acquire, key, CounterParityScenario.Limit, RedisBucket: true);
-            RedisKey redisKey = RedisTokenBucketKey.Create(control, CounterParityScenario.RedisBucket, $"alpha:{key}");
+                CounterParityScenario.Operation.Acquire, "adapter-oversized", capacity, RedisBucket: true);
             Assert.Equal(RateLimitRejectionReason.CostExceedsCapacity,
-                (await Send(left, burst with { Cost = burst.Cost + 1 })).Reason);
-            Assert.True((await db.StringGetAsync(redisKey).WaitAsync(ct)).IsNull);
+                (await Send(left, burst with { Cost = capacity + 1 })).Reason);
+            Assert.True((await db.StringGetAsync(AdapterKey(burst.Key)).WaitAsync(ct)).IsNull);
 
-            TaskCompletionSource start = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            Task<CounterParityScenario.Observation> a = AcquireAsync(left), b = AcquireAsync(right);
-            start.SetResult();
-            var results = await Task.WhenAll(a, b);
-            Assert.Single(results, result => result.Allowed == true);
-            Assert.Single(results, result => result.Reason == RateLimitRejectionReason.QuotaExceeded);
-            RedisValue spent = await db.StringGetAsync(redisKey).WaitAsync(ct);
-            DateTime? deadline = await db.KeyExpireTimeAsync(redisKey).WaitAsync(ct);
-            Assert.StartsWith("v1:4:86400000:0:", spent.ToString());
-            Assert.NotNull(deadline);
-            Assert.Equal(RateLimitRejectionReason.QuotaExceeded, (await Send(right, burst)).Reason);
-            Assert.Equal(spent, await db.StringGetAsync(redisKey).WaitAsync(ct));
-            Assert.Equal(deadline, await db.KeyExpireTimeAsync(redisKey).WaitAsync(ct));
+            for(int round = 0; round <= pairedRounds; round++) {
+                bool adapterFirst = round % 2 == 0;
+                await CompareBurstAsync(adapterFirst, round);
+                await CompareBurstAsync(!adapterFirst, round);
+            }
 
-            async Task<CounterParityScenario.Observation> AcquireAsync(HttpClient client) {
-                await start.Task;
-                return await Send(client, burst);
+            // Arrange only fixture-owned depleted state. Actual Redis TIME in the adapter, not a
+            // test clock or a synthetic endpoint, decides the refill and the debit in each process.
+            RedisResult serverClock = await db.ExecuteAsync("TIME").WaitAsync(ct);
+            var tokens = (RedisResult[]?)serverClock ?? throw new InvalidOperationException("Redis did not return TIME.");
+            long nowMs = checked((long)tokens[0] * 1000 + (long)tokens[1] / 1000);
+            long refillStart = nowMs - periodMs / capacity;
+            long idleStart = nowMs - periodMs * 2;
+
+            await VerifySeededRecoveryAsync("adapter-simultaneous-refill", refillStart, 1);
+            await VerifySeededRecoveryAsync("adapter-idle-recovery", idleStart, capacity);
+
+            Report("Redis token bucket", adapterTimes);
+            Report("Redis GCRA", gcraTimes);
+
+            RedisKey AdapterKey(string name) => RedisTokenBucketKey.Create(control, CounterParityScenario.RedisBucket, $"alpha:{name}");
+
+            async Task CompareBurstAsync(bool adapter, int round) {
+                string name = $"adapter-baseline-{round}-{(adapter ? "bucket" : "gcra")}";
+                var command = burst with { Key = name, RedisBucket = adapter, RedisGcraReference = !adapter };
+                var pair = await RaceAsync(command);
+                if(round != 0) (adapter ? adapterTimes : gcraTimes).AddRange(pair.Select(item => item.Milliseconds));
+
+                if(adapter) {
+                    RedisKey key = AdapterKey(name);
+                    RedisValue spent = await db.StringGetAsync(key).WaitAsync(ct);
+                    DateTime? expiry = await db.KeyExpireTimeAsync(key).WaitAsync(ct);
+                    Assert.StartsWith($"v1:{capacity}:{periodMs}:0:", spent.ToString());
+                    Assert.NotNull(expiry);
+                    if(round == 0) {
+                        Assert.Equal(RateLimitRejectionReason.QuotaExceeded, (await Send(right, command)).Reason);
+                        Assert.Equal(spent, await db.StringGetAsync(key).WaitAsync(ct));
+                        Assert.Equal(expiry, await db.KeyExpireTimeAsync(key).WaitAsync(ct));
+                    }
+                }
+                else {
+                    var balance = await Send(right, command with { Operation = CounterParityScenario.Operation.Read });
+                    Assert.Equal(CounterParityScenario.Now.UtcTicks + CounterParityScenario.RedisBucketPeriod.Ticks, balance.Value);
+                    Assert.True(balance.Ttl > TimeSpan.Zero);
+                }
+            }
+
+            async Task VerifySeededRecoveryAsync(string name, long last, int cost) {
+                RedisKey key = AdapterKey(name);
+                string depleted = FormattableString.Invariant($"v1:{capacity}:{periodMs}:0:{last}");
+                Assert.True(await db.StringSetAsync(key, depleted, CounterParityScenario.RedisBucketPeriod).WaitAsync(ct));
+
+                await RaceAsync(burst with { Key = name, Cost = cost });
+                RedisValue state = await db.StringGetAsync(key).WaitAsync(ct);
+                string[] fields = state.ToString().Split(':');
+                Assert.Equal(5, fields.Length);
+                long sampled = long.Parse(fields[4], CultureInfo.InvariantCulture);
+                long remaining = long.Parse(fields[3], CultureInfo.InvariantCulture);
+                Assert.Equal(Math.Min((sampled - last) * capacity, periodMs * capacity) - periodMs * cost, remaining);
+                Assert.InRange(remaining, 0L, periodMs - 1);
+                Assert.NotNull(await db.KeyExpireTimeAsync(key).WaitAsync(ct));
+            }
+
+            async Task<(CounterParityScenario.Observation Decision, double Milliseconds)[]> RaceAsync(CounterParityScenario.Command command) {
+                TaskCompletionSource start = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                var a = AcquireAsync(left);
+                var b = AcquireAsync(right);
+                start.SetResult();
+
+                var results = await Task.WhenAll(a, b);
+                Assert.Single(results, result => result.Decision.Allowed == true);
+                var denied = Assert.Single(results, result => result.Decision.Reason == RateLimitRejectionReason.QuotaExceeded);
+                Assert.True(denied.Decision.RetryAfter > TimeSpan.Zero);
+                return results;
+
+                async Task<(CounterParityScenario.Observation Decision, double Milliseconds)> AcquireAsync(HttpClient client) {
+                    await start.Task;
+                    long began = Stopwatch.GetTimestamp();
+                    var decision = await Send(client, command);
+                    return (decision, Stopwatch.GetElapsedTime(began).TotalMilliseconds);
+                }
+            }
+
+            void Report(string provider, List<double> samples) {
+                Assert.Equal(pairedRounds * 2, samples.Count);
+                samples.Sort();
+                double Percentile(double p) => samples[(int)Math.Ceiling(p * samples.Count) - 1];
+                output.WriteLine($"Two-host matched burst {provider}: {samples.Count} loopback HTTP observations, p50={Percentile(.50):F3} ms, p95={Percentile(.95):F3} ms. Diagnostic only.");
             }
         }
+
 
         async Task WaitUntilConnected(HttpClient client, CancellationToken token) {
             while(true) {
