@@ -12,7 +12,7 @@ internal static class ResilienceDiagnostics {
         string key,
         CircuitExecutionDecision decision) {
 
-        ResilienceMetrics.RecordDecision(strategy, key, decision.State, decision.IsAllowed);
+        ResilienceMetrics.RecordDecision(strategy, decision.State, decision.IsAllowed);
 
         if(!decision.IsAllowed) {
             double retrySec = decision.RetryAfter?.TotalSeconds ?? 0;
@@ -30,7 +30,7 @@ internal static class ResilienceDiagnostics {
         string reason,
         TimeSpan breakDuration) {
 
-        ResilienceMetrics.RecordTrip(strategy, key, reason);
+        ResilienceMetrics.RecordTrip(strategy, reason);
         logger.LogCircuitTripped(strategy, key, reason, breakDuration.TotalMilliseconds);
     }
 
@@ -40,7 +40,7 @@ internal static class ResilienceDiagnostics {
         string key,
         bool wasRecovered = false) {
 
-        ResilienceMetrics.RecordSuccess(strategy, key, wasRecovered);
+        ResilienceMetrics.RecordSuccess(strategy, wasRecovered);
 
         if(wasRecovered) {
             logger.LogCircuitClosed(strategy, key);
@@ -53,7 +53,7 @@ internal static class ResilienceDiagnostics {
         string key,
         double metric) {
 
-        ResilienceMetrics.RecordFailure(strategy, key);
+        ResilienceMetrics.RecordFailure(strategy);
         logger.LogTransientFailure(strategy, key, metric);
     }
 }

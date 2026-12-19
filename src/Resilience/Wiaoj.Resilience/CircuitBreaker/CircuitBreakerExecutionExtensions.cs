@@ -86,7 +86,7 @@ public static class CircuitBreakerExecutionExtensions {
 
         cancellationToken.ThrowIfCancellationRequested();
 
-        using Activity? activity = ResilienceTracing.StartExecution(key);
+        using Activity? activity = ResilienceTracing.StartExecution();
         await AcquireAsync(circuitBreaker, key, activity, cancellationToken).ConfigureAwait(false);
 
         TResult result;
@@ -164,7 +164,7 @@ public static class CircuitBreakerExecutionExtensions {
 
         cancellationToken.ThrowIfCancellationRequested();
 
-        using Activity? activity = ResilienceTracing.StartExecution(key);
+        using Activity? activity = ResilienceTracing.StartExecution();
         await AcquireAsync(circuitBreaker, key, activity, cancellationToken).ConfigureAwait(false);
 
         try {

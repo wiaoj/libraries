@@ -579,16 +579,22 @@ Metrics are emitted on the `Wiaoj.Resilience` meter and spans on the `Wiaoj.Resi
 | `circuit_breaker.trips` | Counter | Transitions into the open state, tagged by reason. |
 | `circuit_breaker.successes` | Counter | Recorded successes, flagging recoveries. |
 | `circuit_breaker.failures` | Counter | Recorded failures. |
-| `circuit_breaker.state` | Observable gauge | Current state per key. |
+
+The circuit counters keep their existing names, but they and the circuit execution span no longer emit the
+resilience key. Before upgrading, remove per-key grouping and filters from circuit dashboards. The former
+process-local circuit state gauge retained every observed key and did not read the authoritative store, so
+it was removed without a gauge replacement. Use the decision counter for admission outcomes by state and
+the trip counter for transitions; neither lists current circuit states. Use GetStateAsync with a known key
+for advisory application queries. This change does not alter logs or exception payloads.
 
 Spans are emitted on the `Wiaoj.Resilience` activity source for the delegate-wrapper execution model:
 
 | Span | Emitted by | Tags |
 | --- | --- | --- |
-| `circuit_breaker.execute` | `ExecuteAsync` / `ExecuteWithFallbackAsync` | `resilience.key`, `resilience.circuit_state`, `resilience.outcome`, `resilience.probe` (half-open only), `resilience.retry_after_ms` (denied only) |
+| `circuit_breaker.execute` | `ExecuteAsync` / `ExecuteWithFallbackAsync` | `resilience.circuit_state`, `resilience.outcome`, `resilience.probe` (half-open only), `resilience.retry_after_ms` (denied only) |
 | `timeout.execute` | `ITimeoutStrategy.ExecuteAsync` | `resilience.key`, `resilience.timeout_ms`, `resilience.outcome` |
 
-`resilience.outcome` is one of `success`, `failure`, `denied`, `timeout` or `cancelled`; the span carries an `Error` status (and the recorded exception) for the first four. The zero-allocation `TryAcquireAsync` path emits metrics but no span, and `StartActivity` returns `null` when nothing is subscribed, so tracing costs nothing until a listener is attached.
+`resilience.outcome` is one of `success`, `failure`, `denied`, `timeout` or `cancelled`; the span carries an `Error` status (and the recorded exception) for the first four. The zero-allocation `TryAcquireAsync` path emits metrics but no span, and `StartActivity` returns `null` when nothing is subscribed, and counters do not build their tags unless enabled.
 
 ```csharp
 builder.Services.AddOpenTelemetry()
