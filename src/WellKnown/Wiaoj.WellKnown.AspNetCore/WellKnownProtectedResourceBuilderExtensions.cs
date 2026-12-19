@@ -1,9 +1,10 @@
+using Microsoft.Extensions.DependencyInjection;
 using Wiaoj.Preconditions;
 using Wiaoj.WellKnown;
 
 #pragma warning disable IDE0130 // Namespace does not match folder structure
-namespace Microsoft.Extensions.DependencyInjection;
-#pragma warning restore IDE0130 // Namespace does not match folder structure
+namespace Wiaoj.WellKnown;
+#pragma warning restore IDE0130
 
 /// <summary>Opt-in protected-resource metadata registration for the shared WellKnown builder.</summary>
 public static class WellKnownProtectedResourceBuilderExtensions {
