@@ -15,7 +15,7 @@ namespace Wiaoj.DistributedCounter.StackExchangeRedis.Internal;
 /// short-circuits before a network call is issued, keeping behavior consistent with the other
 /// <see cref="ICounterStorage"/> implementations.
 /// </remarks>
-internal sealed class RedisCounterStorage : ICounterBatchOutcomeStorage {
+internal sealed partial class RedisCounterStorage : ICounterBatchOutcomeStorage {
     private readonly IConnectionMultiplexer _redis;
     private readonly RedisScalarKeyspace _keyspace;
     private readonly int? _dbIndex = null;

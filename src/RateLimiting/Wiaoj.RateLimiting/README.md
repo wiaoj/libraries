@@ -742,7 +742,7 @@ RateLimitTierDecision decision = await limiter.TryAcquireAtomicFixedWindowTiersA
 ```
 
 All legs must resolve to distinct physical keys on one immediate counter
-storage instance implementing `IAtomicCounterLimitStorage`. The shipped
+storage instance implementing `IAtomicCounterGroupLimitStorage`. The shipped
 InMemory provider supports this within one process. The shipped Redis string
 provider does not support it, including same-slot requests. Mixed routes,
 buffered counters, decorators, concurrency permits and other algorithms

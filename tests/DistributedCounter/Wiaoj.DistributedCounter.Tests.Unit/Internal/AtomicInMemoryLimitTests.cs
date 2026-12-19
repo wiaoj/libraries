@@ -189,8 +189,8 @@ public sealed class AtomicInMemoryLimitTests {
         return services.BuildServiceProvider();
     }
 
-    private static IAtomicCounterLimitStorage GetStorage(IServiceProvider provider) =>
-        Assert.IsAssignableFrom<IAtomicCounterLimitStorage>(provider.GetRequiredService<ICounterStorage>());
+    private static IAtomicCounterGroupLimitStorage GetStorage(IServiceProvider provider) =>
+        Assert.IsAssignableFrom<IAtomicCounterGroupLimitStorage>(provider.GetRequiredService<ICounterStorage>());
 
     private sealed class ContentionClock(CancellationToken ct) : TimeProvider {
         internal Barrier? Preflight { get; set; }
