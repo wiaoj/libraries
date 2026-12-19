@@ -51,3 +51,6 @@ src/experiments/Sketches/Wiaoj.Sketches.csproj
 src/ServiceDiscovery/Wiaoj.ServiceDiscovery.Configuration/Wiaoj.ServiceDiscovery.Configuration.csproj
 src/ServiceDiscovery/Wiaoj.ServiceDiscovery/Wiaoj.ServiceDiscovery.csproj
 src/ServiceDiscovery/Wiaoj.ServiceDiscovery.Kubernetes/Wiaoj.ServiceDiscovery.Kubernetes.csproj
+
+# The LoadBalancing bridge is new; keep it out of the release train until it has a consumer.
+src/LoadBalancing/Wiaoj.LoadBalancing.ServiceDiscovery/Wiaoj.LoadBalancing.ServiceDiscovery.csproj
