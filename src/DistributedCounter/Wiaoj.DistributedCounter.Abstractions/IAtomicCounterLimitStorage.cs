@@ -46,5 +46,9 @@ public enum CounterGroupLimitRejectionReason {
     /// <summary>The resulting value could not be represented as a signed 64-bit integer.</summary>
     Int64Overflow,
     /// <summary>The resulting value would exceed the configured ceiling.</summary>
-    CeilingExceeded
+    CeilingExceeded,
+    /// <summary>A transfer's resulting source value would be below its minimum.</summary>
+    FloorNotMet,
+    /// <summary>A transfer's source key was absent or expired.</summary>
+    SourceMissing
 }
