@@ -9,6 +9,28 @@ public sealed class ModularPoolRegistrationTests {
     private enum PoolName { Catalog }
 
     [Fact]
+    public void FluentAndCallbackRootsComposeWithoutRegisteringImplicitPools() {
+        var services = new ServiceCollection();
+        var fluent = services.AddLoadBalancing();
+        Assert.Same(services, fluent.Services);
+        Assert.Same(services, services.AddLoadBalancing(_ => { }));
+        Assert.Empty(services);
+
+        fluent.AddKeyedPool<string>("fluent").AddEndpoint("primary", "fluent worker");
+        Assert.Same(services, services.AddLoadBalancing(callback => {
+            Assert.Same(services, callback.Services);
+            callback.AddPool<string>(pool => pool.AddEndpoint("primary", "callback worker"));
+        }));
+
+        using var provider = services.BuildServiceProvider(
+            new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
+        using var keyedLease = Acquire(provider.GetRequiredKeyedService<ILoadBalancer<string>>("fluent"));
+        using var unkeyedLease = Acquire(provider.GetRequiredService<ILoadBalancer<string>>());
+        Assert.Equal("fluent worker", keyedLease.Endpoint);
+        Assert.Equal("callback worker", unkeyedLease.Endpoint);
+    }
+
+    [Fact]
     public void PoolAndEndpointCallbacksCarryTheExactKeyAndResolveIndependentSelectors() {
         var services = new ServiceCollection();
         Uri defaults = new("https://default.example");
