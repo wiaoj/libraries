@@ -12,6 +12,10 @@ public readonly record struct EndpointRateLimitRejected(EndpointId EndpointId, R
 public readonly union EndpointRateLimitedExecutionResult<TResult>(
     LoadBalancingExecutionResult<TResult>, EndpointRateLimitRejected);
 
+/// <summary>One composed result: execution, logical rejection without selection, or endpoint rejection after capacity.</summary>
+public readonly union NamedQuotaExecutionResult<TResult>(
+    LoadBalancingExecutionResult<TResult>, LogicalAdmissionRejected<RateLimitRejection>, EndpointRateLimitRejected);
+
 /// <summary>Runs one attempt with a dedicated named endpoint quota and a configured async selector.</summary>
 public sealed class NamedEndpointRateLimitedExecutor<TEndpoint> {
     private readonly LoadBalancingExecutor<TEndpoint> _executor;
@@ -44,6 +48,36 @@ public sealed class NamedEndpointRateLimitedExecutor<TEndpoint> {
         _executor.ExecuteOnceWithEndpointCheckAsync<TResult, RateLimitRejection, EndpointRateLimitedExecutionResult<TResult>>(
             context, attemptId, timeout, CheckAsync, operation, static result => result,
             static (endpoint, rejection) => new EndpointRateLimitRejected(endpoint, rejection), cancellationToken);
+
+    /// <summary>Charges a logical quota before the existing endpoint-only flow under one deadline.</summary>
+    /// <remarks>
+    /// The endpoint policy must be dedicated and distinct from the logical policy. The application supplies a
+    /// trusted endpoint-independent logical key. Confirmed debits are not refunded. The endpoint charge remains
+    /// one unit; <paramref name="logicalCost"/> applies only to the logical quota. No retry or reselection.
+    /// </remarks>
+    public ValueTask<NamedQuotaExecutionResult<TResult>> ExecuteWithLogicalQuotaAsync<TResult>(
+        string logicalPolicyName, string logicalKey, int logicalCost,
+        LoadBalancingContext context, LoadBalancingAttemptId attemptId, TimeSpan timeout,
+        Func<TEndpoint, CancellationToken, ValueTask<LoadBalancingWorkResult<TResult>>> operation,
+        CancellationToken cancellationToken = default) {
+        ArgumentException.ThrowIfNullOrWhiteSpace(logicalPolicyName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(logicalKey);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(logicalCost);
+        if(StringComparer.Ordinal.Equals(logicalPolicyName, _policyName))
+            throw new ArgumentException("Logical and endpoint quota must use distinct named policies.", nameof(logicalPolicyName));
+
+        return _executor.ExecuteOnceWithEndpointCheckAsync<TResult, RateLimitRejection, NamedQuotaExecutionResult<TResult>>(
+            context, attemptId, timeout, CheckAsync, operation, static result => result,
+            static (endpoint, rejection) => new EndpointRateLimitRejected(endpoint, rejection), cancellationToken,
+            new(CheckLogicalAsync, static rejection => new LogicalAdmissionRejected<RateLimitRejection>(rejection)));
+
+        async ValueTask<LogicalAdmissionDecision<RateLimitRejection>> CheckLogicalAsync(CancellationToken token) {
+            var result = await _limiter.TryAcquireAsync(logicalPolicyName, logicalKey, logicalCost, token).ConfigureAwait(false);
+            if(result.TryGetValue(out RateLimitRejection rejection))
+                return new LogicalAdmissionRejected<RateLimitRejection>(rejection);
+            return new LogicalAdmissionAllowed();
+        }
+    }
 
     private async ValueTask<EndpointCheckDecision<RateLimitRejection>> CheckAsync(EndpointId id, CancellationToken token) {
         // This prefix already contains the exact length of the trusted pool identity; the remainder is the endpoint.

@@ -80,13 +80,22 @@ public sealed class LoadBalancingExecutor<TEndpoint> {
         Func<TEndpoint, CancellationToken, ValueTask<LoadBalancingWorkResult<TResult>>> operation,
         Func<LoadBalancingExecutionResult<TResult>, TOutcome> executionOutcome,
         Func<EndpointId, TRejection, TOutcome> rejectedOutcome,
-        CancellationToken cancellationToken) {
+        CancellationToken cancellationToken, LogicalExecutionCheck<TRejection, TOutcome>? logical = null) {
         ValidateExecution(attemptId, operation, timeout);
         return await ExecuteWithinBudgetAsync(timeout, RunAsync,
             executionOutcome(LoadBalancingExecutionResult<TResult>.DeadlineExceeded), cancellationToken).ConfigureAwait(false);
 
         async Task<TOutcome> RunAsync(ExecutionBudget budget) {
             budget.ThrowIfStopped();
+            if(logical is { } configured) {
+                var logicalAdmission = await configured.Check(budget.WorkToken).ConfigureAwait(false);
+                budget.ThrowIfStopped();
+                if(logicalAdmission is LogicalAdmissionRejected<TRejection> rejected)
+                    return configured.RejectedOutcome(rejected.Reason);
+                if(logicalAdmission is not LogicalAdmissionAllowed)
+                    throw new InvalidOperationException("Logical admission did not return a decision.");
+            }
+
             var admission = await _loadBalancer.AcquireAsync(context, attemptId, budget.WorkToken).ConfigureAwait(false);
             if(admission is EndpointLeaseRejected refused) {
                 budget.ThrowIfStopped();
