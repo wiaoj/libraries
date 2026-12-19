@@ -1,10 +1,11 @@
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Wiaoj.Pagination;
 using Wiaoj.Pagination.AspNetCore;
 using Wiaoj.Preconditions;
 
-#pragma warning disable IDE0130
-namespace Microsoft.Extensions.DependencyInjection;
+#pragma warning disable IDE0130 // Namespace does not match folder structure
+namespace Wiaoj.Pagination;
 #pragma warning restore IDE0130
 
 /// <summary>Registers application-wide ASP.NET Core pagination settings.</summary>
