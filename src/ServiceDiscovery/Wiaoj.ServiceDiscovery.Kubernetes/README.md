@@ -58,7 +58,10 @@ cookies, plain HTTP and automatic credential discovery are not supported.
 ## Observation semantics
 
 - A LIST with continuation publishes only after all pages agree on the exact
-  opaque resourceVersion. An empty final inventory is authoritative. From
+  opaque resourceVersion. An empty final inventory is authoritative. A present
+  zero-backend `endpoints: []` or `endpoints: null` contributes no members; a
+  missing field or other type in a matched slice invalidates the observation.
+  A watch update on a zero-backend slice does not extend the prior lease. From
   there, watch changes are applied by EndpointSlice UID and republished as
   whole snapshots. Duplicates across overlapping slices do not add weight.
 - Only explicit ready, non-terminating addresses on the chosen named TCP port
@@ -81,7 +84,10 @@ cookies, plain HTTP and automatic credential discovery are not supported.
   resets only after an authoritative observation. Quiet EOF alone cannot renew
   authority. Buffered frames and a periodic relist must complete before the
   previous observation's monotonic 45-second lease and their request deadlines;
-  the consumer must also enforce the published expiry. The budget for a fresh
+  the consumer must also enforce the published expiry. For strict elapsed expiry,
+  capture and fence a local monotonic deadline on delivery; the snapshot's
+  wall-clock interval alone must not re-admit a stale subscription after a
+  backward clock change. The budget for a fresh
   LIST starts before its first request, and frames on one WATCH all share its
   original stream-open budget; publication exposes only the remaining lifetime.
   No API round trip is added to each consumer request.

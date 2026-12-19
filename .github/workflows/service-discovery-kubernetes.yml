@@ -29,7 +29,7 @@ jobs:
       - name: Verify membership, deadlines and loopback TLS
         run: >-
           dotnet test --project tests/ServiceDiscovery/Wiaoj.ServiceDiscovery.Kubernetes.Tests.Unit/Wiaoj.ServiceDiscovery.Kubernetes.Tests.Unit.csproj
-          -c Release --minimum-expected-tests 40
+          -c Release --minimum-expected-tests 44
       - name: Install pinned kind and kubectl
         shell: bash
         run: |
@@ -68,6 +68,12 @@ jobs:
         run: >-
           dotnet test --project tests/ServiceDiscovery/Wiaoj.ServiceDiscovery.Kubernetes.Tests.Integration/Wiaoj.ServiceDiscovery.Kubernetes.Tests.Integration.csproj
           -c Release --minimum-expected-tests 1
+      - name: Record the real zero-endpoint wire representation
+        shell: bash
+        run: |
+          printf 'Observed endpoints JSON kind: '
+          cat "$WIAOJ_KIND_FIXTURE/zero-endpoint-wire-kind"
+          printf '\n'
       - name: Delete disposable cluster and temporary credentials
         if: always()
         shell: bash

@@ -286,12 +286,56 @@ public sealed class EndpointSliceTests {
     }
 
     [Fact]
+    public async Task NullEndpointSliceCoexistsWithReadySliceInAuthoritativeList() {
+        var source = new KubernetesEndpointSliceSource(Options, null, (_, _) => Task.FromResult(
+            Reply(Page("list", "", Slice("ready", "10.96.0.2"), Slice("empty", "10.96.0.3", zeroBackends: true)))));
+        await using var snapshots = source.WatchAsync(Stop).GetAsyncEnumerator();
+        Assert.True(await snapshots.MoveNextAsync());
+        Assert.False(snapshots.Current.IsWithdrawn);
+        Assert.Equal("10.96.0.2", Assert.Single(snapshots.Current.Endpoints).Host);
+    }
+
+    [Fact]
+    public async Task NullEndpointModificationRemovesOnlyItsSliceWithoutExtendingLease() {
+        ManualClock clock = new();
+        int calls = 0;
+        object cleared = Slice("cleared", "10.96.0.3", zeroBackends: true, revision: "watch");
+        var source = new KubernetesEndpointSliceSource(Options, clock, (_, _) => {
+            if (++calls == 1)
+                return Task.FromResult(Reply(Page("list", "", Slice("ready", "10.96.0.2"), Slice("cleared", "10.96.0.3"))));
+            return Task.FromResult(Watch(new { type = "MODIFIED", @object = cleared }));
+        });
+        await using var snapshots = source.WatchAsync(Stop).GetAsyncEnumerator();
+        Assert.True(await snapshots.MoveNextAsync());
+        Assert.Equal(2, snapshots.Current.Endpoints.Length);
+        var expiry = snapshots.Current.ValidUntil;
+        clock.Advance(TimeSpan.FromSeconds(2));
+        Assert.True(await snapshots.MoveNextAsync());
+        Assert.False(snapshots.Current.IsWithdrawn);
+        Assert.Equal("10.96.0.2", Assert.Single(snapshots.Current.Endpoints).Host);
+        Assert.Equal(expiry, snapshots.Current.ValidUntil);
+    }
+
+    [Theory]
+    [InlineData("{\"metadata\":{\"uid\":\"broken\",\"namespace\":\"discovery\",\"labels\":{\"kubernetes.io/service-name\":\"preview\"}},\"addressType\":\"IPv4\"}")]
+    [InlineData("{\"metadata\":{\"uid\":\"broken\",\"namespace\":\"discovery\",\"labels\":{\"kubernetes.io/service-name\":\"preview\"}},\"addressType\":\"IPv4\",\"endpoints\":{}}")]
+    public async Task MissingOrMalformedEndpointsStillWithdraw(string json) {
+        using var malformed = JsonDocument.Parse(json);
+        var options = new KubernetesEndpointSliceOptions { Namespace = "discovery", ServiceName = "preview", PortName = "http" };
+        var source = new KubernetesEndpointSliceSource(options, null,
+            (_, _) => Task.FromResult(Reply(Page("bad", "", malformed.RootElement))));
+        await using var snapshots = source.WatchAsync(Stop).GetAsyncEnumerator();
+        Assert.True(await snapshots.MoveNextAsync());
+        Assert.True(snapshots.Current.IsWithdrawn);
+    }
+
+    [Fact]
     public async Task MalformedMatchedSliceIsNotAuthoritativeEmpty() {
         var malformed = new {
             metadata = new { uid = "a", @namespace = "discovery", labels = new Dictionary<string, string> { ["kubernetes.io/service-name"] = "preview" },
                 ownerReferences = new[] { new { apiVersion = "v1", kind = "Service", name = "preview", uid = "owner" } } },
             addressType = "IPv4", ports = new[] { new { name = "http", protocol = "TCP", port = 8080 } },
-            endpoints = new[] { new { addresses = new[] { "10.96.0.2" }, conditions = new { ready = true, terminating = "not-a-boolean" } } }
+            endpoints = zeroBackends ? null : new[] { new { addresses = new[] { "10.96.0.2" }, conditions = new { ready = true, terminating = "not-a-boolean" } } }
         };
         var source = new KubernetesEndpointSliceSource(Options, null,
             (_, _) => Task.FromResult(Reply(Page("bad", "", malformed))));
@@ -386,9 +430,9 @@ public sealed class EndpointSliceTests {
         metadata = new { resourceVersion = revision, @continue = next }, items
     };
     private static object Slice(string uid, string address, string family = "IPv4", string ns = "discovery",
-        string service = "preview", string owner = "owner", bool ready = true, bool terminating = false, string protocol = "TCP", string portName = "http") => new {
+        string service = "preview", string owner = "owner", bool ready = true, bool terminating = false, string protocol = "TCP", string portName = "http", bool zeroBackends = false, string? revision = null) => new {
         metadata = new {
-            uid, @namespace = ns, labels = new Dictionary<string, string> { ["kubernetes.io/service-name"] = service },
+            uid, @namespace = ns, resourceVersion = revision, labels = new Dictionary<string, string> { ["kubernetes.io/service-name"] = service },
             ownerReferences = new[] { new { apiVersion = "v1", kind = "Service", name = service, uid = owner } }
         },
         addressType = family, ports = new[] { new { name = portName, port = 8080, protocol } },

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Diagnostics;
 using System.Net;
 using Wiaoj.ServiceDiscovery.Kubernetes;
@@ -15,11 +16,12 @@ public sealed class LiveEndpointSliceTests {
         timeout.CancelAfter(TimeSpan.FromSeconds(100));
         CancellationToken ct = timeout.Token;
 
-        var source = new KubernetesEndpointSliceSource(new KubernetesEndpointSliceOptions {
+        var options = new KubernetesEndpointSliceOptions {
             ApiServer = origin, Namespace = "discovery", ServiceName = "preview", PortName = "http--endpoint-discovery-listener",
             CertificateAuthorityFile = Path.Combine(fixture.FullName, "ca.pem"),
             TokenFile = Path.Combine(fixture.FullName, "token")
-        });
+        };
+        var source = new KubernetesEndpointSliceSource(options);
         await using var snapshots = source.WatchAsync(ct).GetAsyncEnumerator();
         Assert.True(await snapshots.MoveNextAsync());
         Assert.False(snapshots.Current.IsWithdrawn);
@@ -30,12 +32,33 @@ public sealed class LiveEndpointSliceTests {
         Assert.Equal("10.96.0.23", Assert.Single(snapshots.Current.Endpoints).Host);
         Assert.Equal(8080, Assert.Single(snapshots.Current.Endpoints).Port);
 
+        using var authorizedClient = await EndpointSliceClient.OpenAsync(options, ct);
+        string scopedList = SliceProtocol.ListPath(SliceProtocol.ScopePath(options), null);
+        using (var response = await authorizedClient.GetAsync(scopedList, ct)) {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            using var wire = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
+            var zero = wire.RootElement.GetProperty("items").EnumerateArray().Single(
+                item => item.GetProperty("metadata").GetProperty("name").GetString() == "preview-zero-backends");
+            var endpoints = zero.GetProperty("endpoints");
+            Assert.True(endpoints.ValueKind == JsonValueKind.Null ||
+                (endpoints.ValueKind == JsonValueKind.Array && endpoints.GetArrayLength() == 0));
+            await File.WriteAllTextAsync(Path.Combine(fixture.FullName, "zero-endpoint-wire-kind"), endpoints.ValueKind.ToString(), ct);
+        }
+        await using (var list = source.WatchAsync(ct).GetAsyncEnumerator()) {
+            Assert.True(await list.MoveNextAsync());
+            Assert.False(list.Current.IsWithdrawn);
+            Assert.Equal("10.96.0.23", Assert.Single(list.Current.Endpoints).Host);
+        }
+
         await Kubectl(kubeconfig, ct, "patch", "endpointslice", "preview-discovery", "--type=json", "-p",
             "[{\"op\":\"replace\",\"path\":\"/endpoints/0/conditions/ready\",\"value\":false}]");
         await Until(snapshots, s => !s.IsWithdrawn && s.Endpoints.IsEmpty, forbidWithdrawal: true);
 
         await Kubectl(kubeconfig, ct, "delete", "rolebinding", "endpoint-slice-reader");
         await Until(snapshots, s => s.IsWithdrawn, forbidWithdrawal: false);
+        using var denied = await authorizedClient.GetAsync(scopedList, ct);
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        await Kubectl(kubeconfig, ct, "get", "endpointslice", "preview-zero-backends");
     }
 
     private static async Task Until(IAsyncEnumerator<EndpointSnapshot> snapshots, Func<EndpointSnapshot, bool> predicate, bool forbidWithdrawal) {

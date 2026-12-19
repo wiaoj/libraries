@@ -76,6 +76,9 @@ internal static class SliceProtocol {
             (options.AddressFamily != EndpointAddressFamily.IPv6 || family == AddressFamily.InterNetworkV6);
 
         JsonElement endpointsJson = slice.GetProperty("endpoints");
+        // Protobuf-backed API storage can round-trip a zero-length required repeated field as JSON null.
+        if (endpointsJson.ValueKind == JsonValueKind.Null)
+            return [];
         if (endpointsJson.ValueKind != JsonValueKind.Array)
             throw new InvalidDataException("EndpointSlice endpoints must be an array.");
 

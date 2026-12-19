@@ -31,3 +31,18 @@ endpoints:
     conditions:
       ready: true
       terminating: false
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: preview-zero-backends
+  namespace: discovery
+  labels:
+    kubernetes.io/service-name: preview
+    endpointslice.kubernetes.io/managed-by: wiaoj-integration-test
+addressType: IPv4
+ports:
+  - name: http--endpoint-discovery-listener
+    protocol: TCP
+    port: 8080
+endpoints: []

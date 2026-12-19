@@ -88,11 +88,13 @@ public sealed class KubernetesEndpointSliceSource : IServiceEndpointSource {
                         _ = RemainingLease(lastAuthority);
                         if (++events > SliceProtocol.MaxWatchEvents)
                             throw new InvalidDataException("Kubernetes watch event limit exceeded.");
-                        revision = ParseFrame(frame, slices);
-                        var observation = Snapshot(slices, revision, watchStarted);
+                        var update = ParseFrame(frame, slices);
+                        revision = update.Revision;
+                        long leaseAnchor = update.EmptySlice ? lastAuthority : watchStarted;
+                        var observation = Snapshot(slices, revision, leaseAnchor);
                         RequireTimely(watchStarted, WatchDeadline, ct);
                         _ = RemainingLease(lastAuthority);
-                        lastAuthority = watchStarted;
+                        lastAuthority = leaseAnchor;
                         yield return observation;
                     }
 
@@ -180,7 +182,7 @@ public sealed class KubernetesEndpointSliceSource : IServiceEndpointSource {
         throw new InvalidDataException("Kubernetes list pagination limit exceeded.");
     }
 
-    private string ParseFrame(ReadOnlyMemory<byte> frame, Dictionary<string, ServiceEndpoint[]> slices) {
+    private (string Revision, bool EmptySlice) ParseFrame(ReadOnlyMemory<byte> frame, Dictionary<string, ServiceEndpoint[]> slices) {
         try {
             using var document = JsonDocument.Parse(frame);
             JsonElement message = document.RootElement;
@@ -190,10 +192,14 @@ public sealed class KubernetesEndpointSliceSource : IServiceEndpointSource {
             JsonElement item = message.GetProperty("object");
             JsonElement metadata = item.GetProperty("metadata");
             string revision = SliceProtocol.Revision(metadata);
+            bool emptySlice = false;
             switch (kind) {
                 case "ADDED":
                 case "MODIFIED":
                     slices[SliceProtocol.Uid(metadata)] = SliceProtocol.ReadSlice(item, _options);
+                    emptySlice = item.TryGetProperty("endpoints", out JsonElement endpoints) &&
+                        (endpoints.ValueKind == JsonValueKind.Null ||
+                            (endpoints.ValueKind == JsonValueKind.Array && endpoints.GetArrayLength() == 0));
                     break;
                 case "DELETED":
                     slices.Remove(SliceProtocol.Uid(metadata));
@@ -203,7 +209,7 @@ public sealed class KubernetesEndpointSliceSource : IServiceEndpointSource {
                 default:
                     throw new InvalidDataException("Kubernetes API returned an unknown watch event.");
             }
-            return revision;
+            return (revision, emptySlice);
         }
         catch (Exception ex) when (IsShapeError(ex)) {
             throw new InvalidDataException("Malformed Kubernetes watch frame.", ex);
