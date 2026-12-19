@@ -1,6 +1,7 @@
 namespace Wiaoj.LoadBalancing.Internal;
 
-internal sealed class EndpointAccounting(EndpointPoolOptions options, bool isEnabled) {
+internal sealed class EndpointAccounting(
+    EndpointPoolOptions options, bool isEnabled, LocalPoolCapacity? poolCapacity) {
     private readonly Lock _gate = new();
     private int _inFlight;
     private TaskCompletionSource? _drained;
@@ -9,6 +10,23 @@ internal sealed class EndpointAccounting(EndpointPoolOptions options, bool isEna
 
     public int InFlight => Volatile.Read(ref _inFlight);
     public bool IsDraining { get; set; }
+    // The outer pool gate protects this generation, including capture and revalidation.
+    public long AdmissionGeneration { get; private set; }
+    public void InvalidatePendingAdmission() => AdmissionGeneration++;
+
+    public void Reserve() {
+        if(poolCapacity is null)
+            Increment();
+        else
+            poolCapacity.Reserve(this);
+    }
+
+    public void Release() {
+        if(poolCapacity is null)
+            Decrement();
+        else
+            poolCapacity.Release(this);
+    }
 
     public void Increment() => Interlocked.Increment(ref _inFlight);
 

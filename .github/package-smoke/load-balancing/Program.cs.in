@@ -21,9 +21,9 @@ services.AddLoadBalancing(builder => {
         TimeSpan.FromHours(1), TimeSpan.FromSeconds(1));
     builder.AddEndpointRateLimiting<string>(1, TimeSpan.FromHours(1));
 });
-services.AddLoadBalancing(builder =>
-    builder.AddKeyedPool<Uri>(poolKey, [new(id, new Uri("http://127.0.0.1/owned/"))],
-        _ => new RoundRobinPolicy<Uri>()));
+services.AddLoadBalancing().AddKeyedPool<Uri>(poolKey)
+    .AddEndpoint(id, new Uri("http://127.0.0.1/owned/"), _ => { })
+    .UseRoundRobin();
 services.AddHttpClient(clientName)
     .ConfigurePrimaryHttpMessageHandler(() => new InProcessTransport())
     .AddLoadBalancedHandler(poolKey);
@@ -86,6 +86,36 @@ try {
     await monitor.StopAsync(CancellationToken.None);
 }
 
+// This consumer only sees public APIs from the packaged assemblies.
+var protectedPool = new EndpointPool<string>([new(id, "async-worker")],
+    new EndpointPoolOptions { RequireExternalCapacity = true, MaxInFlight = 1 });
+var capacity = new PackageCapacityAuthority();
+IAsyncLoadBalancer<string> asyncSelector = new AsyncLoadBalancer<string>(protectedPool,
+    new RoundRobinPolicy<string>(), new LoadBalancingPoolId("package-async"), capacity);
+var decision = await asyncSelector.AcquireAsync(default, new LoadBalancingAttemptId("admitted"));
+if(decision is not EndpointLeaseGranted<string> grant)
+    throw new InvalidOperationException("Expected a public typed grant.");
+await using(var owned = grant.Lease) {
+    if(owned.EndpointId != id || owned.Endpoint != "async-worker" ||
+        protectedPool.Endpoints.Single().InFlight != 1 || capacity.Releases != 0)
+        throw new InvalidOperationException("The packaged grant did not transfer its owned capacity.");
+}
+if(protectedPool.Endpoints.Single().InFlight != 0 || capacity.Releases != 1)
+    throw new InvalidOperationException("Disposing the packaged lease did not release exactly one reservation.");
+
+var rejection = await asyncSelector.AcquireAsync(default, new LoadBalancingAttemptId("rejected"));
+if(rejection is not EndpointLeaseRejected {
+    Reason: EndpointLeaseRejectionReason.Busy
+})
+    throw new InvalidOperationException("Expected a public typed busy refusal.");
+var denied = await new LoadBalancingExecutor<string>(asyncSelector).ExecuteOnceAsync<int>(
+    default, new LoadBalancingAttemptId("rejected-execution"), TimeSpan.FromSeconds(5),
+    static (_, _) => throw new InvalidOperationException("A packaged rejection dispatched work."));
+if(denied.Status != LoadBalancingExecutionStatus.AdmissionDenied ||
+    denied.AdmissionDenial != EndpointLeaseRejectionReason.Busy ||
+    capacity.Releases != 1 || protectedPool.Endpoints.Single().InFlight != 0)
+    throw new InvalidOperationException("The packaged executor did not preserve refusal ownership.");
+
 // Verify HTTP convenience registration without starting network I/O.
 var httpReadiness = new ServiceCollection();
 httpReadiness.AddLoadBalancing(builder => {
@@ -104,7 +134,7 @@ if(response.StatusCode != HttpStatusCode.NoContent || pool.Endpoints.Single().In
     typeof(IEndpointRateLimitedLoadBalancer<Uri>).Assembly.GetName().Name?.EndsWith(".RateLimiting", StringComparison.Ordinal) != true)
     throw new InvalidOperationException("Candidate package consumption failed.");
 
-Console.WriteLine("External package consumer verified factories, coalescing, hosted readiness, exclusion, observation, quota activity and HTTP routing without network traffic.");
+Console.WriteLine("External package consumer verified factories, coalescing, hosted readiness, exclusion, observation, quota activity, typed async admission and HTTP routing without network traffic.");
 
 sealed class RoundClock : TimeProvider {
     public TaskCompletionSource RoundCompleted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -120,5 +150,25 @@ sealed class InProcessTransport : HttpMessageHandler {
         if(request.RequestUri?.AbsoluteUri != "http://127.0.0.1/owned/sample")
             throw new InvalidOperationException("Unexpected composed URI.");
         return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NoContent));
+    }
+}
+
+sealed class PackageCapacityAuthority : ILoadBalancingCapacityProvider {
+    private int _calls;
+    public int Releases { get; private set; }
+
+    public ValueTask<LoadBalancingCapacityResult> ReserveAsync(
+        LoadBalancingCapacityRequest request, CancellationToken cancellationToken = default) {
+        cancellationToken.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(++_calls == 1
+            ? LoadBalancingCapacityResult.Granted(new Reservation(this))
+            : LoadBalancingCapacityResult.PoolBusy);
+    }
+
+    private sealed class Reservation(PackageCapacityAuthority authority) : IAsyncDisposable {
+        public ValueTask DisposeAsync() {
+            authority.Releases++;
+            return ValueTask.CompletedTask;
+        }
     }
 }

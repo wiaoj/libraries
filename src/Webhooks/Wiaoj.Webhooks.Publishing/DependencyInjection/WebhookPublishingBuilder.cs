@@ -1,6 +1,6 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
 
-namespace Wiaoj.Webhooks.Publishing.Internal;
+namespace Wiaoj.Webhooks.Publishing.DependencyInjection;
 
 /// <summary>
 /// Default internal implementation of <see cref="IWebhookPublishingBuilder"/>.

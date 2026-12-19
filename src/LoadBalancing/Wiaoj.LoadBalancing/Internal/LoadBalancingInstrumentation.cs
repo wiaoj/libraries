@@ -18,6 +18,10 @@ internal static partial class LoadBalancingInstrumentation {
     private static readonly Histogram<double> LeaseDuration = Meter.CreateHistogram<double>("wiaoj.load_balancing.leases.duration", "s");
     private static readonly Counter<long> Transitions = Meter.CreateCounter<long>("wiaoj.load_balancing.endpoint.transitions", "{transition}");
     private static readonly Counter<long> Coalescing = Meter.CreateCounter<long>("wiaoj.load_balancing.coalescing.events", "{event}");
+    private static readonly Counter<long> CapacityCleanupFailures = Meter.CreateCounter<long>(
+        "wiaoj.load_balancing.capacity.cleanup_failures", "{failure}");
+    private static readonly Counter<long> ExecutionFaults = Meter.CreateCounter<long>(
+        "wiaoj.load_balancing.execution.faults", "{failure}");
 
     internal static ILogger Logger(ILoggerFactory? factory) {
         if(factory is null)
@@ -159,6 +163,19 @@ internal static partial class LoadBalancingInstrumentation {
 
     internal static bool MeasuresLeaseDuration => LeaseDuration.Enabled;
 
+    internal static void ExecutionFault(ExecutionFaultPhase phase) {
+        if(ExecutionFaults.Enabled)
+            Count(ExecutionFaults, 1, "phase", phase.ToString());
+    }
+
+    internal static void UntransferredCapacityReleaseFailed(ILogger logger) {
+        Count(CapacityCleanupFailures, 1, "phase", "untransferred");
+        try {
+            if(logger != NullLogger.Instance)
+                UntransferredCapacityReleaseWarning(logger);
+        } catch(Exception) { }
+    }
+
     internal static void EndpointChanged(ILogger logger, EndpointTransition transition) {
         if(transition == EndpointTransition.None)
             return;
@@ -229,6 +246,9 @@ internal static partial class LoadBalancingInstrumentation {
     [LoggerMessage(2107, LogLevel.Debug, "Load-balancing quota returned {Outcome} after {SelectionAttempts} selections and {QuotaDenials} quota denials; retry advice available: {HasRetryAfter}.")]
     private static partial void QuotaDecision(ILogger logger, string outcome, int selectionAttempts, int quotaDenials, bool hasRetryAfter);
 
+    [LoggerMessage(2108, LogLevel.Warning, "An untransferred external capacity reservation failed to release. Remote capacity reclamation is unconfirmed.")]
+    private static partial void UntransferredCapacityReleaseWarning(ILogger logger);
+
     [LoggerMessage(2103, LogLevel.Debug, "Load-balancing shared work reported {Outcome}.")]
     private static partial void SharedWork(ILogger logger, string outcome);
 }
@@ -240,4 +260,8 @@ internal enum EndpointTransition {
 
 internal enum CoalescingTelemetryEvent {
     OwnerStarted, Joined, CapacityReached, CallerCanceled, Succeeded, NoEligibleEndpoint, TimedOut, Stopped, Failed, OperationCanceled
+}
+
+internal enum ExecutionFaultPhase {
+    Observation, RejectedOrFailedRelease, DetachedOwner, CancellationCallbacks, AbandonedResultCleanup
 }

@@ -67,3 +67,62 @@ selection spans as children. Expected quota rejection and cancellation are not
 Warning logs or Error spans. Unexpected faults set Error status without exporting
 raw exception data. Count fields are trace/log values, not metric dimensions;
 endpoint IDs, backend values, bucket keys and DI keys are never exported.
+
+## Named logical quota before selection
+
+Opt in by calling `ExecuteWithNamedRateLimitAsync` instead of the executor's
+ordinary `ExecuteOnceAsync` on non-owning result values. Pass the already
+registered `IRateLimiter`, a named policy, and an application-owned logical
+quota key that does not change with the selected endpoint. One deadline
+covers the named decision, selection and work. The policy is called once.
+A refused policy returns its original `RateLimitRejection` (including
+`StoreUnavailable` and any genuine retry advice) without selecting an endpoint.
+If the deadline or caller cancellation wins while quota evaluation is still
+in progress, a later grant cannot start selection. A confirmed debit is not
+refunded when endpoint admission or actual work does not follow. Quota and work
+callbacks must return their awaitables promptly. If the caller stops waiting,
+the host must keep the rate provider and callback resources alive until the
+operation settles.
+
+This is a named, rate-only guard: it does not bind an endpoint quota, hold
+workload permits, run a circuit, or retry. Registration-local endpoint quota
+has its existing separate entry point.
+
+## Named endpoint quota after authoritative capacity
+
+To opt in to a single rate-only endpoint check, construct
+`NamedEndpointRateLimitedExecutor<TEndpoint>` from the configured
+`AsyncLoadBalancer<TEndpoint>`, an existing `IRateLimiter` and a named policy
+dedicated to endpoint quotas. Do not reuse that named policy for arbitrary
+logical keys. The key uses the selector's existing persistent authority
+pool identity and the actual leased endpoint ID, never the DI key, URI,
+caller payload or a copied policy key. Independent pools using the same
+limiter must have distinct configured pool IDs even when their endpoints
+use the same identifiers.
+
+Capacity is acquired first. One unit is charged to the selected endpoint;
+a refused quota returns its original reason, remaining allowance and retry
+advice, attempts lease release exactly once and does not dispatch or select
+again. A release error is recorded separately and does not replace that
+refusal or assert that external capacity was returned. An
+unclassified provider exception propagates after lease cleanup. If the
+caller stops waiting during the quota check, a late grant releases rather
+than starting work. Dispatched work keeps its lease until actual settlement.
+Keep provider and callbacks alive for settlement; use non-owning results.
+This endpoint-only call is not a permit, retry or HTTP adapter.
+
+
+## Compose one logical and one endpoint quota
+
+Call `ExecuteWithLogicalQuotaAsync` on the same executor with a distinct
+logical policy and a trusted logical key. The order is logical quota,
+authoritative capacity, leased endpoint quota, then actual work. Both policy
+checks, selection and work share one deadline. Logical refusal never
+selects; endpoint refusal never dispatches and attempts lease release before
+reporting the refusal. A release error is recorded separately; it does not
+confirm external capacity was returned. Each refusal retains its full
+RateLimiting decision. Use distinct, dedicated policy names; custom limiter
+registrations that alias those names to the same quota owner are not isolated.
+The logical debit remains spent if endpoint capacity or quota later refuses.
+Logical cost is explicit; endpoint cost stays one unit. No retry, reselect,
+workload permit, circuit or HTTP transport is enabled by this call.

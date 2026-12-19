@@ -29,5 +29,25 @@ policies, selectors, or leases without choosing a concrete pool.
 - A policy ranks eligible candidates; eligibility, admission, and transport
   remain separate concerns. Use the Core project for the built-in pool.
 
+## Optional capacity contracts
+
+`IAsyncLoadBalancer<T>` is separate from the synchronous selector. An
+asynchronous admission can grant an owned lease, be busy, report an unavailable
+authority, or report no eligible endpoint. Caller cancellation is separate.
+Quota denials and open circuits belong to their own policy layer.
+
+`ILoadBalancingCapacityProvider` receives a configured pool registration ID, the
+candidate endpoint ID, and the admission attempt ID. Callers use explicit stable
+pool identities rather than deriving coordination scope from DI keys or URLs.
+Only endpoint-local busy can justify considering another endpoint. A pool-wide
+busy or unavailable authority grants no permission to start work; unavailability
+is not evidence that a retry is safe.
+
+Only a grant carries an asynchronous reservation or endpoint lease. Its owner
+releases it after the physical operation settles, even when a waiting caller
+has stopped. Providers retain responsibility for late grants they did not
+transfer. These are contracts only: no registered provider, implicit network
+calls, new options or behavior changes to `TryAcquire`.
+
 This is a development project reference or a local package-smoke candidate,
 not a released package. See the [family guide](../README.md).
