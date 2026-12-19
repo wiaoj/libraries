@@ -48,3 +48,4 @@ src/experiments/Sketches/Wiaoj.Sketches.csproj
 
 # Service discovery is under development; do not include it in the release train.
 src/ServiceDiscovery/Wiaoj.ServiceDiscovery/Wiaoj.ServiceDiscovery.csproj
+src/ServiceDiscovery/Wiaoj.ServiceDiscovery.Kubernetes/Wiaoj.ServiceDiscovery.Kubernetes.csproj
