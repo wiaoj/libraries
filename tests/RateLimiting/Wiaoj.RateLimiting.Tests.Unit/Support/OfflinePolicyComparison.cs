@@ -3,6 +3,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Wiaoj.DistributedCounter;
 using Wiaoj.RateLimiting;
 
+namespace Wiaoj.RateLimiting.Tests.Unit.Support;
+
 internal static class OfflinePolicyComparison {
     internal const int MaxRows = 256;
     internal const int PartitionCount = 64;

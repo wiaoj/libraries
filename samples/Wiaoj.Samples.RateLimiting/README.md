@@ -169,30 +169,3 @@ the reader cannot predict when a sweep will reach an idle log. Peeking
 does not add keys, purge expired entries, or emit decisions or spend
 metrics. Inspecting a known identity scans its retained log under the
 same entry lock; readings can be stale immediately under contention.
-
-
-## Offline policy comparison
-
-Run `dotnet run --project samples/Wiaoj.Samples.RateLimiting -- --offline-policy` to
-compare a stricter named fixed window against a small synthetic baseline. This
-starts no server, opens no network connections and puts no work on the live
-request path. A candidate spends quota in its own in-memory store; a read-only
-peek would not model the next request. The scenario includes requests admitted
-and rejected by the baseline because omitting denied attempts biases the
-comparison.
-
-The runner takes at most 256 ordered rows, up to 64 run-local numeric
-partitions, and logical offsets within one day. Pass synthetic inputs only;
-this isn't a production log importer. It reports aggregate counts, not keys,
-headers or rows. Candidate store unavailability is not a confirmed quota
-denial: the runner marks that partition unknown and omits its later attempts
-from the comparable count. An aborted run publishes no result. The sample
-doesn't use a queue, launch detached work or start a timer. Cancellation is
-cooperative in the current evaluation.
-
-This compares admission under the **same offered traffic**, not how clients
-would react to new rejections, new headers or retry timing. The observed
-sample is not representative unless traffic, timing and partition distribution
-are representative. The sample starts fresh each run. Promotion is a separate
-operator change that begins with its own state; replay cannot seed or promote
-production limits, and doing so needs an explicit rollout decision.
