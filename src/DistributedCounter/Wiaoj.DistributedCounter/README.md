@@ -206,6 +206,16 @@ if (counterFactory is IUntrackedImmediateCounterFactory untracked)
 
 The caller owns TTL and explicit per-key reset. A fresh handle is allocated per call, with no entry added to the factory cache. Handles sharing a physical key on the factory's default storage share its balance. Named keyed, type or custom-factory storage overrides are rejected rather than bypassed or resolved on each acquisition. Keep tracked and untracked ownership in distinct key namespaces. `ResetAllAsync` and background flushing only cover tracked handles; retain ordinary factory creates where that contract is needed. Backend expiration is unchanged, and logical expiry does not imply physical memory reclamation. The default SlidingWindow caller is unchanged.
 
+### Tracked handle retention
+
+The factory keeps one entry per distinct resolved counter key so `ResetAllAsync` and
+auto-flush can reach it. High-cardinality keys (per-window keys, for example) therefore
+grow process memory until the counter is reset or the factory is cleared. This is
+process-local handle retention, separate from backend key expiry and from active
+concurrency slots. For a short-lived, expiring key namespace use
+`IUntrackedImmediateCounterFactory`: its handles are not retained, and `ResetAllAsync`
+does not cover them.
+
 
 ## Opt-in atomic multi-key increment: in-memory provider
 
