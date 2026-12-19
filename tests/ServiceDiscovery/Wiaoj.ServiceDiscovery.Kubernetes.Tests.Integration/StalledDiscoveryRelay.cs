@@ -31,13 +31,18 @@ internal sealed class StalledDiscoveryRelay : IAsyncDisposable {
         List<Task> connections = new(MaxConnections);
         try {
             while(!_stop.IsCancellationRequested) {
-                TcpClient inbound = await _listener.AcceptTcpClientAsync(_stop.Token);
-                await ReapCompletedAsync(connections);
-                if(connections.Count == MaxConnections) {
-                    inbound.Dispose();
-                    continue;
+                TcpClient? inbound = await _listener.AcceptTcpClientAsync(_stop.Token);
+                try {
+                    await ReapCompletedAsync(connections);
+                    if(connections.Count == MaxConnections)
+                        continue;
+
+                    connections.Add(ForwardAsync(inbound));
+                    inbound = null; // ForwardAsync now owns it.
                 }
-                connections.Add(ForwardAsync(inbound));
+                finally {
+                    inbound?.Dispose();
+                }
             }
         }
         catch(OperationCanceledException) when (_stop.IsCancellationRequested) { }

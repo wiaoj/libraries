@@ -7,6 +7,7 @@ namespace Wiaoj.ServiceDiscovery.Kubernetes.Tests;
 
 public sealed class LiveDeploymentRoutingTests {
     private static readonly TimeSpan MaximumLease = TimeSpan.FromSeconds(45);
+    private static readonly TimeSpan ExpirySlack = TimeSpan.FromMilliseconds(500);
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(150);
 
     [Fact]
@@ -59,8 +60,8 @@ public sealed class LiveDeploymentRoutingTests {
 
             // Stall only this consumer's real API connections. The backend stays reachable.
             relay.Stall();
-            await Task.Delay(MaximumLease + PollInterval, ct);
-            _ = await WaitForAsync(view, s => s is null, ct);
+            await Task.Delay(MaximumLease + ExpirySlack, ct);
+            Assert.Null(view.Read());
             int before = dispatched;
             for(int attempt = 0; attempt < 3; attempt++)
                 Assert.Null(await RouteAsync());
