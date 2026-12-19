@@ -84,7 +84,7 @@ internal sealed class BoundedTokenBuckets(string policy, BucketSettings settings
     private TimeSpan NextSlotAfter(MonotonicTimestamp now) {
         TimeSpan idle = now - this._expiry.First!.Value.State.LastRefill;
         if(idle >= settings.Window) return TimeSpan.Zero;
-        return settings.Window - TimeSpan.Max(idle, TimeSpan.Zero);
+        return settings.Window - (idle < TimeSpan.Zero ? TimeSpan.Zero : idle);
     }
 
     internal int PruneIdle() {
