@@ -5,7 +5,6 @@ Extensions/Ddd/Wiaoj.Ddd.EntityFrameworkCore/Internal/Loggers/DomainEventDispatc
 Extensions/Ddd/Wiaoj.Ddd.EntityFrameworkCore/Internal/Loggers/OutboxProcessorLogs.cs	ILogger	Wiaoj.Ddd.EntityFrameworkCore.Internal.Loggers	Microsoft.Extensions.Logging
 Extensions/Results/Wiaoj.Results.AspNetCore/ResultHttpExtensions.cs	Result	Wiaoj.Results.AspNetCore	Wiaoj.Results
 Polling/Wiaoj.Polling/Internal/PollingLog.cs	ILogger	Wiaoj.Polling.Internal	Microsoft.Extensions.Logging
-Resilience/Wiaoj.Resilience/Diagnostics/ResilienceLogsExtensions.cs	ILogger	Wiaoj.Resilience.Diagnostics	Microsoft.Extensions.Logging
 Webhooks/Wiaoj.Webhooks.AspNetCore/Diagnostics/WebhookReceiverLoggerExtensions.cs	ILogger	Wiaoj.Webhooks.AspNetCore.Diagnostics	Microsoft.Extensions.Logging
 Webhooks/Wiaoj.Webhooks.AspNetCore/Routing/WebhookEndpointRouteBuilderExtensions.cs	IEndpointRouteBuilder	Microsoft.AspNetCore.Builder	Microsoft.AspNetCore.Routing
 Webhooks/Wiaoj.Webhooks.BloomFilter/Diagnostics/BloomFilterWebhookLoggerExtensions.cs	ILogger	Wiaoj.Webhooks.BloomFilter.Diagnostics	Microsoft.Extensions.Logging

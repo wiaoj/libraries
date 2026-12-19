@@ -1,6 +1,8 @@
-﻿using Microsoft.Extensions.Logging;
+﻿using Wiaoj.Resilience;
 
-namespace Wiaoj.Resilience.Diagnostics;
+#pragma warning disable IDE0130 // Namespace does not match folder structure
+namespace Microsoft.Extensions.Logging;
+#pragma warning restore IDE0130
 
 /// <summary>
 /// Source-generated logging extensions for circuit breaker operations.
