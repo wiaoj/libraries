@@ -29,39 +29,36 @@ internal static class RetryMetrics {
         unit: "{failure}",
         description: "Total number of operations that failed without recovering.");
 
-    public static void RecordAttempt(string key, int attemptNumber) {
+    public static void RecordAttempt(int attemptNumber) {
         if(!AttemptsCounter.Enabled) {
             return;
         }
 
         TagList tags = new() {
-            { "resilience.key", key },
             { "resilience.attempt", attemptNumber }
         };
 
         AttemptsCounter.Add(1, tags);
     }
 
-    public static void RecordRecovered(string key, int attempts) {
+    public static void RecordRecovered(int attempts) {
         if(!RecoveriesCounter.Enabled) {
             return;
         }
 
         TagList tags = new() {
-            { "resilience.key", key },
             { "resilience.retry_attempts", attempts }
         };
 
         RecoveriesCounter.Add(1, tags);
     }
 
-    public static void RecordExhausted(string key, int attempts) {
+    public static void RecordExhausted(int attempts) {
         if(!ExhaustedCounter.Enabled) {
             return;
         }
 
         TagList tags = new() {
-            { "resilience.key", key },
             { "resilience.retry_attempts", attempts }
         };
 

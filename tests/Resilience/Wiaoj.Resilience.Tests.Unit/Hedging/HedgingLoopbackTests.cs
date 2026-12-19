@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
+using Wiaoj.Primitives;
 
 namespace Wiaoj.Resilience.Tests.Unit;
 
@@ -146,6 +147,190 @@ public sealed class HedgingLoopbackTests {
         finally {
             releaseBody.TrySetResult();
             await run.Drained.WaitAsync(TimeSpan.FromSeconds(10), testToken);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Retrying_handlers_and_hedge_share_one_extra_send_across_owned_origins(bool retryWinsBudget) {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        var primaryHeld = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releasePrimary = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int primaryRequests = 0, secondaryRequests = 0;
+
+        await using WebApplication primaryApp = CreateOrigin();
+        primaryApp.MapGet("/", async (HttpContext context) => {
+            int request = Interlocked.Increment(ref primaryRequests);
+            if(retryWinsBudget && request == 1) {
+                return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+            }
+
+            primaryHeld.TrySetResult();
+            await releasePrimary.Task.WaitAsync(context.RequestAborted);
+            return Results.StatusCode(retryWinsBudget ? StatusCodes.Status200OK : StatusCodes.Status503ServiceUnavailable);
+        });
+        await primaryApp.StartAsync(ct);
+
+        await using WebApplication secondaryApp = CreateOrigin();
+        secondaryApp.MapGet("/", () => {
+            Interlocked.Increment(ref secondaryRequests);
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        });
+        await secondaryApp.StartAsync(ct);
+
+        var clock = new FakeTimeProvider();
+        var budget = new ObservedAllowance(RetryBudget.Local(1, TimeSpan.FromSeconds(30), clock));
+        using ServiceProvider provider = CreateBudgetedProvider(budget, clock);
+        using HttpClient client = provider.GetRequiredService<IHttpClientFactory>().CreateClient("owned-origins");
+        Uri primary = GetOrigin(primaryApp), secondary = GetOrigin(secondaryApp);
+        Assert.NotEqual(primary.Port, secondary.Port);
+        var options = new HedgeOptions(TimeSpan.FromMilliseconds(50), TimeSpan.FromSeconds(2), clock, budget);
+        HedgeExecution<MaterializedReply> run = Hedging.Start<MaterializedReply>(
+            HedgeReplaySafety.ReplaySafe, new("primary", token => ReadAsync(client, primary, token)),
+            new("secondary", token => ReadAsync(client, secondary, token)), options, Classify, ct);
+        Exception? testFailure = null;
+        try {
+            await primaryHeld.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+            Assert.Equal(retryWinsBudget ? 2 : 1, Volatile.Read(ref primaryRequests));
+            Assert.Equal(0, Volatile.Read(ref secondaryRequests));
+            Assert.Equal(retryWinsBudget ? 1 : 0, budget.Admissions);
+
+            clock.Advance(options.HedgeDelay);
+            await budget.TwoChecks.WaitAsync(TimeSpan.FromSeconds(10), ct);
+            Assert.Equal(retryWinsBudget ? 0 : 1, Volatile.Read(ref secondaryRequests));
+            releasePrimary.TrySetResult();
+            MaterializedReply reply = await run.Result.WaitAsync(TimeSpan.FromSeconds(10), ct);
+            Assert.Equal(retryWinsBudget ? HttpStatusCode.OK : HttpStatusCode.ServiceUnavailable, reply.Status);
+        } catch(Exception error) {
+            testFailure = error;
+            throw;
+        } finally {
+            releasePrimary.TrySetResult();
+            await DrainPreservingFailureAsync(run.Drained, testFailure);
+        }
+
+        Assert.Equal(2, primaryRequests + secondaryRequests);
+        Assert.Equal(1, budget.Admissions);
+        Assert.Equal(retryWinsBudget ? 2 : 3, budget.Checks);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Admission_failure_or_grant_after_the_outer_deadline_never_sends_to_second_origin(bool failAdmission) {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        var primaryHeld = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releasePrimary = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int primaryRequests = 0, secondaryRequests = 0;
+
+        await using WebApplication primaryApp = CreateOrigin();
+        primaryApp.MapGet("/", async (HttpContext context) => {
+            Interlocked.Increment(ref primaryRequests);
+            primaryHeld.TrySetResult();
+            await releasePrimary.Task.WaitAsync(context.RequestAborted);
+            return Results.StatusCode(StatusCodes.Status200OK);
+        });
+        await primaryApp.StartAsync(ct);
+
+        await using WebApplication secondaryApp = CreateOrigin();
+        secondaryApp.MapGet("/", () => {
+            Interlocked.Increment(ref secondaryRequests);
+            return Results.StatusCode(StatusCodes.Status200OK);
+        });
+        await secondaryApp.StartAsync(ct);
+
+        var clock = new FakeTimeProvider();
+        var budget = new PausedAllowance();
+        using ServiceProvider provider = CreateBudgetedProvider(budget, clock);
+        using HttpClient client = provider.GetRequiredService<IHttpClientFactory>().CreateClient("owned-origins");
+        Uri primary = GetOrigin(primaryApp), secondary = GetOrigin(secondaryApp);
+        var options = new HedgeOptions(TimeSpan.FromMilliseconds(50), TimeSpan.FromSeconds(2), clock, budget);
+        HedgeExecution<MaterializedReply> run = Hedging.Start<MaterializedReply>(
+            HedgeReplaySafety.ReplaySafe, new("primary", token => ReadAsync(client, primary, token)),
+            new("secondary", token => ReadAsync(client, secondary, token)), options, Classify, ct);
+        Exception? testFailure = null;
+        try {
+            await primaryHeld.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+            clock.Advance(options.HedgeDelay);
+            await budget.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+            if(failAdmission) {
+                var original = new IOException("Custom budget failed to confirm admission.");
+                budget.Result.TrySetException(original);
+                Assert.Same(original, await Assert.ThrowsAsync<IOException>(() => run.Result.WaitAsync(TimeSpan.FromSeconds(10), ct)));
+            } else {
+                clock.Advance(options.TotalTimeout - options.HedgeDelay);
+                await Assert.ThrowsAsync<TimeoutException>(() => run.Result.WaitAsync(TimeSpan.FromSeconds(10), ct));
+                Assert.False(run.Drained.IsCompleted);
+            }
+            Assert.Equal(0, Volatile.Read(ref secondaryRequests));
+        } catch(Exception error) {
+            testFailure = error;
+            throw;
+        } finally {
+            budget.Result.TrySetResult(true);
+            releasePrimary.TrySetResult();
+            await DrainPreservingFailureAsync(run.Drained, testFailure);
+        }
+
+        Assert.Equal(1, primaryRequests);
+        Assert.Equal(0, secondaryRequests);
+        Assert.Equal(1, budget.Checks);
+    }
+
+    private static ServiceProvider CreateBudgetedProvider(IRetryBudget budget, TimeProvider clock) {
+        var services = new ServiceCollection();
+        services.AddSingleton<TimeProvider>(clock);
+        services.AddHttpClient("owned-origins", client => client.Timeout = System.Threading.Timeout.InfiniteTimeSpan)
+            .ConfigurePrimaryHttpMessageHandler(static () => new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false })
+            .AddWiaojRetryHandler(options => {
+                options.MaxRetryAttempts = 1;
+                options.Delay = TimeSpan.Zero;
+                options.Jitter = Percentage.Zero;
+                options.UseRetryBudget(budget);
+            })
+            .RequireSingleWiaojRetryOwner();
+        return services.BuildServiceProvider();
+    }
+
+    private static async Task DrainPreservingFailureAsync(Task drained, Exception? primaryFailure) {
+        try {
+            await drained.WaitAsync(TimeSpan.FromSeconds(10));
+        } catch(Exception cleanupFailure) when(primaryFailure is not null) {
+            primaryFailure.Data["CombinedAttemptCleanupFailure"] = cleanupFailure;
+        }
+    }
+
+    private sealed class ObservedAllowance(IRetryBudget inner) : IRetryBudget {
+        private readonly TaskCompletionSource _twoChecks = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _checks, _admissions;
+        public int Checks => Volatile.Read(ref this._checks);
+        public int Admissions => Volatile.Read(ref this._admissions);
+        public Task TwoChecks => this._twoChecks.Task;
+
+        public async ValueTask<bool> TrySpendAsync(CancellationToken cancellationToken) {
+            bool admitted = await inner.TrySpendAsync(cancellationToken);
+            if(admitted) {
+                Interlocked.Increment(ref this._admissions);
+            }
+            if(Interlocked.Increment(ref this._checks) == 2) {
+                this._twoChecks.TrySetResult();
+            }
+            return admitted;
+        }
+    }
+
+    private sealed class PausedAllowance : IRetryBudget {
+        private int _checks;
+        public int Checks => Volatile.Read(ref this._checks);
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<bool> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public ValueTask<bool> TrySpendAsync(CancellationToken cancellationToken) {
+            cancellationToken.ThrowIfCancellationRequested();
+            Interlocked.Increment(ref this._checks);
+            this.Entered.TrySetResult();
+            return new ValueTask<bool>(this.Result.Task); // Deliberately completes even after cancellation.
         }
     }
 

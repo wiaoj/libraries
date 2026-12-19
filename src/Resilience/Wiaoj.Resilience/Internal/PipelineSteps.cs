@@ -1,6 +1,8 @@
 namespace Wiaoj.Resilience.Internal;
 
-internal sealed class TimeoutPipelineStep(ITimeoutStrategy strategy) : IResiliencePipelineStep {
+internal sealed class TimeoutPipelineStep(ITimeoutStrategy strategy, ResiliencePipelineStepBinding binding) : IResiliencePipelineStep {
+    public ResiliencePipelineStepDescription Description => new(ResiliencePipelineStepKind.Timeout, binding);
+
     public ValueTask<TResult> ExecuteAsync<TState, TResult>(
         string key,
         TState state,
@@ -18,7 +20,9 @@ internal sealed class TimeoutPipelineStep(ITimeoutStrategy strategy) : IResilien
     }
 }
 
-internal sealed class RetryPipelineStep(IRetryStrategy strategy) : IResiliencePipelineStep {
+internal sealed class RetryPipelineStep(IRetryStrategy strategy, ResiliencePipelineStepBinding binding = ResiliencePipelineStepBinding.Instance) : IResiliencePipelineStep {
+    public ResiliencePipelineStepDescription Description => new(ResiliencePipelineStepKind.Retry, binding);
+
     public ValueTask<TResult> ExecuteAsync<TState, TResult>(
         string key,
         TState state,
@@ -36,7 +40,9 @@ internal sealed class RetryPipelineStep(IRetryStrategy strategy) : IResiliencePi
     }
 }
 
-internal sealed class CircuitBreakerPipelineStep(ICircuitBreaker circuitBreaker) : IResiliencePipelineStep {
+internal sealed class CircuitBreakerPipelineStep(ICircuitBreaker circuitBreaker, ResiliencePipelineStepBinding binding) : IResiliencePipelineStep {
+    public ResiliencePipelineStepDescription Description => new(ResiliencePipelineStepKind.CircuitBreaker, binding);
+
     public ValueTask<TResult> ExecuteAsync<TState, TResult>(
         string key,
         TState state,

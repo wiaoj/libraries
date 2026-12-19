@@ -1,11 +1,26 @@
 namespace Wiaoj.Resilience.Internal;
 
-internal sealed class CompositeResiliencePipeline : IResiliencePipeline {
+internal sealed class CompositeResiliencePipeline : IResiliencePipeline, IInspectableResiliencePipeline {
     private readonly IResiliencePipelineStep[] _steps;
 
     public CompositeResiliencePipeline(IResiliencePipelineStep[] steps) {
         Preca.ThrowIfNull(steps);
         this._steps = steps;
+    }
+
+    bool IInspectableResiliencePipeline.TryDescribeSteps(out IReadOnlyList<ResiliencePipelineStepDescription> steps) {
+        if(this._steps.Length == 0) {
+            steps = [];
+            return true;
+        }
+
+        ResiliencePipelineStepDescription[] descriptions = new ResiliencePipelineStepDescription[this._steps.Length];
+        for(int i = 0; i < descriptions.Length; i++) {
+            descriptions[i] = this._steps[i].Description;
+        }
+
+        steps = Array.AsReadOnly(descriptions);
+        return true;
     }
 
     public ValueTask<TResult> ExecuteAsync<TResult>(

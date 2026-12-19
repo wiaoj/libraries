@@ -11,6 +11,8 @@ internal static class ResilienceTracing {
 
     public const string ExecuteActivityName = "circuit_breaker.execute";
     public const string TimeoutActivityName = "timeout.execute";
+    public const string PipelineBoundaryActivityName = "resilience.pipeline.boundary";
+    public const string FallbackStartedEventName = "resilience.fallback.started";
 
     private static readonly string SourceVersion =
         typeof(ResilienceTracing).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
@@ -42,11 +44,7 @@ internal static class ResilienceTracing {
     /// Starts a circuit breaker execution activity. Returns <see langword="null"/> when no listener is subscribed,
     /// in which case every operation below is a no-op.
     /// </summary>
-    public static Activity? StartExecution(string key) {
-        Activity? activity = Source.StartActivity(ExecuteActivityName, ActivityKind.Internal);
-        activity?.SetTag(Tags.Key, key);
-        return activity;
-    }
+    public static Activity? StartExecution() => Source.StartActivity(ExecuteActivityName, ActivityKind.Internal);
 
     /// <summary>Starts a timeout execution activity carrying the configured deadline.</summary>
     public static Activity? StartTimeout(string key, TimeSpan timeout) {
@@ -59,6 +57,22 @@ internal static class ResilienceTracing {
         activity.SetTag(Tags.Key, key);
         activity.SetTag(Tags.TimeoutMs, (long)timeout.TotalMilliseconds);
         return activity;
+    }
+
+    public static PipelineBoundaryActivity StartPipelineBoundary() => PipelineBoundaryActivity.Start(Source, PipelineBoundaryActivityName);
+
+    public static void MarkPipelineDeadline(Activity? activity, bool primaryCutoff) {
+        if(activity?.IsAllDataRequested is true) {
+            activity.SetTag(primaryCutoff ? "resilience.deadline.primary_expired" : "resilience.deadline.total_expired", true);
+        }
+    }
+
+    public static void RecordFallbackStarted(Activity? activity, bool fromException) {
+        if(activity?.IsAllDataRequested is true) {
+            activity.AddEvent(new ActivityEvent(FallbackStartedEventName, tags: new ActivityTagsCollection {
+                ["resilience.fallback.trigger"] = fromException ? "exception" : "result"
+            }));
+        }
     }
 
     /// <summary>Records the acquire decision on the activity before the operation runs.</summary>

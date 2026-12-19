@@ -392,6 +392,11 @@ builder.Services.AddWiaojResilience(resilience => {
 
 Resolve a named policy through `ICircuitBreakerFactory`, or inject `ICircuitBreaker<TPolicy>` for a typed one.
 
+Within the default factory, concurrent first use of the same named registration shares one construction per
+service provider. A failed named construction can be retried by a later resolution, including through the
+same typed wrapper. Factory dependencies must be acyclic. Successful construction is cached; this does not
+reload or replace a policy while operations are in progress.
+
 ```csharp
 public sealed class PaymentClient(ICircuitBreakerFactory factory, HttpClient http) {
     private readonly ICircuitBreaker _breaker = factory.Create("payments");
@@ -579,22 +584,78 @@ Metrics are emitted on the `Wiaoj.Resilience` meter and spans on the `Wiaoj.Resi
 | `circuit_breaker.trips` | Counter | Transitions into the open state, tagged by reason. |
 | `circuit_breaker.successes` | Counter | Recorded successes, flagging recoveries. |
 | `circuit_breaker.failures` | Counter | Recorded failures. |
-| `circuit_breaker.state` | Observable gauge | Current state per key. |
+
+The circuit counters keep their existing names, but they and the circuit execution span no longer emit the
+resilience key. Before upgrading, remove per-key grouping and filters from circuit dashboards. The former
+process-local circuit state gauge retained every observed key and did not read the authoritative store, so
+it was removed without a gauge replacement. Use the decision counter for admission outcomes by state and
+the trip counter for transitions; neither lists current circuit states. Use GetStateAsync with a known key
+for advisory application queries. This change does not alter logs or exception payloads.
 
 Spans are emitted on the `Wiaoj.Resilience` activity source for the delegate-wrapper execution model:
 
 | Span | Emitted by | Tags |
 | --- | --- | --- |
-| `circuit_breaker.execute` | `ExecuteAsync` / `ExecuteWithFallbackAsync` | `resilience.key`, `resilience.circuit_state`, `resilience.outcome`, `resilience.probe` (half-open only), `resilience.retry_after_ms` (denied only) |
+| `circuit_breaker.execute` | `ExecuteAsync` / `ExecuteWithFallbackAsync` | `resilience.circuit_state`, `resilience.outcome`, `resilience.probe` (half-open only), `resilience.retry_after_ms` (denied only) |
 | `timeout.execute` | `ITimeoutStrategy.ExecuteAsync` | `resilience.key`, `resilience.timeout_ms`, `resilience.outcome` |
 
-`resilience.outcome` is one of `success`, `failure`, `denied`, `timeout` or `cancelled`; the span carries an `Error` status (and the recorded exception) for the first four. The zero-allocation `TryAcquireAsync` path emits metrics but no span, and `StartActivity` returns `null` when nothing is subscribed, so tracing costs nothing until a listener is attached.
+`resilience.outcome` is one of `success`, `failure`, `denied`, `timeout` or `cancelled`; the span carries an `Error` status (and the recorded exception) for the first four. The zero-allocation `TryAcquireAsync` path emits metrics but no span, and `StartActivity` returns `null` when nothing is subscribed, and counters do not build their tags unless enabled.
 
 ```csharp
 builder.Services.AddOpenTelemetry()
     .WithMetrics(metrics => metrics.AddMeter("Wiaoj.Resilience"))
     .WithTracing(tracing => tracing.AddSource("Wiaoj.Resilience"));
 ```
+
+### Inspect already-built pipeline steps
+
+Use `pipeline.TryDescribeSteps(out var steps)` on an already-resolved core
+pipeline to obtain an immutable snapshot of its configured outer-to-inner
+layers. Each entry has a layer kind and a binding: configured, supplied
+instance, default, named, or typed. The snapshot intentionally contains no
+operation keys, policy names, type names, or strategy state. It does not
+acquire circuit probes, spend retry quota, resolve dependency injection, or
+invoke callbacks. Empty built-in pipelines return true with no entries;
+opaque custom pipelines return false without executing them.
+
+This view describes the supported core pipeline only, not an external
+fallback/deadline wrapper, an HTTP handler chain, or the internals of a
+custom strategy. A snapshot is allocated only on inspection; inspecting
+configuration is a diagnostic operation, not part of request execution.
+
+### Pipeline registration is a startup boundary
+
+Configure composite pipelines during service registration. Named and typed
+pipelines have separate scopes and publish one initialized instance per scope
+per service provider, even when callers resolve a policy concurrently for the
+first time. A failed named/typed initialization is not cached: a future lookup
+can try again. Callbacks are synchronous; do not create cyclic policy
+dependencies or block on a separate task resolving a policy that depends on
+the currently building policy. A direct recursive lookup is rejected
+without removing an otherwise successful registration.
+
+The singleton pipeline factory does not monitor option changes. Treat provider
+choice, policy names/types and shared keys as startup/host-lifecycle decisions;
+do not edit the option dictionaries after the provider is built. Restart or
+replace the provider through the host when configuration changes. Existing
+pipeline instances, including in-flight operations and their strategy/budget
+identities, are not updated in place. This does not implement a hot-reload
+contract, last-known-good activation, or a change to default-policy resolution.
+
+### Observe deadline and terminal fallback decisions
+
+The existing `Wiaoj.Resilience` source emits a
+`resilience.pipeline.boundary` span when a caller uses the overall deadline
+or terminal fallback helpers. It joins the current trace, without attaching
+the operation key or application exception. The sampled flags
+`resilience.deadline.primary_expired` and `resilience.deadline.total_expired`
+describe actual library cutoffs, not arbitrary exceptions of type
+`TimeoutException`. The primary flag can be true even when fallback succeeds.
+The `resilience.fallback.started` event records actual invocation, with
+`resilience.fallback.trigger` set to `result` or `exception`; a candidate
+selected then cancelled before invocation does not emit the event.
+Propagation-only sampling carries context but no new decision attributes.
+Older circuit and timeout diagnostics retain their existing fields.
 
 ---
 

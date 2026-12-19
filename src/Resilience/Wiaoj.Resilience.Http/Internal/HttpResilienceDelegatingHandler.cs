@@ -3,7 +3,11 @@ namespace Wiaoj.Resilience.Http.Internal;
 internal sealed class HttpResilienceDelegatingHandler : DelegatingHandler {
     private readonly HttpPipelineDelegate _pipeline;
 
-    public HttpResilienceDelegatingHandler(IReadOnlyList<Func<HttpPipelineDelegate, HttpPipelineDelegate>> middlewares) {
+    internal int RetryOwnerCount { get; }
+
+    public HttpResilienceDelegatingHandler(
+        IReadOnlyList<Func<HttpPipelineDelegate, HttpPipelineDelegate>> middlewares,
+        int retryOwnerCount) {
         Preca.ThrowIfNull(middlewares);
 
         HttpPipelineDelegate current = this.SendCoreAsync;
@@ -12,6 +16,7 @@ internal sealed class HttpResilienceDelegatingHandler : DelegatingHandler {
         }
 
         this._pipeline = current;
+        this.RetryOwnerCount = retryOwnerCount;
     }
 
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) {

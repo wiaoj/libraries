@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using System.Runtime.ExceptionServices;
+using Wiaoj.Resilience.Diagnostics;
 
 namespace Wiaoj.Resilience;
 
@@ -80,17 +82,19 @@ public static class ResiliencePipelineDeadlineExtensions {
         Func<CancellationToken, ValueTask<TResult>> primary, ResilienceFallback<TResult>? fallback,
         Deadline? deadline, CancellationToken cancellationToken) {
         cancellationToken.ThrowIfCancellationRequested();
+        using PipelineBoundaryActivity trace = ResilienceTracing.StartPipelineBoundary();
+        Activity? activity = trace.Span;
         TResult result = default!;
         Exception? failure = null;
         try {
-            result = await RunStage(primary, deadline, primaryStage: true, cancellationToken).ConfigureAwait(false);
+            result = await RunStage(primary, deadline, primaryStage: true, activity, fallbackFromException: false, cancellationToken).ConfigureAwait(false);
         } catch(Exception error) when(error is not (OutOfMemoryException or AccessViolationException)) {
             failure = error;
         }
         cancellationToken.ThrowIfCancellationRequested();
 
         if(deadline is { } time && time.Remaining(primaryStage: false) <= TimeSpan.Zero) {
-            throw new TimeoutException("The total resilience deadline expired.");
+            throw CreateTimeout(primaryStage: false, TimeSpan.Zero, activity);
         }
 
         Func<CancellationToken, ValueTask<TResult>>? alternative;
@@ -100,16 +104,16 @@ public static class ResiliencePipelineDeadlineExtensions {
         } catch(Exception error) when(error is not (OutOfMemoryException or AccessViolationException)) {
             cancellationToken.ThrowIfCancellationRequested();
             if(deadline is { } afterSelectionError && afterSelectionError.Remaining(primaryStage: false) <= TimeSpan.Zero) {
-                throw new TimeoutException("The total resilience deadline expired.");
+                throw CreateTimeout(primaryStage: false, TimeSpan.Zero, activity);
             }
             throw;
         }
         if(alternative is not null) {
-            return await RunStage(alternative, deadline, primaryStage: false, cancellationToken).ConfigureAwait(false);
+            return await RunStage(alternative, deadline, primaryStage: false, activity, fallbackFromException: failure is not null, cancellationToken).ConfigureAwait(false);
         }
         cancellationToken.ThrowIfCancellationRequested();
         if(deadline is { } afterSelection && afterSelection.Remaining(primaryStage: false) <= TimeSpan.Zero) {
-            throw new TimeoutException("The total resilience deadline expired.");
+            throw CreateTimeout(primaryStage: false, TimeSpan.Zero, activity);
         }
         if(failure is not null) {
             ExceptionDispatchInfo.Throw(failure);
@@ -119,10 +123,13 @@ public static class ResiliencePipelineDeadlineExtensions {
 
     private static async ValueTask<TResult> RunStage<TResult>(
         Func<CancellationToken, ValueTask<TResult>> operation, Deadline? deadline, bool primaryStage,
-        CancellationToken cancellationToken) {
+        Activity? activity, bool fallbackFromException, CancellationToken cancellationToken) {
         cancellationToken.ThrowIfCancellationRequested();
         if(deadline is not { } time) {
             try {
+                if(!primaryStage) {
+                    ResilienceTracing.RecordFallbackStarted(activity, fallbackFromException);
+                }
                 TResult undelimitedResult = await operation(cancellationToken).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
                 return undelimitedResult;
@@ -134,7 +141,7 @@ public static class ResiliencePipelineDeadlineExtensions {
 
         TimeSpan remaining = time.Remaining(primaryStage);
         if(remaining <= TimeSpan.Zero) {
-            throw CreateTimeout(primaryStage, time.FallbackReserve);
+            throw CreateTimeout(primaryStage, time.FallbackReserve, activity);
         }
 
         using CancellationTokenSource stageTimer = new(remaining, time.Clock);
@@ -143,6 +150,9 @@ public static class ResiliencePipelineDeadlineExtensions {
         TResult result;
         try {
             linked.Token.ThrowIfCancellationRequested();
+            if(!primaryStage) {
+                ResilienceTracing.RecordFallbackStarted(activity, fallbackFromException);
+            }
             ValueTask<TResult> work = operation(linked.Token);
             if(work.IsCompletedSuccessfully) {
                 result = work.Result;
@@ -157,7 +167,7 @@ public static class ResiliencePipelineDeadlineExtensions {
                 cancellationToken.ThrowIfCancellationRequested();
             }
             if(stageTimer.IsCancellationRequested || time.Remaining(primaryStage) <= TimeSpan.Zero) {
-                throw CreateTimeout(primaryStage, time.FallbackReserve);
+                throw CreateTimeout(primaryStage, time.FallbackReserve, activity);
             }
             throw;
         } finally {
@@ -166,15 +176,18 @@ public static class ResiliencePipelineDeadlineExtensions {
 
         cancellationToken.ThrowIfCancellationRequested();
         if(stageTimer.IsCancellationRequested || time.Remaining(primaryStage) <= TimeSpan.Zero) {
-            throw CreateTimeout(primaryStage, time.FallbackReserve);
+            throw CreateTimeout(primaryStage, time.FallbackReserve, activity);
         }
         return result;
     }
 
-    private static TimeoutException CreateTimeout(bool primaryStage, TimeSpan reserve) =>
-        new(primaryStage && reserve > TimeSpan.Zero
+    private static TimeoutException CreateTimeout(bool primaryStage, TimeSpan reserve, Activity? activity) {
+        bool primaryCutoff = primaryStage && reserve > TimeSpan.Zero;
+        ResilienceTracing.MarkPipelineDeadline(activity, primaryCutoff);
+        return new TimeoutException(primaryCutoff
             ? "The primary resilience time budget expired."
             : "The total resilience deadline expired.");
+    }
 
     private static void ReleaseLinkedToken(CancellationTokenSource linked, Task? pending) {
         if(pending is not null && !pending.IsCompleted) {

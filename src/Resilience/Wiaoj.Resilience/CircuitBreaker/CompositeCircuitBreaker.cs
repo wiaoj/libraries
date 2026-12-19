@@ -75,7 +75,8 @@ public sealed class CompositeCircuitBreaker : ICircuitBreaker, IRevertibleCircui
 
             CircuitExecutionDecision allowed = isHalfOpenProbe ? CircuitExecutionDecision.HalfOpenProbe() : CircuitExecutionDecision.Allowed();
             ResilienceDiagnostics.RecordDecision(this._logger, StrategyName, key, allowed);
-            CircuitProbeAdmission result = new(allowed, reservations is null ? null : new ProbeReservationGroup(reservations, this._logger, key));
+            CircuitProbeAdmission result = new(allowed,
+                reservations is null ? null : new ProbeReservationGroup(reservations, this._logger, key), this._logger);
             committed = true;
             return result;
         } finally {
