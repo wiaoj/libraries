@@ -6,12 +6,15 @@ namespace Wiaoj.DistributedCounter.Internal.Memory;
 /// <summary>
 /// Thread-safe in-memory storage for testing and single-instance applications with sliding window expiration.
 /// </summary>
-internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAtomicCounterIncrementStorage, IAtomicCounterLimitStorage, IDisposable {
+internal sealed partial class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAtomicCounterIncrementStorage, IAtomicCounterGroupLimitStorage, IAtomicCounterTransferStorage, IConsistentCounterReadStorage, IDisposable {
     private readonly ConcurrentDictionary<string, CounterEntry> _counters = new(StringComparer.Ordinal);
     private readonly TimeProvider _timeProvider;
     // Scalar operations can still run concurrently. Atomic multi-key transactions exclude them
     // and batch readers over a single publication so no reader observes a half-applied transaction.
     private readonly ReaderWriterLockSlim _transactionGate = new();
+    private const int MaxObservationAttempts = 8;
+    private long _publicationVersion;
+    private bool _publicationTracking;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="InMemoryCounterStorage"/> class using the system clock.
@@ -41,7 +44,7 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
         cancellationToken.ThrowIfCancellationRequested();
 
         DateTimeOffset now = this._timeProvider.GetUtcNow();
-        using var lease = this.EnterShared(cancellationToken);
+        using var lease = this.EnterMutation(cancellationToken);
         DateTimeOffset? expiresAt = Deadline(expiry, now);
 
         CounterEntry entry = this._counters.AddOrUpdate(
@@ -92,7 +95,7 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
 
     /// <inheritdoc/>
     public ValueTask DeleteAsync(CounterKey key, CancellationToken cancellationToken) {
-        using var lease = this.EnterShared(cancellationToken);
+        using var lease = this.EnterMutation(cancellationToken);
 
         this._counters.TryRemove(key.Value, out _);
         return ValueTask.CompletedTask;
@@ -103,7 +106,7 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
         cancellationToken.ThrowIfCancellationRequested();
 
         DateTimeOffset now = this._timeProvider.GetUtcNow();
-        using var lease = this.EnterShared(cancellationToken);
+        using var lease = this.EnterMutation(cancellationToken);
         DateTimeOffset? expiresAt = Deadline(expiry, now);
         this._counters[key.Value] = new CounterEntry(value.Value, expiresAt);
         return ValueTask.CompletedTask;
@@ -145,6 +148,7 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
             }
         }
         finally {
+            this.CompleteMutation();
             this._transactionGate.ExitWriteLock();
         }
         return ValueTask.CompletedTask;
@@ -155,7 +159,56 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
         Memory<CounterValue> resultDestination, CancellationToken cancellationToken = default) {
         cancellationToken.ThrowIfCancellationRequested();
         CounterLimitUpdate[] plan = CaptureAtomicPlan(updates, resultDestination, static update => update.Key);
-        if(plan.Length == 0) return ValueTask.FromResult(new CounterGroupLimitResult(null));
+        PlanOutcome outcome = this.ApplyBoundedPlan(plan, resultDestination, null, cancellationToken);
+        if(outcome.IsApplied) return ValueTask.FromResult(new CounterGroupLimitResult(new CounterGroupLimitApplied()));
+
+        CounterGroupLimitRejectionReason reason = outcome.Rejection switch {
+            PlanRejection.Int64Overflow => CounterGroupLimitRejectionReason.Int64Overflow,
+            PlanRejection.CeilingExceeded => CounterGroupLimitRejectionReason.CeilingExceeded,
+            _ => throw new InvalidOperationException($"A limit operation cannot reject with {outcome.Rejection}.")
+        };
+        return ValueTask.FromResult(new CounterGroupLimitResult(new CounterGroupLimitRejection(outcome.Key, reason)));
+    }
+
+    /// <inheritdoc/>
+    public ValueTask<CounterTransferResult> TryTransferAsync(CounterTransfer transfer,
+        Memory<CounterValue> resultDestination, CancellationToken cancellationToken = default) {
+        cancellationToken.ThrowIfCancellationRequested();
+        if(transfer.Amount <= 0)
+            throw new ArgumentOutOfRangeException(nameof(transfer), "The transfer amount must be positive.");
+        if(transfer.Source.IsEmpty || transfer.Destination.IsEmpty || transfer.Source == transfer.Destination)
+            throw new ArgumentException("A transfer requires distinct initialized physical keys.", nameof(transfer));
+        if(resultDestination.Length < 2)
+            throw new ArgumentException("Two output slots are required for a transfer.", nameof(resultDestination));
+
+        CounterLimitUpdate[] plan = [
+            new(transfer.Source, -transfer.Amount, long.MaxValue, CounterExpiry.Infinite),
+            new(transfer.Destination, transfer.Amount, transfer.DestinationCeiling ?? long.MaxValue,
+                transfer.DestinationInitialExpiry)
+        ];
+        PlanOutcome outcome = this.ApplyBoundedPlan(plan, resultDestination, transfer.SourceMinimum, cancellationToken);
+        if(outcome.IsApplied) return ValueTask.FromResult(new CounterTransferResult(new CounterTransferApplied()));
+
+        CounterTransferRejectionReason reason = outcome.Rejection switch {
+            PlanRejection.Int64Overflow => CounterTransferRejectionReason.Int64Overflow,
+            PlanRejection.CeilingExceeded => CounterTransferRejectionReason.CeilingExceeded,
+            PlanRejection.SourceMissing => CounterTransferRejectionReason.SourceMissing,
+            PlanRejection.FloorNotMet => CounterTransferRejectionReason.FloorNotMet,
+            _ => throw new InvalidOperationException($"A transfer cannot reject with {outcome.Rejection}.")
+        };
+        return ValueTask.FromResult(new CounterTransferResult(new CounterTransferRejection(outcome.Key, reason)));
+    }
+
+    private enum PlanRejection { Int64Overflow, CeilingExceeded, SourceMissing, FloorNotMet, Applied }
+
+    private readonly record struct PlanOutcome(CounterKey Key, PlanRejection Rejection) {
+        public bool IsApplied => this.Rejection == PlanRejection.Applied;
+    }
+
+    // Only transfers set sourceMinimum. Their first entry is the debit and must already exist.
+    private PlanOutcome ApplyBoundedPlan(CounterLimitUpdate[] plan,
+        Memory<CounterValue> resultDestination, long? sourceMinimum, CancellationToken cancellationToken) {
+        if(plan.Length == 0) return new(default, PlanRejection.Applied);
 
         CounterEntry[] next = new CounterEntry[plan.Length];
         Span<CounterValue> destination = resultDestination.Span;
@@ -170,12 +223,14 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
                 bool live = this._counters.TryGetValue(update.Key.Value, out CounterEntry current) && current.IsLiveAt(now);
                 Int128 candidate = (Int128)(live ? current.Value : 0) + update.Amount;
                 if(candidate < long.MinValue || candidate > long.MaxValue) {
-                    return ValueTask.FromResult(new CounterGroupLimitResult(
-                        new CounterGroupLimitRejection(update.Key, CounterGroupLimitRejectionReason.Int64Overflow)));
+                    return new(update.Key, PlanRejection.Int64Overflow);
+                }
+                if(i == 0 && sourceMinimum is long minimum) {
+                    if(!live) return new(update.Key, PlanRejection.SourceMissing);
+                    if(candidate < minimum) return new(update.Key, PlanRejection.FloorNotMet);
                 }
                 if(candidate > update.Ceiling) {
-                    return ValueTask.FromResult(new CounterGroupLimitResult(
-                        new CounterGroupLimitRejection(update.Key, CounterGroupLimitRejectionReason.CeilingExceeded)));
+                    return new(update.Key, PlanRejection.CeilingExceeded);
                 }
                 next[i] = new((long)candidate, live ? current.ExpiresAt : Deadline(update.Expiry, now));
             }
@@ -185,9 +240,10 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
                 this._counters[plan[i].Key.Value] = next[i];
                 destination[i] = new(next[i].Value);
             }
-            return ValueTask.FromResult(new CounterGroupLimitResult(null));
+            return new(default, PlanRejection.Applied);
         }
         finally {
+            this.CompleteMutation();
             this._transactionGate.ExitWriteLock();
         }
     }
@@ -209,6 +265,83 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
                 throw new ArgumentException("Counter keys must be initialized and distinct.", nameof(updates));
         }
         return plan;
+    }
+
+    /// <inheritdoc/>
+    public ValueTask<CounterSnapshotStatus> TryReadSnapshotAsync(ReadOnlyMemory<CounterKey> keys,
+        Memory<CounterValue?> destination, CancellationToken cancellationToken = default) {
+        cancellationToken.ThrowIfCancellationRequested();
+        if(keys.Length > IConsistentCounterReadStorage.MaxKeys)
+            throw new ArgumentOutOfRangeException(nameof(keys), "Too many keys for a snapshot.");
+        if(destination.Length < keys.Length)
+            throw new ArgumentException("One output slot is required per key.", nameof(destination));
+        if(keys.IsEmpty) return ValueTask.FromResult(CounterSnapshotStatus.Captured);
+
+        CounterKey[] requested = keys.ToArray();
+        HashSet<CounterKey> unique = new(requested.Length, CounterKey.OrdinalComparer);
+        foreach(CounterKey key in requested) {
+            if(key.IsEmpty || !unique.Add(key))
+                throw new ArgumentException("Snapshot keys must be initialized and distinct.", nameof(keys));
+        }
+
+        Span<CounterValue?> output = destination.Span;
+        this.EnablePublicationTracking(cancellationToken);
+        for(int attempt = 0; attempt < MaxObservationAttempts; attempt++) {
+            cancellationToken.ThrowIfCancellationRequested();
+            long version = Volatile.Read(ref this._publicationVersion);
+            // A custom clock can re-enter storage. Do not call it under the gate. All mutation
+            // paths stamp before releasing their lock, so an unchanged stamp at exclusive
+            // acquisition means the complete state is the one from the clock sample.
+            DateTimeOffset sampled = this._timeProvider.GetUtcNow();
+            cancellationToken.ThrowIfCancellationRequested();
+            this._transactionGate.EnterWriteLock();
+            try {
+                cancellationToken.ThrowIfCancellationRequested();
+                if(version != Volatile.Read(ref this._publicationVersion)) continue;
+
+                for(int i = 0; i < requested.Length; i++) {
+                    output[i] = this._counters.TryGetValue(requested[i].Value, out CounterEntry entry) && entry.IsLiveAt(sampled)
+                        ? new CounterValue(entry.Value) : null;
+                }
+                return ValueTask.FromResult(CounterSnapshotStatus.Captured);
+            }
+            finally {
+                this._transactionGate.ExitWriteLock();
+            }
+        }
+        return ValueTask.FromResult(CounterSnapshotStatus.Contended);
+    }
+
+    private void EnablePublicationTracking(CancellationToken cancellationToken) {
+        if(Volatile.Read(ref this._publicationTracking)) return;
+        cancellationToken.ThrowIfCancellationRequested();
+        this._transactionGate.EnterWriteLock();
+        try {
+            cancellationToken.ThrowIfCancellationRequested();
+            // Every earlier mutation has released its lease; every later mutation will
+            // see the sticky flag while still holding the shared or exclusive gate.
+            if(!this._publicationTracking) Volatile.Write(ref this._publicationTracking, true);
+        }
+        finally {
+            this._transactionGate.ExitWriteLock();
+        }
+    }
+
+    private void CompleteMutation() {
+        // Never dirty a shared version counter on a storage instance that has not
+        // opted into snapshots or receipts. Call while still holding the mutation gate.
+        if(Volatile.Read(ref this._publicationTracking)) Interlocked.Increment(ref this._publicationVersion);
+    }
+
+    private MutationLease EnterMutation(CancellationToken cancellationToken) =>
+        new(this, this.EnterShared(cancellationToken));
+
+    private readonly struct MutationLease(InMemoryCounterStorage owner, SharedStateLease lease) : IDisposable {
+        public void Dispose() {
+            // A faulting batch can still have written earlier items, so stamp on every exit.
+            owner.CompleteMutation();
+            lease.Dispose();
+        }
     }
 
     private SharedStateLease EnterShared(CancellationToken cancellationToken) {
@@ -235,7 +368,7 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
         ReadOnlySpan<CounterUpdate> span = updates.Span;
         Span<long> dest = resultDestination.Span;
         DateTimeOffset now = this._timeProvider.GetUtcNow();
-        using var lease = this.EnterShared(cancellationToken);
+        using var lease = this.EnterMutation(cancellationToken);
 
         for(int i = 0; i < span.Length; i++) {
             // Checked per-iteration too: a batch can be large enough that a mid-batch
@@ -328,7 +461,7 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
         cancellationToken.ThrowIfCancellationRequested();
 
         DateTimeOffset now = this._timeProvider.GetUtcNow();
-        using var lease = this.EnterShared(cancellationToken);
+        using var lease = this.EnterMutation(cancellationToken);
         DateTimeOffset? expiresAt = Deadline(expiry, now);
 
         while(!cancellationToken.IsCancellationRequested) {
@@ -375,7 +508,7 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
         cancellationToken.ThrowIfCancellationRequested();
 
         DateTimeOffset now = this._timeProvider.GetUtcNow();
-        using var lease = this.EnterShared(cancellationToken);
+        using var lease = this.EnterMutation(cancellationToken);
         DateTimeOffset? expiresAt = Deadline(expiry, now);
 
         while(!cancellationToken.IsCancellationRequested) {
@@ -427,7 +560,7 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
         cancellationToken.ThrowIfCancellationRequested();
 
         DateTimeOffset now = this._timeProvider.GetUtcNow();
-        using var lease = this.EnterShared(cancellationToken);
+        using var lease = this.EnterMutation(cancellationToken);
         DateTimeOffset? expiresAt = Deadline(expiry, now);
 
         while(!cancellationToken.IsCancellationRequested) {

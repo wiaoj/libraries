@@ -13,6 +13,9 @@ internal static class RedisCounterKeyspace {
 
     public static RedisKey GroupKey(string validatedGroupId) => (RedisKey)(GroupPrefix + validatedGroupId);
 
+    // Colons are not legal g1 group IDs, so this subfamily cannot alias a packed g1 writer.
+    internal static RedisKey ReceiptKey(string validatedRouteId) => (RedisKey)(GroupPrefix + "receipt:r1:" + validatedRouteId);
+
     public static void ValidateScalarKey(CounterKey key) {
         if(key.Value.StartsWith(GroupPrefix, StringComparison.Ordinal))
             throw new ArgumentException("The Redis key is reserved for grouped counters.", nameof(key));

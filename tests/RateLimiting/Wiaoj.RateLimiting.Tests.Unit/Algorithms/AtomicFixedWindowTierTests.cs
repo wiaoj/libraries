@@ -207,7 +207,7 @@ public sealed class AtomicFixedWindowTierTests {
     [Fact]
     public async Task LostCommitAcknowledgmentPropagatesWithoutRetryOrNoWriteDenial() {
         using var innerProvider = Provider(new FakeTimeProvider());
-        var inner = Assert.IsAssignableFrom<IAtomicCounterLimitStorage>(innerProvider.GetRequiredService<ICounterStorage>());
+        var inner = Assert.IsAssignableFrom<IAtomicCounterGroupLimitStorage>(innerProvider.GetRequiredService<ICounterStorage>());
         var fault = new LostAcknowledgmentStorage(inner);
         using var provider = Provider(new FakeTimeProvider(), services => services.AddSingleton<ICounterStorage>(fault));
         var factory = provider.GetRequiredService<IDistributedCounterFactory>();
@@ -260,7 +260,7 @@ public sealed class AtomicFixedWindowTierTests {
         private static CounterKey Key(string name) => new(name is Tenant or User ? "shared-physical" : name);
     }
 
-    private sealed class LostAcknowledgmentStorage(IAtomicCounterLimitStorage inner) : IAtomicCounterLimitStorage {
+    private sealed class LostAcknowledgmentStorage(IAtomicCounterGroupLimitStorage inner) : IAtomicCounterGroupLimitStorage {
         public int Attempts { get; private set; }
 
         public async ValueTask<CounterGroupLimitResult> TryIncrementAtomicallyAsync(ReadOnlyMemory<CounterLimitUpdate> updates,

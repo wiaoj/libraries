@@ -14,10 +14,10 @@ public readonly record struct CounterLimitTarget(IDistributedCounterFactory Fact
 
 /// <summary>Resolves one explicit group of immediate counters for submission to a single atomic provider instance.</summary>
 public sealed class CounterLimitGroup {
-    private readonly IAtomicCounterLimitStorage _storage;
+    private readonly IAtomicCounterGroupLimitStorage _storage;
     private readonly CounterLimitUpdate[] _updates;
 
-    private CounterLimitGroup(IAtomicCounterLimitStorage storage, CounterLimitUpdate[] updates) {
+    private CounterLimitGroup(IAtomicCounterGroupLimitStorage storage, CounterLimitUpdate[] updates) {
         this._storage = storage;
         this._updates = updates;
     }
@@ -40,7 +40,7 @@ public sealed class CounterLimitGroup {
                 throw new NotSupportedException("Atomic groups require the built-in counter factory.");
         }
 
-        IAtomicCounterLimitStorage? storage = null;
+        IAtomicCounterGroupLimitStorage? storage = null;
         CounterLimitUpdate[] updates = new CounterLimitUpdate[targets.Length];
         HashSet<CounterKey> keys = new(targets.Length);
         for(int i = 0; i < targets.Length; i++) {
@@ -54,7 +54,7 @@ public sealed class CounterLimitGroup {
             // its immediate strategy or provider to a different logical registration.
             if(!string.Equals(counter.RegistrationName, target.Name, StringComparison.Ordinal))
                 throw new NotSupportedException("A resolved counter key already belongs to another registration.");
-            if(counter.Storage is not IAtomicCounterLimitStorage candidate)
+            if(counter.Storage is not IAtomicCounterGroupLimitStorage candidate)
                 throw new NotSupportedException("The selected counter provider does not support atomic groups.");
             if(storage is not null && !ReferenceEquals(storage, candidate))
                 throw new NotSupportedException("All atomic charges must resolve to the same counter storage instance.");
