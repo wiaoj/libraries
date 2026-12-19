@@ -12,7 +12,11 @@ using Wiaoj.BloomFilter.StackExchangeRedis.Storage;
 using Wiaoj.Preconditions;
 
 #pragma warning disable IDE0130
-namespace Wiaoj.BloomFilter.StackExchangeRedis;
+using Wiaoj.BloomFilter.StackExchangeRedis;
+
+#pragma warning disable IDE0130 // Namespace does not match folder structure
+namespace Wiaoj.BloomFilter;
+#pragma warning restore IDE0130
 #pragma warning restore IDE0130
 
 /// <summary>
