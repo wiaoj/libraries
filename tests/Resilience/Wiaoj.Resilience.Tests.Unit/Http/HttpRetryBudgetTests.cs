@@ -150,7 +150,9 @@ public sealed class HttpRetryBudgetTests {
         HttpRetryOptions inherited = MakeOptions(budget);
         var disabled = new HttpRetryOptions();
         disabled.DisableRetryBudget();
-        Assert.Throws<ArgumentNullException>(() => disabled.UseRetryBudget(null!));
+        var invalidBudget = Assert.Throws<Wiaoj.Preconditions.Exceptions.PrecaArgumentNullException>(
+            () => disabled.UseRetryBudget(null!));
+        Assert.Equal("budget", invalidBudget.ParamName);
         var transport = new StubHttpMessageHandler((_, attempt, _) =>
             Task.FromResult(new HttpResponseMessage(attempt % 2 == 1 ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.OK)));
         TrackingHttpContent intermediate = new("discarded"u8.ToArray());
