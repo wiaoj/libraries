@@ -18,3 +18,12 @@ The gate does not create a worker, advance business time or own the result.
 Continue to use real HTTP for physical transport behavior, Redis Testcontainers
 for provider atomicity/outage semantics, and independent child processes for
 cross-process ownership. This fixture does not simulate those guarantees.
+
+## Ordered fault scripts
+
+`ScriptedOperation<T>` replays an explicit, ordered list of outcomes for one
+operation delegate: a value, a thrown exception, a pause on a `TestPauseGate`, or a
+wait that only ends by cancellation. It records how many times it was invoked and how
+many steps remain, and it throws rather than hanging when the script is exhausted.
+It schedules no workers and advances no time, so the test still owns the gate, the
+token and the clock.
