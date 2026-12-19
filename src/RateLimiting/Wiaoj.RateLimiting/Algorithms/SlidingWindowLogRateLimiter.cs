@@ -11,7 +11,7 @@ namespace Wiaoj.RateLimiting;
 /// An exact sliding-window log <see cref="IRateLimitAlgorithm"/> that tracks individual request timestamps.
 /// Idle logs are removed in bounded batches as their last timestamps expire.
 /// </summary>
-public sealed class SlidingWindowLogRateLimiter : IRateLimitAlgorithm {
+public sealed class SlidingWindowLogRateLimiter : IRateLimitAlgorithm, IRateLimitHeadroom {
     private const string AlgorithmName = "SlidingWindowLog";
     private readonly int _limit;
     private readonly TimeSpan _window;
@@ -156,6 +156,32 @@ public sealed class SlidingWindowLogRateLimiter : IRateLimitAlgorithm {
         return ValueTask.FromResult(allowedDecision);
     }
 
+    /// <inheritdoc/>
+    /// <remarks>
+    /// ResetAfter projects when the oldest live debit will stop counting. A new key at the tracking limit
+    /// reports zero remaining and no reset estimate (zero); it never triggers idle reclamation.
+    /// </remarks>
+    public ValueTask<RateLimitHeadroom> PeekAsync(string key, CancellationToken cancellationToken = default) {
+        Preca.ThrowIfNullOrEmpty(key);
+        while(true) {
+            cancellationToken.ThrowIfCancellationRequested();
+            if(!this._state.TryGetValue(key, out KeyLog? log)) {
+                long remaining = this._keyCapacity?.IsFull(this._state) is true ? 0 : this._limit;
+                return ValueTask.FromResult(RateLimitHeadroom.Of(this._limit, remaining, TimeSpan.Zero));
+            }
+
+            MonotonicTimestamp windowStart = this._timeProvider.GetMonotonicTimestamp() - this._window;
+            cancellationToken.ThrowIfCancellationRequested();
+            if(!log.TryInspect(windowStart, out var observation)) continue;
+
+            // Admission retains entries on the exact cutoff, so the oldest still counts for one more tick.
+            TimeSpan resetAfter = observation.Oldest is { } oldest
+                ? TimeSpan.FromTicks(long.CreateSaturating((Int128)(oldest - windowStart).Ticks + 1))
+                : TimeSpan.Zero;
+            return ValueTask.FromResult(RateLimitHeadroom.Of(this._limit, this._limit - observation.Cost, resetAfter));
+        }
+    }
+
     /// <summary>
     /// Clears all tracked in-memory timestamp log state.
     /// </summary>
@@ -173,6 +199,7 @@ public sealed class SlidingWindowLogRateLimiter : IRateLimitAlgorithm {
     private sealed class KeyCapacity(int maximum, string policyName) {
         private readonly Lock _creationGate = new();
         internal string PolicyName { get; } = policyName;
+        internal bool IsFull(ConcurrentDictionary<string, KeyLog> state) => state.Count >= maximum;
 
         internal KeyLog? FindOrAllocate(ConcurrentDictionary<string, KeyLog> state, string key, CancellationToken cancellationToken) {
             if(state.TryGetValue(key, out KeyLog? log)) return log;
@@ -181,7 +208,7 @@ public sealed class SlidingWindowLogRateLimiter : IRateLimitAlgorithm {
                 if(state.TryGetValue(key, out log)) return log;
                 // Only this path adds keys; the timer and Reset can only remove them. Count
                 // reads dictionary stripe counts without visiting logs, and hits stay lock-free here.
-                return state.Count < maximum ? state.GetOrAdd(key, static _ => new KeyLog()) : null;
+                return this.IsFull(state) ? null : state.GetOrAdd(key, static _ => new KeyLog());
             }
         }
     }
@@ -302,6 +329,21 @@ public sealed class SlidingWindowLogRateLimiter : IRateLimitAlgorithm {
 
                 this._entries.Add(new LogEntry(now, cost));
                 result = (true, total, oldestExisting);
+                return true;
+            }
+        }
+
+        public bool TryInspect(MonotonicTimestamp windowStart, out (long Cost, MonotonicTimestamp? Oldest) observation) {
+            lock(this._gate) {
+                observation = default;
+                if(this._retired) return false;
+
+                foreach(LogEntry entry in this._entries) {
+                    if(entry.Timestamp < windowStart) continue;
+                    observation.Cost += entry.Cost;
+                    if(observation.Oldest is null || entry.Timestamp < observation.Oldest)
+                        observation.Oldest = entry.Timestamp;
+                }
                 return true;
             }
         }

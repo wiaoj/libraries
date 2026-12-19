@@ -151,3 +151,21 @@ policy name and without per-identity tags. This opt-in does not change
 the existing generic acquire tracing contract. Existing two-argument
 `UseSlidingWindowLog` registrations remain unbounded by key count.
 No other algorithm, queue or distributed counter is changed.
+
+The same log also supports non-consuming inspection:
+
+```csharp
+if (limiter.GetPolicy("upload") is IRateLimitHeadroom headroom) {
+    RateLimitHeadroom snapshot = await headroom.PeekAsync(uploadIdentity, cancellationToken);
+    // Render the observation; it does not reserve or grant the next acquisition.
+}
+```
+
+Remaining headroom subtracts only the live timestamp costs. The reset
+estimate is the next time an existing debit stops counting, including
+the rolling window's inclusive cutoff. A cold key blocked by the tracking
+bound reports zero remaining with no reset estimate (`TimeSpan.Zero`):
+the reader cannot predict when a sweep will reach an idle log. Peeking
+does not add keys, purge expired entries, or emit decisions or spend
+metrics. Inspecting a known identity scans its retained log under the
+same entry lock; readings can be stale immediately under contention.
