@@ -464,8 +464,10 @@ whether to preserve the capability.
 
 ### 6. `LeakyBucketQueueRateLimiter` (In-Memory / Traffic Shaping)
 - A traffic shaper that holds admitted requests inside `TryAcquireAsync` using `TimeProvider.Delay` until their scheduled turn arrives.
-- Rejects requests immediately only when the maximum queue backlog capacity is exceeded.
-- Automatically rolls back backlog reservations if the caller's `CancellationToken` is triggered during wait.
+- Rejects a request that exceeds available backlog. Cancellation can refund the current tail before its slot starts; other scheduled slots are not moved.
+- Opt in with `new LeakyBucketQueueRateLimiter(capacity, period, maxTrackedKeys)` or `policy.UseLeakyBucketQueue(capacity, period, maxTrackedKeys)`. A new key denied because the tracking cap is full returns `PartitionLimitReached` without a retry estimate. Live schedule debt or pending waits are never evicted.
+- Cold admission at capacity checks a bounded batch of identities. For cleanup without traffic, the owning application can call `PruneIdle()` periodically on the limiter (for named DI policies, resolve it through `IRateLimiter.GetPolicy`). Each pass examines at most 64 identities. No maintenance timer is started.
+- `Reset()` clears the current queues for new admissions. Detached queues with previously admitted waits still occupy tracking slots until those waits settle, including across repeated resets.
 
 ### 7. `CompositeRateLimiter`
 - Evaluates an ordered sequence of algorithm tiers.

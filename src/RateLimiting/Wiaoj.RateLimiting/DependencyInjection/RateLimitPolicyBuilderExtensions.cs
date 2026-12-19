@@ -191,6 +191,23 @@ public static class RateLimitPolicyBuilderExtensions {
         });
     }
 
+    /// <summary>Configures a leaky-bucket queue with an opt-in bound on retained queue states.</summary>
+    /// <param name="builder">The policy builder.</param>
+    /// <param name="capacity">The maximum backlog before requests are rejected.</param>
+    /// <param name="period">How long a full backlog takes to drain.</param>
+    /// <param name="maxTrackedKeys">Positive maximum tracked keys, including detached queues with pending waits.</param>
+    /// <returns>The policy builder.</returns>
+    public static IRateLimitPolicyBuilder UseLeakyBucketQueue(this IRateLimitPolicyBuilder builder, int capacity,
+        TimeSpan period, int maxTrackedKeys) {
+        Preca.ThrowIfNull(builder);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxTrackedKeys);
+        return builder.UseAlgorithm(sp => {
+            var timeProvider = sp.GetRequiredService<TimeProvider>();
+            var logger = sp.GetService<ILogger<LeakyBucketQueueRateLimiter>>() ?? NullLogger<LeakyBucketQueueRateLimiter>.Instance;
+            return new LeakyBucketQueueRateLimiter(capacity, period, maxTrackedKeys, timeProvider, logger, builder.PolicyName);
+        });
+    }
+
     /// <summary>
     /// Configures a custom rate limiting algorithm implementation from dependency injection.
     /// </summary>
