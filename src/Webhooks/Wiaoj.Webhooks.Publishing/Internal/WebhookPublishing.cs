@@ -75,7 +75,7 @@ internal sealed class WebhookPublisher : IWebhookPublisher {
         cancellationToken.ThrowIfCancellationRequested();
 
         string eventName = this._eventRegistry.GetEventName<TEvent>();
-        using System.Diagnostics.Activity? activity = Diagnostics.WebhookPublishingActivitySource.StartPublishActivity(eventName, @namespace.Value);
+        using System.Diagnostics.Activity? activity = Diagnostics.WebhookPublishingActivitySource.StartPublishActivity(eventName);
 
         IReadOnlyList<WebhookSubscription> activeSubscriptions = await this._store
             .GetActiveSubscriptionsAsync(@namespace, cancellationToken)
@@ -94,8 +94,7 @@ internal sealed class WebhookPublisher : IWebhookPublisher {
         }
 
         System.Diagnostics.TagList publishTags = new() {
-            { "webhook.event_name", eventName },
-            { "webhook.namespace", @namespace.Value }
+            { "webhook.event_name", eventName }
         };
         Diagnostics.WebhookPublishingMeter.PublishedEventsCount.Add(1, publishTags);
         Diagnostics.WebhookPublishingMeter.FanOutEndpointsHistogram.Record(matchedSubscriptions.Count, publishTags);

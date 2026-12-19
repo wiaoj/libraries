@@ -20,13 +20,14 @@ internal static class WebhookInboundActivitySource {
     /// Starts a new activity representing an inbound webhook request processing.
     /// </summary>
     /// <param name="policyName">The name of the inbound webhook policy.</param>
-    /// <param name="path">The HTTP request path.</param>
+    /// <param name="route">The configured route template, or null when the endpoint has none.</param>
     /// <returns>The started <see cref="Activity"/>, or <see langword="null"/> when nobody is listening.</returns>
-    public static Activity? StartInboundActivity(string policyName, string path) {
+    public static Activity? StartInboundActivity(string policyName, string? route) {
         Activity? activity = Instance.StartActivity("webhook.inbound.receive", ActivityKind.Server);
 
         activity?.SetTag("webhook.policy", policyName);
-        activity?.SetTag("http.route", path);
+        // The raw request path can carry tenant or secret segments; the route template is bounded.
+        if(route is not null) activity?.SetTag("http.route", route);
 
         return activity;
     }
