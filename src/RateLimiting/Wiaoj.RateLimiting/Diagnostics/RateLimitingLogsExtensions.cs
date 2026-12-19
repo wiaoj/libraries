@@ -17,14 +17,14 @@ internal static partial class RateLimitingLogsExtensions {
 
     [LoggerMessage(
         EventId = 1002,
-        Level = LogLevel.Warning,
+        Level = LogLevel.Debug,
         Message = "Request denied. Algorithm: {Algorithm}, Cost: {Cost}, Reason: {Reason}, RetryAfter: {RetryAfterSeconds:F3}s, Remaining: {Remaining}")]
     public static partial void LogAcquireDenied(
         this ILogger logger, string algorithm, int cost, RateLimitRejectionReason reason, double? retryAfterSeconds, long? remaining);
 
     [LoggerMessage(
         EventId = 1003,
-        Level = LogLevel.Information,
+        Level = LogLevel.Debug,
         Message = "Request queued for traffic shaping. Algorithm: {Algorithm}, WaitDuration: {WaitDurationMs:F2}ms, Cost: {Cost}")]
     public static partial void LogQueueSuspended(
         this ILogger logger, string algorithm, double waitDurationMs, int cost);
@@ -38,21 +38,21 @@ internal static partial class RateLimitingLogsExtensions {
 
     [LoggerMessage(
         EventId = 1005,
-        Level = LogLevel.Trace,
+        Level = LogLevel.Debug,
         Message = "Speculative increment rolled back. Algorithm: {Algorithm}, Cost: {Cost}, Reason: '{Reason}'")]
     public static partial void LogRollbackExecuted(
         this ILogger logger, string algorithm, int cost, string reason);
 
     [LoggerMessage(
         EventId = 1006,
-        Level = LogLevel.Warning,
+        Level = LogLevel.Debug,
         Message = "Queued request wait cancelled; reservation rolled back. Algorithm: {Algorithm}, Cost: {Cost}")]
     public static partial void LogQueueCancelled(
         this ILogger logger, string algorithm, int cost);
 
     [LoggerMessage(
         EventId = 1007,
-        Level = LogLevel.Error,
+        Level = LogLevel.Warning,
         Message = "Storage failure occurred while evaluating {Algorithm}. Executing Fail-Open fallback (Request Allowed).")]
     public static partial void LogStorageFailureFallback(
         this ILogger logger, string algorithm);
@@ -62,12 +62,5 @@ internal static partial class RateLimitingLogsExtensions {
         Level = LogLevel.Debug,
         Message = "Request short-circuited by local negative cache. Algorithm: {Algorithm}, RetryAfter: {RetryAfterSeconds:F3}s")]
     public static partial void LogNegativeCacheHit(
-        this ILogger logger, string algorithm, double retryAfterSeconds);
-
-    [LoggerMessage(
-        EventId = 1009,
-        Level = LogLevel.Debug,
-        Message = "Request short-circuited by local negative cache. Algorithm: {Algorithm}, RetryAfter: {RetryAfterSeconds:F3}s")]
-    internal static partial void LogBoundedNegativeCacheHit(
         this ILogger logger, string algorithm, double retryAfterSeconds);
 }

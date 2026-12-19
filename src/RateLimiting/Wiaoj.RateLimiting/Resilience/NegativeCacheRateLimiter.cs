@@ -88,7 +88,7 @@ public sealed class NegativeCacheRateLimiter : IRateLimitAlgorithm {
 
         if(this.TryRead(key, cost, now, out var hit, out long generation)) {
             cancellationToken.ThrowIfCancellationRequested();
-            this._logger.LogBoundedNegativeCacheHit(this._algorithmName, hit.RetryAfter!.Value.TotalSeconds);
+            this._logger.LogNegativeCacheHit(this._algorithmName, hit.RetryAfter!.Value.TotalSeconds);
             return hit;
         }
 
