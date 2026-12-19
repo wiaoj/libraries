@@ -475,6 +475,38 @@ whether to preserve the capability.
 
 ---
 
+## Retained-state boundaries
+
+The limits below apply to one limiter or one compiled policy instance, not to
+all instances in a process. They bound logical entries, not process memory or
+the allocation cost of incoming requests.
+
+| Local mode | What is bounded | What releases retained state |
+| --- | --- | --- |
+| Standalone token bucket | Opt-in `maxTrackedKeys`; a full tracker rejects a new key without restoring a live balance. The legacy constructor has no key cap. | A successful charge maintains expiry order. Bounded cold admission may reclaim one fully refilled bucket; the owner can reclaim the idle prefix with `PruneIdle()`. The legacy form retains entries until reset. |
+| Leaky-bucket queue | Opt-in `maxTrackedKeys`. This includes detached holders with admitted waits, even after repeated reset. The legacy constructor has no key cap. | Bounded admission at capacity and explicit `PruneIdle()` each examine at most 64 active identities; only drained queues with no pending wait may be retired. Detached slots return at the last settlement. |
+| Exact sliding-window log | Opt-in `maxTrackedKeys` on standalone and named policies; legacy logs do not have a key cap. | Successful acquisition retains weighted receipts. A timer visits at most 256 identities per tick to retire empty logs; it does not retire keys with live receipts. |
+| Typed partitioned / mixed inline token quota | A key cap per configured rule, with one key for a root quota and a configurable child `maxKeys` (default 4,096). Rule caps are independent, not a single shared dictionary. | Inline buckets use the bounded token index; the policy owner's `PruneIdle()` visits each inline bucket rule. Already-consumed quota is not refunded on a later rule's denial. |
+| Standalone and typed local concurrency | `LocalConcurrencyLimiter` bounds active keys. Typed concurrency and mixed policies bound active keys per configured permit rule, with one key for a root rule. Both also bound permits per key. | The last lease for a key removes it; inactive keys are not retained and live permits are never evicted. A failed atomic permit reservation creates no partial path. |
+| Negative denial cache | Bounded FIFO entry count (default 4,096). Entries cache operation denials, not authoritative quota. | A read removes its expired denial; insertion at capacity displaces the oldest entry. There is no idle sweep; unrelated expired entries may stay until read, displaced or reset. Eviction cannot restore quota. |
+
+Typed rule trees allow at most 64 scopes including the root and eight partition
+or condition levels. For inline time-quota and permit state, the sum of their
+configured per-rule caps bounds their respective retained maps. It is not a
+bound on counters owned by an external provider. In particular, expiry of
+fixed/sliding-window provider entries does not by itself release handles
+cached by the counter factory. The provider-backed sliding-window integration
+is tracked in [#629](https://github.com/wiaoj/libraries/issues/629); local
+`PruneIdle()` does not change counter ownership or defaults.
+
+The deterministic retention fixture drives 2,048 fresh keys per burst across
+three controlled-clock waves for standalone token buckets and leaky queues.
+It checks logical occupancy, exact released entries and nonempty cleanup
+passes, and separately checks 96 detached queue holders under cancellation
+and completion. The existing sliding-log and concurrency fixtures cover their
+own state and controlled races. These are retention regressions, not a
+throughput benchmark, a high-fanout nested memory benchmark, or RSS evidence.
+
 ## Dependency Injection Setup
 
 ### Configuring Named and Typed Policies
