@@ -1,8 +1,11 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Wiaoj.LoadBalancing.Http;
 using Wiaoj.Preconditions;
 
-namespace Wiaoj.LoadBalancing.Http;
+#pragma warning disable IDE0130 // Namespace does not match folder structure
+namespace Microsoft.Extensions.DependencyInjection;
+#pragma warning restore IDE0130
 
 /// <summary>Composes HTTP load balancing with named or typed HTTP clients.</summary>
 public static class LoadBalancedHttpClientBuilderExtensions {
