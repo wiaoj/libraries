@@ -24,7 +24,9 @@ internal sealed class RedisCounterChild : IAsyncDisposable {
 
     public int Id => this._process.Id;
 
-    public static RedisCounterChild Start() {
+    public static RedisCounterChild Start() => Start<RedisCounterProcessWorker>();
+
+    public static RedisCounterChild Start<TWorker>() {
         string pipeName = "wiaoj-counter-" + Guid.NewGuid().ToString("N");
         NamedPipeServerStream pipe = new(pipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
             PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
@@ -37,7 +39,7 @@ internal sealed class RedisCounterChild : IAsyncDisposable {
             };
             start.ArgumentList.Add(typeof(RedisCounterChild).Assembly.Location);
             start.ArgumentList.Add("--filter-class");
-            start.ArgumentList.Add(typeof(RedisCounterProcessWorker).FullName!);
+            start.ArgumentList.Add(typeof(TWorker).FullName!);
             start.ArgumentList.Add("--minimum-expected-tests");
             start.ArgumentList.Add("1");
             start.Environment[PipeVariable] = pipeName;
