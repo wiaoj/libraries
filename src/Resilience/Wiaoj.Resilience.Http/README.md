@@ -69,10 +69,31 @@ bound memory use. For writes, only retry when the server can deduplicate request
 or you otherwise know the operation is safe to repeat.
 
 `OnRetry` receives the failed response or exception and the chosen delay before
-the next attempt. Read the response in the callback if needed; the handler
-disposes intermediate failed responses after the callback returns. An exhausted
-HTTP response is returned as-is; it is up to the caller to decide how to handle
-the final status code.
+backoff. A configured budget can still deny this candidate retry. The handler
+owns intermediate failed responses and disposes them before sending an extra
+request or upon cancellation. A final response is returned as-is for the caller
+to dispose.
+
+### Optional retry budgets
+
+Choose and reuse a budget for the application scope you intend to share. For
+example, both named clients below draw from the same local allowance:
+
+```csharp
+IRetryBudget catalogBudget = RetryBudget.Local(8, TimeSpan.FromSeconds(30), TimeProvider.System);
+services.AddHttpClient("catalog-read")
+    .AddWiaojRetryHandler(options => options.UseRetryBudget(catalogBudget));
+services.AddHttpClient("catalog-refresh")
+    .AddWiaojRetryHandler(options => options.UseRetryBudget(catalogBudget));
+```
+
+For cross-process sharing use the core `RetryBudget.Distributed` with immediate
+atomic counter storage and an explicit scope key. The first request is free.
+Each eligible extra attempt asks once after backoff; rejection or unknown
+admission returns the existing response or rethrows the existing exception.
+A cancelled request is not retried. The client name and request URL do not
+automatically create or select a budget. Use `DisableRetryBudget()` to explicitly
+override an inherited option.
 
 ## Circuit breakers
 
