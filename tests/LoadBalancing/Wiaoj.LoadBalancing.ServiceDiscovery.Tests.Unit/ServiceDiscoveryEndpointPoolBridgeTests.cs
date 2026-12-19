@@ -1,0 +1,109 @@
+using Microsoft.Extensions.Time.Testing;
+using Wiaoj.ServiceDiscovery;
+
+namespace Wiaoj.LoadBalancing.ServiceDiscovery.Tests.Unit;
+
+public sealed class ServiceDiscoveryEndpointPoolBridgeTests {
+    private static readonly DateTimeOffset Now = new(2026, 12, 19, 12, 0, 0, TimeSpan.Zero);
+
+    private sealed class RecordingPool : IEndpointPool<string> {
+        public List<EndpointDefinition<string>[]> Updates { get; } = [];
+        public IReadOnlyList<IEndpointState<string>> Endpoints => [];
+        public void UpdateEndpoints(IEnumerable<EndpointDefinition<string>> definitions) =>
+            this.Updates.Add(definitions.ToArray());
+        public bool SetEnabled(EndpointId endpointId, bool isEnabled) => false;
+        public ValueTask<bool> DrainAsync(EndpointId endpointId, CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult(false);
+    }
+
+    private static (ServiceDiscoveryEndpointPoolBridge<string> Bridge, RecordingPool Pool, FakeTimeProvider Time) Create() {
+        RecordingPool pool = new();
+        FakeTimeProvider time = new(Now);
+        return (new ServiceDiscoveryEndpointPoolBridge<string>(pool, endpoint => $"{endpoint.Host}:{endpoint.Port}", time), pool, time);
+    }
+
+    private static EndpointSnapshot Complete(string revision, params ServiceEndpoint[] endpoints) =>
+        EndpointSnapshot.Complete(revision, Now, Now.AddMinutes(1), endpoints);
+
+    [Fact]
+    public void CompleteReplacesMembershipWithStableIds() {
+        var (bridge, pool, _) = Create();
+
+        ServiceDiscoveryBridgeResult result = bridge.Apply(1,
+            Complete("r1", new ServiceEndpoint("worker-a", 80), new ServiceEndpoint("worker-b", 443)));
+
+        Assert.Equal(ServiceDiscoveryBridgeOutcome.Applied, result.Outcome);
+        Assert.Equal(2, result.AppliedEndpoints);
+        EndpointDefinition<string>[] update = Assert.Single(pool.Updates);
+        Assert.Equal(["worker-a:80", "worker-b:443"], update.Select(definition => definition.Id.Value));
+        Assert.Equal(["worker-a:80", "worker-b:443"], update.Select(definition => definition.Endpoint));
+    }
+
+    [Fact]
+    public void AuthoritativeEmptyClearsMembership() {
+        var (bridge, pool, _) = Create();
+
+        ServiceDiscoveryBridgeResult result = bridge.Apply(1, Complete("r-empty"));
+
+        Assert.Equal(ServiceDiscoveryBridgeOutcome.Applied, result.Outcome);
+        Assert.Equal(0, result.AppliedEndpoints);
+        Assert.Empty(Assert.Single(pool.Updates));
+    }
+
+    [Fact]
+    public void WithdrawalClearsThePoolAndAnOlderIncarnationCannotResurrectIt() {
+        var (bridge, pool, _) = Create();
+        bridge.Apply(2, Complete("r1", new ServiceEndpoint("worker", 80)));
+
+        ServiceDiscoveryBridgeResult withdrawn = bridge.Apply(2, EndpointSnapshot.Withdrawn(Now));
+        ServiceDiscoveryBridgeResult replay = bridge.Apply(1, Complete("r1", new ServiceEndpoint("worker", 80)));
+
+        Assert.Equal(ServiceDiscoveryBridgeOutcome.Withdrawn, withdrawn.Outcome);
+        Assert.Equal(ServiceDiscoveryBridgeOutcome.StaleIncarnation, replay.Outcome);
+        Assert.Equal(2, pool.Updates.Count);
+        Assert.Empty(pool.Updates[^1]);
+    }
+
+    [Fact]
+    public void AReconnectAcceptsTheSameRevisionInANewIncarnation() {
+        var (bridge, pool, _) = Create();
+        bridge.Apply(1, Complete("r1", new ServiceEndpoint("worker", 80)));
+
+        ServiceDiscoveryBridgeResult result = bridge.Apply(2, Complete("r1", new ServiceEndpoint("worker", 80)));
+
+        Assert.Equal(ServiceDiscoveryBridgeOutcome.Applied, result.Outcome);
+        Assert.Equal(2, pool.Updates.Count);
+    }
+
+    [Fact]
+    public void ARepeatedRevisionIsANoOp() {
+        var (bridge, pool, _) = Create();
+        bridge.Apply(1, Complete("r1", new ServiceEndpoint("worker", 80)));
+
+        ServiceDiscoveryBridgeResult result = bridge.Apply(1, Complete("r1", new ServiceEndpoint("worker", 80)));
+
+        Assert.Equal(ServiceDiscoveryBridgeOutcome.Duplicate, result.Outcome);
+        Assert.Single(pool.Updates);
+    }
+
+    [Fact]
+    public void AnExpiredObservationIsNotApplied() {
+        var (bridge, pool, _) = Create();
+        EndpointSnapshot expired = EndpointSnapshot.Complete("r1", Now.AddMinutes(-2), Now.AddMinutes(-1), [new ServiceEndpoint("worker", 80)]);
+
+        ServiceDiscoveryBridgeResult result = bridge.Apply(1, expired);
+
+        Assert.Equal(ServiceDiscoveryBridgeOutcome.Expired, result.Outcome);
+        Assert.Empty(pool.Updates);
+    }
+
+    [Fact]
+    public void CancellationBeforeThePoolUpdateWritesNothing() {
+        var (bridge, pool, _) = Create();
+        using CancellationTokenSource cancelled = new();
+        cancelled.Cancel();
+
+        Assert.Throws<OperationCanceledException>(() => bridge.Apply(1, Complete("r1", new ServiceEndpoint("worker", 80)), cancelled.Token));
+        Assert.Empty(pool.Updates);
+    }
+}
