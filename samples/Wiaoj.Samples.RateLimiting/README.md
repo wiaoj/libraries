@@ -125,3 +125,47 @@ The integration fixture uses two ASP.NET Core hosts, one disposable Redis, and a
 controlled lost acknowledgement after an actual Redis write. It verifies shared quota,
 tenant isolation, no Redis on local rejection, and the distinction between confirmed
 denial and an unknown outcome.
+
+
+## Bounded local sliding-window log
+
+Opt into a per-policy limit on retained identity logs:
+
+```csharp
+services.AddWiaojRateLimiting(rate => rate.AddPolicy("upload", policy =>
+    policy.UseSlidingWindowLog(limit: 10, window: TimeSpan.FromMinutes(1), maxTrackedKeys: 4096)));
+```
+
+Use an application-resolved identity, not a caller-selected cardinality
+source. The bound applies to tracked identities, not request cost. Existing
+identities keep their exact rolling quotas even when the policy is full. A
+fresh identity receives `PartitionLimitReached` (without a promised retry
+time); no live identity is evicted to let it in. The existing periodic
+sweeper makes slots available after every timestamp in an idle log falls
+strictly outside the rolling window. Pruning is batched, so even after expiry a slot remains unavailable until a
+later sweep reaches that log. No window lengths or quotas are
+shortened to reclaim capacity.
+
+`rate_limit.partition.events` reports `saturated` and `pruned` with the
+policy name and without per-identity tags. This opt-in does not change
+the existing generic acquire tracing contract. Existing two-argument
+`UseSlidingWindowLog` registrations remain unbounded by key count.
+No other algorithm, queue or distributed counter is changed.
+
+The same log also supports non-consuming inspection:
+
+```csharp
+if (limiter.GetPolicy("upload") is IRateLimitHeadroom headroom) {
+    RateLimitHeadroom snapshot = await headroom.PeekAsync(uploadIdentity, cancellationToken);
+    // Render the observation; it does not reserve or grant the next acquisition.
+}
+```
+
+Remaining headroom subtracts only the live timestamp costs. The reset
+estimate is the next time an existing debit stops counting, including
+the rolling window's inclusive cutoff. A cold key blocked by the tracking
+bound reports zero remaining with no reset estimate (`TimeSpan.Zero`):
+the reader cannot predict when a sweep will reach an idle log. Peeking
+does not add keys, purge expired entries, or emit decisions or spend
+metrics. Inspecting a known identity scans its retained log under the
+same entry lock; readings can be stale immediately under contention.

@@ -16,21 +16,22 @@ public sealed class RateLimitingTracingTests {
     private const string AcquireSpanName = "rate_limit.acquire";
 
     /// <summary>
-    /// Collects the activities emitted for one key. The listener is process-wide and test classes run in parallel,
-    /// so filtering on the caller's own key keeps a collector from picking up another test's spans.
+    /// Collects acquisitions in an owned trace. The listener is global; no request identifier is needed.
     /// </summary>
     private sealed class SpanCollector : IDisposable {
         private readonly ActivityListener _listener;
+        private readonly Activity _parent;
         private readonly List<Activity> _activities = [];
         private readonly Lock _gate = new();
 
         public SpanCollector(string key) {
             this.Key = key;
+            this._parent = new Activity("trace-fixture").SetIdFormat(ActivityIdFormat.W3C).Start();
             this._listener = new ActivityListener {
                 ShouldListenTo = source => source.Name == SourceName,
                 Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
                 ActivityStopped = activity => {
-                    if(activity.GetTagItem("rate_limit.key") as string != key) {
+                    if(activity.ParentSpanId != this._parent.SpanId || activity.TraceId != this._parent.TraceId) {
                         return;
                     }
 
@@ -55,7 +56,10 @@ public sealed class RateLimitingTracingTests {
 
         public Activity Single() => Assert.Single(this.Activities, a => a.OperationName == AcquireSpanName);
 
-        public void Dispose() => this._listener.Dispose();
+        public void Dispose() {
+            this._listener.Dispose();
+            this._parent.Dispose();
+        }
     }
 
     private static string? Tag(Activity activity, string key) => activity.GetTagItem(key)?.ToString();
@@ -86,7 +90,8 @@ public sealed class RateLimitingTracingTests {
 
         Activity span = collector.Single();
         Assert.Equal("test-policy", Tag(span, "rate_limit.policy"));
-        Assert.Equal(collector.Key, Tag(span, "rate_limit.key"));
+        Assert.Null(Tag(span, "rate_limit.key"));
+        Assert.DoesNotContain(span.TagObjects, tag => tag.Value as string == collector.Key);
         Assert.Equal("1", Tag(span, "rate_limit.cost"));
         Assert.Equal("allowed", Tag(span, "rate_limit.decision"));
     }

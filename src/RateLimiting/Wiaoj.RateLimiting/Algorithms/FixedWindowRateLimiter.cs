@@ -84,6 +84,11 @@ public sealed class FixedWindowRateLimiter : IStoreBackedRateLimitAlgorithm {
         this._logger = logger;
     }
 
+    internal int Limit => this._limit;
+
+    internal CounterLimitTarget DescribeAtomicCharge(string key, int cost) =>
+        new(this._counterFactory, this._counterName, key, cost, this._limit, CounterExpiry.From(this._window));
+
     /// <inheritdoc/>
     public ValueTask<RateLimitDecision> TryAcquireAsync(string key, int cost, CancellationToken cancellationToken = default) =>
         TryAcquireCoreAsync(key, cost, null, cancellationToken);
@@ -101,7 +106,7 @@ public sealed class FixedWindowRateLimiter : IStoreBackedRateLimitAlgorithm {
 
         if(cost > this._limit) {
             RateLimitDecision oversized = RateLimitDecision.Denied(RateLimitRejectionReason.CostExceedsCapacity);
-            RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, oversized, this._policyName, this._requestType);
+            RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, cost, oversized, this._policyName, this._requestType);
             return oversized;
         }
 
@@ -121,13 +126,13 @@ public sealed class FixedWindowRateLimiter : IStoreBackedRateLimitAlgorithm {
 
         if(result.IsAllowed) {
             RateLimitDecision allowedDecision = RateLimitDecision.Allowed(result.Remaining);
-            RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, allowedDecision, this._policyName, this._requestType);
+            RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, cost, allowedDecision, this._policyName, this._requestType);
             return allowedDecision;
         }
 
         TimeSpan retryAfter = result.Ttl is { } ttl && ttl > TimeSpan.Zero ? ttl : this._window;
         RateLimitDecision deniedDecision = RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, retryAfter, result.Remaining);
-        RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, deniedDecision, this._policyName, this._requestType);
+        RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, cost, deniedDecision, this._policyName, this._requestType);
 
         return deniedDecision;
     }

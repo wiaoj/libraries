@@ -17,6 +17,19 @@ public sealed class RedisCounterStorageTests {
         }
 
         [Fact]
+        public async Task LiveRedisSupportsSingleKeyLimitsButNotAtomicMultiKeyCapabilities() {
+            ICounterStorage storage = this._storage;
+            Assert.False(storage is IAtomicCounterIncrementStorage);
+            Assert.False(storage is IAtomicCounterGroupLimitStorage);
+
+            CounterKey key = new($"redis:capability:{Guid.NewGuid():N}");
+            CancellationToken ct = TestContext.Current.CancellationToken;
+            var single = await storage.TryIncrementAsync(key, 2, 2, CounterExpiry.FromMinutes(1), ct);
+            Assert.True(single.IsAllowed);
+            Assert.Equal(2, (await storage.GetAsync(key, ct)).Value);
+        }
+
+        [Fact]
         public async Task AtomicIncrement_WithoutExpiry_IncrementsInRedisDirectly() {
             // Arrange
             CounterKey key = new($"redis:incr:{Guid.NewGuid():N}");

@@ -1,6 +1,5 @@
 ﻿using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
-using System.Collections.Concurrent;
 using Wiaoj.Preconditions;
 using Wiaoj.RateLimiting.Diagnostics;
 
@@ -15,8 +14,18 @@ public sealed class NegativeCacheRateLimiter : IRateLimitAlgorithm {
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<NegativeCacheRateLimiter> _logger;
     private readonly string _algorithmName;
-    private readonly record struct CachedDenial(long StartedAt, int Cost, RateLimitRejection Rejection);
-    private readonly ConcurrentDictionary<string, CachedDenial> _denialCache = new(StringComparer.Ordinal);
+    internal const int DefaultMaxEntries = 4096;
+    private readonly int _maxEntries;
+    private readonly Lock _gate = new();
+    private readonly Dictionary<string, LinkedListNode<CachedDenial>> _denialCache = new(StringComparer.Ordinal);
+    private readonly LinkedList<CachedDenial> _insertionOrder = new();
+    private long _generation;
+
+    private readonly record struct CachedDenial(string Key, long StartedAt, int Cost, RateLimitRejection Rejection);
+
+    internal int RetainedEntryCount {
+        get { lock(this._gate) return this._denialCache.Count; }
+    }
 
     /// <summary>
     /// Initializes a new instance of the <see cref="NegativeCacheRateLimiter"/> class.
@@ -44,15 +53,26 @@ public sealed class NegativeCacheRateLimiter : IRateLimitAlgorithm {
     public NegativeCacheRateLimiter(
         IRateLimitAlgorithm inner,
         TimeProvider timeProvider,
-        ILogger<NegativeCacheRateLimiter> logger) {
+        ILogger<NegativeCacheRateLimiter> logger)
+        : this(inner, timeProvider, logger, DefaultMaxEntries) { }
+
+    /// <summary>Creates a denial cache with a fixed entry limit. At capacity the oldest entry is evicted.</summary>
+    /// <param name="inner">The authoritative limiting algorithm.</param>
+    /// <param name="timeProvider">The monotonic time source for cached retry deadlines.</param>
+    /// <param name="logger">The logger for cache hits.</param>
+    /// <param name="maxEntries">Maximum number of retained denied keys per cache.</param>
+    public NegativeCacheRateLimiter(IRateLimitAlgorithm inner, TimeProvider timeProvider,
+        ILogger<NegativeCacheRateLimiter> logger, int maxEntries) {
         Preca.ThrowIfNull(inner);
         Preca.ThrowIfNull(timeProvider);
         Preca.ThrowIfNull(logger);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxEntries);
 
         this._inner = inner;
         this._algorithmName = inner.GetType().Name;
         this._timeProvider = timeProvider;
         this._logger = logger;
+        this._maxEntries = maxEntries;
     }
 
     /// <inheritdoc/>
@@ -66,34 +86,69 @@ public sealed class NegativeCacheRateLimiter : IRateLimitAlgorithm {
         cancellationToken.ThrowIfCancellationRequested();
         long now = this._timeProvider.GetTimestamp();
 
-        if(this._denialCache.TryGetValue(key, out CachedDenial cached)) {
-            TimeSpan elapsed = this._timeProvider.GetElapsedTime(cached.StartedAt, now);
-            TimeSpan delay = cached.Rejection.RetryAfter!.Value;
-            if(elapsed < delay && cost == cached.Cost) {
-                TimeSpan retryAfter = elapsed > TimeSpan.Zero ? delay - elapsed : delay;
-                this._logger.LogNegativeCacheHit(key, this._algorithmName, retryAfter.TotalSeconds);
-                return RateLimitDecision.Denied(cached.Rejection.Reason, retryAfter, cached.Rejection.Remaining);
-            }
-
-            if(elapsed >= delay) {
-                this._denialCache.TryRemove(new KeyValuePair<string, CachedDenial>(key, cached));
-            }
+        if(this.TryRead(key, cost, now, out var hit, out long generation)) {
+            cancellationToken.ThrowIfCancellationRequested();
+            this._logger.LogBoundedNegativeCacheHit(this._algorithmName, hit.RetryAfter!.Value.TotalSeconds);
+            return hit;
         }
 
         RateLimitDecision decision = await this._inner.TryAcquireAsync(key, cost, cancellationToken).ConfigureAwait(false);
 
-        if(decision is RateLimitRejection { RetryAfter: { } estimate } rejection && estimate > TimeSpan.Zero) {
-            // A retry delay can exceed the range of any calendar deadline.
-            this._denialCache[key] = new(now, cost, rejection);
+        if(decision is RateLimitRejection { Reason: RateLimitRejectionReason.QuotaExceeded, RetryAfter: { } estimate } rejection
+            && estimate > TimeSpan.Zero && !cancellationToken.IsCancellationRequested
+            && this._timeProvider.GetElapsedTime(now) < estimate
+            && this.Remember(new(key, now, cost, rejection), generation)) {
+            RateLimitingMetrics.RecordNegativeCacheEviction();
         }
 
         return decision;
     }
 
-    /// <summary>
-    /// Clears all tracked in-memory denial cache state.
-    /// </summary>
+    private bool TryRead(string key, int cost, long now, out RateLimitDecision decision, out long generation) {
+        lock(this._gate) {
+            generation = this._generation;
+            if(this._denialCache.TryGetValue(key, out var node)) {
+                CachedDenial cached = node.Value;
+                TimeSpan elapsed = this._timeProvider.GetElapsedTime(cached.StartedAt, now);
+                TimeSpan delay = cached.Rejection.RetryAfter!.Value;
+                if(elapsed >= delay) this.Remove(node);
+                else if(cost == cached.Cost) {
+                    TimeSpan retryAfter = elapsed > TimeSpan.Zero ? delay - elapsed : delay;
+                    decision = RateLimitDecision.Denied(cached.Rejection.Reason, retryAfter, cached.Rejection.Remaining);
+                    return true;
+                }
+            }
+            decision = default;
+            return false;
+        }
+    }
+
+    private bool Remember(CachedDenial denial, long generation) {
+        lock(this._gate) {
+            if(generation != this._generation) return false;
+            if(this._denialCache.TryGetValue(denial.Key, out var old)) {
+                if(old.Value.StartedAt > denial.StartedAt) return false;
+                this.Remove(old);
+            }
+
+            bool evicted = this._denialCache.Count == this._maxEntries;
+            if(evicted) this.Remove(this._insertionOrder.First!);
+            this._denialCache.Add(denial.Key, this._insertionOrder.AddLast(denial));
+            return evicted;
+        }
+    }
+
+    private void Remove(LinkedListNode<CachedDenial> node) {
+        this._denialCache.Remove(node.Value.Key);
+        this._insertionOrder.Remove(node);
+    }
+
+    /// <summary>Clears cached denials without modifying the authoritative limiter or its balances.</summary>
     public void Reset() {
-        this._denialCache.Clear();
+        lock(this._gate) {
+            this._generation++;
+            this._denialCache.Clear();
+            this._insertionOrder.Clear();
+        }
     }
 }

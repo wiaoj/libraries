@@ -123,7 +123,7 @@ public sealed class SlidingWindowRateLimiter : IStoreBackedRateLimitAlgorithm, I
 
         if(cost > this._limit) {
             RateLimitDecision oversized = RateLimitDecision.Denied(RateLimitRejectionReason.CostExceedsCapacity);
-            RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, oversized, this._policyName, this._requestType);
+            RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, cost, oversized, this._policyName, this._requestType);
             return oversized;
         }
 
@@ -172,7 +172,7 @@ public sealed class SlidingWindowRateLimiter : IStoreBackedRateLimitAlgorithm, I
                 : RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, retryAfter, remaining: 0);
         }
 
-        RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, decision, this._policyName, this._requestType);
+        RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, cost, decision, this._policyName, this._requestType);
         return decision;
     }
 
