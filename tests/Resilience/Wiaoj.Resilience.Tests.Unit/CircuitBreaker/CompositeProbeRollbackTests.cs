@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using Wiaoj.DistributedCounter;
+using Wiaoj.Resilience.Tests.Unit.Helpers;
 
 namespace Wiaoj.Resilience.Tests.Unit.CircuitBreaker;
 
@@ -66,27 +67,27 @@ public sealed class CompositeProbeRollbackTests {
         await Trip(early, key, ct);
         clock.Advance(BreakDuration + TimeSpan.FromMilliseconds(1));
 
-        TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TimeSpan safetyTimeout = TimeSpan.FromSeconds(5);
+        var pause = new TestPauseGate(safetyTimeout);
         ScriptedTier delayed = new(async token => {
-            entered.TrySetResult();
-            await release.Task.WaitAsync(token);
+            await pause.PauseAsync(token);
             return CircuitExecutionDecision.Denied(TimeSpan.FromSeconds(1));
         });
         var composite = new CompositeCircuitBreaker(new CompositeCircuitBreaker(early), delayed);
         Task<CircuitExecutionDecision> first = composite.TryAcquireAsync(key, ct).AsTask();
 
         try {
-            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            await pause.WaitUntilPausedAsync(ct);
             // A new open generation supersedes the older reservation.
             await early.OnFailureAsync(key, ct);
             clock.Advance(BreakDuration + TimeSpan.FromMilliseconds(1));
             Assert.Equal(CircuitState.HalfOpen, (await early.TryAcquireAsync(key, ct)).State);
         } finally {
-            release.TrySetResult();
+            pause.Resume();
+            await first.WaitAsync(safetyTimeout, ct);
         }
 
-        Assert.False((await first.WaitAsync(TimeSpan.FromSeconds(5), ct)).IsAllowed);
+        Assert.False((await first).IsAllowed);
         Assert.False((await early.TryAcquireAsync(key, ct)).IsAllowed);
     }
 
