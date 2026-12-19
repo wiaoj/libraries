@@ -63,7 +63,7 @@ public sealed class AsyncLoadBalancer<TEndpoint> : IAsyncLoadBalancer<TEndpoint>
                     cancellationToken.ThrowIfCancellationRequested();
                     if(!current)
                         return LoadBalancingAdmissionResult<TEndpoint>.Unavailable;
-                    var granted = LoadBalancingAdmissionResult<TEndpoint>.Granted(new JointCapacityLease<TEndpoint>(local, external));
+                    var granted = new LoadBalancingAdmissionResult<TEndpoint>.Granted(new JointCapacityLease<TEndpoint>(local, external));
                     // Ownership of both leases is transferred as one handoff.
                     local = null;
                     external = null;

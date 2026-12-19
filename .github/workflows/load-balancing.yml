@@ -1,7 +1,7 @@
 name: Load Balancing
 on:
   pull_request:
-    branches: [main]
+    branches: [main, feat/modular-builders]
     paths:
       - 'src/LoadBalancing/**'
       - 'src/Preconditions/**'

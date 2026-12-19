@@ -21,7 +21,7 @@ public sealed class ExecutionOwnershipTests {
             Assert.Equal("affinity", context.SessionKey);
             Assert.Equal(Attempt, attempt);
             Assert.Equal(Deadline, clock.Due);
-            return ValueTask.FromResult(LoadBalancingAdmissionResult<string>.Granted(lease));
+            return Grant(lease);
         });
         var executor = new LoadBalancingExecutor<string>(selector, clock);
         var result = await executor.ExecuteOnceAsync(new() { SessionKey = "affinity" }, Attempt, Deadline, (endpoint, _) => {
@@ -37,14 +37,18 @@ public sealed class ExecutionOwnershipTests {
         Assert.Equal(["admission", "work", "BackendFailure", "release"], events.ToArray());
     }
 
-    [Fact]
-    public async Task AdmissionDenialDoesNotDispatchOrRetry() {
-        var selector = new Selector((_, _, _) => ValueTask.FromResult(LoadBalancingAdmissionResult<string>.Busy));
+    [Theory]
+    [InlineData(LoadBalancingAdmissionRejectionReason.Busy)]
+    [InlineData(LoadBalancingAdmissionRejectionReason.NoEligibleEndpoint)]
+    [InlineData(LoadBalancingAdmissionRejectionReason.Unavailable)]
+    public async Task AdmissionDenialDoesNotDispatchOrRetry(LoadBalancingAdmissionRejectionReason reason) {
+        var selector = new Selector((_, _, _) => ValueTask.FromResult<LoadBalancingAdmissionResult<string>>(
+            new LoadBalancingAdmissionResult<string>.Rejected(reason)));
         var executor = new LoadBalancingExecutor<string>(selector, new ControlledClock());
         var result = await executor.ExecuteOnceAsync<int>(default, Attempt, Deadline,
             static (_, _) => throw new InvalidOperationException("Denied admission must not run work."), Cancellation);
         Assert.Equal(LoadBalancingExecutionStatus.AdmissionDenied, result.Status);
-        Assert.Equal(LoadBalancingAdmissionStatus.Busy, result.AdmissionDenial);
+        Assert.Equal(reason, result.AdmissionDenial);
         Assert.Throws<InvalidOperationException>(() => result.Value);
         Assert.Equal(1, selector.Calls);
     }
@@ -68,7 +72,7 @@ public sealed class ExecutionOwnershipTests {
             Assert.Equal(LoadBalancingExecutionStatus.DeadlineExceeded, stopped.Status);
             Assert.False(lease.Released.Task.IsCompleted);
         } finally {
-            pending.TrySetResult(LoadBalancingAdmissionResult<string>.Granted(lease));
+            pending.TrySetResult(new LoadBalancingAdmissionResult<string>.Granted(lease));
         }
         await lease.Released.Task.WaitAsync(TestGuard, Cancellation);
         Assert.Equal(0, workCalls);
@@ -84,7 +88,7 @@ public sealed class ExecutionOwnershipTests {
         ConcurrentQueue<string> events = new();
         var lease = new Lease(events);
         var completion = new TaskCompletionSource<LoadBalancingWorkResult<int>>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var granted = new Selector((_, _, _) => ValueTask.FromResult(LoadBalancingAdmissionResult<string>.Granted(lease)));
+        var granted = new Selector((_, _, _) => Grant(lease));
         var executor = new LoadBalancingExecutor<string>(granted, clock);
         using var caller = CancellationTokenSource.CreateLinkedTokenSource(Cancellation);
         CancellationToken operationToken = default;
@@ -122,7 +126,7 @@ public sealed class ExecutionOwnershipTests {
     public async Task ABlockedOperationCancellationCallbackCannotHoldTheDeadlineWaiter() {
         var clock = new ControlledClock();
         var lease = new Lease(new());
-        var granted = new Selector((_, _, _) => ValueTask.FromResult(LoadBalancingAdmissionResult<string>.Granted(lease)));
+        var granted = new Selector((_, _, _) => Grant(lease));
         var executor = new LoadBalancingExecutor<string>(granted, clock);
         using ManualResetEventSlim unblock = new(initialState: false);
         var callbackEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -159,7 +163,7 @@ public sealed class ExecutionOwnershipTests {
     [Fact]
     public async Task SuccessfulOwnedValueTransfersToCallerWithoutCleanup() {
         var lease = new Lease(new());
-        var selector = new Selector((_, _, _) => ValueTask.FromResult(LoadBalancingAdmissionResult<string>.Granted(lease)));
+        var selector = new Selector((_, _, _) => Grant(lease));
         var executor = new LoadBalancingExecutor<string>(selector, new ControlledClock());
         object expected = new();
         int cleanups = 0;
@@ -182,7 +186,7 @@ public sealed class ExecutionOwnershipTests {
         var clock = new ControlledClock();
         using var caller = CancellationTokenSource.CreateLinkedTokenSource(Cancellation);
         var lease = new Lease(new(), beforeRelease: workIsAlreadyReady ? caller.Cancel : null);
-        var selector = new Selector((_, _, _) => ValueTask.FromResult(LoadBalancingAdmissionResult<string>.Granted(lease)));
+        var selector = new Selector((_, _, _) => Grant(lease));
         var executor = new LoadBalancingExecutor<string>(selector, clock);
         object expected = new();
         var work = new TaskCompletionSource<LoadBalancingWorkResult<object>>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -241,7 +245,7 @@ public sealed class ExecutionOwnershipTests {
     public async Task LeaseReleaseFailureAbandonsProducedValueWithoutReplacingTheReleaseError() {
         var releaseFailure = new InvalidOperationException("lease release");
         var lease = new Lease(new(), releaseFailure);
-        var selector = new Selector((_, _, _) => ValueTask.FromResult(LoadBalancingAdmissionResult<string>.Granted(lease)));
+        var selector = new Selector((_, _, _) => Grant(lease));
         var executor = new LoadBalancingExecutor<string>(selector, new ControlledClock());
         object expected = new();
         object? abandoned = null;
@@ -281,7 +285,7 @@ public sealed class ExecutionOwnershipTests {
         var clock = new ControlledClock();
         var releaseError = new InvalidOperationException("release");
         var lease = new Lease(new(), releaseError);
-        var granted = new Selector((_, _, _) => ValueTask.FromResult(LoadBalancingAdmissionResult<string>.Granted(lease)));
+        var granted = new Selector((_, _, _) => Grant(lease));
         var executor = new LoadBalancingExecutor<string>(granted, clock);
         var work = new TaskCompletionSource<LoadBalancingWorkResult<int>>(TaskCreationOptions.RunContinuationsAsynchronously);
         var waiting = executor.ExecuteOnceAsync<int>(default, Attempt, Deadline, (_, _) => new(work.Task), Cancellation).AsTask();
@@ -298,13 +302,16 @@ public sealed class ExecutionOwnershipTests {
         var workError = new InvalidOperationException("work");
         var anotherLease = new Lease(new(), releaseError);
         var another = new LoadBalancingExecutor<string>(
-            new Selector((_, _, _) => ValueTask.FromResult(LoadBalancingAdmissionResult<string>.Granted(anotherLease))),
+            new Selector((_, _, _) => Grant(anotherLease)),
             new ControlledClock());
         var actual = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             another.ExecuteOnceAsync<int>(default, Attempt, Deadline, (_, _) => throw workError, Cancellation).AsTask());
         Assert.Same(workError, actual);
         Assert.Equal(1, anotherLease.Releases);
     }
+
+    private static ValueTask<LoadBalancingAdmissionResult<string>> Grant(IAsyncLoadBalancerLease<string> lease) =>
+        ValueTask.FromResult<LoadBalancingAdmissionResult<string>>(new LoadBalancingAdmissionResult<string>.Granted(lease));
 
     private sealed class Selector(Func<LoadBalancingContext, LoadBalancingAttemptId, CancellationToken,
         ValueTask<LoadBalancingAdmissionResult<string>>> acquire) : IAsyncLoadBalancer<string> {

@@ -76,11 +76,15 @@ public sealed class LoadBalancingExecutor<TEndpoint> {
         Func<TResult, ValueTask>? cleanupAbandonedResult, ExecutionBudget budget) {
         budget.ThrowIfStopped();
         var admission = await _loadBalancer.AcquireAsync(context, attemptId, budget.WorkToken).ConfigureAwait(false);
-        if(!admission.TryGetLease(out var lease)) {
+        if(admission is LoadBalancingAdmissionResult<TEndpoint>.Rejected rejected) {
             budget.ThrowIfStopped();
-            return LoadBalancingExecutionResult<TResult>.Denied(admission.Status);
+            return LoadBalancingExecutionResult<TResult>.Denied(rejected.Reason);
         }
 
+        if(admission is not LoadBalancingAdmissionResult<TEndpoint>.Granted granted)
+            throw new InvalidOperationException("The selector did not return an admission decision.");
+
+        var lease = granted.Lease;
         LoadBalancingWorkResult<TResult> outcome;
         try {
             // Even a noncooperating selector that grants after the deadline cannot start work late.
