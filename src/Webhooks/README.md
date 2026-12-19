@@ -153,6 +153,11 @@ builder.Services.AddWiaojWebhooks(webhooks =>
 var app = builder.Build();
 ```
 
+Use `webhooks.AddPublishing().UseInMemoryStore()` to configure the publishing child
+fluent API. `webhooks.AddPublishing(gateway => ...)` returns the parent builder
+when more webhook features follow. The parameterless form now returns the child;
+use the callback form for an existing chain that continues on the parent.
+
 ### 2. Outbound Dispatching (Single & Batch)
 
 ```csharp
