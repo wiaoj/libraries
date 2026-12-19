@@ -34,13 +34,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cd "$RUNNER_TEMP"
+          tools_dir="$RUNNER_TEMP/discovery-verified-tools"
+          mkdir -m 0700 "$tools_dir"
+          cd "$tools_dir"
           curl -fsSLO https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64
           echo 'aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d  kind-linux-amd64' | sha256sum --check
           curl -fsSLO https://dl.k8s.io/release/v1.35.8/bin/linux/amd64/kubectl
           # Provenance: https://dl.k8s.io/release/v1.35.8/bin/linux/amd64/kubectl.sha256
           echo '874d5e72dbb819f43cff16bcd1e4f8bac5b7f2361fe1e55049b0a6c676fb0cbf  kubectl' | sha256sum --check
-          install -m 0755 kubectl /usr/local/bin/kubectl
+          chmod 0755 kind-linux-amd64 kubectl
+          ./kind-linux-amd64 version
+          ./kubectl version --client
+          printf '%s\n' "$tools_dir" >> "$GITHUB_PATH"
       - name: Create disposable loopback kind cluster and restricted identity
         shell: bash
         run: |
@@ -54,7 +59,7 @@ jobs:
           networking:
             apiServerAddress: "127.0.0.1"
           YAML
-          kind create cluster --name service-discovery --kubeconfig "$fixture/kubeconfig" --config "$fixture/kind.yaml" \
+          "$RUNNER_TEMP/discovery-verified-tools/kind-linux-amd64" create cluster --name service-discovery --kubeconfig "$fixture/kubeconfig" --config "$fixture/kind.yaml" \
             --wait 120s --image kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0
           kube=(kubectl --kubeconfig "$fixture/kubeconfig" --context kind-service-discovery)
           "${kube[@]}" create namespace discovery
@@ -77,7 +82,8 @@ jobs:
         if: always()
         shell: bash
         run: |
-          if command -v kind >/dev/null; then kind delete cluster --name service-discovery; fi
+          kind="$RUNNER_TEMP/discovery-verified-tools/kind-linux-amd64"
+          if [[ -x "$kind" ]]; then "$kind" delete cluster --name service-discovery; fi
           if [[ "${WIAOJ_KIND_FIXTURE:-}" == "$RUNNER_TEMP"/discovery-kind.* ]]; then
             rm -rf -- "$WIAOJ_KIND_FIXTURE"
           fi

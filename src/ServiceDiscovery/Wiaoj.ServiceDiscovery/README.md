@@ -10,41 +10,28 @@ One `IServiceEndpointSource` observes one configured service. Each `EndpointSnap
 
 Use the same clock basis as the source. The source owns the validity deadline; check it **at use**, not only when the stream publishes. Revisions are opaque. A reconnection may publish the same revision again, with a renewed deadline. Never parse, increment, sort, or compare them across subscriptions. A repeated host/port does **not** establish process incarnation, even within one subscription.
 
-The sample below keeps an observation per subscription. Installing a new slot detaches the old subscription immediately; its delayed callbacks and `finally` cannot publish to, or clear, the replacement. When the **current** stream completes (normally or exceptionally), is cancelled or disposed, its observation is no longer usable. One subscription's cancellation does not cancel others. Consumers should handle failures at their own lifecycle boundary.
+Use `ServiceMembershipView` to share one subscription across consumers. It
+captures the remaining validity at delivery and enforces both elapsed time
+and the source's UTC interval at use. Once a delivery is discarded because its
+validity passed, moving UTC backwards cannot re-admit it.
 
 ```csharp
 using Wiaoj.ServiceDiscovery;
 
-sealed class MembershipView(TimeProvider clock) {
-    private sealed class Subscription {
-        internal EndpointSnapshot? Latest;
-    }
+var view = new ServiceMembershipView(clock); // same TimeProvider as the source
+Task observation = view.ObserveAsync(source, stoppingToken);
 
-    private Subscription? current;
+// On each request: null means unknown. A complete observation may be empty.
+EndpointSnapshot? membership = view.Read();
 
-    public async Task ObserveAsync(IServiceEndpointSource source, CancellationToken cancellationToken) {
-        var mine = new Subscription();
-        Interlocked.Exchange(ref current, mine);
-        try {
-            await foreach (var snapshot in source.WatchAsync(cancellationToken)) {
-                Volatile.Write(ref mine.Latest, snapshot);
-            }
-        }
-        finally {
-            Interlocked.CompareExchange(ref current, null, mine);
-        }
-    }
-
-    // null = unknown; a fresh observation can contain zero endpoints.
-    public EndpointSnapshot? Read() {
-        var slot = Volatile.Read(ref current);
-        if (slot is null) return null;
-        var observation = Volatile.Read(ref slot.Latest);
-        if (observation?.IsFreshAt(clock.GetUtcNow()) != true) return null;
-        return ReferenceEquals(slot, Volatile.Read(ref current)) ? observation : null;
-    }
-}
+// At the host's lifecycle boundary: cancel stoppingToken, await observation,
+// and handle cancellation or source failure according to the host's policy.
 ```
+
+Installing a new subscription detaches the previous one immediately but does
+not cancel it. The previous caller still owns cancellation. Neither delayed
+observations nor cleanup from the previous subscription affect the replacement.
+As with any snapshot, do not cache the result of `Read()` past a routing decision.
 
 `ServiceEndpoint` is an immutable host/port value. It normalizes case of ASCII DNS names and text representation of IPs; DNS absolute names keep their final dot. URI syntax, noncanonical IPv4 spellings and scoped IPv6 are not accepted. No DNS lookup is performed. Endpoint order is not a priority and must not be used as a routing signal.
 
