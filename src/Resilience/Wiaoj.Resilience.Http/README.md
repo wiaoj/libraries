@@ -162,3 +162,27 @@ executable `HttpUnknownWriteOutcomeTests` illustrate this boundary with an
 in-memory commitment model and an intentionally non-cooperative HTTP producer.
 They do not prove durable storage, cross-process deduplication, or release of a
 LoadBalancing capacity lease.
+
+### Choose one HTTP retry owner
+
+For a named client, opt in to validation with
+`RequireSingleWiaojRetryOwner()`:
+
+```csharp
+services.AddHttpClient("catalog-read")
+    .AddWiaojRetryHandler(options => options.MaxRetryAttempts = 1)
+    .RequireSingleWiaojRetryOwner();
+```
+
+When the client handler pipeline is built, the validator rejects two active
+Wiaoj retry layers regardless of whether they come from a single pipeline or
+multiple Wiaoj handlers. A layer with zero allowed retries is not an owner.
+With one owner and no other retry mechanism, a single call can send one initial
+request plus at most `MaxRetryAttempts` extra requests through its transport.
+Two unguarded owners configured for one retry each can make four sends.
+
+The opt-in validator does not observe application retry loops, another package's
+handlers, redirects or retries inside a primary transport, or multiple
+independent clients called by the application. Pick one owner across such
+compositions yourself and share an overall deadline. This guard does not
+coordinate hedges or establish a shared cross-layer admission budget.

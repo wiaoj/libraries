@@ -1,3 +1,5 @@
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Http;
 using Wiaoj.Resilience;
 using Wiaoj.Resilience.Http;
 using Wiaoj.Resilience.Http.Internal;
@@ -10,6 +12,17 @@ namespace Microsoft.Extensions.DependencyInjection;
 /// Extension methods for attaching <see cref="Wiaoj.Resilience"/> message handler pipelines to <see cref="IHttpClientBuilder"/>.
 /// </summary>
 public static class HttpClientBuilderExtensions {
+    /// <summary>
+    /// Validates that this named client has at most one active Wiaoj HTTP retry layer.
+    /// Validation runs when the HTTP handler pipeline is created.
+    /// </summary>
+    /// <remarks>Application loops, other packages' retry handlers, and retries in the primary transport are not inspected.</remarks>
+    public static IHttpClientBuilder RequireSingleWiaojRetryOwner(this IHttpClientBuilder builder) {
+        Preca.ThrowIfNull(builder);
+        builder.Services.Configure<HttpRetryOwnershipOptions>(builder.Name, static options => options.Required = true);
+        builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<IHttpMessageHandlerBuilderFilter, HttpRetryOwnershipFilter>());
+        return builder;
+    }
     /// <summary>
     /// Adds a <see cref="Wiaoj.Resilience"/> message handler pipeline to the <see cref="HttpClient"/>.
     /// </summary>
