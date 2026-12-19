@@ -607,12 +607,6 @@ builder.Services.AddOpenTelemetry()
     .WithTracing(tracing => tracing.AddSource("Wiaoj.Resilience"));
 ```
 
----
-
-## License
-
-MIT
-
 ### Inspect already-built pipeline steps
 
 Use `pipeline.TryDescribeSteps(out var steps)` on an already-resolved core
@@ -662,3 +656,9 @@ The `resilience.fallback.started` event records actual invocation, with
 selected then cancelled before invocation does not emit the event.
 Propagation-only sampling carries context but no new decision attributes.
 Older circuit and timeout diagnostics retain their existing fields.
+
+---
+
+## License
+
+MIT
