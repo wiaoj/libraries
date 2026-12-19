@@ -2,7 +2,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.IO;
 using Wiaoj.BloomFilter.Diagnostics;
-using Wiaoj.BloomFilter.Seeder;
+using Wiaoj.BloomFilter.Seeding;
 using Wiaoj.Preconditions;
 using Wiaoj.Primitives;
 

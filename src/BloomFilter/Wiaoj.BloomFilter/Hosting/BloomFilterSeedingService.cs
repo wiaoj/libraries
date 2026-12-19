@@ -3,7 +3,7 @@ using Microsoft.Extensions.Logging;
 using System.Collections.Concurrent;
 using Wiaoj.BloomFilter.Diagnostics;
 using Wiaoj.BloomFilter.Engine;
-using Wiaoj.BloomFilter.Seeder;
+using Wiaoj.BloomFilter.Seeding;
 
 namespace Wiaoj.BloomFilter.Hosting;
 

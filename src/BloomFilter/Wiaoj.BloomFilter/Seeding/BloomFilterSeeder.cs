@@ -3,7 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using System.Diagnostics;
 using Wiaoj.BloomFilter.Diagnostics;
-using Wiaoj.BloomFilter.Seeder;
+using Wiaoj.BloomFilter.Seeding;
 
 namespace Wiaoj.BloomFilter.Seeding;
 /// <summary>

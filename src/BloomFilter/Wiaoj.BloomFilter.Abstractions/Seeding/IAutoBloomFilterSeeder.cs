@@ -1,4 +1,4 @@
-﻿namespace Wiaoj.BloomFilter.Seeder;
+namespace Wiaoj.BloomFilter.Seeding;
 /// <summary>
 /// Implement this interface to enable automatic reseeding when a filter is corrupted or reset.
 /// </summary>

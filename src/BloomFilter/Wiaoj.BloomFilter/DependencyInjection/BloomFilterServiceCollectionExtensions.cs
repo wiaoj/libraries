@@ -7,7 +7,7 @@ using Microsoft.IO;
 using Wiaoj.BloomFilter;
 using Wiaoj.BloomFilter.DependencyInjection;
 using Wiaoj.BloomFilter.Engine;
-using Wiaoj.BloomFilter.Seeder;
+using Wiaoj.BloomFilter.Seeding;
 using Wiaoj.BloomFilter.Seeding;
 using Wiaoj.Preconditions;
 
