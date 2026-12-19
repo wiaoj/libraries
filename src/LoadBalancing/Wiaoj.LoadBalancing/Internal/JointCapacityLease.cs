@@ -18,19 +18,14 @@ internal sealed class JointCapacityLease<T>(ILoadBalancerLease<T> local, IAsyncD
 
     private async Task ReleaseOnceAsync() {
         try {
-            await ReleaseAsync(local, external).ConfigureAwait(false);
+            try {
+                await external.DisposeAsync().ConfigureAwait(false);
+            } finally {
+                local.Dispose();
+            }
             _released.SetResult();
         } catch(Exception error) {
             _released.SetException(error);
-        }
-    }
-
-    public static async ValueTask ReleaseAsync(ILoadBalancerLease<T> local, IAsyncDisposable? external) {
-        try {
-            if(external is not null)
-                await external.DisposeAsync().ConfigureAwait(false);
-        } finally {
-            local.Dispose();
         }
     }
 }

@@ -46,6 +46,8 @@ public sealed partial class EndpointPool<T> : IEndpointPool<T> {
 
     public IReadOnlyList<IEndpointState<T>> Endpoints => _entries;
     internal bool RequiresExternalCapacity => _options.RequireExternalCapacity;
+    internal void ReportUntransferredCapacityReleaseFailure() =>
+        LoadBalancingInstrumentation.UntransferredCapacityReleaseFailed(_logger);
 
     public void UpdateEndpoints(IEnumerable<EndpointDefinition<T>> definitions) {
         ThrowIfReentrant();

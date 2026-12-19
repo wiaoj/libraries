@@ -85,7 +85,13 @@ is running waits for its outcome so a late grant can be released without
 starting the operation. Dispose the returned lease after the actual physical
 work settles. The lease releases external capacity first and always releases
 its local slot when that disposal finishes, even if it fails. A remote
-release failure is reported, not treated as proof the remote slot was reclaimed.
+release failure is not proof the remote slot was reclaimed. On a transferred
+lease, disposal reports the error to its owner. If a pending grant must instead
+be discarded, the original cancellation or denial is preserved; a release fault
+is reported separately through the warning and
+`wiaoj.load_balancing.capacity.cleanup_failures` metric with phase
+`untransferred`. Provider reservation disposal must not wait for the same
+admission or joint lease whose release is in progress.
 
 For DI, the modular overloads configure each pool without repeating its key
 inside endpoint callbacks:

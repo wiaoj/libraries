@@ -1,3 +1,4 @@
+using System.Diagnostics.Metrics;
 using Microsoft.Extensions.DependencyInjection;
 using Wiaoj.LoadBalancing.Policies;
 using Xunit;
@@ -61,6 +62,60 @@ public sealed class ExternalCapacityTests {
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => admission);
         Assert.Equal(1, permit.Releases);
         Assert.Equal(0, Assert.Single(pool.Endpoints).InFlight);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task FailedReleaseOfAnUntransferredGrantPreservesThePrimaryOutcome(bool cancel) {
+        using var telemetry = new MeterListener();
+        AsyncLocal<bool> observe = new() { Value = true };
+        long reported = 0;
+        int tagCount = 0;
+        string? phase = null;
+        telemetry.InstrumentPublished = (instrument, listener) => {
+            if(instrument.Meter.Name == "Wiaoj.LoadBalancing" &&
+                instrument.Name == "wiaoj.load_balancing.capacity.cleanup_failures")
+                listener.EnableMeasurementEvents(instrument);
+        };
+        telemetry.SetMeasurementEventCallback<long>((_, measurement, tags, _) => {
+            if(!observe.Value)
+                return;
+            Interlocked.Add(ref reported, measurement);
+            tagCount = tags.Length;
+            foreach(var tag in tags)
+                if(tag.Key == "phase")
+                    phase = tag.Value as string;
+        });
+        telemetry.Start();
+
+        var pool = CreatePool(new EndpointDefinition<Uri>(Primary, new("https://primary.example")));
+        var pending = new PendingAuthority();
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(Cancellation);
+        var admission = Create(pool, pending).AcquireAsync(default, new("late-release"), cancellation.Token).AsTask();
+        await pending.Entered.Task.WaitAsync(Cancellation);
+        if(cancel) {
+            await cancellation.CancelAsync();
+        } else {
+            Assert.True(pool.SetEnabled(Primary, false));
+            Assert.True(pool.SetEnabled(Primary, true));
+        }
+        var permit = new Permit(new InvalidOperationException("Provider release failed."));
+        pending.Response.SetResult(LoadBalancingCapacityResult.Granted(permit));
+
+        if(cancel) {
+            var failure = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => admission);
+            Assert.Equal(cancellation.Token, failure.CancellationToken);
+        } else {
+            var denial = await admission;
+            Assert.Equal(LoadBalancingAdmissionStatus.Unavailable, denial.Status);
+            Assert.Null(denial.Lease);
+        }
+        Assert.Equal(1, permit.Releases);
+        Assert.Equal(0, Assert.Single(pool.Endpoints).InFlight);
+        Assert.Equal(1, reported);
+        Assert.Equal(1, tagCount);
+        Assert.Equal("untransferred", phase);
     }
 
     [Theory]

@@ -77,12 +77,27 @@ public sealed class AsyncLoadBalancer<TEndpoint> : IAsyncLoadBalancer<TEndpoint>
                 (providerDenied ??= []).Add(local.EndpointId);
             } finally {
                 if(local is not null)
-                    await JointCapacityLease<TEndpoint>.ReleaseAsync(local, external).ConfigureAwait(false);
+                    await ReleaseUntransferredAsync(local, external).ConfigureAwait(false);
             }
         }
         cancellationToken.ThrowIfCancellationRequested();
         return providerDenied is not null
             ? LoadBalancingAdmissionResult<TEndpoint>.Busy
             : LoadBalancingAdmissionResult<TEndpoint>.NoEligibleEndpoint;
+    }
+
+    private async ValueTask ReleaseUntransferredAsync(ILoadBalancerLease<TEndpoint> local, IAsyncDisposable? external) {
+        bool externalFailed = false;
+        try {
+            if(external is not null)
+                await external.DisposeAsync().ConfigureAwait(false);
+        } catch(Exception) {
+            // Preserve the rejected admission's primary outcome or exception.
+            externalFailed = true;
+        } finally {
+            local.Dispose();
+        }
+        if(externalFailed)
+            _pool.ReportUntransferredCapacityReleaseFailure();
     }
 }
