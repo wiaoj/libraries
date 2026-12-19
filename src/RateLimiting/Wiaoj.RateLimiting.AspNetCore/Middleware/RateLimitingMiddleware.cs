@@ -1,11 +1,13 @@
-﻿using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
-using System.Globalization;
+using Microsoft.Net.Http.Headers;
 using System.Diagnostics.Metrics;
+using System.Globalization;
 using System.Text.Json;
 using Wiaoj.Http;
+using Wiaoj.Http.AspNetCore;
 using Wiaoj.Preconditions;
 
 namespace Wiaoj.RateLimiting.AspNetCore.Middleware;
@@ -155,7 +157,7 @@ internal sealed class RateLimitingMiddleware {
             return;
         }
 
-        context.Response.Headers.CacheControl = "no-store";
+        context.Response.Headers.SetCacheControl(CacheControl.NeverStore);
         await WriteProblemDetailsResponseAsync(context, options, decision, statusCode, serviceUnavailable, retryAfterSeconds).ConfigureAwait(false);
     }
 
