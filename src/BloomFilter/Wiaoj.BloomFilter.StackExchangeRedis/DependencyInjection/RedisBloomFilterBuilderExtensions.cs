@@ -6,6 +6,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.IO;
 using StackExchange.Redis;
 using Wiaoj.BloomFilter.Engine;
+using Wiaoj.BloomFilter.StackExchangeRedis;
 using Wiaoj.BloomFilter.StackExchangeRedis.Engine;
 using Wiaoj.BloomFilter.StackExchangeRedis.Storage;
 using Wiaoj.Preconditions;
