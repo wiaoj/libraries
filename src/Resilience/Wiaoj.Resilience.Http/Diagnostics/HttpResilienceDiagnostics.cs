@@ -4,7 +4,7 @@ namespace Wiaoj.Resilience.Http.Diagnostics;
 
 internal static class HttpResilienceDiagnostics {
     public static void RecordExceptionAttempt(ILogger logger, string pipelineName, string target, HttpRetryAttemptContext context, Exception exception) {
-        HttpResilienceMetrics.RecordAttempt(pipelineName, context.Key, context.AttemptNumber);
+        HttpResilienceMetrics.RecordAttempt(pipelineName, context.AttemptNumber);
         logger.LogHttpExceptionRetryAttempt(
             pipelineName,
             target,
@@ -16,7 +16,7 @@ internal static class HttpResilienceDiagnostics {
     }
 
     public static void RecordResponseAttempt(ILogger logger, string pipelineName, string target, HttpRetryAttemptContext context, int statusCode) {
-        HttpResilienceMetrics.RecordAttempt(pipelineName, context.Key, context.AttemptNumber);
+        HttpResilienceMetrics.RecordAttempt(pipelineName, context.AttemptNumber);
         logger.LogHttpResponseRetryAttempt(
             pipelineName,
             target,
@@ -28,17 +28,17 @@ internal static class HttpResilienceDiagnostics {
     }
 
     public static void RecordRecovered(ILogger logger, string pipelineName, string target, string key, int attempts) {
-        HttpResilienceMetrics.RecordRecovered(pipelineName, key, attempts);
+        HttpResilienceMetrics.RecordRecovered(pipelineName, attempts);
         logger.LogHttpRetryRecovered(pipelineName, target, key, attempts);
     }
 
     public static void RecordExceptionExhausted(ILogger logger, string pipelineName, string target, string key, int attempts, Exception exception) {
-        HttpResilienceMetrics.RecordExhausted(pipelineName, key, attempts);
+        HttpResilienceMetrics.RecordExhausted(pipelineName, attempts);
         logger.LogHttpExceptionRetryExhausted(pipelineName, target, key, attempts, exception);
     }
 
     public static void RecordResponseExhausted(ILogger logger, string pipelineName, string target, string key, int statusCode, int attempts) {
-        HttpResilienceMetrics.RecordExhausted(pipelineName, key, attempts);
+        HttpResilienceMetrics.RecordExhausted(pipelineName, attempts);
         logger.LogHttpResponseRetryExhausted(pipelineName, target, key, statusCode, attempts);
     }
 }
