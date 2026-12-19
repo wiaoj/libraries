@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
     <PackageReference Include="coverlet.MTP">
@@ -17,6 +17,7 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
+    <Compile Include="../../../samples/Wiaoj.Samples.RateLimiting/OfflinePolicyComparison.cs" Link="Samples/OfflinePolicyComparison.cs" />
   </ItemGroup>
 
 </Project>
