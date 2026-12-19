@@ -1,3 +1,4 @@
+using System.Buffers;
 using StackExchange.Redis;
 using Wiaoj.DistributedCounter.StackExchangeRedis.Internal;
 using Wiaoj.DistributedCounter.StackExchangeRedis.Tests.Integration.Fixtures;
@@ -82,5 +83,49 @@ public sealed class RedisGroupedKeyspaceTests(RedisTestFixture fixture) {
         finally {
             await db.KeyDeleteAsync([key, ordinary.Value]);
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ManagedBatchDispatchesOnlyTheValidatedSnapshot(bool withOutcomes) {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        RedisCounterStorage managed = new(fixture.Connection, RedisScalarKeyspace.ReserveGroupedPrefix);
+        IDatabase db = fixture.Connection.GetDatabase();
+        RedisKey reserved = managed.OpenGroup(Guid.NewGuid().ToString("N")).PackedKey;
+        CounterKey ordinary = $"scalar:{Guid.NewGuid():N}";
+        using var updates = new ChangingBatchMemory(
+            new(ordinary, 3, CounterExpiry.Infinite),
+            new(reserved.ToString(), 100, CounterExpiry.Infinite));
+        try {
+            if(withOutcomes) {
+                CounterBatchOutcome[] outcomes = new CounterBatchOutcome[1];
+                await managed.BatchIncrementWithOutcomesAsync(updates.Payload, outcomes, ct);
+                Assert.Equal(new CounterBatchOutcome(CounterBatchOutcomeStatus.Applied, 3), outcomes[0]);
+            }
+            else {
+                long[] results = new long[1];
+                await managed.BatchIncrementAsync(updates.Payload, results, ct);
+                Assert.Equal(3, results[0]);
+            }
+            Assert.Equal(1, updates.AccessCount);
+            Assert.Equal(3, (await managed.GetAsync(ordinary, ct)).Value);
+            Assert.False(await db.KeyExistsAsync(reserved).WaitAsync(ct));
+        }
+        finally {
+            await db.KeyDeleteAsync([reserved, ordinary.Value]);
+        }
+    }
+
+    // Make a second access return different input without relying on thread scheduling.
+    private sealed class ChangingBatchMemory(CounterUpdate first, CounterUpdate repeated) : MemoryManager<CounterUpdate> {
+        private readonly CounterUpdate[] _first = [first];
+        private readonly CounterUpdate[] _repeated = [repeated];
+        public int AccessCount { get; private set; }
+        public ReadOnlyMemory<CounterUpdate> Payload => CreateMemory(1);
+        public override Span<CounterUpdate> GetSpan() => ++this.AccessCount == 1 ? this._first : this._repeated;
+        public override MemoryHandle Pin(int elementIndex = 0) => throw new NotSupportedException();
+        public override void Unpin() => throw new NotSupportedException();
+        protected override void Dispose(bool disposing) { }
     }
 }

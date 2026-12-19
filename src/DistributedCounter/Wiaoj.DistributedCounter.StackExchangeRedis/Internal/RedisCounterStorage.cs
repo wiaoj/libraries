@@ -41,10 +41,27 @@ internal sealed class RedisCounterStorage : ICounterBatchOutcomeStorage {
         return key.ToRedisKey();
     }
 
-    private void ValidateScalarBatch(ReadOnlySpan<CounterUpdate> updates) {
-        if(this._keyspace != RedisScalarKeyspace.ReserveGroupedPrefix) return;
-        foreach(ref readonly CounterUpdate update in updates)
-            RedisCounterKeyspace.ValidateScalarKey(update.Key);
+    private readonly record struct ScalarBatchCommand(RedisKey Key, long Delta, long TtlMs);
+
+    // Managed mode dispatches only these captured, validated commands, never caller memory again.
+    // Legacy mode does not allocate a staging buffer or inspect the keys a second time.
+    private ScalarBatchCommand[]? StageScalarBatch(ReadOnlyMemory<CounterUpdate> updates) {
+        if(this._keyspace != RedisScalarKeyspace.ReserveGroupedPrefix) return null;
+        ReadOnlySpan<CounterUpdate> span = updates.Span;
+        var staged = new ScalarBatchCommand[span.Length];
+        for(int i = 0; i < staged.Length; i++) {
+            CounterUpdate update = span[i];
+            staged[i] = new(this.ToScalarKey(update.Key), update.Amount, update.Expiry.GetTtlMilliseconds());
+        }
+        return staged;
+    }
+
+    private static void QueueStagedBatch(IBatch batch, ScalarBatchCommand[] commands, Task<RedisResult>[] tasks) {
+        for(int i = 0; i < commands.Length; i++) {
+            ScalarBatchCommand command = commands[i];
+            tasks[i] = batch.ScriptEvaluateAsync(DistributedCounterRedisLuaScripts.IncrementWithExpire,
+                [command.Key], [command.Delta, command.TtlMs]);
+        }
     }
 
     /// <summary>
@@ -272,21 +289,25 @@ internal sealed class RedisCounterStorage : ICounterBatchOutcomeStorage {
         cancellationToken.ThrowIfCancellationRequested();
 
         if(updates.IsEmpty) return;
-        this.ValidateScalarBatch(updates.Span);
+        ScalarBatchCommand[]? staged = this.StageScalarBatch(updates);
 
         IBatch batch = this.Db.CreateBatch();
-        ReadOnlySpan<CounterUpdate> span = updates.Span;
-        Task<RedisResult>[] tasks = new Task<RedisResult>[span.Length];
+        Task<RedisResult>[] tasks = new Task<RedisResult>[updates.Length];
+        if(staged is not null) {
+            QueueStagedBatch(batch, staged, tasks);
+        }
+        else {
+            ReadOnlySpan<CounterUpdate> span = updates.Span;
+            for(int i = 0; i < span.Length; i++) {
+                ref readonly CounterUpdate update = ref span[i];
+                long ttlMs = update.Expiry.GetTtlMilliseconds();
 
-        for(int i = 0; i < span.Length; i++) {
-            ref readonly CounterUpdate update = ref span[i];
-            long ttlMs = update.Expiry.GetTtlMilliseconds();
-
-            tasks[i] = batch.ScriptEvaluateAsync(
-                DistributedCounterRedisLuaScripts.IncrementWithExpire,
-                [update.Key.Value],
-                [update.Amount, ttlMs]
-            );
+                tasks[i] = batch.ScriptEvaluateAsync(
+                    DistributedCounterRedisLuaScripts.IncrementWithExpire,
+                    [update.Key.Value],
+                    [update.Amount, ttlMs]
+                );
+            }
         }
 
         batch.Execute();
@@ -308,14 +329,19 @@ internal sealed class RedisCounterStorage : ICounterBatchOutcomeStorage {
         outcomes.Span[..updates.Length].Fill(new(CounterBatchOutcomeStatus.NotApplied, 0));
         cancellationToken.ThrowIfCancellationRequested();
         if(updates.IsEmpty) return;
-        this.ValidateScalarBatch(updates.Span);
+        ScalarBatchCommand[]? staged = this.StageScalarBatch(updates);
 
         IBatch batch = this.Db.CreateBatch();
         Task<RedisResult>[] tasks = new Task<RedisResult>[updates.Length];
-        for(int i = 0; i < tasks.Length; i++) {
-            CounterUpdate update = updates.Span[i];
-            tasks[i] = batch.ScriptEvaluateAsync(DistributedCounterRedisLuaScripts.IncrementWithExpire,
-                [update.Key.Value], [update.Amount, update.Expiry.GetTtlMilliseconds()]);
+        if(staged is not null) {
+            QueueStagedBatch(batch, staged, tasks);
+        }
+        else {
+            for(int i = 0; i < tasks.Length; i++) {
+                CounterUpdate update = updates.Span[i];
+                tasks[i] = batch.ScriptEvaluateAsync(DistributedCounterRedisLuaScripts.IncrementWithExpire,
+                    [update.Key.Value], [update.Amount, update.Expiry.GetTtlMilliseconds()]);
+            }
         }
 
         cancellationToken.ThrowIfCancellationRequested();
