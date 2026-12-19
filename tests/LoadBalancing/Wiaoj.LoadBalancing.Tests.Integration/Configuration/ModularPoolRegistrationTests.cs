@@ -39,16 +39,64 @@ public sealed class ModularPoolRegistrationTests {
         using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
         var defaultSelector = provider.GetRequiredService<ILoadBalancer<Uri>>();
         var paymentsSelector = provider.GetRequiredKeyedService<ILoadBalancer<Uri>>("payments");
-        var catalogSelector = provider.GetRequiredKeyedService<ILoadBalancer<Uri>>(PoolName.Catalog);
+        var catalogSelector = provider.GetRequiredKeyedService<ILoadBalancerDiagnostics<Uri>>(PoolName.Catalog);
+        var paymentsPool = provider.GetRequiredKeyedService<IEndpointPool<Uri>>("payments");
+        Assert.Equal(3, Assert.Single(paymentsPool.Endpoints, endpoint => endpoint.Id.Value == "primary").Weight);
+        var catalogPool = provider.GetRequiredKeyedService<IEndpointPool<Uri>>(PoolName.Catalog);
+        Assert.False(Assert.Single(catalogPool.Endpoints, endpoint => endpoint.Id.Value == "disabled").IsEnabled);
         Assert.Null(provider.GetKeyedService<ILoadBalancer<Uri>>("missing"));
         using var first = Acquire(paymentsSelector);
         using var second = Acquire(paymentsSelector);
         using var fallback = Acquire(defaultSelector);
-        using var enumPool = Acquire(catalogSelector);
+        Assert.True(catalogSelector.TryAcquire(default, out var catalogLease, out var catalogDecision));
+        using var enumPool = Assert.IsAssignableFrom<ILoadBalancerLease<Uri>>(catalogLease);
         Assert.Same(payments, first.Endpoint);
         Assert.Same(nextPayments, second.Endpoint);
         Assert.Same(defaults, fallback.Endpoint);
         Assert.Same(catalog, enumPool.Endpoint);
+        Assert.Equal(1, catalogDecision.Disabled);
+        Assert.Equal(1, catalogDecision.Eligible);
+    }
+
+    [Fact]
+    public void LastPoolOptionsSelectorOptionsAndPolicyFactoryWinForTheirRegistration() {
+        var services = new ServiceCollection();
+        int policyCalls = 0;
+        services.AddLoadBalancing(lb => {
+            lb.AddKeyedPool<string>("readiness", pool => pool
+                .AddEndpoint("primary", "not-ready")
+                .ConfigurePool(new EndpointPoolOptions { RequireActiveReadiness = false })
+                .ConfigurePool(new EndpointPoolOptions { RequireActiveReadiness = true }));
+            lb.AddPool<string>(pool => pool
+                .AddEndpoint("light", "light")
+                .AddEndpoint("heavy", "heavy", endpoint => endpoint.WithWeight(3))
+                .AddEndpoint("filtered", "filtered", endpoint => endpoint.WithWeight(10))
+                .ConfigureSelector(new LoadBalancerOptions<string> {
+                    Filter = static (IEndpointState<string> _, in LoadBalancingContext _) => false
+                })
+                .ConfigureSelector(new LoadBalancerOptions<string> {
+                    Filter = static (IEndpointState<string> candidate, in LoadBalancingContext _) =>
+                        candidate.Id.Value != "filtered"
+                })
+                .UsePolicy(static _ => throw new InvalidOperationException("Replaced factory should never run."))
+                .UsePolicy(_ => {
+                    policyCalls++;
+                    return new WeightedLeastInFlightPolicy<string>();
+                }));
+        });
+
+        Assert.Equal(0, policyCalls);
+        using var provider = services.BuildServiceProvider();
+        var readiness = provider.GetRequiredKeyedService<ILoadBalancerDiagnostics<string>>("readiness");
+        Assert.False(readiness.TryAcquire(default, out _, out var unavailable));
+        Assert.Equal(1, unavailable.Unready);
+        var selector = provider.GetRequiredService<ILoadBalancerDiagnostics<string>>();
+        Assert.Equal(1, policyCalls);
+        Assert.True(selector.TryAcquire(default, out var selected, out var decision));
+        using var lease = Assert.IsAssignableFrom<ILoadBalancerLease<string>>(selected);
+        Assert.Equal("heavy", lease.Endpoint);
+        Assert.Equal(2, decision.Eligible);
+        Assert.Equal(1, decision.Filtered);
     }
 
     [Fact]
