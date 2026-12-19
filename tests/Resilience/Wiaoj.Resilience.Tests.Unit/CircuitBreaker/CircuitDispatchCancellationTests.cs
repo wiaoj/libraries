@@ -1,11 +1,15 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
+using System.Diagnostics;
+using Wiaoj.Resilience.Diagnostics;
+using Wiaoj.Resilience.Tests.Unit.Diagnostics;
 using Wiaoj.DistributedCounter;
 using Xunit;
 
 namespace Wiaoj.Resilience.Tests.Unit.CircuitBreaker;
 
+[Collection(ResilienceTracingCollection.Name)]
 [Trait("Category", "Unit")]
 [Trait("Feature", "Resilience")]
 [Trait("Component", "CircuitBreaker")]
@@ -98,6 +102,53 @@ public sealed class CircuitDispatchCancellationTests {
         Assert.Equal(0, dispatches);
         Assert.Equal(1, probe.ReleaseAttempts);
         Assert.Equal(1, logger.LogAttempts);
+    }
+
+    [Fact]
+    public async Task CancellationRemainsPrimaryAndRestoresParentWhenCircuitActivityStopThrows() {
+        using Activity parent = new Activity("cancelled-probe-test-parent").SetIdFormat(ActivityIdFormat.W3C).Start();
+        using CancellationTokenSource caller = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        ThrowingCleanupProbe probe = new();
+        ThrowingReleaseLogger logger = new();
+        ICircuitBreaker breaker = new CancelledAdmissionBreaker(caller, probe, logger);
+        Activity? stopped = null;
+        int stops = 0;
+        using ActivityListener listener = new() {
+            ShouldListenTo = source => source.Name == ResilienceTracing.SourceName,
+            Sample = (ref ActivityCreationOptions<ActivityContext> options) =>
+                options.Name == ResilienceTracing.ExecuteActivityName && options.Parent.TraceId == parent.TraceId
+                    ? ActivitySamplingResult.AllDataAndRecorded
+                    : ActivitySamplingResult.None,
+            ActivityStopped = activity => {
+                if(activity.OperationName == ResilienceTracing.ExecuteActivityName && activity.TraceId == parent.TraceId) {
+                    stopped = activity;
+                    stops++;
+                    throw new InvalidOperationException("circuit stop observer failed");
+                }
+            }
+        };
+        ActivitySource.AddActivityListener(listener);
+        bool restoredInExecution = false;
+        EventHandler<ActivityChangedEventArgs> observeRestore = (_, change) => {
+            if(stopped is not null && ReferenceEquals(change.Previous, stopped) && ReferenceEquals(change.Current, parent)) {
+                restoredInExecution = true;
+            }
+        };
+
+        Activity.CurrentChanged += observeRestore;
+        try {
+            int dispatches = 0;
+            OperationCanceledException cancelled = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                breaker.ExecuteAsync("stop-fault", _ => ValueTask.FromResult(++dispatches), caller.Token).AsTask());
+
+            Assert.Equal(caller.Token, cancelled.CancellationToken);
+            Assert.Equal(0, dispatches);
+            Assert.Equal(1, stops);
+            Assert.Same(parent, Activity.Current);
+            Assert.True(restoredInExecution);
+        } finally {
+            Activity.CurrentChanged -= observeRestore;
+        }
     }
 
     private sealed class CancelledAdmissionBreaker(
