@@ -147,11 +147,17 @@
     <File Path="src/RateLimiting/_build.md" />
     <Project Path="src/RateLimiting/Wiaoj.RateLimiting.Abstractions/Wiaoj.RateLimiting.Abstractions.csproj" Id="ce9067d2-256a-43c5-ac1c-f4375053ec75" />
     <Project Path="src/RateLimiting/Wiaoj.RateLimiting.AspNetCore/Wiaoj.RateLimiting.AspNetCore.csproj" Id="d2a0feb2-7acb-4406-a778-a78f711486eb" />
+    <Project Path="src/RateLimiting/Wiaoj.RateLimiting.StackExchangeRedis/Wiaoj.RateLimiting.StackExchangeRedis.csproj" />
     <Project Path="src/RateLimiting/Wiaoj.RateLimiting/Wiaoj.RateLimiting.csproj" Id="3350a94a-e110-4126-99c7-88f98a7b8e98" />
   </Folder>
   <Folder Name="/src/Resilience/">
     <Project Path="src/Resilience/Wiaoj.Resilience.Http/Wiaoj.Resilience.Http.csproj" />
     <Project Path="src/Resilience/Wiaoj.Resilience/Wiaoj.Resilience.csproj" Id="d22f366f-a6eb-45d7-aec7-665427c3c236" />
+  </Folder>
+  <Folder Name="/src/ServiceDiscovery/">
+    <Project Path="src/ServiceDiscovery/Wiaoj.ServiceDiscovery.Configuration/Wiaoj.ServiceDiscovery.Configuration.csproj" />
+    <Project Path="src/ServiceDiscovery/Wiaoj.ServiceDiscovery.Kubernetes/Wiaoj.ServiceDiscovery.Kubernetes.csproj" />
+    <Project Path="src/ServiceDiscovery/Wiaoj.ServiceDiscovery/Wiaoj.ServiceDiscovery.csproj" />
   </Folder>
   <Folder Name="/src/Serialization/">
     <File Path="src/Serialization/README.md" />
@@ -286,6 +292,12 @@
   </Folder>
   <Folder Name="/tests/Security/">
     <Project Path="tests/Security/Wiaoj.Security.Tests.Unit/Wiaoj.Security.Tests.Unit.csproj" Id="9514b855-ab9c-4310-9c23-6438d123b24d" />
+  </Folder>
+  <Folder Name="/tests/ServiceDiscovery/">
+    <Project Path="tests/ServiceDiscovery/Wiaoj.ServiceDiscovery.Configuration.Tests.Integration/Wiaoj.ServiceDiscovery.Configuration.Tests.Integration.csproj" />
+    <Project Path="tests/ServiceDiscovery/Wiaoj.ServiceDiscovery.Configuration.Tests.Unit/Wiaoj.ServiceDiscovery.Configuration.Tests.Unit.csproj" />
+    <Project Path="tests/ServiceDiscovery/Wiaoj.ServiceDiscovery.Kubernetes.Tests.Unit/Wiaoj.ServiceDiscovery.Kubernetes.Tests.Unit.csproj" />
+    <Project Path="tests/ServiceDiscovery/Wiaoj.ServiceDiscovery.Tests.Unit/Wiaoj.ServiceDiscovery.Tests.Unit.csproj" />
   </Folder>
   <Folder Name="/tests/Serialization/">
     <Project Path="tests/Serialization/Wiaoj.Serialization.DependencyInjection.Tests.Unit/Wiaoj.Serialization.DependencyInjection.Tests.Unit.csproj" />

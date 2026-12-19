@@ -1,0 +1,66 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: preview
+  namespace: discovery
+spec:
+  ports:
+    - name: http--endpoint-discovery-listener
+      port: 8080
+    - name: "123"
+      port: 8081
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: preview-discovery
+  namespace: discovery
+  labels:
+    kubernetes.io/service-name: preview
+    endpointslice.kubernetes.io/managed-by: wiaoj-integration-test
+addressType: IPv4
+ports:
+  - name: http--endpoint-discovery-listener
+    port: 8080
+    protocol: TCP
+  - name: "123"
+    port: 8081
+    protocol: TCP
+endpoints:
+  - addresses: ["10.96.0.23"]
+    conditions:
+      ready: true
+      terminating: false
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: preview-zero-backends
+  namespace: discovery
+  labels:
+    kubernetes.io/service-name: preview
+    endpointslice.kubernetes.io/managed-by: wiaoj-integration-test
+addressType: IPv4
+ports:
+  - name: http--endpoint-discovery-listener
+    protocol: TCP
+    port: 8080
+endpoints: []
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: preview-long-fqdn
+  namespace: discovery
+  labels:
+    kubernetes.io/service-name: preview
+    endpointslice.kubernetes.io/managed-by: wiaoj-integration-test
+addressType: FQDN
+ports:
+  - name: http--endpoint-discovery-listener
+    protocol: TCP
+    port: 8080
+endpoints:
+  - addresses: ["an-endpoint-with-a-long-but-valid-first-dns-label.another-cluster-discovery-label.example"]
+    conditions:
+      ready: true

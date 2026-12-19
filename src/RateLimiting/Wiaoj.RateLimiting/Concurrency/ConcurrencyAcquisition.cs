@@ -3,9 +3,6 @@ using System.Runtime.CompilerServices;
 
 namespace Wiaoj.RateLimiting;
 
-/// <summary>One owned reservation. Dispose after work stops. Repeated disposal is harmless.</summary>
-public interface IConcurrencyPermit : IDisposable;
-
 /// <summary>Returns an owned permit or a rejection. A default result is an unspecified rejection.</summary>
 /// <remarks>Rejection equality includes the scope. Compare the extracted rejection alone to ignore scope.</remarks>
 [Union]

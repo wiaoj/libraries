@@ -85,6 +85,7 @@ jobs:
           $tracked = @($tracked | Where-Object { $_ -cne $fixture })
           # These opt-in suites and fixtures are run by their explicit entry points.
           $optIn = @(
+            'tests/ServiceDiscovery/Wiaoj.ServiceDiscovery.Kubernetes.Tests.Integration/Wiaoj.ServiceDiscovery.Kubernetes.Tests.Integration.csproj'
             'tests/LoadBalancing/Wiaoj.LoadBalancing.Tests.Chaos/Wiaoj.LoadBalancing.Tests.Chaos.csproj'
             'tests/LoadBalancing/Wiaoj.LoadBalancing.Tests.ResiliencePilot/Wiaoj.LoadBalancing.Tests.ResiliencePilot.csproj'
             'tests/LoadBalancing/Wiaoj.LoadBalancing.Tests.ContainerChaos/Wiaoj.LoadBalancing.Tests.ContainerChaos.csproj'

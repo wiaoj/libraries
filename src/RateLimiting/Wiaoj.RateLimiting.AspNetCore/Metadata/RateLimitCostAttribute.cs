@@ -3,12 +3,6 @@ namespace Wiaoj.RateLimiting.AspNetCore;
 #pragma warning restore IDE0130 // Namespace does not match folder structure
 
 /// <summary>
-/// Specifies that rate limiting should be disabled for the targeted endpoint or controller.
-/// </summary>
-[AttributeUsage(AttributeTargets.Class | AttributeTargets.Method, AllowMultiple = false, Inherited = true)]
-public sealed class DisableRateLimitingAttribute : Attribute { }
-
-/// <summary>
 /// Specifies the cost consumed from the rate limit quota by the targeted endpoint.
 /// </summary>
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Method, AllowMultiple = false, Inherited = true)]

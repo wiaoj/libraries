@@ -208,6 +208,119 @@ public sealed class LeakyBucketQueueRateLimiterTests {
             RateLimitDecision result3 = await request3Task;
             Assert.True(result3.IsAllowed);
         }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task CancellationWhileSamplingTheClock_LeavesColdAndExistingQueuesUntouched(bool existing) {
+            QueueClock clock = new();
+            LeakyBucketQueueRateLimiter limiter = new(capacity: 3, period: TimeSpan.FromSeconds(3), timeProvider: clock);
+            CancellationToken ct = TestContext.Current.CancellationToken;
+            using CancellationTokenSource canceled = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            const string key = "same-key";
+
+            if(existing) {
+                Assert.True((await limiter.TryAcquireAsync(key, cost: 1, ct)).IsAllowed);
+            }
+
+            clock.CancelOnNextSample(canceled);
+            var rejected = await limiter.TryAcquireAsync(key, cost: 1, canceled.Token);
+            Assert.True(canceled.IsCancellationRequested);
+            Assert.False(rejected.IsAllowed);
+            Assert.Equal(RateLimitRejectionReason.AcquisitionCanceled, rejected.RejectionReason);
+            Assert.Null(rejected.Remaining);
+            Assert.Null(rejected.RetryAfter);
+            Assert.Empty(clock.ScheduledDelays);
+
+            ValueTask<RateLimitDecision> next = limiter.TryAcquireAsync(key, cost: 1, ct);
+            if(existing) {
+                Assert.Equal(TimeSpan.FromSeconds(1), Assert.Single(clock.ScheduledDelays));
+                clock.Advance(TimeSpan.FromSeconds(1));
+            }
+            else {
+                Assert.True(next.IsCompletedSuccessfully);
+                Assert.Empty(clock.ScheduledDelays);
+            }
+            Assert.True((await next.AsTask().WaitAsync(TimeSpan.FromSeconds(5), ct)).IsAllowed);
+        }
+
+        [Theory]
+        [InlineData(1)]
+        [InlineData(2)]
+        public async Task CancelingNonTailReservation_DoesNotDoubleBookSuccessors(int canceledCost) {
+            QueueClock clock = new();
+            LeakyBucketQueueRateLimiter limiter = new(capacity: 6, period: TimeSpan.FromSeconds(6), timeProvider: clock);
+            CancellationToken ct = TestContext.Current.CancellationToken;
+            using CancellationTokenSource canceled = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            const string key = "same-key";
+
+            Assert.True((await limiter.TryAcquireAsync(key, cost: 1, ct)).IsAllowed);
+            Task<RateLimitDecision> middle = limiter.TryAcquireAsync(key, canceledCost, canceled.Token).AsTask();
+            Task<RateLimitDecision> survivor = limiter.TryAcquireAsync(key, cost: 1, ct).AsTask();
+            TimeSpan survivorStart = TimeSpan.FromSeconds(1 + canceledCost);
+            Assert.Equal(TimeSpan.FromSeconds(1), clock.ScheduledDelays[0]);
+            Assert.Equal(survivorStart, clock.ScheduledDelays[1]);
+
+            canceled.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => middle);
+            Task<RateLimitDecision> next = limiter.TryAcquireAsync(key, cost: 1, ct).AsTask();
+            Assert.Equal(survivorStart + TimeSpan.FromSeconds(1), clock.ScheduledDelays[2]);
+
+            clock.Advance(survivorStart);
+            Assert.True((await survivor.WaitAsync(TimeSpan.FromSeconds(5), ct)).IsAllowed);
+            Assert.False(next.IsCompleted);
+            clock.Advance(TimeSpan.FromSeconds(1));
+            Assert.True((await next.WaitAsync(TimeSpan.FromSeconds(5), ct)).IsAllowed);
+        }
+
+        [Fact]
+        public async Task OldCancellationAfterReset_CannotRefundNewQueue() {
+            QueueClock clock = new();
+            LeakyBucketQueueRateLimiter limiter = new(capacity: 5, period: TimeSpan.FromSeconds(5), timeProvider: clock);
+            CancellationToken ct = TestContext.Current.CancellationToken;
+            using CancellationTokenSource canceled = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            const string key = "same-key";
+
+            Assert.True((await limiter.TryAcquireAsync(key, cost: 1, ct)).IsAllowed);
+            Task<RateLimitDecision> old = limiter.TryAcquireAsync(key, cost: 1, canceled.Token).AsTask();
+            limiter.Reset();
+
+            Assert.True((await limiter.TryAcquireAsync(key, cost: 1, ct)).IsAllowed);
+            Task<RateLimitDecision> newTail = limiter.TryAcquireAsync(key, cost: 1, ct).AsTask();
+            canceled.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => old);
+            Task<RateLimitDecision> next = limiter.TryAcquireAsync(key, cost: 1, ct).AsTask();
+            Assert.Equal(TimeSpan.FromSeconds(1), clock.ScheduledDelays[1]);
+            Assert.Equal(TimeSpan.FromSeconds(2), clock.ScheduledDelays[2]);
+
+            clock.Advance(TimeSpan.FromSeconds(1));
+            Assert.True((await newTail.WaitAsync(TimeSpan.FromSeconds(5), ct)).IsAllowed);
+            Assert.False(next.IsCompleted);
+            clock.Advance(TimeSpan.FromSeconds(1));
+            Assert.True((await next.WaitAsync(TimeSpan.FromSeconds(5), ct)).IsAllowed);
+        }
+
+        [Fact]
+        public async Task CancellationAfterRelease_DoesNotRefundAConsumedSlot() {
+            QueueClock clock = new();
+            LeakyBucketQueueRateLimiter limiter = new(capacity: 5, period: TimeSpan.FromSeconds(5), timeProvider: clock);
+            CancellationToken ct = TestContext.Current.CancellationToken;
+            using CancellationTokenSource canceled = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            const string key = "same-key";
+
+            Assert.True((await limiter.TryAcquireAsync(key, cost: 1, ct)).IsAllowed);
+            Task<RateLimitDecision> tail = limiter.TryAcquireAsync(key, cost: 1, canceled.Token).AsTask();
+            clock.Advance(TimeSpan.FromSeconds(1));
+            Assert.True((await tail.WaitAsync(TimeSpan.FromSeconds(5), ct)).IsAllowed);
+            canceled.Cancel();
+
+            Task<RateLimitDecision> next = limiter.TryAcquireAsync(key, cost: 1, ct).AsTask();
+            Assert.Equal(TimeSpan.FromSeconds(1), clock.ScheduledDelays[1]);
+            Assert.False(next.IsCompleted);
+            clock.Advance(TimeSpan.FromSeconds(1));
+            Assert.True((await next.WaitAsync(TimeSpan.FromSeconds(5), ct)).IsAllowed);
+        }
+
     }
 
     public sealed class TheKeyIsolation {
@@ -285,4 +398,26 @@ public sealed class LeakyBucketQueueRateLimiterTests {
             Assert.True(queuedResult.IsAllowed);
         }
     }
+
+    private sealed class QueueClock : TimeProvider {
+        private readonly FakeTimeProvider _clock = new();
+        private readonly List<TimeSpan> _scheduledDelays = [];
+        private CancellationTokenSource? _cancelOnSample;
+
+        public IReadOnlyList<TimeSpan> ScheduledDelays => this._scheduledDelays;
+        public override long TimestampFrequency => this._clock.TimestampFrequency;
+        public void CancelOnNextSample(CancellationTokenSource source) => this._cancelOnSample = source;
+        public override long GetTimestamp() {
+            Interlocked.Exchange(ref this._cancelOnSample, null)?.Cancel();
+            return this._clock.GetTimestamp();
+        }
+        public override DateTimeOffset GetUtcNow() => this._clock.GetUtcNow();
+        public void Advance(TimeSpan duration) => this._clock.Advance(duration);
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) {
+            this._scheduledDelays.Add(dueTime);
+            return this._clock.CreateTimer(callback, state, dueTime, period);
+        }
+    }
+
 }

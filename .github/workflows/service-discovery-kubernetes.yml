@@ -1,0 +1,122 @@
+name: Service discovery Kubernetes API acceptance
+
+on:
+  pull_request:
+    branches: [main, feat/service-discovery, feat/service-discovery-core]
+    paths:
+      - 'src/ServiceDiscovery/**'
+      - 'tests/ServiceDiscovery/**'
+      - '.github/workflows/service-discovery-kubernetes.yml'
+      - 'Directory.Build.props'
+      - 'Directory.Packages.props'
+      - 'global.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kind-acceptance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          global-json-file: global.json
+      - name: Verify membership, deadlines and loopback TLS
+        run: >-
+          dotnet test --project tests/ServiceDiscovery/Wiaoj.ServiceDiscovery.Kubernetes.Tests.Unit/Wiaoj.ServiceDiscovery.Kubernetes.Tests.Unit.csproj
+          -c Release --minimum-expected-tests 78
+      - name: Install pinned kind and kubectl
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools_dir="$RUNNER_TEMP/discovery-verified-tools"
+          mkdir -m 0700 "$tools_dir"
+          cd "$tools_dir"
+          curl -fsSLO https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64
+          echo 'aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d  kind-linux-amd64' | sha256sum --check
+          curl -fsSLO https://dl.k8s.io/release/v1.35.8/bin/linux/amd64/kubectl
+          # Provenance: https://dl.k8s.io/release/v1.35.8/bin/linux/amd64/kubectl.sha256
+          echo '874d5e72dbb819f43cff16bcd1e4f8bac5b7f2361fe1e55049b0a6c676fb0cbf  kubectl' | sha256sum --check
+          chmod 0755 kind-linux-amd64 kubectl
+          ./kind-linux-amd64 version
+          ./kubectl version --client
+          printf '%s\n' "$tools_dir" >> "$GITHUB_PATH"
+      - name: Create disposable loopback kind cluster and restricted identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          fixture="$(mktemp -d "$RUNNER_TEMP/discovery-kind.XXXXXXXX")"
+          printf 'WIAOJ_KIND_FIXTURE=%s\n' "$fixture" >> "$GITHUB_ENV"
+          cat > "$fixture/kind.yaml" <<'YAML'
+          kind: Cluster
+          apiVersion: kind.x-k8s.io/v1alpha4
+          networking:
+            apiServerAddress: "127.0.0.1"
+          YAML
+          "$RUNNER_TEMP/discovery-verified-tools/kind-linux-amd64" create cluster --name service-discovery --kubeconfig "$fixture/kubeconfig" --config "$fixture/kind.yaml" \
+            --wait 120s --image kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0
+          kube=(kubectl --kubeconfig "$fixture/kubeconfig" --context kind-service-discovery)
+          "${kube[@]}" create namespace discovery
+          "${kube[@]}" apply -f src/ServiceDiscovery/Wiaoj.ServiceDiscovery.Kubernetes/examples/rbac.yaml
+          "${kube[@]}" -n discovery create token endpoint-slice-reader --duration=10m > "$fixture/token"
+          "${kube[@]}" config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' | base64 -d > "$fixture/ca.pem"
+          "${kube[@]}" config view --minify -o jsonpath='{.clusters[0].cluster.server}' > "$fixture/origin"
+          cp tests/ServiceDiscovery/Wiaoj.ServiceDiscovery.Kubernetes.Tests.Integration/slice.yaml "$fixture/"
+      - name: Verify actual Kubernetes LIST, watch and read-only RBAC outcomes
+        run: >-
+          dotnet test --project tests/ServiceDiscovery/Wiaoj.ServiceDiscovery.Kubernetes.Tests.Integration/Wiaoj.ServiceDiscovery.Kubernetes.Tests.Integration.csproj
+          -c Release --minimum-expected-tests 1
+          --filter-class Wiaoj.ServiceDiscovery.Kubernetes.Tests.LiveEndpointSliceTests
+      - name: Witness direct Pod routing across rollout and isolated discovery loss
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          fixture="$WIAOJ_KIND_FIXTURE"
+          kubectl_path="$RUNNER_TEMP/discovery-verified-tools/kubectl"
+          host_kube=("$kubectl_path" --kubeconfig "$fixture/kubeconfig" --context kind-service-discovery)
+          "${host_kube[@]}" create namespace discovery-rollout
+          sed 's/namespace: discovery$/namespace: discovery-rollout/' \
+            src/ServiceDiscovery/Wiaoj.ServiceDiscovery.Kubernetes/examples/rbac.yaml | "${host_kube[@]}" apply -f -
+          "${host_kube[@]}" apply -f tests/ServiceDiscovery/Wiaoj.ServiceDiscovery.Kubernetes.Tests.Integration/rollout.yaml
+          "${host_kube[@]}" -n discovery-rollout create token endpoint-slice-reader --duration=10m > "$fixture/rollout-token"
+          "${host_kube[@]}" -n discovery-rollout get service ready-probe -o jsonpath='{.metadata.uid}' > "$fixture/rollout-service-uid"
+
+          # Only the test process joins this disposable node's network. Do not add host routes,
+          # share the Docker socket with a Pod, or send application traffic through a Service port.
+          cp "$fixture/kubeconfig" "$fixture/rollout-kubeconfig"
+          printf 'https://127.0.0.1:6443\n' > "$fixture/rollout-origin"
+          "$kubectl_path" --kubeconfig "$fixture/rollout-kubeconfig" config set clusters.kind-service-discovery.server \
+            https://127.0.0.1:6443 >/dev/null
+          "${host_kube[@]}" -n discovery-rollout rollout status deployment/ready-probe --timeout=100s
+
+          node_pid="$(docker inspect --format '{{.State.Pid}}' service-discovery-control-plane)"
+          [[ "$node_pid" =~ ^[1-9][0-9]*$ ]]
+          dotnet_path="$(command -v dotnet)"
+          sudo -- nsenter --target "$node_pid" --net --setgid "$(id -g)" --setuid "$(id -u)" -- \
+            env HOME="$HOME" PATH="$(dirname "$kubectl_path"):$PATH" DOTNET_ROOT="$(dirname "$(readlink -f "$dotnet_path")")" \
+            WIAOJ_KIND_ROLLOUT_FIXTURE="$fixture" \
+            "$dotnet_path" test --project tests/ServiceDiscovery/Wiaoj.ServiceDiscovery.Kubernetes.Tests.Integration/Wiaoj.ServiceDiscovery.Kubernetes.Tests.Integration.csproj \
+            -c Release --no-build --minimum-expected-tests 1 \
+            --filter-class Wiaoj.ServiceDiscovery.Kubernetes.Tests.LiveDeploymentRoutingTests
+      - name: Record the real zero-endpoint wire representation
+        shell: bash
+        run: |
+          printf 'Observed endpoints JSON kind: '
+          cat "$WIAOJ_KIND_FIXTURE/zero-endpoint-wire-kind"
+          printf '\n'
+      - name: Delete disposable cluster and temporary credentials
+        if: always()
+        shell: bash
+        run: |
+          kind="$RUNNER_TEMP/discovery-verified-tools/kind-linux-amd64"
+          if [[ -x "$kind" ]]; then "$kind" delete cluster --name service-discovery; fi
+          if [[ "${WIAOJ_KIND_FIXTURE:-}" == "$RUNNER_TEMP"/discovery-kind.* ]]; then
+            rm -rf -- "$WIAOJ_KIND_FIXTURE"
+          fi

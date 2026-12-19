@@ -154,6 +154,49 @@ public sealed class CustomStorage : ICounterStorage {
 }
 ```
 
+### Aggregate a batch of named counters
+
+```csharp
+CounterAggregate aggregate = await counterService.GetAggregateAsync(
+    ["available", "reserved"], cancellationToken);
+```
+
+The client computes sum, minimum and maximum from one existing service batch call.
+Logical names are ordinal and repeated names count once. Missing or expired values
+contribute zero; an empty request makes no storage calls and returns zero for each
+statistic, with `Count == 0`. The exact final sum must fit in Int64, or the
+operation throws `OverflowException`. Input order cannot change the result.
+
+Aggregation neither flushes buffered deltas nor promises a point-in-time snapshot.
+The existing provider and key routing rules still apply: the standalone Redis
+batch path uses a bulk read per storage group, not a request for each name.
+Provider-specific aggregation and stronger consistency are separate work.
+
+The opt-in `CounterAggregateComparisonBenchmarks` compares batched reads and aggregation at
+1, 16 and 128 names against the InMemory provider. The benchmark smoke build does
+not by itself report measured latency or allocations.
+
+### Opt in to a consistent aggregate
+
+Use this option only when the physical keys are already resolved. Describe every
+key with its authoritative storage instance:
+
+```csharp
+CounterAggregateSource[] keys = [new(storage, availableKey), new(storage, reservedKey)];
+CounterAggregateSnapshotResult snapshot = await CounterSnapshotAggregation.TryCaptureAsync(keys, cancellationToken);
+```
+
+Every entry must use the identical storage instance. At most 64 inputs are
+accepted before ordinal deduplication; mixed or invalid entries are not read.
+The provider still owns physical route and slot validation. It receives exactly
+one explicit snapshot invocation. Only `Captured` contains statistics;
+`Unsupported` means the storage has no snapshot capability, and `Contended`
+means it did not obtain a coherent view. Neither falls back to a normal batch.
+Empty input is captured as zero without a provider, missing or expired values
+count as zero, and the exact final sum is checked against Int64. Pending
+buffered changes are not flushed. This does not register a Redis snapshot
+capability or change ordinary service aggregation.
+
 ---
 
 ## License

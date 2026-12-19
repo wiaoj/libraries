@@ -229,22 +229,28 @@ builder.Services.AddSingleton<ICircuitBreaker>(sp =>
 
 | Instrument | Kind | Tags | Description |
 |---|---|---|---|
-| `circuit_breaker.decisions` | Counter | `resilience.strategy`, `resilience.key`, `resilience.circuit_state`, `resilience.decision` | Acquire decisions, split by allowed/denied. |
-| `circuit_breaker.trips` | Counter | `resilience.strategy`, `resilience.key`, `resilience.trip_reason` | Transitions into the `Open` state. |
-| `circuit_breaker.successes` | Counter | `resilience.strategy`, `resilience.key`, `resilience.recovered` | Recorded successes, flagging recoveries. |
-| `circuit_breaker.failures` | Counter | `resilience.strategy`, `resilience.key` | Recorded failures. |
-| `circuit_breaker.state` | ObservableGauge | `resilience.key` | Current state (0 = Closed, 1 = Open, 2 = HalfOpen). |
+| `circuit_breaker.decisions` | Counter | `resilience.strategy`, `resilience.circuit_state`, `resilience.decision` | Acquire decisions, split by allowed/denied. |
+| `circuit_breaker.trips` | Counter | `resilience.strategy`, `resilience.trip_reason` | Transitions into the `Open` state. |
+| `circuit_breaker.successes` | Counter | `resilience.strategy`, `resilience.recovered` | Recorded successes, flagging recoveries. |
+| `circuit_breaker.failures` | Counter | `resilience.strategy` | Recorded failures. |
+
+The circuit counters keep their existing names, but they and the circuit execution span no longer emit the
+resilience key. Before upgrading, remove per-key grouping and filters from circuit dashboards. The former
+process-local circuit state gauge retained every observed key and did not read the authoritative store, so
+it was removed without a gauge replacement. Use the decision counter for admission outcomes by state and
+the trip counter for transitions; neither lists current circuit states. Use GetStateAsync with a known key
+for advisory application queries. This change does not alter logs or exception payloads.
 
 **ActivitySource:** `Wiaoj.Resilience`
 
 | Span | Emitted by | Tags |
 |---|---|---|
-| `circuit_breaker.execute` | `ExecuteAsync` / `ExecuteWithFallbackAsync` | `resilience.key`, `resilience.circuit_state`, `resilience.outcome`, `resilience.probe` (half-open only), `resilience.retry_after_ms` (denied only) |
+| `circuit_breaker.execute` | `ExecuteAsync` / `ExecuteWithFallbackAsync` | `resilience.circuit_state`, `resilience.outcome`, `resilience.probe` (half-open only), `resilience.retry_after_ms` (denied only) |
 | `timeout.execute` | `ITimeoutStrategy.ExecuteAsync` | `resilience.key`, `resilience.timeout_ms`, `resilience.outcome` |
 
 `resilience.outcome` is one of `success`, `failure`, `denied`, `timeout` or `cancelled`. Spans are set to `Error` status when the circuit denies execution, the operation throws (the exception is recorded on the span), or the deadline expires. Caller cancellation is tagged `cancelled` and left unset — it is not a fault of the protected target.
 
-Spans cover the delegate-wrapper model. The zero-allocation `TryAcquireAsync` path emits metrics but no span: an acquire is a point-in-time decision rather than a unit of work with a duration, and instrumenting it would add an activity to the hot path it exists to keep clean. `StartActivity` returns `null` when nothing is subscribed, so the instrumentation costs nothing until a listener is attached.
+Spans cover the delegate-wrapper model. The zero-allocation `TryAcquireAsync` path emits metrics but no span: an acquire is a point-in-time decision rather than a unit of work with a duration, and instrumenting it would add an activity to the hot path it exists to keep clean. `StartActivity` returns `null` when nothing is subscribed, and counters do not build their tags unless enabled.
 
 ```csharp
 builder.Services.AddOpenTelemetry()

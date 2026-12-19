@@ -25,6 +25,7 @@ src/BloomFilter/Wiaoj.BloomFilter.StackExchangeRedis/Wiaoj.BloomFilter.StackExch
 src/Endpoints/Wiaoj.Endpoints/Wiaoj.Endpoints.csproj
 src/Mediator/Wiaoj.Mediator/Wiaoj.Mediator.csproj
 src/Modulith/Wiaoj.Modulith.AspNetCore/Wiaoj.Modulith.AspNetCore.csproj
+src/RateLimiting/Wiaoj.RateLimiting.StackExchangeRedis/Wiaoj.RateLimiting.StackExchangeRedis.csproj
 src/Modulith/Wiaoj.Modulith/Wiaoj.Modulith.csproj
 src/Webhooks/Wiaoj.Webhooks.Abstractions/Wiaoj.Webhooks.Abstractions.csproj
 src/Webhooks/Wiaoj.Webhooks.AspNetCore/Wiaoj.Webhooks.AspNetCore.csproj
@@ -45,3 +46,8 @@ src/Identifiers/Wiaoj.Identifiers.CodeFixes/Wiaoj.Identifiers.CodeFixes.csproj
 src/experiments/Sketches/CountMinSketch/Wiaoj.Experiments.CountMinSketch.csproj
 src/experiments/Sketches/HyperLogLog/Wiaoj.Sketches.HyperLogLog.Verifier.csproj
 src/experiments/Sketches/Wiaoj.Sketches.csproj
+
+# Service discovery is under development; do not include it in the release train.
+src/ServiceDiscovery/Wiaoj.ServiceDiscovery.Configuration/Wiaoj.ServiceDiscovery.Configuration.csproj
+src/ServiceDiscovery/Wiaoj.ServiceDiscovery/Wiaoj.ServiceDiscovery.csproj
+src/ServiceDiscovery/Wiaoj.ServiceDiscovery.Kubernetes/Wiaoj.ServiceDiscovery.Kubernetes.csproj

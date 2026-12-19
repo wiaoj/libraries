@@ -30,7 +30,7 @@ public sealed class ResiliencePipelineBuilder : IResiliencePipelineBuilder {
         ILogger<FixedTimeoutStrategy> logger = this._serviceProvider?.GetService<ILogger<FixedTimeoutStrategy>>()
             ?? NullLogger<FixedTimeoutStrategy>.Instance;
 
-        this._steps.Add(new TimeoutPipelineStep(new FixedTimeoutStrategy(timeout, timeProvider, logger)));
+        this._steps.Add(new TimeoutPipelineStep(new FixedTimeoutStrategy(timeout, timeProvider, logger), ResiliencePipelineStepBinding.Configured));
         return this;
     }
 
@@ -38,7 +38,7 @@ public sealed class ResiliencePipelineBuilder : IResiliencePipelineBuilder {
     public ResiliencePipelineBuilder AddTimeout(ITimeoutStrategy timeoutStrategy) {
         Preca.ThrowIfNull(timeoutStrategy);
 
-        this._steps.Add(new TimeoutPipelineStep(timeoutStrategy));
+        this._steps.Add(new TimeoutPipelineStep(timeoutStrategy, ResiliencePipelineStepBinding.Instance));
         return this;
     }
 
@@ -48,7 +48,7 @@ public sealed class ResiliencePipelineBuilder : IResiliencePipelineBuilder {
 
         IServiceProvider sp = this.RequireServiceProvider();
         ITimeoutStrategy strategy = sp.GetRequiredService<ITimeoutStrategyFactory>().Create(policyName);
-        this._steps.Add(new TimeoutPipelineStep(strategy));
+        this._steps.Add(new TimeoutPipelineStep(strategy, ResiliencePipelineStepBinding.Named));
         return this;
     }
 
@@ -56,7 +56,7 @@ public sealed class ResiliencePipelineBuilder : IResiliencePipelineBuilder {
     public ResiliencePipelineBuilder AddTimeout<TPolicy>() where TPolicy : notnull {
         IServiceProvider sp = this.RequireServiceProvider();
         ITimeoutStrategy strategy = sp.GetRequiredService<ITimeoutStrategy<TPolicy>>();
-        this._steps.Add(new TimeoutPipelineStep(strategy));
+        this._steps.Add(new TimeoutPipelineStep(strategy, ResiliencePipelineStepBinding.Typed));
         return this;
     }
 
@@ -83,7 +83,7 @@ public sealed class ResiliencePipelineBuilder : IResiliencePipelineBuilder {
         ILogger<RetryStrategy> logger = this._serviceProvider?.GetService<ILogger<RetryStrategy>>()
             ?? NullLogger<RetryStrategy>.Instance;
 
-        this._steps.Add(new RetryPipelineStep(new RetryStrategy(options, timeProvider, logger)));
+        this._steps.Add(new RetryPipelineStep(new RetryStrategy(options, timeProvider, logger), ResiliencePipelineStepBinding.Configured));
         return this;
     }
 
@@ -91,7 +91,7 @@ public sealed class ResiliencePipelineBuilder : IResiliencePipelineBuilder {
     public ResiliencePipelineBuilder AddRetry(IRetryStrategy retryStrategy) {
         Preca.ThrowIfNull(retryStrategy);
 
-        this._steps.Add(new RetryPipelineStep(retryStrategy));
+        this._steps.Add(new RetryPipelineStep(retryStrategy, ResiliencePipelineStepBinding.Instance));
         return this;
     }
 
@@ -101,7 +101,7 @@ public sealed class ResiliencePipelineBuilder : IResiliencePipelineBuilder {
 
         IServiceProvider sp = this.RequireServiceProvider();
         IRetryStrategy strategy = sp.GetRequiredService<IRetryStrategyFactory>().Create(policyName);
-        this._steps.Add(new RetryPipelineStep(strategy));
+        this._steps.Add(new RetryPipelineStep(strategy, ResiliencePipelineStepBinding.Named));
         return this;
     }
 
@@ -109,7 +109,7 @@ public sealed class ResiliencePipelineBuilder : IResiliencePipelineBuilder {
     public ResiliencePipelineBuilder AddRetry<TPolicy>() where TPolicy : notnull {
         IServiceProvider sp = this.RequireServiceProvider();
         IRetryStrategy strategy = sp.GetRequiredService<IRetryStrategy<TPolicy>>();
-        this._steps.Add(new RetryPipelineStep(strategy));
+        this._steps.Add(new RetryPipelineStep(strategy, ResiliencePipelineStepBinding.Typed));
         return this;
     }
 
@@ -117,7 +117,7 @@ public sealed class ResiliencePipelineBuilder : IResiliencePipelineBuilder {
     public ResiliencePipelineBuilder AddCircuitBreaker(ICircuitBreaker circuitBreaker) {
         Preca.ThrowIfNull(circuitBreaker);
 
-        this._steps.Add(new CircuitBreakerPipelineStep(circuitBreaker));
+        this._steps.Add(new CircuitBreakerPipelineStep(circuitBreaker, ResiliencePipelineStepBinding.Instance));
         return this;
     }
 
@@ -125,7 +125,7 @@ public sealed class ResiliencePipelineBuilder : IResiliencePipelineBuilder {
     public ResiliencePipelineBuilder AddCircuitBreaker() {
         IServiceProvider sp = this.RequireServiceProvider();
         ICircuitBreaker breaker = sp.GetRequiredService<ICircuitBreakerFactory>().Create();
-        this._steps.Add(new CircuitBreakerPipelineStep(breaker));
+        this._steps.Add(new CircuitBreakerPipelineStep(breaker, ResiliencePipelineStepBinding.Default));
         return this;
     }
 
@@ -135,7 +135,7 @@ public sealed class ResiliencePipelineBuilder : IResiliencePipelineBuilder {
 
         IServiceProvider sp = this.RequireServiceProvider();
         ICircuitBreaker breaker = sp.GetRequiredService<ICircuitBreakerFactory>().Create(policyName);
-        this._steps.Add(new CircuitBreakerPipelineStep(breaker));
+        this._steps.Add(new CircuitBreakerPipelineStep(breaker, ResiliencePipelineStepBinding.Named));
         return this;
     }
 
@@ -143,7 +143,7 @@ public sealed class ResiliencePipelineBuilder : IResiliencePipelineBuilder {
     public ResiliencePipelineBuilder AddCircuitBreaker<TPolicy>() where TPolicy : notnull {
         IServiceProvider sp = this.RequireServiceProvider();
         ICircuitBreaker breaker = sp.GetRequiredService<ICircuitBreaker<TPolicy>>();
-        this._steps.Add(new CircuitBreakerPipelineStep(breaker));
+        this._steps.Add(new CircuitBreakerPipelineStep(breaker, ResiliencePipelineStepBinding.Typed));
         return this;
     }
 

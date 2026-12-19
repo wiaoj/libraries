@@ -42,7 +42,14 @@ internal static class RateLimitingMetrics {
         unit: "{decision}",
         description: "Rate limit decisions rejected because the backing store was unavailable.");
 
-    private static readonly Counter<long> PartitionEvents = Meter.CreateCounter<long>("rate_limit.partition.events");
+    private static readonly Counter<long> PartitionEvents = Meter.CreateCounter<long>(
+        "rate_limit.partition.events", unit: "{event}",
+        description: "Bounded partition state changes: idle entries pruned and tracking saturation.");
+
+    private static readonly Counter<long> NegativeCacheEvictions = Meter.CreateCounter<long>(
+        "rate_limit.negative_cache.evictions", unit: "{entry}", description: "Cached denials evicted to admit newer cache entries.");
+
+    internal static void RecordNegativeCacheEviction() => NegativeCacheEvictions.Add(1);
 
     public static void RecordPartitions(string policy, int removed, bool saturated, string? requestType = null) {
         if(!PartitionEvents.Enabled) return;

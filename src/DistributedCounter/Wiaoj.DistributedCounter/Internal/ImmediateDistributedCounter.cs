@@ -3,6 +3,8 @@
 namespace Wiaoj.DistributedCounter.Internal; 
 internal sealed class ImmediateDistributedCounter(CounterKey key, ICounterStorage storage) : IDistributedCounter {
     public CounterKey Key { get; } = key;
+    internal ICounterStorage Storage => storage;
+    internal string? RegistrationName { get; init; }
     public CounterStrategy Strategy => CounterStrategy.Immediate;
 
     public ValueTask<CounterValue> IncrementAsync(long amount, CounterExpiry expiry, CancellationToken cancellationToken) {
