@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Reflection;
 
 namespace Wiaoj.Webhooks.AspNetCore.Diagnostics;
 
@@ -14,7 +15,12 @@ internal static class WebhookInboundActivitySource {
     /// <summary>
     /// The shared <see cref="ActivitySource"/> instance.
     /// </summary>
-    public static readonly ActivitySource Instance = new(Name, "1.0.0");
+    private static readonly string Version =
+        typeof(WebhookInboundActivitySource).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+        ?? typeof(WebhookInboundActivitySource).Assembly.GetName().Version?.ToString()
+        ?? "1.0.0";
+
+    public static readonly ActivitySource Instance = new(Name, Version);
 
     /// <summary>
     /// Starts a new activity representing an inbound webhook request processing.

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Reflection;
 
 namespace Wiaoj.Webhooks.Diagnostics;
 
@@ -17,7 +18,12 @@ internal static class WebhookActivitySource {
     /// <summary>
     /// The shared <see cref="ActivitySource"/> instance used for all webhook delivery spans.
     /// </summary>
-    public static readonly ActivitySource Instance = new(Name, "1.0.0");
+    private static readonly string Version =
+        typeof(WebhookActivitySource).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+        ?? typeof(WebhookActivitySource).Assembly.GetName().Version?.ToString()
+        ?? "1.0.0";
+
+    public static readonly ActivitySource Instance = new(Name, Version);
 
     /// <summary>
     /// Starts a new activity representing an event dispatch, if a listener is registered.
