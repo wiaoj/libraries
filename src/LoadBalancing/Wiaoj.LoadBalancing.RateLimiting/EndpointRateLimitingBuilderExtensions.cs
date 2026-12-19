@@ -3,7 +3,11 @@ using Microsoft.Extensions.Logging;
 using Wiaoj.LoadBalancing.Internal;
 using Wiaoj.Preconditions;
 
-namespace Wiaoj.LoadBalancing.RateLimiting;
+using Wiaoj.LoadBalancing.RateLimiting;
+
+#pragma warning disable IDE0130 // Namespace does not match folder structure
+namespace Wiaoj.LoadBalancing;
+#pragma warning restore IDE0130
 
 /// <summary>Opt-in dependency injection registrations for an endpoint-quota selector.</summary>
 public static class EndpointRateLimitingBuilderExtensions {
