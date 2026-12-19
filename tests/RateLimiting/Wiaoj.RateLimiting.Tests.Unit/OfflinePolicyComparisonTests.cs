@@ -1,4 +1,5 @@
 using Wiaoj.RateLimiting;
+using Wiaoj.RateLimiting.Tests.Unit.Support;
 
 namespace Wiaoj.RateLimiting.Tests.Unit;
 

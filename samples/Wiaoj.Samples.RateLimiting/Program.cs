@@ -4,18 +4,6 @@ using Wiaoj.DistributedCounter;
 using Wiaoj.RateLimiting;
 using Wiaoj.RateLimiting.AspNetCore;
 
-if(args.FirstOrDefault() == "--offline-policy") {
-    using CancellationTokenSource stop = new();
-    Console.CancelKeyPress += (_, signal) => {
-        signal.Cancel = true;
-        stop.Cancel();
-    };
-    var summary = await OfflinePolicyComparison.CompareFixedWindowAsync(OfflinePolicyComparison.SyntheticRows,
-        3, TimeSpan.FromMinutes(1), stop.Token);
-    Console.WriteLine($"Rows={summary.Rows}; compared={summary.Comparable}; newly denied={summary.NewlyDenied}; newly allowed={summary.NewlyAllowed}; unavailable={summary.Unavailable}; suppressed={summary.Suppressed}");
-    return;
-}
-
 if(args.FirstOrDefault() == "--request-policy") {
     await RequestPolicySample.RunAsync();
     return;
