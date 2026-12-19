@@ -7,13 +7,14 @@ namespace Wiaoj.RateLimiting.Tests.RedisComposition;
 
 internal static class CounterParityScenario {
     internal const int Limit = 4;
+    private const string LocalBurstBaseline = "provider-parity-local-burst";
     internal static readonly TimeSpan Window = TimeSpan.FromMinutes(1);
     internal static readonly DateTimeOffset Now = DateTimeOffset.UnixEpoch;
     internal enum Algorithm { Fixed, Weighted, Gcra }
     internal enum Operation { Acquire, PreCancel, Read, Reset, Hold, Release }
     internal enum Shape { Named, Root, Nested }
     internal sealed record Command(Algorithm Algorithm, Operation Operation, string Key, int Cost,
-        Shape RuleShape = Shape.Named, int Region = 0, long ClockOffsetTicks = 0);
+        Shape RuleShape = Shape.Named, int Region = 0, long ClockOffsetTicks = 0, bool LocalBurstBaseline = false);
     internal sealed record Observation(bool? Allowed = null, RateLimitRejectionReason? Reason = null,
         long? Value = null, TimeSpan? Ttl = null, bool Canceled = false, DateTime? ExpiresAt = null, int? RefusedScope = null,
         TimeSpan? RetryAfter = null);
@@ -37,7 +38,7 @@ internal static class CounterParityScenario {
         // Each fixture request advances only its own algorithm clock, never the shared store.
         private readonly AsyncLocal<long> _offsetTicks = new();
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
-        public override long GetTimestamp() => 0;
+        public override long GetTimestamp() => this._offsetTicks.Value;
         public override DateTimeOffset GetUtcNow() => Now.AddTicks(this._offsetTicks.Value);
 
         internal long OffsetTicks {
@@ -47,6 +48,7 @@ internal static class CounterParityScenario {
     }
 
     internal static void Register(IRateLimitingBuilder rate) {
+        rate.AddPolicy(LocalBurstBaseline, policy => policy.UseTokenBucket(Limit, Window));
         foreach(Algorithm algorithm in Enum.GetValues<Algorithm>()) {
             rate.AddPolicy(Policy(algorithm), policy => {
                 _ = algorithm switch {
@@ -167,7 +169,7 @@ internal static class CounterParityScenario {
 
     internal static async Task<Observation> ExecuteAsync(IServiceProvider services, string tenant, Command command, CancellationToken ct,
         Func<CounterKey, CancellationToken, Task<DateTime?>>? readAbsoluteExpiry = null) {
-        string policy = Policy(command.Algorithm);
+        string policy = command.LocalBurstBaseline ? LocalBurstBaseline : Policy(command.Algorithm);
         string key = $"{tenant}:{command.Key}";
         if(command.Operation is Operation.Read or Operation.Reset) {
             string storageKey = command.Algorithm == Algorithm.Weighted ? $"{key}:{Now.UtcTicks / Window.Ticks}" : key;

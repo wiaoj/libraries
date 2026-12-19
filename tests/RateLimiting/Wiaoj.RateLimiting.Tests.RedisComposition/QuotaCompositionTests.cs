@@ -522,6 +522,7 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
         await CounterParityScenario.VerifyGcraTimedRecoveryAsync(command => Send(left, command), command => Send(right, command),
             hasAbsoluteExpiry: true);
         output.WriteLine("Redis parity: 50 fixed-window and 50 GCRA races, with exact stored values and unchanged absolute expiry.");
+        await VerifyBurstRefillBaselineAsync(command => Send(left, command), command => Send(right, command));
         await CounterParityScenario.VerifyTypedAsync((tenant, command) => Send(left, command, tenant),
             (tenant, command) => Send(right, command, tenant));
         output.WriteLine("Redis two-process typed parity: root time budget, nested tenant/user, independent region sibling and host-local permits.");
@@ -591,6 +592,75 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
             response.EnsureSuccessStatusCode();
             return Assert.IsType<CounterParityScenario.Observation>(
                 await response.Content.ReadFromJsonAsync<CounterParityScenario.Observation>(cancellationToken: ct));
+        }
+    }
+
+    private async Task VerifyBurstRefillBaselineAsync(
+        Func<CounterParityScenario.Command, Task<CounterParityScenario.Observation>> first,
+        Func<CounterParityScenario.Command, Task<CounterParityScenario.Observation>> second) {
+        const int measuredKeys = 16;
+        long intervalTicks = CounterParityScenario.Window.Ticks / CounterParityScenario.Limit;
+        long idleTicks = CounterParityScenario.Window.Ticks * 3;
+        List<double> sharedTimes = [], localTimes = [];
+
+        for(int trial = 0; trial <= measuredKeys; trial++) {
+            // Alternate ordering so one path does not always measure first. Trial zero warms both paths.
+            bool localFirst = trial % 2 != 0;
+            await ExerciseAsync(localFirst, trial);
+            await ExerciseAsync(!localFirst, trial);
+        }
+
+        Report("Redis-backed GCRA", sharedTimes);
+        Report("independent local token buckets", localTimes);
+
+        async Task ExerciseAsync(bool local, int trial) {
+            CounterParityScenario.Command burst = new(CounterParityScenario.Algorithm.Gcra,
+                CounterParityScenario.Operation.Acquire, $"burst-baseline-{trial}", CounterParityScenario.Limit,
+                LocalBurstBaseline: local);
+            var invalid = await first(burst with { Cost = burst.Cost + 1 });
+            Assert.True(invalid.Allowed == false);
+            Assert.Equal(RateLimitRejectionReason.CostExceedsCapacity, invalid.Reason);
+
+            await PairAsync(burst);
+            await PairAsync(burst with { Cost = 1, ClockOffsetTicks = intervalTicks });
+            await PairAsync(burst with { ClockOffsetTicks = idleTicks });
+
+            if(!local) {
+                var usage = await second(burst with { Operation = CounterParityScenario.Operation.Read });
+                Assert.Equal(CounterParityScenario.Now.UtcTicks + idleTicks + CounterParityScenario.Window.Ticks, usage.Value);
+                Assert.True(usage.Ttl > TimeSpan.Zero);
+            }
+
+            async Task PairAsync(CounterParityScenario.Command request) {
+                TaskCompletionSource start = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                var left = MeasureAsync(first);
+                var right = MeasureAsync(second);
+                start.SetResult();
+                var pair = await Task.WhenAll(left, right);
+                Assert.Equal(local ? 2 : 1, pair.Count(result => result.Decision.Allowed == true));
+                if(!local) {
+                    var denied = Assert.Single(pair, result => result.Decision.Allowed == false);
+                    Assert.Equal(RateLimitRejectionReason.QuotaExceeded, denied.Decision.Reason);
+                    Assert.Equal(TimeSpan.FromTicks(intervalTicks * request.Cost), denied.Decision.RetryAfter);
+                }
+                if(trial != 0)
+                    (local ? localTimes : sharedTimes).AddRange(pair.Select(result => result.ElapsedMs));
+
+                async Task<(CounterParityScenario.Observation Decision, double ElapsedMs)> MeasureAsync(
+                    Func<CounterParityScenario.Command, Task<CounterParityScenario.Observation>> send) {
+                    await start.Task;
+                    long began = Stopwatch.GetTimestamp();
+                    var decision = await send(request);
+                    return (decision, Stopwatch.GetElapsedTime(began).TotalMilliseconds);
+                }
+            }
+        }
+
+        void Report(string policy, List<double> samples) {
+            Assert.Equal(measuredKeys * 3 * 2, samples.Count);
+            samples.Sort();
+            double Percentile(double p) => samples[(int)Math.Ceiling(p * samples.Count) - 1];
+            output.WriteLine($"Burst/refill baseline {policy}: {samples.Count} HTTP samples; p50={Percentile(0.50):F3} ms, p95={Percentile(0.95):F3} ms. Diagnostic only.");
         }
     }
 
