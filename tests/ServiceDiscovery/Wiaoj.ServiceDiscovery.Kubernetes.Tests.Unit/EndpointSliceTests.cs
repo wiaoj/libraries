@@ -108,6 +108,57 @@ public sealed class EndpointSliceTests {
     }
 
     [Fact]
+    public async Task QuietWatchRelistsBeforeItsLastObservationExpires() {
+        int calls = 0;
+        ManualClock clock = new();
+        var source = new KubernetesEndpointSliceSource(Options, clock, (path, _) => {
+            switch (++calls) {
+                case 1: return Task.FromResult(Reply(Page("one", "", Slice("a", "10.96.0.2"))));
+                case 2:
+                    Assert.Contains("watch=true", path);
+                    clock.Advance(TimeSpan.FromSeconds(20));
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("") });
+                case 3:
+                    Assert.DoesNotContain("watch=true", path);
+                    clock.Advance(TimeSpan.FromSeconds(14));
+                    return Task.FromResult(Reply(Page("two", "", Slice("a", "10.96.0.2"))));
+                default: throw new Xunit.Sdk.XunitException("Unexpected request.");
+            }
+        });
+        await using var snapshots = source.WatchAsync(Stop).GetAsyncEnumerator();
+        Assert.True(await snapshots.MoveNextAsync());
+        EndpointSnapshot first = snapshots.Current;
+        Assert.True(await snapshots.MoveNextAsync());
+        Assert.True(first.IsFreshAt(snapshots.Current.ObservedAt));
+        Assert.Equal("two", snapshots.Current.Revision);
+        Assert.Single(snapshots.Current.Endpoints);
+    }
+
+    [Fact]
+    public async Task AllowedPodCidrsFurtherNarrowEligibleUnicast() {
+        KubernetesEndpointSliceOptions options = new() {
+            Namespace = "discovery", ServiceName = "preview", PortName = "http",
+            AllowedPodNetworks = [IPNetwork.Parse("10.96.0.0/24"), IPNetwork.Parse("fe80::/10"), IPNetwork.Parse("64:ff9b::/96")]
+        };
+        var source = new KubernetesEndpointSliceSource(options, null, (_, _) => Task.FromResult(Reply(Page("ok", "",
+            Slice("permitted", "10.96.0.2"),
+            Slice("out-of-range", "10.96.1.2"),
+            Slice("scoped", "fe80::1", "IPv6"),
+            Slice("translated", "64:ff9b::a9fe:a9fe", "IPv6")))));
+        await using var snapshots = source.WatchAsync(Stop).GetAsyncEnumerator();
+        Assert.True(await snapshots.MoveNextAsync());
+        Assert.Equal("10.96.0.2", Assert.Single(snapshots.Current.Endpoints).Host);
+    }
+
+    private sealed class ManualClock : TimeProvider {
+        private TimeSpan _elapsed;
+        internal void Advance(TimeSpan duration) => _elapsed += duration;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => _elapsed.Ticks;
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch + _elapsed;
+    }
+
+    [Fact]
     public async Task MismatchedPageRevisionFailsClosed() {
         int calls = 0;
         var source = new KubernetesEndpointSliceSource(Options, null, (_, _) => Task.FromResult(++calls == 1

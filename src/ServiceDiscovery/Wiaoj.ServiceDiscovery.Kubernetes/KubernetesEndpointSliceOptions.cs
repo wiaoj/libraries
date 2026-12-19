@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+using System.Net;
 using System;
 using System.Text.RegularExpressions;
 
@@ -12,6 +14,8 @@ public sealed class KubernetesEndpointSliceOptions {
     public required string ServiceName { get; init; }
     public required string PortName { get; init; }
     public string? ServiceUid { get; init; }
+    /// <summary>Optional bounded allowlist of Pod CIDRs. Empty permits eligible unicast addresses from any network.</summary>
+    public ImmutableArray<IPNetwork> AllowedPodNetworks { get; init; } = [];
     public EndpointAddressFamily AddressFamily { get; init; }
     public Uri ApiServer { get; init; } = new("https://kubernetes.default.svc");
     public string TokenFile { get; init; } = MountedIdentity + "token";
@@ -24,6 +28,10 @@ public sealed class KubernetesEndpointSliceOptions {
             || (CertificateAuthorityFile is not null && string.IsNullOrWhiteSpace(CertificateAuthorityFile))
             || !Enum.IsDefined(AddressFamily))
             throw new ArgumentException("Invalid EndpointSlice identity, credential path or address family.");
+        if (AllowedPodNetworks.IsDefault || AllowedPodNetworks.Length > 64 ||
+            AllowedPodNetworks.Any(network => network.BaseAddress is null || network.BaseAddress.IsIPv4MappedToIPv6 ||
+                network.BaseAddress.AddressFamily is not (System.Net.Sockets.AddressFamily.InterNetwork or System.Net.Sockets.AddressFamily.InterNetworkV6)))
+            throw new ArgumentException("Configure at most 64 unscoped Pod CIDRs.", nameof(AllowedPodNetworks));
         if (ApiServer is null || !ApiServer.IsAbsoluteUri || ApiServer.Scheme != Uri.UriSchemeHttps ||
             ApiServer.Host.Length == 0 || ApiServer.UserInfo.Length != 0 || ApiServer.AbsolutePath != "/" ||
             ApiServer.Query.Length != 0 || ApiServer.Fragment.Length != 0)

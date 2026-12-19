@@ -16,7 +16,7 @@ namespace Wiaoj.ServiceDiscovery.Kubernetes;
 public sealed class KubernetesEndpointSliceSource : IServiceEndpointSource {
     private static readonly TimeSpan ListDeadline = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan WatchDeadline = TimeSpan.FromSeconds(25);
-    private static readonly TimeSpan SnapshotLease = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan SnapshotLease = TimeSpan.FromSeconds(45);
     private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(1);
     private readonly KubernetesEndpointSliceOptions _options;
     private readonly TimeProvider _clock;
@@ -101,7 +101,7 @@ public sealed class KubernetesEndpointSliceSource : IServiceEndpointSource {
             // Clean EOF doesn't renew the lease. Short reconnects retain the last opaque cursor.
             await Task.Delay(RetryDelay, _clock, stop).ConfigureAwait(false);
 
-            if (_clock.GetElapsedTime(lastObservation) + WatchDeadline < SnapshotLease)
+            if (_clock.GetElapsedTime(lastObservation) + WatchDeadline + ListDeadline + RetryDelay < SnapshotLease)
                 continue;
 
             // Periodic complete list assures quiet servers without bookmark support can renew the lease.
@@ -177,7 +177,7 @@ public sealed class KubernetesEndpointSliceSource : IServiceEndpointSource {
             return await session.MoveNextAsync().ConfigureAwait(false) ? Observation.Value : Observation.Lost;
         }
         catch (Exception ex) when (!stop.IsCancellationRequested &&
-            ex is HttpRequestException or IOException or UnauthorizedAccessException or OperationCanceledException
+            ex is HttpRequestException or InvalidDataException or IOException or UnauthorizedAccessException or OperationCanceledException
             or CryptographicException or JsonException or KeyNotFoundException or InvalidOperationException) {
             return Observation.Lost;
         }

@@ -1,3 +1,4 @@
+using Wiaoj.Net;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -98,9 +99,7 @@ internal static class SliceProtocol {
                 if (address.GetString() is { Length: > 0 and <= 64 } literal &&
                     !literal.Contains('%') && IPAddress.TryParse(literal, out IPAddress? ip) && ip.AddressFamily == family &&
                     (family == AddressFamily.InterNetwork ? IsDottedQuad(literal) : ip.ScopeId == 0 && !ip.IsIPv4MappedToIPv6) &&
-                    !IPAddress.IsLoopback(ip) && !ip.Equals(IPAddress.Any) && !ip.Equals(IPAddress.IPv6Any) &&
-                    !ip.Equals(IPAddress.Broadcast) && !ip.IsIPv6Multicast && !ip.IsIPv6LinkLocal &&
-                    (family != AddressFamily.InterNetwork || IsIpv4Unicast(ip.GetAddressBytes()))) {
+                    IsEligibleUnicast(ip, options)) {
                     endpoints.Add(new ServiceEndpoint(ip.ToString(), endpointPort));
                     if (endpoints.Count > MaxEndpoints)
                         throw new InvalidDataException("Kubernetes endpoint limit exceeded.");
@@ -113,8 +112,11 @@ internal static class SliceProtocol {
     private static bool HasTrue(JsonElement document, string property) =>
         document.TryGetProperty(property, out JsonElement value) && value.ValueKind == JsonValueKind.True;
 
-    private static bool IsIpv4Unicast(byte[] address) =>
-        address[0] is > 0 and < 224 && !(address[0] == 169 && address[1] == 254);
+    private static bool IsEligibleUnicast(IPAddress ip, KubernetesEndpointSliceOptions options) =>
+        // A Pod CIDR is a rule about the actual network, not an IPv4 address encoded into IPv6.
+        (ip.AddressFamily == AddressFamily.InterNetwork || !IPAddressClassifier.TryGetIPv4(ip, out _)) &&
+        (IPAddressClassifier.Classify(ip) is IPAddressScope.Public or IPAddressScope.Private or IPAddressScope.CarrierGradeNat) &&
+        (options.AllowedPodNetworks.IsEmpty || options.AllowedPodNetworks.Any(network => network.Contains(ip)));
 
     private static bool IsDottedQuad(string value) {
         string[] octets = value.Split('.');

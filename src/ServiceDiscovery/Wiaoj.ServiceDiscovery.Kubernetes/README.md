@@ -2,7 +2,7 @@
 
 Use a Kubernetes Service's `discovery.k8s.io/v1` EndpointSlices as an
 `IServiceEndpointSource`. This package depends on the Wiaoj discovery core
-and .NET HTTP/JSON/TLS APIs, not on a Kubernetes SDK or another discovery stack.
+and Wiaoj.Net for IP scope classification, plus .NET HTTP/JSON/TLS APIs, not on a Kubernetes SDK or another discovery stack.
 
 ```csharp
 using Wiaoj.ServiceDiscovery;
@@ -56,14 +56,16 @@ cookies, plain HTTP and automatic credential discovery are not supported.
 - Only explicit ready, non-terminating addresses on the chosen named TCP port
   are eligible. Ambiguous named ports are excluded. The configured IP family
   must agree with both the object's addressType and its IP literal. Loopback,
-  unspecified, link-local, broadcast, multicast, scoped and mapped address literals are
-  rejected. FQDN address types are not supported. A Service that opts in to
+  unspecified, link-local, broadcast, multicast, benchmark, reserved, scoped
+  and IPv4-translated addresses are rejected. `AllowedPodNetworks` can further
+  restrict eligible unicast addresses to up to 64 operator-defined Pod CIDRs. An
+  empty allowlist preserves normal private, CGNAT and public unicast scope. FQDN address types are not supported. A Service that opts in to
   `publishNotReadyAddresses` cannot use EndpointSlice ready as proof of app health.
 - Watch reconnects use the last opaque cursor while the lease permits; quiet
   watches refresh through a full LIST. Bookmarks update the cursor. HTTP/stream
   errors (including 410 and authentication loss), malformed frames, inconsistent
   pagination, and cap violations withdraw the whole membership before retry.
-  Unobserved transport failure is bounded by the 30-second snapshot lease; the
+  Unobserved transport failure is bounded by the 45-second snapshot lease; the
   consumer must enforce it. No API round trip is added to each consumer request.
 - Scope: 50 slice objects requested per page; at most 256 slices and 16,384
   eligible address/port entries before cross-slice deduplication. List pages

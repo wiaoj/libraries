@@ -5,6 +5,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Wiaoj.ServiceDiscovery/Wiaoj.ServiceDiscovery.csproj" />
+    <ProjectReference Include="../../Net/Wiaoj.Net/Wiaoj.Net.csproj" />
     <InternalsVisibleTo Include="Wiaoj.ServiceDiscovery.Kubernetes.Tests.Unit" />
     <None Update="README.md" Pack="true" PackagePath="/" />
   </ItemGroup>
