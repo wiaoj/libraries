@@ -82,13 +82,20 @@ internal sealed class RedisGroupedCounterWriter(IDatabase database, string group
         RedisValue[]? arguments = BuildSnapshotArguments(keys.Span);
         if(arguments is null) return new(SnapshotStatus.Rejected);
         if(cancellationToken.IsCancellationRequested) return new(SnapshotStatus.Cancelled);
+        Task<RedisResult>? dispatched = null;
         try {
-            RedisResult result = await database.ScriptEvaluateReadOnlyAsync(Read, [this.PackedKey], arguments,
-                    CommandFlags.DemandMaster)
-                .WaitAsync(cancellationToken).ConfigureAwait(false);
+            const CommandFlags flags = CommandFlags.DemandMaster | CommandFlags.NoRedirect | CommandFlags.NoScriptCache;
+            dispatched = database.ScriptEvaluateReadOnlyAsync(Read, [this.PackedKey], arguments, flags);
+            RedisResult result = await dispatched.WaitAsync(cancellationToken).ConfigureAwait(false);
             return ParseSnapshotReply((string[]?)result, arguments.Length);
         }
         catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested) {
+            if(dispatched is not null) {
+                // WaitAsync cancels the wait, not an enqueued command. Observe any later failure
+                // without replaying the read or tying up the cancelled caller.
+                _ = dispatched.ContinueWith(static task => { _ = task.Exception; }, CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            }
             return new(SnapshotStatus.Cancelled);
         }
         catch(Exception error) when(error is RedisTimeoutException or RedisException or InvalidCastException) {

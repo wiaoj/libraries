@@ -1,7 +1,9 @@
 using System.Globalization;
+using System.Net;
 using StackExchange.Redis;
 using Testcontainers.Redis;
 using Wiaoj.DistributedCounter.StackExchangeRedis.Internal;
+using Wiaoj.DistributedCounter.StackExchangeRedis.Tests.Integration.Fixtures;
 
 namespace Wiaoj.DistributedCounter.StackExchangeRedis.Tests.Integration.Storage;
 
@@ -28,6 +30,8 @@ public sealed class RedisGroupedCounterSnapshotTests {
         await VerifyOrderExpiryAndNoMutationAsync(storage, db, ct);
         await VerifyRouteRejectionBeforeDispatchAsync(connectionString, ct);
         await VerifyTornControlAndConservationAsync(storage, otherStorage, ct);
+        IServer server = connection.GetServer(connection.GetEndPoints()[0]);
+        await VerifyDispatchedCancellationAsync(storage, db, server, connectionString, ct);
     }
 
     [Theory]
@@ -146,6 +150,68 @@ public sealed class RedisGroupedCounterSnapshotTests {
         var missing = await ReadAsync(left, ct, maximum);
         Assert.Equal(RedisGroupedCounterWriter.MaxMembers, missing.Count);
         Assert.All(missing, value => Assert.Null(value));
+    }
+
+    private static async Task VerifyDispatchedCancellationAsync(RedisCounterStorage storage, IDatabase observer,
+        IServer server, string connectionString, CancellationToken ct) {
+        const string Group = "cancel-dispatched-snapshot";
+        RedisGroupedCounterWriter direct = storage.OpenGroup(Group);
+        var initial = await direct.IncrementAsync(new RedisGroupedCounterWriter.Entry[] {
+            new(direct, Available, 8, CounterExpiry.FromMinutes(2))
+        }, ct);
+        Assert.Equal(RedisGroupedCounterWriter.Status.Committed, initial.Status);
+        RedisValue before = await observer.StringGetAsync(direct.PackedKey).WaitAsync(ct);
+        long deadline = (long)await observer.ExecuteAsync("PEXPIRETIME", direct.PackedKey.ToString()).WaitAsync(ct);
+        Assert.True(deadline > 0);
+
+        ConfigurationOptions options = ConfigurationOptions.Parse(connectionString);
+        await using RedisTestRelay relay = new(RedisCounterProcessWorker.LoopbackEndpoint(options));
+        options.EndPoints.Clear();
+        options.EndPoints.Add(IPAddress.Loopback, relay.Port);
+        options.BacklogPolicy = BacklogPolicy.FailFast;
+        options.AsyncTimeout = 10000;
+        await using ConnectionMultiplexer sender = await ConnectionMultiplexer.ConnectAsync(options).WaitAsync(ct);
+        await sender.GetDatabase().PingAsync().WaitAsync(ct);
+        RedisGroupedCounterWriter reader = new RedisCounterStorage(sender, RedisScalarKeyspace.ReserveGroupedPrefix).OpenGroup(Group);
+
+        long initialCalls = await ReadOnlyCallsAsync(server, ct);
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        relay.SuppressReplies();
+        Task<RedisGroupedCounterWriter.SnapshotOutcome> pending = reader.ReadSnapshotAsync(
+            new RedisGroupedCounterWriter.SnapshotKey[] { new(reader, Available) }, caller.Token).AsTask();
+        try {
+            using var observation = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            observation.CancelAfter(TimeSpan.FromSeconds(7));
+            long actualCalls;
+            while((actualCalls = await ReadOnlyCallsAsync(server, observation.Token)) == initialCalls) {
+                Assert.False(pending.IsCompleted);
+                await Task.Delay(20, observation.Token);
+            }
+            Assert.Equal(initialCalls + 1, actualCalls);
+            Assert.False(pending.IsCompleted, "The owned server executed EVAL_RO before the caller saw its response.");
+            await caller.CancelAsync();
+            var cancelled = await pending.WaitAsync(ct);
+            Assert.Equal(RedisGroupedCounterWriter.SnapshotStatus.Cancelled, cancelled.Status);
+            Assert.Null(cancelled.Values);
+        }
+        finally {
+            relay.Partition();
+        }
+
+        Assert.Equal(initialCalls + 1, await ReadOnlyCallsAsync(server, ct));
+        Assert.Equal(before, await observer.StringGetAsync(direct.PackedKey).WaitAsync(ct));
+        Assert.Equal(deadline, (long)await observer.ExecuteAsync("PEXPIRETIME", direct.PackedKey.ToString()).WaitAsync(ct));
+    }
+
+    private static async Task<long> ReadOnlyCallsAsync(IServer server, CancellationToken ct) {
+        const string Prefix = "cmdstat_eval_ro:calls=";
+        string commandStats = await server.InfoRawAsync("commandstats").WaitAsync(ct);
+        foreach(string line in commandStats.Split('\n')) {
+            if(!line.StartsWith(Prefix, StringComparison.Ordinal)) continue;
+            int firstComma = line.IndexOf(',', Prefix.Length);
+            return long.Parse(line.AsSpan(Prefix.Length, firstComma - Prefix.Length), CultureInfo.InvariantCulture);
+        }
+        return 0;
     }
 
     private static async Task<IReadOnlyList<CounterValue?>> ReadAsync(RedisGroupedCounterWriter route,
