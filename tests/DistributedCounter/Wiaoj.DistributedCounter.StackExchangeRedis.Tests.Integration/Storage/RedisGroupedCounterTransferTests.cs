@@ -1,3 +1,4 @@
+using GroupRejectionReason = Wiaoj.DistributedCounter.StackExchangeRedis.Internal.RedisGroupedCounterWriter.GroupRejectionReason;
 using System.Globalization;
 using System.Net;
 using System.Text.Json;
@@ -49,7 +50,7 @@ public sealed class RedisGroupedCounterTransferTests {
         CounterExpiry initial = CounterExpiry.FromMinutes(2);
         CounterTransfer transfer = new(Available, Reserved, 3, Large - 3, 10, CounterExpiry.FromMinutes(1));
         var absent = await group.TryTransferAsync(transfer, ct);
-        Rejected(absent, 0, CounterGroupLimitRejectionReason.SourceMissing);
+        Rejected(absent, 0, GroupRejectionReason.SourceMissing);
         Assert.False(await observer.KeyExistsAsync(group.PackedKey).WaitAsync(ct));
         var seeded = await group.IncrementAsync(new RedisGroupedCounterWriter.Entry[] {
             new(group, Available, Large, initial),
@@ -61,9 +62,9 @@ public sealed class RedisGroupedCounterTransferTests {
         Assert.True(expiresAt > 0);
 
         Rejected(await group.TryTransferAsync(transfer with { SourceMinimum = Large - 2 }, ct), 0,
-            CounterGroupLimitRejectionReason.FloorNotMet);
+            GroupRejectionReason.FloorNotMet);
         Rejected(await group.TryTransferAsync(transfer with { DestinationCeiling = 9 }, ct), 1,
-            CounterGroupLimitRejectionReason.CeilingExceeded);
+            GroupRejectionReason.CeilingExceeded);
         var cancelled = await group.TryTransferAsync(transfer, new CancellationToken(true));
         Assert.Equal(RedisGroupedCounterWriter.Status.NotDispatched, cancelled.Status);
         Assert.Equal(before, await observer.StringGetAsync(group.PackedKey).WaitAsync(ct));
@@ -84,7 +85,7 @@ public sealed class RedisGroupedCounterTransferTests {
         RedisValue unchanged = await observer.StringGetAsync(overflow.PackedKey).WaitAsync(ct);
         long overflowExpiry = await ExpiryTimeAsync(observer, overflow, ct);
         Rejected(await overflow.TryTransferAsync(new(Available, Reserved, 1, 0, null, initial), ct), 1,
-            CounterGroupLimitRejectionReason.Int64Overflow);
+            GroupRejectionReason.Int64Overflow);
         Assert.Equal(unchanged, await observer.StringGetAsync(overflow.PackedKey).WaitAsync(ct));
         Assert.Equal(overflowExpiry, await ExpiryTimeAsync(observer, overflow, ct));
 
@@ -94,7 +95,7 @@ public sealed class RedisGroupedCounterTransferTests {
         RedisValue stored = """g1:{"available":["4",1],"reserved":["7",0]}""";
         Assert.True(await observer.StringSetAsync(expired.PackedKey, stored).WaitAsync(ct));
         Rejected(await expired.TryTransferAsync(new(Available, Reserved, 1, 0, null, initial), ct), 0,
-            CounterGroupLimitRejectionReason.SourceMissing);
+            GroupRejectionReason.SourceMissing);
         Assert.Equal(stored, await observer.StringGetAsync(expired.PackedKey).WaitAsync(ct));
 
         RedisGroupedCounterWriter creation = storage.OpenGroup("creation");
@@ -202,7 +203,7 @@ public sealed class RedisGroupedCounterTransferTests {
         Assert.Equal(3L, Value(final, Reserved));
     }
 
-    private static void Rejected(RedisGroupedCounterWriter.Outcome outcome, int index, CounterGroupLimitRejectionReason reason) {
+    private static void Rejected(RedisGroupedCounterWriter.Outcome outcome, int index, GroupRejectionReason reason) {
         Assert.Equal(RedisGroupedCounterWriter.Status.Rejected, outcome.Status);
         Assert.Null(outcome.Values);
         Assert.Equal(new RedisGroupedCounterWriter.BoundRejection(index, reason), outcome.Rejection);

@@ -166,7 +166,7 @@ public sealed class InMemoryCounterSnapshotTests {
         CounterValue stale = await storage.GetAsync(Available, Ct);
         var first = await storage.TryTransferAsync(new(Available, Reserved, 1, 0, null, CounterExpiry.Infinite),
             new CounterValue[2], Ct);
-        Assert.True(first.IsAllowed);
+        Assert.True(first.IsCommitted);
         CounterValue fresh = await storage.GetAsync(Reserved, Ct);
         Assert.Equal(Units * 2 + 1, stale.Value + fresh.Value);
 
@@ -181,7 +181,7 @@ public sealed class InMemoryCounterSnapshotTests {
                 await Task.Yield();
                 var transfer = await storage.TryTransferAsync(
                     new(source, target, 1, 0, Units * 2, CounterExpiry.Infinite), result, Ct);
-                Assert.True(transfer.IsAllowed);
+                Assert.True(transfer.IsCommitted);
                 if(i == 0) {
                     if(Interlocked.Increment(ref firstWrites) == 2) admitted.TrySetResult();
                     await firstRead.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);

@@ -1,3 +1,4 @@
+using GroupRejectionReason = Wiaoj.DistributedCounter.StackExchangeRedis.Internal.RedisGroupedCounterWriter.GroupRejectionReason;
 using StackExchange.Redis;
 using Testcontainers.Redis;
 using Wiaoj.DistributedCounter.StackExchangeRedis.Internal;
@@ -40,7 +41,7 @@ public sealed class RedisGroupedCounterCeilingTests {
             new(exact, "first", -1, CounterExpiry.Infinite),
             new(exact, "last", 1, CounterExpiry.Infinite) { Ceiling = -high }
         }, ct);
-        AssertRejected(denied, 1, CounterGroupLimitRejectionReason.CeilingExceeded);
+        AssertRejected(denied, 1, GroupRejectionReason.CeilingExceeded);
         Assert.Equal(original, await firstDb.StringGetAsync(exact.PackedKey).WaitAsync(ct));
         Assert.Equal(originalExpiry, await ExpiryAsync());
 
@@ -48,7 +49,7 @@ public sealed class RedisGroupedCounterCeilingTests {
             new(exact, "last", 1, CounterExpiry.Infinite),
             new(exact, "first", 1, CounterExpiry.Infinite) { Ceiling = long.MaxValue }
         }, ct);
-        AssertRejected(overflow, 1, CounterGroupLimitRejectionReason.Int64Overflow);
+        AssertRejected(overflow, 1, GroupRejectionReason.Int64Overflow);
         Assert.Equal(original, await firstDb.StringGetAsync(exact.PackedKey).WaitAsync(ct));
         Assert.Equal(originalExpiry, await ExpiryAsync());
 
@@ -72,7 +73,7 @@ public sealed class RedisGroupedCounterCeilingTests {
             var committed = Assert.Single(outcomes, outcome => outcome.Status == RedisGroupedCounterWriter.Status.Committed);
             Assert.Equal(new long[] { 1, 1 }, committed.Values);
             var rejected = Assert.Single(outcomes, outcome => outcome.Status == RedisGroupedCounterWriter.Status.Rejected);
-            AssertRejected(rejected, 0, CounterGroupLimitRejectionReason.CeilingExceeded);
+            AssertRejected(rejected, 0, GroupRejectionReason.CeilingExceeded);
             var final = await first.IncrementAsync(new RedisGroupedCounterWriter.Entry[] {
                 new(first, "global", 0, finite),
                 new(first, "user", 0, finite)
@@ -103,13 +104,13 @@ public sealed class RedisGroupedCounterCeilingTests {
     public void CanonicalRejectionMatchesTheCapturedArguments() {
         RedisValue[] submitted = ["unbounded", 1, 0, "", "", "limited", 1, 0, 0, ""];
         AssertRejected(RedisGroupedCounterWriter.ParseReply(["ceiling", "2"], submitted), 1,
-            CounterGroupLimitRejectionReason.CeilingExceeded);
+            GroupRejectionReason.CeilingExceeded);
         AssertRejected(RedisGroupedCounterWriter.ParseReply(["overflow", "1"], submitted), 0,
-            CounterGroupLimitRejectionReason.Int64Overflow);
+            GroupRejectionReason.Int64Overflow);
     }
 
     private static void AssertRejected(RedisGroupedCounterWriter.Outcome outcome, int index,
-        CounterGroupLimitRejectionReason reason) {
+        GroupRejectionReason reason) {
         Assert.Equal(RedisGroupedCounterWriter.Status.Rejected, outcome.Status);
         Assert.Null(outcome.Values);
         Assert.Equal(new RedisGroupedCounterWriter.BoundRejection(index, reason), outcome.Rejection);

@@ -1,4 +1,4 @@
-﻿using Wiaoj.DistributedCounter.StackExchangeRedis.Internal;
+using Wiaoj.DistributedCounter.StackExchangeRedis.Internal;
 using Wiaoj.DistributedCounter.StackExchangeRedis.Tests.Integration.Fixtures;
 
 namespace Wiaoj.DistributedCounter.StackExchangeRedis.Tests.Integration.Storage;
@@ -20,7 +20,7 @@ public sealed class RedisCounterStorageTests {
         public async Task LiveRedisSupportsSingleKeyLimitsButNotAtomicMultiKeyCapabilities() {
             ICounterStorage storage = this._storage;
             Assert.False(storage is IAtomicCounterIncrementStorage);
-            Assert.False(storage is IAtomicCounterLimitStorage);
+            Assert.False(storage is IAtomicCounterGroupLimitStorage);
 
             CounterKey key = new($"redis:capability:{Guid.NewGuid():N}");
             CancellationToken ct = TestContext.Current.CancellationToken;

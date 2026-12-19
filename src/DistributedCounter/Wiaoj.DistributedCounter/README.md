@@ -237,7 +237,7 @@ Process termination and fatal runtime failures are outside this guarantee.
 
 ## Opt-in atomic counter ceilings: in-memory provider
 
-Use `IAtomicCounterLimitStorage` when related counters must all admit one
+Use `IAtomicCounterGroupLimitStorage` when related counters must all admit one
 logical request. It applies the same resolved-key, expiry, limit of 64 keys
 and publication rules as the unbounded capability. The ceiling is inclusive
 and is checked against the resulting signed Int64 value. An existing value
@@ -248,7 +248,7 @@ deadline or output slot. Provider faults are not quota rejections.
 
 ```csharp
 // Resolve all three physical keys to the same provider before selecting the capability.
-if (resolvedStorage is not IAtomicCounterLimitStorage limits)
+if (resolvedStorage is not IAtomicCounterGroupLimitStorage limits)
     throw new NotSupportedException("Atomic quota groups are not supported by this provider.");
 
 CounterLimitUpdate[] charges = [
@@ -281,7 +281,7 @@ if (resolvedStorage is not IAtomicCounterTransferStorage transfers)
 CounterTransfer move = new(availableKey, reservedKey, 3, SourceMinimum: 0,
     DestinationCeiling: 50, DestinationInitialExpiry: CounterExpiry.FromMinutes(10));
 CounterValue[] committedValues = new CounterValue[2];
-CounterGroupLimitResult result = await transfers.TryTransferAsync(move, committedValues, cancellationToken);
+CounterTransferResult result = await transfers.TryTransferAsync(move, committedValues, cancellationToken);
 ```
 
 The source must exist and be live at the single InMemory clock sample taken

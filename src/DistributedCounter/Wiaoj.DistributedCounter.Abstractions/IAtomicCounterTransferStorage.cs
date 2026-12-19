@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace Wiaoj.DistributedCounter;
 
 /// <summary>Optional atomic two-key transfer within one already resolved storage instance.</summary>
@@ -16,7 +18,7 @@ public interface IAtomicCounterTransferStorage : ICounterStorage {
     /// </param>
     /// <param name="cancellationToken">Pre-commit cancellation preserves state; it is not a promise to undo a submitted write.</param>
     /// <returns>A known committed or rejected result. Source is checked before destination.</returns>
-    ValueTask<CounterGroupLimitResult> TryTransferAsync(CounterTransfer transfer,
+    ValueTask<CounterTransferResult> TryTransferAsync(CounterTransfer transfer,
         Memory<CounterValue> resultDestination, CancellationToken cancellationToken = default);
 }
 
@@ -27,3 +29,72 @@ public interface IAtomicCounterTransferStorage : ICounterStorage {
 /// </summary>
 public readonly record struct CounterTransfer(CounterKey Source, CounterKey Destination, long Amount,
     long SourceMinimum, long? DestinationCeiling, CounterExpiry DestinationInitialExpiry);
+
+/// <summary>A committed transfer or a known pre-commit rejection.</summary>
+/// <remarks>The default value is a rejection carrying <see cref="CounterTransferRejectionReason.Unspecified"/>.</remarks>
+[Union]
+public readonly record struct CounterTransferResult : IUnion {
+    private enum Case : byte { Rejected, Committed }
+
+    private readonly Case _case;
+    private readonly CounterTransferRejection _rejection;
+
+    /// <summary>Creates a committed result.</summary>
+    public CounterTransferResult(CounterTransferApplied committed) {
+        this._case = Case.Committed;
+        this._rejection = default;
+    }
+
+    /// <summary>Creates a known no-write rejection.</summary>
+    /// <exception cref="ArgumentException">The rejecting key is not initialized.</exception>
+    public CounterTransferResult(CounterTransferRejection rejection) {
+        if(rejection.Key.IsEmpty)
+            throw new ArgumentException("A rejection requires an initialized counter key.", nameof(rejection));
+        this._case = Case.Rejected;
+        this._rejection = rejection;
+    }
+
+    /// <summary>Whether both sides were committed.</summary>
+    public bool IsCommitted => this._case == Case.Committed;
+
+    /// <summary>The first denying key on rejection; null when committed.</summary>
+    public CounterTransferRejection? Rejection => this._case == Case.Committed ? null : this._rejection;
+
+    /// <summary>Boxed case for untyped consumers. Prefer typed patterns.</summary>
+    public object Value => this._case == Case.Committed ? new CounterTransferApplied() : this._rejection;
+
+    /// <summary>Every result has a case, including the default rejection.</summary>
+    public bool HasValue => true;
+
+    /// <summary>Extracts the committed case without boxing.</summary>
+    public bool TryGetValue(out CounterTransferApplied value) {
+        value = this._case == Case.Committed ? new() : default;
+        return this._case == Case.Committed;
+    }
+
+    /// <summary>Extracts the rejection without boxing.</summary>
+    public bool TryGetValue(out CounterTransferRejection value) {
+        value = this._case == Case.Committed ? default : this._rejection;
+        return this._case == Case.Rejected;
+    }
+}
+
+/// <summary>Both sides committed; values were written to the caller's destination in source-then-destination order.</summary>
+public readonly record struct CounterTransferApplied;
+
+/// <summary>The first input key known to have prevented the transfer.</summary>
+public readonly record struct CounterTransferRejection(CounterKey Key, CounterTransferRejectionReason Reason);
+
+/// <summary>Known pre-commit reasons for denying a transfer.</summary>
+public enum CounterTransferRejectionReason {
+    /// <summary>No cause is known; only the default result carries this value.</summary>
+    Unspecified,
+    /// <summary>A resulting value could not be represented as a signed 64-bit integer.</summary>
+    Int64Overflow,
+    /// <summary>The source key was absent or expired.</summary>
+    SourceMissing,
+    /// <summary>The resulting source value would be below its minimum.</summary>
+    FloorNotMet,
+    /// <summary>The resulting destination value would exceed its ceiling.</summary>
+    CeilingExceeded
+}

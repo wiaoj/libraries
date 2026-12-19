@@ -1,4 +1,4 @@
-﻿using System.Collections.Concurrent;
+using System.Collections.Concurrent;
 using Wiaoj.Preconditions;
 
 namespace Wiaoj.DistributedCounter.Internal.Memory;
@@ -6,7 +6,7 @@ namespace Wiaoj.DistributedCounter.Internal.Memory;
 /// <summary>
 /// Thread-safe in-memory storage for testing and single-instance applications with sliding window expiration.
 /// </summary>
-internal sealed partial class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAtomicCounterIncrementStorage, IAtomicCounterLimitStorage, IAtomicCounterTransferStorage, IConsistentCounterReadStorage, IDisposable {
+internal sealed partial class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAtomicCounterIncrementStorage, IAtomicCounterGroupLimitStorage, IAtomicCounterTransferStorage, IConsistentCounterReadStorage, IDisposable {
     private readonly ConcurrentDictionary<string, CounterEntry> _counters = new(StringComparer.Ordinal);
     private readonly TimeProvider _timeProvider;
     // Scalar operations can still run concurrently. Atomic multi-key transactions exclude them
@@ -159,11 +159,19 @@ internal sealed partial class InMemoryCounterStorage : ICounterBatchOutcomeStora
         Memory<CounterValue> resultDestination, CancellationToken cancellationToken = default) {
         cancellationToken.ThrowIfCancellationRequested();
         CounterLimitUpdate[] plan = CaptureAtomicPlan(updates, resultDestination, static update => update.Key);
-        return this.ApplyBoundedPlan(plan, resultDestination, null, cancellationToken);
+        PlanOutcome outcome = this.ApplyBoundedPlan(plan, resultDestination, null, cancellationToken);
+        if(outcome.IsApplied) return ValueTask.FromResult(new CounterGroupLimitResult(new CounterGroupLimitApplied()));
+
+        CounterGroupLimitRejectionReason reason = outcome.Rejection switch {
+            PlanRejection.Int64Overflow => CounterGroupLimitRejectionReason.Int64Overflow,
+            PlanRejection.CeilingExceeded => CounterGroupLimitRejectionReason.CeilingExceeded,
+            _ => throw new InvalidOperationException($"A limit operation cannot reject with {outcome.Rejection}.")
+        };
+        return ValueTask.FromResult(new CounterGroupLimitResult(new CounterGroupLimitRejection(outcome.Key, reason)));
     }
 
     /// <inheritdoc/>
-    public ValueTask<CounterGroupLimitResult> TryTransferAsync(CounterTransfer transfer,
+    public ValueTask<CounterTransferResult> TryTransferAsync(CounterTransfer transfer,
         Memory<CounterValue> resultDestination, CancellationToken cancellationToken = default) {
         cancellationToken.ThrowIfCancellationRequested();
         if(transfer.Amount <= 0)
@@ -178,13 +186,29 @@ internal sealed partial class InMemoryCounterStorage : ICounterBatchOutcomeStora
             new(transfer.Destination, transfer.Amount, transfer.DestinationCeiling ?? long.MaxValue,
                 transfer.DestinationInitialExpiry)
         ];
-        return this.ApplyBoundedPlan(plan, resultDestination, transfer.SourceMinimum, cancellationToken);
+        PlanOutcome outcome = this.ApplyBoundedPlan(plan, resultDestination, transfer.SourceMinimum, cancellationToken);
+        if(outcome.IsApplied) return ValueTask.FromResult(new CounterTransferResult(new CounterTransferApplied()));
+
+        CounterTransferRejectionReason reason = outcome.Rejection switch {
+            PlanRejection.Int64Overflow => CounterTransferRejectionReason.Int64Overflow,
+            PlanRejection.CeilingExceeded => CounterTransferRejectionReason.CeilingExceeded,
+            PlanRejection.SourceMissing => CounterTransferRejectionReason.SourceMissing,
+            PlanRejection.FloorNotMet => CounterTransferRejectionReason.FloorNotMet,
+            _ => throw new InvalidOperationException($"A transfer cannot reject with {outcome.Rejection}.")
+        };
+        return ValueTask.FromResult(new CounterTransferResult(new CounterTransferRejection(outcome.Key, reason)));
+    }
+
+    private enum PlanRejection { Applied, Int64Overflow, CeilingExceeded, SourceMissing, FloorNotMet }
+
+    private readonly record struct PlanOutcome(CounterKey Key, PlanRejection Rejection) {
+        public bool IsApplied => this.Rejection == PlanRejection.Applied;
     }
 
     // Only transfers set sourceMinimum. Their first entry is the debit and must already exist.
-    private ValueTask<CounterGroupLimitResult> ApplyBoundedPlan(CounterLimitUpdate[] plan,
+    private PlanOutcome ApplyBoundedPlan(CounterLimitUpdate[] plan,
         Memory<CounterValue> resultDestination, long? sourceMinimum, CancellationToken cancellationToken) {
-        if(plan.Length == 0) return ValueTask.FromResult(new CounterGroupLimitResult(null));
+        if(plan.Length == 0) return default;
 
         CounterEntry[] next = new CounterEntry[plan.Length];
         Span<CounterValue> destination = resultDestination.Span;
@@ -199,14 +223,14 @@ internal sealed partial class InMemoryCounterStorage : ICounterBatchOutcomeStora
                 bool live = this._counters.TryGetValue(update.Key.Value, out CounterEntry current) && current.IsLiveAt(now);
                 Int128 candidate = (Int128)(live ? current.Value : 0) + update.Amount;
                 if(candidate < long.MinValue || candidate > long.MaxValue) {
-                    return Denied(update.Key, CounterGroupLimitRejectionReason.Int64Overflow);
+                    return new(update.Key, PlanRejection.Int64Overflow);
                 }
                 if(i == 0 && sourceMinimum is long minimum) {
-                    if(!live) return Denied(update.Key, CounterGroupLimitRejectionReason.SourceMissing);
-                    if(candidate < minimum) return Denied(update.Key, CounterGroupLimitRejectionReason.FloorNotMet);
+                    if(!live) return new(update.Key, PlanRejection.SourceMissing);
+                    if(candidate < minimum) return new(update.Key, PlanRejection.FloorNotMet);
                 }
                 if(candidate > update.Ceiling) {
-                    return Denied(update.Key, CounterGroupLimitRejectionReason.CeilingExceeded);
+                    return new(update.Key, PlanRejection.CeilingExceeded);
                 }
                 next[i] = new((long)candidate, live ? current.ExpiresAt : Deadline(update.Expiry, now));
             }
@@ -216,16 +240,13 @@ internal sealed partial class InMemoryCounterStorage : ICounterBatchOutcomeStora
                 this._counters[plan[i].Key.Value] = next[i];
                 destination[i] = new(next[i].Value);
             }
-            return ValueTask.FromResult(new CounterGroupLimitResult(null));
+            return default;
         }
         finally {
             this.CompleteMutation();
             this._transactionGate.ExitWriteLock();
         }
     }
-
-    private static ValueTask<CounterGroupLimitResult> Denied(CounterKey key, CounterGroupLimitRejectionReason reason) =>
-        ValueTask.FromResult(new CounterGroupLimitResult(new CounterGroupLimitRejection(key, reason)));
 
     private static TUpdate[] CaptureAtomicPlan<TUpdate>(ReadOnlyMemory<TUpdate> updates,
         Memory<CounterValue> resultDestination, Func<TUpdate, CounterKey> selectKey) {
