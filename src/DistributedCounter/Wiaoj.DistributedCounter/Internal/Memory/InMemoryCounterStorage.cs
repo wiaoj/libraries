@@ -6,15 +6,15 @@ namespace Wiaoj.DistributedCounter.Internal.Memory;
 /// <summary>
 /// Thread-safe in-memory storage for testing and single-instance applications with sliding window expiration.
 /// </summary>
-internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAtomicCounterIncrementStorage, IAtomicCounterLimitStorage, IAtomicCounterTransferStorage, IConsistentCounterReadStorage, IDisposable {
+internal sealed partial class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAtomicCounterIncrementStorage, IAtomicCounterLimitStorage, IAtomicCounterTransferStorage, IConsistentCounterReadStorage, IDisposable {
     private readonly ConcurrentDictionary<string, CounterEntry> _counters = new(StringComparer.Ordinal);
     private readonly TimeProvider _timeProvider;
     // Scalar operations can still run concurrently. Atomic multi-key transactions exclude them
     // and batch readers over a single publication so no reader observes a half-applied transaction.
     private readonly ReaderWriterLockSlim _transactionGate = new();
-    private const int MaxSnapshotAttempts = 8;
+    private const int MaxObservationAttempts = 8;
     private long _publicationVersion;
-    private bool _snapshotTracking;
+    private bool _publicationTracking;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="InMemoryCounterStorage"/> class using the system clock.
@@ -264,8 +264,8 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
         }
 
         Span<CounterValue?> output = destination.Span;
-        this.EnableSnapshotTracking(cancellationToken);
-        for(int attempt = 0; attempt < MaxSnapshotAttempts; attempt++) {
+        this.EnablePublicationTracking(cancellationToken);
+        for(int attempt = 0; attempt < MaxObservationAttempts; attempt++) {
             cancellationToken.ThrowIfCancellationRequested();
             long version = Volatile.Read(ref this._publicationVersion);
             // A custom clock can re-enter storage. Do not call it under the gate. All mutation
@@ -291,15 +291,15 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
         return ValueTask.FromResult(CounterSnapshotStatus.Contended);
     }
 
-    private void EnableSnapshotTracking(CancellationToken cancellationToken) {
-        if(Volatile.Read(ref this._snapshotTracking)) return;
+    private void EnablePublicationTracking(CancellationToken cancellationToken) {
+        if(Volatile.Read(ref this._publicationTracking)) return;
         cancellationToken.ThrowIfCancellationRequested();
         this._transactionGate.EnterWriteLock();
         try {
             cancellationToken.ThrowIfCancellationRequested();
             // Every earlier mutation has released its lease; every later mutation will
             // see the sticky flag while still holding the shared or exclusive gate.
-            if(!this._snapshotTracking) Volatile.Write(ref this._snapshotTracking, true);
+            if(!this._publicationTracking) Volatile.Write(ref this._publicationTracking, true);
         }
         finally {
             this._transactionGate.ExitWriteLock();
@@ -308,8 +308,8 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
 
     private void CompleteMutation() {
         // Never dirty a shared version counter on a storage instance that has not
-        // opted into snapshots. Call while still holding the mutation gate.
-        if(Volatile.Read(ref this._snapshotTracking)) Interlocked.Increment(ref this._publicationVersion);
+        // opted into snapshots or receipts. Call while still holding the mutation gate.
+        if(Volatile.Read(ref this._publicationTracking)) Interlocked.Increment(ref this._publicationVersion);
     }
 
     private MutationLease EnterMutation(CancellationToken cancellationToken) =>
