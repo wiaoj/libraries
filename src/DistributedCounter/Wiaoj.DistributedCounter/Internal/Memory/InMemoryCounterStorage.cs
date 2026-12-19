@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using Wiaoj.Preconditions;
 
 namespace Wiaoj.DistributedCounter.Internal.Memory;
@@ -199,7 +199,7 @@ internal sealed partial class InMemoryCounterStorage : ICounterBatchOutcomeStora
         return ValueTask.FromResult(new CounterTransferResult(new CounterTransferRejection(outcome.Key, reason)));
     }
 
-    private enum PlanRejection { Applied, Int64Overflow, CeilingExceeded, SourceMissing, FloorNotMet }
+    private enum PlanRejection { Int64Overflow, CeilingExceeded, SourceMissing, FloorNotMet, Applied }
 
     private readonly record struct PlanOutcome(CounterKey Key, PlanRejection Rejection) {
         public bool IsApplied => this.Rejection == PlanRejection.Applied;
@@ -208,7 +208,7 @@ internal sealed partial class InMemoryCounterStorage : ICounterBatchOutcomeStora
     // Only transfers set sourceMinimum. Their first entry is the debit and must already exist.
     private PlanOutcome ApplyBoundedPlan(CounterLimitUpdate[] plan,
         Memory<CounterValue> resultDestination, long? sourceMinimum, CancellationToken cancellationToken) {
-        if(plan.Length == 0) return default;
+        if(plan.Length == 0) return new(default, PlanRejection.Applied);
 
         CounterEntry[] next = new CounterEntry[plan.Length];
         Span<CounterValue> destination = resultDestination.Span;
@@ -240,7 +240,7 @@ internal sealed partial class InMemoryCounterStorage : ICounterBatchOutcomeStora
                 this._counters[plan[i].Key.Value] = next[i];
                 destination[i] = new(next[i].Value);
             }
-            return default;
+            return new(default, PlanRejection.Applied);
         }
         finally {
             this.CompleteMutation();

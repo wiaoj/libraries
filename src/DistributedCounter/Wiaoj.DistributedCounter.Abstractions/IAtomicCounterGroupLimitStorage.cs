@@ -53,9 +53,12 @@ public readonly record struct CounterGroupLimitResult : IUnion {
 
     /// <summary>Creates a known no-write rejection.</summary>
     /// <exception cref="ArgumentException">The rejecting key is not initialized.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The reason is unspecified or undefined.</exception>
     public CounterGroupLimitResult(CounterGroupLimitRejection rejection) {
         if(rejection.Key.IsEmpty)
             throw new ArgumentException("A rejection requires an initialized counter key.", nameof(rejection));
+        if(rejection.Reason is CounterGroupLimitRejectionReason.Unspecified || !Enum.IsDefined(rejection.Reason))
+            throw new ArgumentOutOfRangeException(nameof(rejection), "A rejection requires a known reason.");
         this._case = Case.Rejected;
         this._rejection = rejection;
     }
@@ -74,7 +77,7 @@ public readonly record struct CounterGroupLimitResult : IUnion {
 
     /// <summary>Extracts the applied case without boxing.</summary>
     public bool TryGetValue(out CounterGroupLimitApplied value) {
-        value = this._case == Case.Applied ? new() : default;
+        value = default;
         return this._case == Case.Applied;
     }
 
@@ -89,11 +92,13 @@ public readonly record struct CounterGroupLimitResult : IUnion {
 public readonly record struct CounterGroupLimitApplied;
 
 /// <summary>The first input key known to have prevented all writes in a group.</summary>
+/// <remarks>A rejection returned by an operation has an initialized key. The default result's
+/// <see cref="CounterGroupLimitRejectionReason.Unspecified"/> rejection has an empty key because no key was examined.</remarks>
 public readonly record struct CounterGroupLimitRejection(CounterKey Key, CounterGroupLimitRejectionReason Reason);
 
 /// <summary>Known pre-commit reasons for denying an atomic group.</summary>
 public enum CounterGroupLimitRejectionReason {
-    /// <summary>No cause is known; only the default result carries this value.</summary>
+    /// <summary>No cause is known; only the default result carries this value, and the rejection constructor rejects it.</summary>
     Unspecified,
     /// <summary>The resulting value could not be represented as a signed 64-bit integer.</summary>
     Int64Overflow,
