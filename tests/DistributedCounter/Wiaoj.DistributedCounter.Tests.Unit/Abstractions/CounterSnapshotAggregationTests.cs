@@ -159,9 +159,65 @@ public sealed class CounterSnapshotAggregationTests {
         }
     }
 
+    [Fact]
+    public async Task CallsTheCapabilityExactlyOnceAndNeverCallsALegacyRead() {
+        SnapshotReadProbe storage = new();
+        CounterAggregateSource[] input = [
+            new(storage, Available), new(storage, Reserved), new(storage, new CounterKey(" available ")),
+            new(storage, Missing)
+        ];
+
+        CounterAggregateSnapshotResult result = await CounterSnapshotAggregation.TryCaptureAsync(input, Ct);
+        Assert.Equal(new CounterAggregate(3, 3, -1, 4), Captured(result));
+        Assert.Equal(1, storage.SnapshotCalls);
+        Assert.Equal(0, storage.LegacyReadCalls);
+        Assert.Equal(new CounterKey[] { Available, Reserved, Missing }, storage.LastKeys);
+    }
+
     private static CounterAggregate Captured(CounterAggregateSnapshotResult result) {
         Assert.Equal(CounterAggregateSnapshotStatus.Captured, result.Status);
         return Assert.IsType<CounterAggregate>(result.Aggregate);
+    }
+
+    private sealed class SnapshotReadProbe : IConsistentCounterReadStorage {
+        public int SnapshotCalls { get; private set; }
+        public int LegacyReadCalls { get; private set; }
+        public CounterKey[] LastKeys { get; private set; } = [];
+
+        public ValueTask<CounterSnapshotStatus> TryReadSnapshotAsync(ReadOnlyMemory<CounterKey> keys,
+            Memory<CounterValue?> destination, CancellationToken cancellationToken) {
+            cancellationToken.ThrowIfCancellationRequested();
+            this.SnapshotCalls++;
+            this.LastKeys = keys.ToArray();
+            CounterValue?[] values = [new CounterValue(4), null, new CounterValue(-1)];
+            values.AsMemory().CopyTo(destination);
+            return ValueTask.FromResult(CounterSnapshotStatus.Captured);
+        }
+
+        private InvalidOperationException UnexpectedRead() {
+            this.LegacyReadCalls++;
+            return new InvalidOperationException("A consistent aggregate must not call a legacy read.");
+        }
+
+        public ValueTask<CounterValue> GetAsync(CounterKey key, CancellationToken cancellationToken) => throw this.UnexpectedRead();
+        public ValueTask<TimeSpan?> GetTtlAsync(CounterKey key, CancellationToken cancellationToken) => throw this.UnexpectedRead();
+        public ValueTask<IDictionary<CounterKey, CounterValue>> GetManyAsync(
+            IEnumerable<CounterKey> keys, CancellationToken cancellationToken) => throw this.UnexpectedRead();
+        public ValueTask GetManyAsync(ReadOnlyMemory<CounterKey> keys, Memory<CounterValue> destination,
+            CancellationToken cancellationToken) => throw this.UnexpectedRead();
+        public ValueTask<CounterValue> AtomicIncrementAsync(CounterKey key, long amount, CounterExpiry expiry,
+            CancellationToken cancellationToken) => throw new NotSupportedException();
+        public ValueTask<CounterLimitResult> TryIncrementAsync(CounterKey key, long amount, long limit, CounterExpiry expiry,
+            CancellationToken cancellationToken) => throw new NotSupportedException();
+        public ValueTask<CounterLimitResult> TryDecrementAsync(CounterKey key, long amount, long minLimit, CounterExpiry expiry,
+            CancellationToken cancellationToken) => throw new NotSupportedException();
+        public ValueTask<bool> TryCompareExchangeAsync(CounterKey key, CounterValue expectedValue, CounterValue newValue,
+            CounterExpiry expiry, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public ValueTask DeleteAsync(CounterKey key, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public ValueTask SetAsync(CounterKey key, CounterValue value, CounterExpiry expiry,
+            CancellationToken cancellationToken) => throw new NotSupportedException();
+        public ValueTask BatchIncrementAsync(ReadOnlyMemory<CounterUpdate> updates, Memory<long> resultDestination,
+            CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 
     private sealed class NoReadClock : TimeProvider {
