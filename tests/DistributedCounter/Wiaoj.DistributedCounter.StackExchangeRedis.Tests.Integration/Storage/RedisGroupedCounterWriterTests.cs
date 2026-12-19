@@ -8,12 +8,66 @@ namespace Wiaoj.DistributedCounter.StackExchangeRedis.Tests.Integration.Storage;
 
 [Collection(RedisTestCollection.Name)]
 public sealed class RedisGroupedCounterWriterTests(RedisTestFixture fixture) {
+
+    [Theory]
+    [InlineData("+1")]
+    [InlineData("01")]
+    [InlineData("-0")]
+    [InlineData(" 1")]
+    [InlineData("1 ")]
+    [InlineData("1\0")]
+    public void NoncanonicalReplyValuesAreNotAccepted(string reply) =>
+        Assert.False(RedisGroupedCounterWriter.TryParseCanonicalReplyValue(reply, out _));
+
+    [Fact]
+    public async Task ProductionScriptRejectsMalformedStateAndLateUnderflowWithoutChangingBytesOrExpiry() {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        IDatabase db = fixture.Connection.GetDatabase();
+        RedisGroupedCounterWriter writer = new(db, Guid.NewGuid().ToString("N"));
+        RedisKey key = writer.PackedKey;
+        async Task<long> ExpiryAsync() => (long)await db.ExecuteAsync("PEXPIRETIME", key.ToString()).WaitAsync(ct);
+        Task<RedisGroupedCounterWriter.Outcome> IncrementAsync(long left, long last, CounterExpiry expiry) =>
+            writer.IncrementAsync(new RedisGroupedCounterWriter.Entry[] {
+                new(writer, "left", left, expiry), new(writer, "last", last, expiry)
+            }, ct).AsTask();
+        try {
+            foreach(string bad in new[] { "g1:[]", "g1:{broken" }) {
+                Assert.True(await db.StringSetAsync(key, bad, TimeSpan.FromSeconds(30)).WaitAsync(ct));
+                long badExpiry = await ExpiryAsync();
+                Assert.True(badExpiry > 0);
+                Assert.Equal(RedisGroupedCounterWriter.Status.Rejected,
+                    (await IncrementAsync(1, 1, CounterExpiry.Infinite)).Status);
+                Assert.Equal((RedisValue)bad, await db.StringGetAsync(key).WaitAsync(ct));
+                Assert.Equal(badExpiry, await ExpiryAsync());
+            }
+            await db.KeyDeleteAsync(key).WaitAsync(ct);
+            RedisGroupedCounterWriter.Outcome seeded =
+                await IncrementAsync(-9_007_199_254_740_993, long.MinValue, CounterExpiry.FromSeconds(30));
+            Assert.Equal(RedisGroupedCounterWriter.Status.Committed, seeded.Status);
+            Assert.Equal(new long[] { -9_007_199_254_740_993, long.MinValue }, seeded.Values);
+            RedisValue initial = await db.StringGetAsync(key).WaitAsync(ct);
+            long seedExpiry = await ExpiryAsync();
+            RedisGroupedCounterWriter.Outcome rejected = await IncrementAsync(1, -1, CounterExpiry.FromSeconds(60));
+            Assert.Equal(RedisGroupedCounterWriter.Status.Rejected, rejected.Status);
+            Assert.Null(rejected.Values);
+            Assert.Equal(initial, await db.StringGetAsync(key).WaitAsync(ct));
+            Assert.Equal(seedExpiry, await ExpiryAsync());
+            RedisGroupedCounterWriter.Outcome next = await IncrementAsync(1, 1, CounterExpiry.Infinite);
+            Assert.Equal(RedisGroupedCounterWriter.Status.Committed, next.Status);
+            Assert.Equal(new long[] { -9_007_199_254_740_992, long.MinValue + 1 }, next.Values);
+            Assert.Equal(seedExpiry, await ExpiryAsync());
+        }
+        finally {
+            await db.KeyDeleteAsync(key);
+        }
+    }
+
     [Fact]
     public async Task MixedRoutesAndPreCancellationDoNotCreateEitherGroup() {
         CancellationToken ct = TestContext.Current.CancellationToken;
         IDatabase db = fixture.Connection.GetDatabase();
-        RedisKey aKey = $"grouped-v1:{Guid.NewGuid():N}", bKey = $"grouped-v1:{Guid.NewGuid():N}";
-        RedisGroupedCounterWriter a = new(db, aKey), b = new(db, bKey);
+        RedisGroupedCounterWriter a = new(db, Guid.NewGuid().ToString("N")), b = new(db, Guid.NewGuid().ToString("N"));
+        RedisKey aKey = a.PackedKey, bKey = b.PackedKey;
         try {
             RedisGroupedCounterWriter.Outcome mixed = await a.IncrementAsync(new RedisGroupedCounterWriter.Entry[] {
                 new(a, "left", 1, CounterExpiry.Infinite), new(b, "right", 1, CounterExpiry.Infinite)
@@ -38,7 +92,6 @@ public sealed class RedisGroupedCounterWriterTests(RedisTestFixture fixture) {
         limit.CancelAfter(TimeSpan.FromSeconds(30));
         CancellationToken ct = limit.Token;
         IDatabase observer = fixture.Connection.GetDatabase();
-        RedisKey key = $"grouped-v1:{Guid.NewGuid():N}";
         ConfigurationOptions options = ConfigurationOptions.Parse(fixture.ConnectionString);
         IPEndPoint endpoint = RedisCounterProcessWorker.LoopbackEndpoint(options);
         await using RedisTestRelay relay = new(endpoint);
@@ -48,7 +101,8 @@ public sealed class RedisGroupedCounterWriterTests(RedisTestFixture fixture) {
         options.AsyncTimeout = 7000;
         await using ConnectionMultiplexer sender = await ConnectionMultiplexer.ConnectAsync(options).WaitAsync(ct);
         IDatabase senderDb = sender.GetDatabase();
-        RedisGroupedCounterWriter writer = new(senderDb, key);
+        RedisGroupedCounterWriter writer = new(senderDb, Guid.NewGuid().ToString("N"));
+        RedisKey key = writer.PackedKey;
         try {
             await senderDb.PingAsync().WaitAsync(ct);
             relay.SuppressReplies();
@@ -66,10 +120,10 @@ public sealed class RedisGroupedCounterWriterTests(RedisTestFixture fixture) {
                 Assert.Null(unknown.Values);
             }
             finally {
-                relay.Restore();
+                relay.Partition();
             }
 
-            await senderDb.PingAsync().WaitAsync(ct);
+            // Observe using the unaffected direct connection, not the suppressed socket.
             string raw = (await observer.StringGetAsync(key).WaitAsync(ct)).ToString();
             Assert.StartsWith("g1:", raw);
             using JsonDocument group = JsonDocument.Parse(raw.AsMemory(3));

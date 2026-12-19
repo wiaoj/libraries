@@ -7,7 +7,9 @@ namespace Wiaoj.DistributedCounter.StackExchangeRedis.Internal;
 /// Private single-slot grouped counter lane. An explicit route owns one packed Redis key;
 /// it is not the per-key Redis provider and must never target that provider's keys.
 /// </summary>
-internal sealed class RedisGroupedCounterWriter(IDatabase database, RedisKey packedKey) {
+internal sealed class RedisGroupedCounterWriter(IDatabase database, string groupId) {
+    public RedisKey PackedKey { get; } = BuildPackedKey(groupId);
+
     public const int MaxMembers = 64;
     private const long MaxTtlMilliseconds = 2_592_000_000; // 30 days.
     private const int MaxMemberLength = 64;
@@ -20,12 +22,12 @@ internal sealed class RedisGroupedCounterWriter(IDatabase database, RedisKey pac
         if(cancellationToken.IsCancellationRequested) return new(Status.NotDispatched);
         if(entries.IsEmpty) return new(Status.Committed, []);
         RedisValue[]? args = BuildArguments(entries.Span);
-        if(args is null || packedKey.Equals(default(RedisKey)) || packedKey.Equals((RedisKey)"")) return new(Status.Rejected);
+        if(args is null) return new(Status.Rejected);
         if(cancellationToken.IsCancellationRequested) return new(Status.NotDispatched);
 
         try {
             // One submission only. Cancelling the wait cannot cancel an enqueued Redis command.
-            RedisResult result = await database.ScriptEvaluateAsync(Apply, [packedKey], args)
+            RedisResult result = await database.ScriptEvaluateAsync(Apply, [this.PackedKey], args)
                 .WaitAsync(cancellationToken).ConfigureAwait(false);
             string[]? reply = (string[]?)result;
             if(reply is null || reply.Length == 0) return new(Status.Unknown);
@@ -33,7 +35,7 @@ internal sealed class RedisGroupedCounterWriter(IDatabase database, RedisKey pac
             if(reply[0] != "ok" || reply.Length != entries.Length + 1) return new(Status.Unknown);
             long[] values = new long[entries.Length];
             for(int i = 0; i < values.Length; i++) {
-                if(!long.TryParse(reply[i + 1], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out values[i]))
+                if(!TryParseCanonicalReplyValue(reply[i + 1], out values[i]))
                     return new(Status.Unknown);
             }
             return new(Status.Committed, values);
@@ -42,6 +44,16 @@ internal sealed class RedisGroupedCounterWriter(IDatabase database, RedisKey pac
             // No retry or inference from current values; only a receipt/typed rejection settles this submission.
             return new(Status.Unknown);
         }
+    }
+
+    internal static bool TryParseCanonicalReplyValue(string value, out long parsed) =>
+        long.TryParse(value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out parsed)
+        && string.Equals(value, parsed.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+
+    private static RedisKey BuildPackedKey(string groupId) {
+        if(string.IsNullOrEmpty(groupId) || !IsSupportedMember(groupId))
+            throw new ArgumentException("Expected a bounded ASCII group ID.", nameof(groupId));
+        return (RedisKey)("wiaoj:dc:grouped:v1:" + groupId);
     }
 
     private RedisValue[]? BuildArguments(ReadOnlySpan<Entry> entries) {
@@ -142,7 +154,7 @@ internal sealed class RedisGroupedCounterWriter(IDatabase database, RedisKey pac
         local raw = redis.call('GET', KEYS[1])
         local state = {}
         if raw then
-            if raw:sub(1, 3) ~= 'g1:' then return {'invalid'} end
+            if raw:sub(1, 4) ~= 'g1:{' then return {'invalid'} end
             local decoded, value = pcall(cjson.decode, raw:sub(4))
             if not decoded or type(value) ~= 'table' then return {'invalid'} end
             state = value
