@@ -12,7 +12,7 @@ internal sealed class LeaseWorkload {
     private readonly EndpointPool<int> _pool;
     private readonly LoadBalancer<int> _selector;
 
-    public LeaseWorkload(int endpointCount, SelectionPolicy policy) {
+    public LeaseWorkload(int endpointCount, SelectionPolicy policy, EndpointPoolOptions? poolOptions = null) {
         ILoadBalancingPolicy<int> ranking = policy switch {
             SelectionPolicy.RoundRobin => new RoundRobinPolicy<int>(),
             SelectionPolicy.SmoothWeightedRoundRobin => new SmoothWeightedRoundRobinPolicy<int>(),
@@ -23,7 +23,7 @@ internal sealed class LeaseWorkload {
         for(int i = 0; i < definitions.Length; i++)
             definitions[i] = new(EndpointId.From($"worker-{i}"), i, weight: 1 + i % 5);
 
-        _pool = new(definitions);
+        _pool = poolOptions is null ? new(definitions) : new(definitions, poolOptions);
         _selector = new(_pool, ranking);
     }
 
