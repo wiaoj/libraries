@@ -154,6 +154,7 @@
     <Project Path="src/Resilience/Wiaoj.Resilience/Wiaoj.Resilience.csproj" Id="d22f366f-a6eb-45d7-aec7-665427c3c236" />
   </Folder>
   <Folder Name="/src/ServiceDiscovery/">
+    <Project Path="src/ServiceDiscovery/Wiaoj.ServiceDiscovery.Kubernetes/Wiaoj.ServiceDiscovery.Kubernetes.csproj" />
     <Project Path="src/ServiceDiscovery/Wiaoj.ServiceDiscovery/Wiaoj.ServiceDiscovery.csproj" />
   </Folder>
   <Folder Name="/src/Serialization/">
@@ -291,6 +292,7 @@
     <Project Path="tests/Security/Wiaoj.Security.Tests.Unit/Wiaoj.Security.Tests.Unit.csproj" Id="9514b855-ab9c-4310-9c23-6438d123b24d" />
   </Folder>
   <Folder Name="/tests/ServiceDiscovery/">
+    <Project Path="tests/ServiceDiscovery/Wiaoj.ServiceDiscovery.Kubernetes.Tests.Unit/Wiaoj.ServiceDiscovery.Kubernetes.Tests.Unit.csproj" />
     <Project Path="tests/ServiceDiscovery/Wiaoj.ServiceDiscovery.Tests.Unit/Wiaoj.ServiceDiscovery.Tests.Unit.csproj" />
   </Folder>
   <Folder Name="/tests/Serialization/">

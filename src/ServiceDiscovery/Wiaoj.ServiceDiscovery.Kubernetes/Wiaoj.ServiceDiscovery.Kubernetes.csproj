@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Scoped Kubernetes EndpointSlice discovery for Wiaoj.ServiceDiscovery.</Description>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Wiaoj.ServiceDiscovery/Wiaoj.ServiceDiscovery.csproj" />
+    <InternalsVisibleTo Include="Wiaoj.ServiceDiscovery.Kubernetes.Tests.Unit" />
+    <None Update="README.md" Pack="true" PackagePath="/" />
+  </ItemGroup>
+</Project>

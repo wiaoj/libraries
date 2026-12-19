@@ -1,0 +1,74 @@
+name: Service discovery Kubernetes API acceptance
+
+on:
+  pull_request:
+    branches: [main, feat/service-discovery-core]
+    paths:
+      - 'src/ServiceDiscovery/**'
+      - 'tests/ServiceDiscovery/**'
+      - '.github/workflows/service-discovery-kubernetes.yml'
+      - 'Directory.Build.props'
+      - 'Directory.Packages.props'
+      - 'global.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kind-acceptance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          global-json-file: global.json
+      - name: Install pinned kind and kubectl
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSLO https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64
+          echo 'aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d  kind-linux-amd64' | sha256sum --check
+          curl -fsSLO https://dl.k8s.io/release/v1.35.8/bin/linux/amd64/kubectl
+          curl -fsSLO https://dl.k8s.io/release/v1.35.8/bin/linux/amd64/kubectl.sha256
+          printf '%s  kubectl\n' "$(cat kubectl.sha256)" | sha256sum --check
+          install -m 0755 kind-linux-amd64 /usr/local/bin/kind
+          install -m 0755 kubectl /usr/local/bin/kubectl
+      - name: Create disposable loopback kind cluster and restricted identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          fixture="$(mktemp -d "$RUNNER_TEMP/discovery-kind.XXXXXXXX")"
+          printf 'WIAOJ_KIND_FIXTURE=%s\n' "$fixture" >> "$GITHUB_ENV"
+          cat > "$fixture/kind.yaml" <<'YAML'
+          kind: Cluster
+          apiVersion: kind.x-k8s.io/v1alpha4
+          networking:
+            apiServerAddress: "127.0.0.1"
+          YAML
+          kind create cluster --name service-discovery --kubeconfig "$fixture/kubeconfig" --config "$fixture/kind.yaml" \
+            --wait 120s --image kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0
+          kube=(kubectl --kubeconfig "$fixture/kubeconfig" --context kind-service-discovery)
+          "${kube[@]}" create namespace discovery
+          "${kube[@]}" apply -f src/ServiceDiscovery/Wiaoj.ServiceDiscovery.Kubernetes/examples/rbac.yaml
+          "${kube[@]}" -n discovery create token endpoint-slice-reader --duration=10m > "$fixture/token"
+          "${kube[@]}" config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' | base64 -d > "$fixture/ca.pem"
+          "${kube[@]}" config view --minify -o jsonpath='{.clusters[0].cluster.server}' > "$fixture/origin"
+          cp tests/ServiceDiscovery/Wiaoj.ServiceDiscovery.Kubernetes.Tests.Integration/slice.yaml "$fixture/"
+      - name: Verify actual Kubernetes LIST, watch and read-only RBAC outcomes
+        run: >-
+          dotnet test --project tests/ServiceDiscovery/Wiaoj.ServiceDiscovery.Kubernetes.Tests.Integration/Wiaoj.ServiceDiscovery.Kubernetes.Tests.Integration.csproj
+          -c Release --minimum-expected-tests 1
+      - name: Delete disposable cluster and temporary credentials
+        if: always()
+        shell: bash
+        run: |
+          if command -v kind >/dev/null; then kind delete cluster --name service-discovery; fi
+          if [[ "${WIAOJ_KIND_FIXTURE:-}" == "$RUNNER_TEMP"/discovery-kind.* ]]; then
+            rm -rf -- "$WIAOJ_KIND_FIXTURE"
+          fi
