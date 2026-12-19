@@ -90,6 +90,9 @@ public sealed class LeakyBucketQueueRateLimiter : IRateLimitAlgorithm {
         while(!cancellationToken.IsCancellationRequested) {
             if(!this._state.TryGetValue(key, out QueueState? queue)) {
                 MonotonicTimestamp now = this._timeProvider.GetMonotonicTimestamp();
+                if(cancellationToken.IsCancellationRequested) {
+                    break;
+                }
                 MonotonicTimestamp tat = now + increment;
                 if(!this._state.TryAdd(key, new QueueState(tat))) {
                     continue;
@@ -108,6 +111,9 @@ public sealed class LeakyBucketQueueRateLimiter : IRateLimitAlgorithm {
                 }
 
                 MonotonicTimestamp now = this._timeProvider.GetMonotonicTimestamp();
+                if(cancellationToken.IsCancellationRequested) {
+                    break;
+                }
                 MonotonicTimestamp start = now > queue.Tat ? now : queue.Tat;
                 MonotonicTimestamp end = start + increment;
                 TimeSpan backlog = end - now;
