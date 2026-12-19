@@ -4,6 +4,33 @@ namespace Wiaoj.RateLimiting.Tests.Unit;
 
 public sealed class OfflinePolicyComparisonTests {
     [Fact]
+    public async Task AsyncEvaluationOnlyReadsTheValidatedSnapshot() {
+        OfflinePolicyComparison.Row[] rows = [new(TimeSpan.Zero, 0, 1, true), new(TimeSpan.Zero, 1, 1, true)];
+        TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        List<int> observed = [];
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        Task<OfflinePolicyComparison.Summary> result = OfflinePolicyComparison.CompareAsync(rows, async (row, token) => {
+            observed.Add(row.Partition);
+            if(row.Partition == 0) {
+                entered.SetResult();
+                await release.Task.WaitAsync(token);
+            }
+            return RateLimitDecision.Allowed();
+        }, ct);
+        await entered.Task.WaitAsync(ct);
+        rows[1] = new(TimeSpan.Zero, OfflinePolicyComparison.PartitionCount, 0, false);
+        release.SetResult();
+
+        Assert.Equal(new OfflinePolicyComparison.Summary(2, 2, 0, 0, 0, 0), await result);
+        Assert.Equal([0, 1], observed);
+
+        var sample = OfflinePolicyComparison.SyntheticRows;
+        sample[0] = default;
+        Assert.Equal(3, OfflinePolicyComparison.SyntheticRows[0].Cost);
+    }
+
+    [Fact]
     public async Task StricterCandidateHasIndependentStateAndReplaysAcrossWindows() {
         var rows = OfflinePolicyComparison.SyntheticRows;
         var summary = await OfflinePolicyComparison.CompareFixedWindowAsync(rows, 3, TimeSpan.FromMinutes(1),

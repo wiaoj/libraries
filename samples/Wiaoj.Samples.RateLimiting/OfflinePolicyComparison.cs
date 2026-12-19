@@ -14,13 +14,15 @@ internal static class OfflinePolicyComparison {
     internal readonly record struct Summary(int Rows, int Comparable, int NewlyDenied, int NewlyAllowed,
         int Unavailable, int Suppressed);
 
-    internal static readonly Row[] SyntheticRows = [
+    private static readonly Row[] s_syntheticRows = [
         new(TimeSpan.Zero, 0, 3, true),
         new(TimeSpan.Zero, 0, 2, true),
         new(TimeSpan.Zero, 0, 1, false),
         new(TimeSpan.Zero, 1, 1, true),
         new(TimeSpan.FromMinutes(1), 0, 2, true)
     ];
+
+    internal static Row[] SyntheticRows => (Row[])s_syntheticRows.Clone();
 
     internal static async Task<Summary> CompareFixedWindowAsync(ReadOnlyMemory<Row> rows, int limit, TimeSpan window,
         CancellationToken cancellationToken = default) {
@@ -44,13 +46,17 @@ internal static class OfflinePolicyComparison {
         CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(evaluate);
         cancellationToken.ThrowIfCancellationRequested();
-        Validate(rows.Span);
+        if(rows.Length is 0 or > MaxRows)
+            throw new ArgumentException($"Supply 1 to {MaxRows} ordered observations.", nameof(rows));
+
+        // The caller owns its input; only this bounded copy may be read after evaluation awaits.
+        Row[] snapshot = rows.ToArray();
+        Validate(snapshot);
 
         int comparable = 0, newlyDenied = 0, newlyAllowed = 0, unavailable = 0, suppressed = 0;
         ulong unknown = 0;
-        for(int index = 0; index < rows.Length; index++) {
+        foreach(Row row in snapshot) {
             cancellationToken.ThrowIfCancellationRequested();
-            Row row = rows.Span[index];
             ulong partition = 1UL << row.Partition;
             if((unknown & partition) != 0) {
                 suppressed++;
@@ -72,13 +78,10 @@ internal static class OfflinePolicyComparison {
             if(!row.BaselineAllowed && candidate.IsAllowed) newlyAllowed++;
         }
 
-        return new(rows.Length, comparable, newlyDenied, newlyAllowed, unavailable, suppressed);
+        return new(snapshot.Length, comparable, newlyDenied, newlyAllowed, unavailable, suppressed);
     }
 
     private static void Validate(ReadOnlySpan<Row> rows) {
-        if(rows.Length is 0 or > MaxRows)
-            throw new ArgumentException($"Supply 1 to {MaxRows} ordered observations.", nameof(rows));
-
         TimeSpan last = TimeSpan.Zero;
         foreach(Row row in rows) {
             if((uint)row.Partition >= PartitionCount || row.Cost <= 0 || row.Offset < last || row.Offset > MaxOffset)
