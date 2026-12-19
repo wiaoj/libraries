@@ -46,16 +46,16 @@ internal sealed partial class RedisCounterStorage {
                 throw new ArgumentException("Expected a bounded ASCII operation ID.", nameof(operationId));
             long ttlMs = ToMilliseconds(initialExpiry.Value.GetValueOrDefault(), MaxBalanceTtlMs, nameof(initialExpiry));
             object[] command = [Apply, 1, this.PackedKey, "increment", this._retentionMs, this._capacity, operationId, amount, ttlMs];
-            return this.DispatchAsync(command, cancellationToken);
+            return this.DispatchAsync(ReceiptOperation.Increment, command, cancellationToken);
         }
 
         // Logical delete does not erase live receipts and must never be implemented as DEL of this key by callers.
         internal ValueTask<ReceiptOutcome> ResetAsync(CancellationToken cancellationToken = default) {
             object[] command = [Apply, 1, this.PackedKey, "reset", this._retentionMs, this._capacity];
-            return this.DispatchAsync(command, cancellationToken);
+            return this.DispatchAsync(ReceiptOperation.Reset, command, cancellationToken);
         }
 
-        private async ValueTask<ReceiptOutcome> DispatchAsync(object[] command, CancellationToken cancellationToken) {
+        private async ValueTask<ReceiptOutcome> DispatchAsync(ReceiptOperation operation, object[] command, CancellationToken cancellationToken) {
             if(cancellationToken.IsCancellationRequested) return new(ReceiptStatus.NotDispatched);
 
             Task<RedisResult>? dispatched = null;
@@ -65,7 +65,7 @@ internal sealed partial class RedisCounterStorage {
                 const CommandFlags flags = CommandFlags.DemandMaster | CommandFlags.NoRedirect;
                 dispatched = this._database.ExecuteAsync(ExecuteScript, command, flags);
                 RedisResult result = await dispatched.WaitAsync(cancellationToken).ConfigureAwait(false);
-                return Parse((string[]?)result);
+                return Parse(operation, (string[]?)result);
             }
             catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested) {
                 if(dispatched is not null) {
@@ -79,19 +79,20 @@ internal sealed partial class RedisCounterStorage {
             }
         }
 
-        internal static ReceiptOutcome Parse(string[]? reply) {
+        internal static ReceiptOutcome Parse(ReceiptOperation operation, string[]? reply) {
             if(reply is [string tag]) {
-                return tag switch {
-                    "mismatch" => new(ReceiptStatus.PayloadMismatch),
-                    "capacity" => new(ReceiptStatus.CapacityReached),
-                    "overflow" => new(ReceiptStatus.Overflow),
-                    "invalid" => new(ReceiptStatus.InvalidState),
-                    "policy" => new(ReceiptStatus.PolicyMismatch),
-                    "reset" => new(ReceiptStatus.Reset),
+                return (operation, tag) switch {
+                    (ReceiptOperation.Increment, "mismatch") => new(ReceiptStatus.PayloadMismatch),
+                    (ReceiptOperation.Increment, "capacity") => new(ReceiptStatus.CapacityReached),
+                    (ReceiptOperation.Increment, "overflow") => new(ReceiptStatus.Overflow),
+                    (ReceiptOperation.Reset, "reset") => new(ReceiptStatus.Reset),
+                    (ReceiptOperation.Increment or ReceiptOperation.Reset, "invalid") => new(ReceiptStatus.InvalidState),
+                    (ReceiptOperation.Increment or ReceiptOperation.Reset, "policy") => new(ReceiptStatus.PolicyMismatch),
                     _ => new(ReceiptStatus.Unknown)
                 };
             }
-            if(reply is [string disposition, string encoded] && disposition is "committed" or "replayed"
+            if(operation is ReceiptOperation.Increment
+                && reply is [string disposition, string encoded] && disposition is "committed" or "replayed"
                 && long.TryParse(encoded, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long value)
                 && string.Equals(encoded, value.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)) {
                 return new(disposition == "committed" ? ReceiptStatus.Committed : ReceiptStatus.Replayed,
@@ -227,6 +228,7 @@ internal sealed partial class RedisCounterStorage {
             """;
     }
 
+    internal enum ReceiptOperation { Increment, Reset }
     internal enum ReceiptStatus {
         Committed, Replayed, PayloadMismatch, CapacityReached, Overflow, InvalidState, PolicyMismatch, Reset, NotDispatched, Unknown
     }

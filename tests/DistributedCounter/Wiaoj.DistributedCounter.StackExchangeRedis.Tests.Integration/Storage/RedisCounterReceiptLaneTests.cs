@@ -6,6 +6,7 @@ using Testcontainers.Redis;
 using Wiaoj.DistributedCounter.StackExchangeRedis.Internal;
 using Wiaoj.DistributedCounter.StackExchangeRedis.Tests.Integration.Fixtures;
 using Lane = Wiaoj.DistributedCounter.StackExchangeRedis.Internal.RedisCounterStorage.ReceiptLane;
+using ReceiptOperation = Wiaoj.DistributedCounter.StackExchangeRedis.Internal.RedisCounterStorage.ReceiptOperation;
 using ReceiptOutcome = Wiaoj.DistributedCounter.StackExchangeRedis.Internal.RedisCounterStorage.ReceiptOutcome;
 using ReceiptStatus = Wiaoj.DistributedCounter.StackExchangeRedis.Internal.RedisCounterStorage.ReceiptStatus;
 
@@ -34,11 +35,33 @@ public sealed class RedisCounterReceiptLaneTests {
     }
 
     [Theory]
-    [InlineData("committed", "01")]
-    [InlineData("replayed", "9223372036854775808")]
-    [InlineData("reset", "0")]
-    public void MalformedReceiptReplyDoesNotClaimKnownCompletion(string status, string value) =>
-        Expect(Lane.Parse([status, value]), ReceiptStatus.Unknown);
+    [InlineData(false, "committed", "-9223372036854775808", (int)ReceiptStatus.Committed, long.MinValue)]
+    [InlineData(false, "replayed", "0", (int)ReceiptStatus.Replayed, 0L)]
+    [InlineData(true, "committed", "1", (int)ReceiptStatus.Unknown, null)]
+    [InlineData(true, "replayed", "0", (int)ReceiptStatus.Unknown, null)]
+    [InlineData(false, "committed", "01", (int)ReceiptStatus.Unknown, null)]
+    [InlineData(false, "replayed", "9223372036854775808", (int)ReceiptStatus.Unknown, null)]
+    [InlineData(true, "reset", "0", (int)ReceiptStatus.Unknown, null)]
+    public void ValueReplyMustMatchCapturedModeAndCanonicalValue(bool isReset, string status, string value,
+        int expected, long? number) =>
+        Expect(Lane.Parse(isReset ? ReceiptOperation.Reset : ReceiptOperation.Increment, [status, value]),
+            (ReceiptStatus)expected, number);
+
+    [Theory]
+    [InlineData(false, "mismatch", (int)ReceiptStatus.PayloadMismatch)]
+    [InlineData(false, "capacity", (int)ReceiptStatus.CapacityReached)]
+    [InlineData(false, "overflow", (int)ReceiptStatus.Overflow)]
+    [InlineData(false, "invalid", (int)ReceiptStatus.InvalidState)]
+    [InlineData(false, "policy", (int)ReceiptStatus.PolicyMismatch)]
+    [InlineData(false, "reset", (int)ReceiptStatus.Unknown)]
+    [InlineData(true, "reset", (int)ReceiptStatus.Reset)]
+    [InlineData(true, "invalid", (int)ReceiptStatus.InvalidState)]
+    [InlineData(true, "policy", (int)ReceiptStatus.PolicyMismatch)]
+    [InlineData(true, "mismatch", (int)ReceiptStatus.Unknown)]
+    [InlineData(true, "capacity", (int)ReceiptStatus.Unknown)]
+    [InlineData(true, "overflow", (int)ReceiptStatus.Unknown)]
+    public void StatusReplyMustBeReachableForCapturedMode(bool isReset, string status, int expected) =>
+        Expect(Lane.Parse(isReset ? ReceiptOperation.Reset : ReceiptOperation.Increment, [status]), (ReceiptStatus)expected);
 
     private static async Task VerifyIsolationAsync(RedisCounterStorage managed, IConnectionMultiplexer connection,
         IDatabase observer, CancellationToken ct) {
