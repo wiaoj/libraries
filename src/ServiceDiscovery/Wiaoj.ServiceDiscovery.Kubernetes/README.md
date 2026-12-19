@@ -122,9 +122,11 @@ map to the same reasons; arbitrary API messages are not recorded.
 
 `service_discovery.kubernetes.lists` counts accepted complete LIST observations,
 including relists. Its change over time shows whether LIST is still succeeding.
-`service_discovery.kubernetes.watch_attempts` counts attempts to open a watch;
-`list_duration` and `list_lease_remaining` under the same metric prefix are in
-seconds. The instruments aggregate across one process; they do not identify
-an individual scope. No credentials, URLs, cursor, namespace, or endpoint are
+`service_discovery.kubernetes.watch_attempts` counts attempts to open a watch.
+The corresponding `latest_list_at` (Unix time), `latest_list_duration`, and
+`latest_list_lease_remaining` gauges use seconds and describe the latest
+accepted LIST in the process. They are not histograms or per-scope state.
+Metrics use bounded, process-local counters and a latest sample. The provider
+does not invoke exporter callbacks or queue one event per observation. No credentials, URLs, cursor, namespace, or endpoint are
 attached as metric tags. Traffic behavior is unchanged: on loss the source
 withdraws membership regardless of the reason.
