@@ -82,6 +82,67 @@ public sealed class CircuitDispatchCancellationTests {
         }
     }
 
+    [Fact]
+    public async Task CancellationRemainsPrimaryIfUnusedProbeReleaseAndItsLoggerBothThrow() {
+        CancellationToken testToken = TestContext.Current.CancellationToken;
+        using CancellationTokenSource caller = CancellationTokenSource.CreateLinkedTokenSource(testToken);
+        ThrowingCleanupProbe probe = new();
+        ThrowingReleaseLogger logger = new();
+        ICircuitBreaker breaker = new CancelledAdmissionBreaker(caller, probe, logger);
+        int dispatches = 0;
+
+        OperationCanceledException cancelled = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            breaker.ExecuteAsync("cleanup-fault", _ => ValueTask.FromResult(++dispatches), caller.Token).AsTask());
+
+        Assert.Equal(caller.Token, cancelled.CancellationToken);
+        Assert.Equal(0, dispatches);
+        Assert.Equal(1, probe.ReleaseAttempts);
+        Assert.Equal(1, logger.LogAttempts);
+    }
+
+    private sealed class CancelledAdmissionBreaker(
+        CancellationTokenSource caller, IProbeReservation reservation, ILogger logger) : ICircuitBreaker, IRevertibleCircuitAdmission {
+        public ValueTask<CircuitProbeAdmission> AcquireForCompositionAsync(string key, CancellationToken cancellationToken) {
+            caller.Cancel();
+            return ValueTask.FromResult(new CircuitProbeAdmission(CircuitExecutionDecision.HalfOpenProbe(), reservation, logger));
+        }
+
+        public ValueTask<CircuitExecutionDecision> TryAcquireAsync(string key, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException("The test must acquire through the reversible path.");
+
+        public ValueTask<CircuitState> GetStateAsync(string key, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public ValueTask OnSuccessAsync(string key, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public ValueTask OnFailureAsync(string key, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+    }
+
+    private sealed class ThrowingCleanupProbe : IProbeReservation {
+        public int ReleaseAttempts { get; private set; }
+
+        public ValueTask ReleaseAsync() {
+            this.ReleaseAttempts++;
+            return ValueTask.FromException(new IOException("rollback unavailable"));
+        }
+    }
+
+    private sealed class ThrowingReleaseLogger : ILogger {
+        public int LogAttempts { get; private set; }
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) {
+            this.LogAttempts++;
+            throw new InvalidOperationException("log observer failed");
+        }
+    }
+
     private static ServiceProvider BuildHost(FakeTimeProvider clock, OnProbeLogger logger) {
         ServiceCollection services = new();
         services.AddSingleton<ILogger<ConsecutiveFailuresCircuitBreaker>>(logger);

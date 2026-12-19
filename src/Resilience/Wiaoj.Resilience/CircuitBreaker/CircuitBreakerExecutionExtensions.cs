@@ -357,8 +357,17 @@ public static class CircuitBreakerExecutionExtensions {
         CircuitProbeAdmission admission, string key, Activity? activity, CancellationToken cancellationToken) {
         // The delegate has not started. Return only this exact unused probe, even if the caller has cancelled.
         // A dispatched operation follows the existing completion path and never uses this rollback branch.
-        await admission.ReleaseUnusedAsync(key).ConfigureAwait(false);
-        ResilienceTracing.MarkCancelled(activity);
+        try {
+            await admission.ReleaseUnusedAsync(key).ConfigureAwait(false);
+        } catch(Exception error) when(error is not (OutOfMemoryException or AccessViolationException)) {
+            // Provider rollback diagnostics may call application logging. Neither can replace caller cancellation.
+        }
+
+        try {
+            ResilienceTracing.MarkCancelled(activity);
+        } catch(Exception error) when(error is not (OutOfMemoryException or AccessViolationException)) {
+            // Cancellation telemetry is best-effort.
+        }
         cancellationToken.ThrowIfCancellationRequested();
     }
 
