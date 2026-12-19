@@ -4,7 +4,11 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Wiaoj.Preconditions;
 
-namespace Wiaoj.LoadBalancing.HealthChecks;
+using Wiaoj.LoadBalancing.HealthChecks;
+
+#pragma warning disable IDE0130 // Namespace does not match folder structure
+namespace Wiaoj.LoadBalancing;
+#pragma warning restore IDE0130
 
 /// <summary>Explicit host-managed readiness for an existing load balancing pool.</summary>
 public static class EndpointReadinessBuilderExtensions {
