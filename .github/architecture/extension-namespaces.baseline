@@ -1,5 +1,4 @@
 # Existing extension-namespace violations. path	receiver	declared	expected
-BloomFilter/Wiaoj.BloomFilter.StackExchangeRedis/DependencyInjection/RedisBloomFilterBuilderExtensions.cs	IBloomFilterBuilder	Wiaoj.BloomFilter.StackExchangeRedis	Wiaoj.BloomFilter
 BloomFilter/Wiaoj.BloomFilter/Diagnostics/BloomFilterLoggerExtensions.cs	ILogger	Wiaoj.BloomFilter.Diagnostics	Microsoft.Extensions.Logging
 DistributedCounter/Wiaoj.DistributedCounter.StackExchangeRedis/Internal/RedisExtensions.cs	CounterKey	Wiaoj.DistributedCounter.StackExchangeRedis.Internal	Wiaoj.DistributedCounter
 DistributedCounter/Wiaoj.DistributedCounter.StackExchangeRedis/RedisDistributedCounterBuilderExtensions.cs	CounterConfiguration	Wiaoj.DistributedCounter.StackExchangeRedis	Wiaoj.DistributedCounter
