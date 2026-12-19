@@ -4,7 +4,7 @@ using StackExchange.Redis;
 using System.Text;
 using Wiaoj.BloomFilter.Engine;
 using Wiaoj.BloomFilter.StackExchangeRedis.Engine;
-using Wiaoj.BloomFilter.StackExchangeRedis.Options;
+using Wiaoj.BloomFilter.StackExchangeRedis;
 
 namespace Wiaoj.BloomFilter.StackExchangeRedis.Tests.Unit.Engine;
 

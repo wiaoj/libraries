@@ -28,7 +28,7 @@ public static class RedisBloomFilterBuilderExtensions {
     /// <param name="builder">The Bloom Filter builder.</param>
     /// <param name="multiplexer">The connection multiplexer instance.</param>
     /// <returns>The builder instance for fluent chaining.</returns>
-    public static IBloomFilterBuilder UseRedis(
+    public static IBloomFilterBuilder UseRedisConnection(
         this IBloomFilterBuilder builder,
         IConnectionMultiplexer multiplexer) {
         Preca.ThrowIfNull(builder);
@@ -44,7 +44,7 @@ public static class RedisBloomFilterBuilderExtensions {
     /// <param name="builder">The Bloom Filter builder.</param>
     /// <param name="connectionString">The Redis connection string.</param>
     /// <returns>The builder instance for fluent chaining.</returns>
-    public static IBloomFilterBuilder UseRedis(
+    public static IBloomFilterBuilder UseRedisConnection(
         this IBloomFilterBuilder builder,
         string connectionString) {
         Preca.ThrowIfNull(builder);
@@ -60,7 +60,7 @@ public static class RedisBloomFilterBuilderExtensions {
     /// <param name="builder">The Bloom Filter builder.</param>
     /// <param name="options">The Redis configuration options.</param>
     /// <returns>The builder instance for fluent chaining.</returns>
-    public static IBloomFilterBuilder UseRedis(
+    public static IBloomFilterBuilder UseRedisConnection(
         this IBloomFilterBuilder builder,
         ConfigurationOptions options) {
         Preca.ThrowIfNull(builder);
@@ -128,7 +128,7 @@ public static class RedisBloomFilterBuilderExtensions {
         Preca.ThrowIfNullOrWhiteSpace(connectionString);
         Preca.ThrowIfNull(configure);
 
-        builder.UseRedis(connectionString);
+        builder.UseRedisConnection(connectionString);
         return builder.UseRedisStorage(configure);
     }
 
@@ -159,7 +159,7 @@ public static class RedisBloomFilterBuilderExtensions {
         Preca.ThrowIfNull(multiplexer);
         Preca.ThrowIfNull(configure);
 
-        builder.UseRedis(multiplexer);
+        builder.UseRedisConnection(multiplexer);
         return builder.UseRedisStorage(configure);
     }
 

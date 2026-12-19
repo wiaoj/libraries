@@ -5,7 +5,7 @@ using StackExchange.Redis;
 using System.IO.Compression;
 using System.Text;
 using Wiaoj.BloomFilter.Engine;
-using Wiaoj.BloomFilter.StackExchangeRedis.Options;
+using Wiaoj.BloomFilter.StackExchangeRedis;
 using Wiaoj.BloomFilter.StackExchangeRedis.Storage;
 
 namespace Wiaoj.BloomFilter.StackExchangeRedis.Tests.Unit.Storage;
