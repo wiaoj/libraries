@@ -176,6 +176,27 @@ The opt-in `CounterAggregateComparisonBenchmarks` compares batched reads and agg
 1, 16 and 128 names against the InMemory provider. The benchmark smoke build does
 not by itself report measured latency or allocations.
 
+### Opt in to a consistent aggregate
+
+Use this option only when the physical keys are already resolved. Describe every
+key with its authoritative storage instance:
+
+```csharp
+CounterAggregateSource[] keys = [new(storage, availableKey), new(storage, reservedKey)];
+CounterAggregateSnapshotResult snapshot = await CounterSnapshotAggregation.TryCaptureAsync(keys, cancellationToken);
+```
+
+Every entry must use the identical storage instance. At most 64 inputs are
+accepted before ordinal deduplication; mixed or invalid entries are not read.
+The provider still owns physical route and slot validation. It receives exactly
+one explicit snapshot invocation. Only `Captured` contains statistics;
+`Unsupported` means the storage has no snapshot capability, and `Contended`
+means it did not obtain a coherent view. Neither falls back to a normal batch.
+Empty input is captured as zero without a provider, missing or expired values
+count as zero, and the exact final sum is checked against Int64. Pending
+buffered changes are not flushed. This does not register a Redis snapshot
+capability or change ordinary service aggregation.
+
 ---
 
 ## License
