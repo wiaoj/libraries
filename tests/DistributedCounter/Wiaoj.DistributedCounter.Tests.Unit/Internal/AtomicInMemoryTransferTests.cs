@@ -15,39 +15,39 @@ public sealed class AtomicInMemoryTransferTests {
         CounterValue[] output = [111, 222];
         CounterTransfer move = new(Source, Target, 3, 2, 9, CounterExpiry.FromMinutes(8));
         var missing = await storage.TryTransferAsync(move, output, Ct);
-        Rejected(missing, Source, CounterGroupLimitRejectionReason.SourceMissing);
+        Rejected(missing, Source, CounterTransferRejectionReason.SourceMissing);
         Assert.Equal(new CounterValue[] { 111, 222 }, output);
         Assert.Equal(0L, (await storage.GetAsync(Target, Ct)).Value);
 
         await storage.SetAsync(Source, 5, CounterExpiry.FromMinutes(2), Ct);
         await storage.SetAsync(Target, 6, CounterExpiry.FromMinutes(3), Ct);
         clock.Advance(TimeSpan.FromMinutes(1));
-        Assert.True((await storage.TryTransferAsync(move, output, Ct)).IsAllowed);
+        Assert.True((await storage.TryTransferAsync(move, output, Ct)).IsCommitted);
         Assert.Equal(new CounterValue[] { 2, 9 }, output);
         Assert.Equal(TimeSpan.FromMinutes(1), await storage.GetTtlAsync(Source, Ct));
         Assert.Equal(TimeSpan.FromMinutes(2), await storage.GetTtlAsync(Target, Ct));
 
         clock.Advance(TimeSpan.FromMinutes(1));
-        Rejected(await storage.TryTransferAsync(move, output, Ct), Source, CounterGroupLimitRejectionReason.SourceMissing);
+        Rejected(await storage.TryTransferAsync(move, output, Ct), Source, CounterTransferRejectionReason.SourceMissing);
         Assert.Equal(new CounterValue[] { 2, 9 }, output);
         Assert.Equal(9L, (await storage.GetAsync(Target, Ct)).Value);
         Assert.Equal(TimeSpan.FromMinutes(1), await storage.GetTtlAsync(Target, Ct));
     }
 
     [Theory]
-    [InlineData(2L, 8L, 3L, long.MaxValue, CounterGroupLimitRejectionReason.FloorNotMet)]
-    [InlineData(7L, 8L, 3L, 10L, CounterGroupLimitRejectionReason.CeilingExceeded)]
-    [InlineData(7L, long.MaxValue, 1L, long.MaxValue, CounterGroupLimitRejectionReason.Int64Overflow)]
-    [InlineData(long.MinValue, 8L, 1L, long.MaxValue, CounterGroupLimitRejectionReason.Int64Overflow)]
+    [InlineData(2L, 8L, 3L, long.MaxValue, CounterTransferRejectionReason.FloorNotMet)]
+    [InlineData(7L, 8L, 3L, 10L, CounterTransferRejectionReason.CeilingExceeded)]
+    [InlineData(7L, long.MaxValue, 1L, long.MaxValue, CounterTransferRejectionReason.Int64Overflow)]
+    [InlineData(long.MinValue, 8L, 1L, long.MaxValue, CounterTransferRejectionReason.Int64Overflow)]
     public async Task RejectionChangesNeitherBalanceAbsoluteDeadlineNorOutput(long source, long destination,
-        long amount, long ceiling, CounterGroupLimitRejectionReason reason) {
+        long amount, long ceiling, CounterTransferRejectionReason reason) {
         using var storage = new InMemoryCounterStorage(new FakeTimeProvider());
         await storage.SetAsync(Source, source, CounterExpiry.FromMinutes(2), Ct);
         await storage.SetAsync(Target, destination, CounterExpiry.FromMinutes(3), Ct);
         var before = new CounterValue[] { 12, 34 };
         CounterValue[] output = [.. before];
         CounterTransfer transfer = new(Source, Target, amount, 0, ceiling, CounterExpiry.Infinite);
-        CounterKey failing = reason == CounterGroupLimitRejectionReason.FloorNotMet || source == long.MinValue
+        CounterKey failing = reason == CounterTransferRejectionReason.FloorNotMet || source == long.MinValue
             ? Source : Target;
 
         Rejected(await storage.TryTransferAsync(transfer, output, Ct), failing, reason);
@@ -75,7 +75,7 @@ public sealed class AtomicInMemoryTransferTests {
         Assert.Equal(new CounterValue[] { 123, 456 }, output);
         Assert.Equal(2L, (await storage.GetAsync(Source, Ct)).Value);
 
-        Assert.True((await storage.TryTransferAsync(move, output, Ct)).IsAllowed);
+        Assert.True((await storage.TryTransferAsync(move, output, Ct)).IsCommitted);
         Assert.Equal(new CounterValue[] { 1, 1 }, output);
         Assert.Null(await storage.GetTtlAsync(Source, Ct));
         Assert.Equal(TimeSpan.FromMinutes(3), await storage.GetTtlAsync(Target, Ct));
@@ -100,15 +100,15 @@ public sealed class AtomicInMemoryTransferTests {
                     await Task.Yield();
                     var move = new CounterTransfer(from, to, 1, 0, Units * 2, CounterExpiry.Infinite);
                     var outcome = await storage.TryTransferAsync(move, results, Ct);
-                    if(outcome.IsAllowed) {
+                    if(outcome.IsCommitted) {
                         admitted++;
                         Assert.InRange(results[0].Value, 0L, Units * 2);
                         Assert.InRange(results[1].Value, 0L, Units * 2);
                         Assert.Equal(Units * 2, results[0].Value + results[1].Value);
                     }
-                    else Rejected(outcome, from, CounterGroupLimitRejectionReason.FloorNotMet);
+                    else Rejected(outcome, from, CounterTransferRejectionReason.FloorNotMet);
                     if(i == 0) {
-                        Assert.True(outcome.IsAllowed);
+                        Assert.True(outcome.IsCommitted);
                         if(Interlocked.Increment(ref firstTransfers) == 2) firstPairAdmitted.TrySetResult();
                         await firstPairAdmitted.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
                     }
@@ -145,7 +145,7 @@ public sealed class AtomicInMemoryTransferTests {
         CounterTransfer transfer = new(Source, Target, 4, 0, null, CounterExpiry.Infinite);
 
         clock.PauseNextSample();
-        Task<CounterGroupLimitResult> pending = Task.Run(
+        Task<CounterTransferResult> pending = Task.Run(
             async () => await storage.TryTransferAsync(transfer, output, Ct), Ct);
         try {
             await clock.Sampled.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
@@ -155,7 +155,7 @@ public sealed class AtomicInMemoryTransferTests {
             clock.Resume.TrySetResult();
         }
 
-        Assert.True((await pending).IsAllowed);
+        Assert.True((await pending).IsCommitted);
         Assert.Equal(new CounterValue[] { 6, 4 }, output);
         Assert.Equal(0L, (await storage.GetAsync(Source, Ct)).Value);
         Assert.Equal(4L, (await storage.GetAsync(Target, Ct)).Value);
@@ -168,7 +168,7 @@ public sealed class AtomicInMemoryTransferTests {
         await storage.SetAsync(Target, 4, CounterExpiry.Infinite, Ct);
         CounterValue staleSource = await storage.GetAsync(Source, Ct);
         CounterTransfer move = new(Source, Target, 2, 0, null, CounterExpiry.Infinite);
-        Assert.True((await storage.TryTransferAsync(move, new CounterValue[2], Ct)).IsAllowed);
+        Assert.True((await storage.TryTransferAsync(move, new CounterValue[2], Ct)).IsCommitted);
         CounterValue freshTarget = await storage.GetAsync(Target, Ct);
         Assert.Equal(12L, staleSource.Value + freshTarget.Value);
 
@@ -177,10 +177,10 @@ public sealed class AtomicInMemoryTransferTests {
         Assert.Equal(new CounterValue[] { 4, 6 }, pair);
     }
 
-    private static void Rejected(CounterGroupLimitResult result, CounterKey key,
-        CounterGroupLimitRejectionReason reason) {
-        Assert.False(result.IsAllowed);
-        Assert.Equal(new CounterGroupLimitRejection(key, reason), result.Rejection);
+    private static void Rejected(CounterTransferResult result, CounterKey key,
+        CounterTransferRejectionReason reason) {
+        Assert.False(result.IsCommitted);
+        Assert.Equal(new CounterTransferRejection(key, reason), result.Rejection);
     }
 
     private sealed class PausableClock : TimeProvider {

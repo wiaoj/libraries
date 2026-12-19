@@ -116,7 +116,7 @@ public sealed class CounterSnapshotAggregationTests {
             for(int i = 0; i < 15; i++) {
                 await Task.Yield();
                 var moved = await storage.TryTransferAsync(new(from, to, 1, 0, Units * 2, CounterExpiry.Infinite), output, Ct);
-                Assert.True(moved.IsAllowed);
+                Assert.True(moved.IsCommitted);
                 if(i == 0) {
                     if(Interlocked.Increment(ref firsts) == 2) firstPair.TrySetResult();
                     await firstObservation.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);

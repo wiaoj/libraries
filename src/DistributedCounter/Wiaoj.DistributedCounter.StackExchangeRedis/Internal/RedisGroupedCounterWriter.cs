@@ -18,13 +18,14 @@ internal sealed class RedisGroupedCounterWriter(IDatabase database, string group
     private const int MaxMemberLength = 64;
 
     public enum Status { Committed, Rejected, NotDispatched, Unknown }
+    internal enum GroupRejectionReason { Int64Overflow, CeilingExceeded, SourceMissing, FloorNotMet }
     public readonly record struct Entry(RedisGroupedCounterWriter Route, CounterKey Member, long Delta, CounterExpiry InitialExpiry) {
         public long? Ceiling { get; init; }
         // A transfer debit must be live and satisfy this inclusive resulting floor.
         internal long? TransferSourceMinimum { get; init; }
     }
     // InputIndex is zero-based and corresponds to the captured request, even on contention.
-    public readonly record struct BoundRejection(int InputIndex, CounterGroupLimitRejectionReason Reason);
+    public readonly record struct BoundRejection(int InputIndex, GroupRejectionReason Reason);
     public readonly record struct Outcome(Status Status, IReadOnlyList<long>? Values = null) {
         public BoundRejection? Rejection { get; init; }
     }
@@ -152,14 +153,14 @@ internal sealed class RedisGroupedCounterWriter(IDatabase database, string group
                 return new(Status.Unknown);
             int index = ordinal - 1;
             int offset = index * ArgumentStride;
-            CounterGroupLimitRejectionReason? reason = reply[0] switch {
+            GroupRejectionReason? reason = reply[0] switch {
                 "ceiling" when !submittedArguments[offset + CeilingArgumentOffset].IsNullOrEmpty
-                    => CounterGroupLimitRejectionReason.CeilingExceeded,
-                "overflow" => CounterGroupLimitRejectionReason.Int64Overflow,
+                    => GroupRejectionReason.CeilingExceeded,
+                "overflow" => GroupRejectionReason.Int64Overflow,
                 "source" when !submittedArguments[offset + TransferMinimumArgumentOffset].IsNullOrEmpty
-                    => CounterGroupLimitRejectionReason.SourceMissing,
+                    => GroupRejectionReason.SourceMissing,
                 "floor" when !submittedArguments[offset + TransferMinimumArgumentOffset].IsNullOrEmpty
-                    => CounterGroupLimitRejectionReason.FloorNotMet,
+                    => GroupRejectionReason.FloorNotMet,
                 _ => null
             };
             if(reason is not { } known) return new(Status.Unknown);
