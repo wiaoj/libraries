@@ -82,7 +82,7 @@ public static partial class LoadBalancingBuilderExtensions {
         Action<LoadBalancingRegistrationOptions<TEndpoint>>? configure) {
         Preca.ThrowIfNull(builder);
         IServiceCollection services = builder.Services;
-        if(IsAlreadyRegistered())
+        if(IsPoolRegistered<TEndpoint>(services, serviceKey))
             return builder;
 
         var createSnapshot = prepareDefinitions();
@@ -92,24 +92,31 @@ public static partial class LoadBalancingBuilderExtensions {
             var registration = new LoadBalancingRegistrationOptions<TEndpoint>();
             configure(registration);
             // Application code may have registered the same contract while configuring it.
-            if(IsAlreadyRegistered())
+            if(IsPoolRegistered<TEndpoint>(services, serviceKey))
                 return builder;
             poolOptions = registration.Pool;
             selectorOptions = registration.Selector;
         }
-        AddRegistration<IEndpointPool<TEndpoint>>(services, serviceKey, typeof(TEndpoint),
-            Singleton<EndpointPool<TEndpoint>>(serviceKey, provider => new(createSnapshot(provider), poolOptions,
-                LoadBalancingInstrumentation.Logger(provider.GetService<ILoggerFactory>()))),
-            Singleton<IEndpointPool<TEndpoint>>(serviceKey, provider => GetRequired<EndpointPool<TEndpoint>>(provider, serviceKey)),
-            Singleton<ILoadBalancerDiagnostics<TEndpoint>>(serviceKey, provider => new LoadBalancer<TEndpoint>(
-                GetRequired<EndpointPool<TEndpoint>>(provider, serviceKey), createPolicy(provider),
-                selectorOptions)),
-            Singleton<ILoadBalancer<TEndpoint>>(serviceKey,
-                provider => GetRequired<ILoadBalancerDiagnostics<TEndpoint>>(provider, serviceKey)));
+        PublishPool<TEndpoint>(services, serviceKey,
+            provider => new(createSnapshot(provider), poolOptions,
+                LoadBalancingInstrumentation.Logger(provider.GetService<ILoggerFactory>())),
+            (provider, pool) => new LoadBalancer<TEndpoint>(pool, createPolicy(provider), selectorOptions));
         return builder;
+    }
 
-        bool IsAlreadyRegistered() => HasCompleteRegistration<IEndpointPool<TEndpoint>>(services, serviceKey,
+    private static bool IsPoolRegistered<TEndpoint>(IServiceCollection services, object? serviceKey) =>
+        HasCompleteRegistration<IEndpointPool<TEndpoint>>(services, serviceKey,
             typeof(TEndpoint), typeof(EndpointPool<TEndpoint>), typeof(ILoadBalancer<TEndpoint>),
             typeof(ILoadBalancerDiagnostics<TEndpoint>));
-    }
+
+    private static void PublishPool<TEndpoint>(
+        IServiceCollection services, object? serviceKey,
+        Func<IServiceProvider, EndpointPool<TEndpoint>> createPool,
+        Func<IServiceProvider, EndpointPool<TEndpoint>, ILoadBalancerDiagnostics<TEndpoint>> createSelector) =>
+        AddRegistration<IEndpointPool<TEndpoint>>(services, serviceKey, typeof(TEndpoint),
+            Singleton(serviceKey, createPool),
+            Singleton<IEndpointPool<TEndpoint>>(serviceKey, provider => GetRequired<EndpointPool<TEndpoint>>(provider, serviceKey)),
+            Singleton(serviceKey, provider => createSelector(provider, GetRequired<EndpointPool<TEndpoint>>(provider, serviceKey))),
+            Singleton<ILoadBalancer<TEndpoint>>(serviceKey,
+                provider => GetRequired<ILoadBalancerDiagnostics<TEndpoint>>(provider, serviceKey)));
 }
