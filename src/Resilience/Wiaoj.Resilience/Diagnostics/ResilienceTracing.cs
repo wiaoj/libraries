@@ -44,11 +44,7 @@ internal static class ResilienceTracing {
     /// Starts a circuit breaker execution activity. Returns <see langword="null"/> when no listener is subscribed,
     /// in which case every operation below is a no-op.
     /// </summary>
-    public static Activity? StartExecution(string key) {
-        Activity? activity = Source.StartActivity(ExecuteActivityName, ActivityKind.Internal);
-        activity?.SetTag(Tags.Key, key);
-        return activity;
-    }
+    public static Activity? StartExecution() => Source.StartActivity(ExecuteActivityName, ActivityKind.Internal);
 
     /// <summary>Starts a timeout execution activity carrying the configured deadline.</summary>
     public static Activity? StartTimeout(string key, TimeSpan timeout) {

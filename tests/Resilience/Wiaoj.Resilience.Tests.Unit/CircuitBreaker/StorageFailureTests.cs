@@ -234,12 +234,13 @@ public sealed class StorageFailureTests {
         [Fact]
         public async Task A_Failed_Recording_Should_Be_An_Event_On_A_Span_That_Still_Reports_Success() {
             string key = $"provider-{Guid.NewGuid():N}";
+            using Activity parent = new Activity("test-parent").SetIdFormat(ActivityIdFormat.W3C).Start();
             List<Activity> spans = [];
             using ActivityListener listener = new() {
                 ShouldListenTo = source => source.Name == "Wiaoj.Resilience",
                 Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
                 ActivityStopped = activity => {
-                    if(activity.GetTagItem("resilience.key") as string == key) {
+                    if(activity.TraceId == parent.TraceId && activity.ParentSpanId == parent.SpanId) {
                         lock(spans) { spans.Add(activity); }
                     }
                 }

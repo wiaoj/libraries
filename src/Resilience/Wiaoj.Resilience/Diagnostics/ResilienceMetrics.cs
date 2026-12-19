@@ -1,5 +1,4 @@
-﻿using System.Collections.Concurrent;
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Reflection;
 
@@ -17,8 +16,6 @@ internal static class ResilienceMetrics {
         ?? "1.0.0";
 
     public static readonly Meter Meter = new(MeterName, MeterVersion);
-
-    private static readonly ConcurrentDictionary<string, int> CircuitStates = new(StringComparer.Ordinal);
 
     private static readonly Counter<long> DecisionCounter = Meter.CreateCounter<long>(
         name: "circuit_breaker.decisions",
@@ -40,28 +37,13 @@ internal static class ResilienceMetrics {
         unit: "{failure}",
         description: "Total number of failed operations recorded.");
 
-    private static readonly ObservableGauge<int> StateGauge = Meter.CreateObservableGauge(
-        name: "circuit_breaker.state",
-        observeValues: () => {
-            List<Measurement<int>> measurements = new(CircuitStates.Count);
-            foreach(var kvp in CircuitStates) {
-                measurements.Add(new Measurement<int>(kvp.Value, new KeyValuePair<string, object?>("resilience.key", kvp.Key)));
-            }
-            return measurements;
-        },
-        unit: "{state}",
-        description: "Current operational state of the circuit (0=Closed, 1=Open, 2=HalfOpen).");
-
-    public static void RecordDecision(string strategy, string key, CircuitState state, bool isAllowed) {
-        CircuitStates[key] = (int)state;
-
+    public static void RecordDecision(string strategy, CircuitState state, bool isAllowed) {
         if(!DecisionCounter.Enabled) {
             return;
         }
 
         TagList tags = new() {
             { "resilience.strategy", strategy },
-            { "resilience.key", key },
             { "resilience.circuit_state", state.ToString() },
             { "resilience.decision", isAllowed ? "allowed" : "denied" }
         };
@@ -69,48 +51,39 @@ internal static class ResilienceMetrics {
         DecisionCounter.Add(1, tags);
     }
 
-    public static void RecordTrip(string strategy, string key, string reason) {
-        CircuitStates[key] = (int)CircuitState.Open;
-
+    public static void RecordTrip(string strategy, string reason) {
         if(!TripsCounter.Enabled) {
             return;
         }
 
         TagList tags = new() {
             { "resilience.strategy", strategy },
-            { "resilience.key", key },
             { "resilience.trip_reason", reason }
         };
 
         TripsCounter.Add(1, tags);
     }
 
-    public static void RecordSuccess(string strategy, string key, bool wasRecovered) {
-        if(wasRecovered) {
-            CircuitStates[key] = (int)CircuitState.Closed;
-        }
-
+    public static void RecordSuccess(string strategy, bool wasRecovered) {
         if(!SuccessCounter.Enabled) {
             return;
         }
 
         TagList tags = new() {
             { "resilience.strategy", strategy },
-            { "resilience.key", key },
             { "resilience.recovered", wasRecovered }
         };
 
         SuccessCounter.Add(1, tags);
     }
 
-    public static void RecordFailure(string strategy, string key) {
+    public static void RecordFailure(string strategy) {
         if(!FailureCounter.Enabled) {
             return;
         }
 
         TagList tags = new() {
-            { "resilience.strategy", strategy },
-            { "resilience.key", key }
+            { "resilience.strategy", strategy }
         };
 
         FailureCounter.Add(1, tags);
