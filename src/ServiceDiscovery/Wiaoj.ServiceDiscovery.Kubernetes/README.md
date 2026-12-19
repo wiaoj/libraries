@@ -110,3 +110,22 @@ Protocol references: [Kubernetes API concepts](https://kubernetes.io/docs/refere
 The dedicated `service-discovery-kubernetes.yml` workflow uses a disposable
 loopback kind cluster, scoped token and trusted test CA. It does not contact an
 existing cluster or deploy anything from this adapter.
+
+## Diagnostics
+
+Subscribe to the `Wiaoj.ServiceDiscovery.Kubernetes` meter. The
+`service_discovery.kubernetes.withdrawals` counter has one bounded `reason`
+attribute: `unauthenticated`, `forbidden`, `cursor_expired`, `throttled`,
+`timeout`, `identity`, `invalid_observation`, `transport`, `api_rejected`, or
+`stream_ended`. Cancellation requested by the subscriber does not count as
+an observation loss. Kubernetes HTTP statuses and supported watch status codes
+map to the same reasons; arbitrary API messages are not recorded.
+
+`service_discovery.kubernetes.lists` counts accepted complete LIST observations,
+including relists. Its change over time shows whether LIST is still succeeding.
+`service_discovery.kubernetes.watch_attempts` counts attempts to open a watch;
+`list_duration` and `list_lease_remaining` under the same metric prefix are in
+seconds. The instruments aggregate across one process; they do not identify
+an individual scope. No credentials, URLs, cursor, namespace, or endpoint are
+attached as metric tags. Traffic behavior is unchanged: on loss the source
+withdraws membership regardless of the reason.
