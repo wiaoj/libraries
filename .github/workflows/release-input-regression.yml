@@ -3,9 +3,11 @@ name: Release input regression
 on:
   pull_request:
     paths:
+      - '.github/architecture/**'
       - '.github/release/**'
       - '.github/workflows/publish.yml'
       - '.github/workflows/release-input-regression.yml'
+      - 'src/**/*.cs'
       - 'src/**/*.csproj'
       - 'src/**/*Builder.cs'
       - 'src/**/*Builder.*.cs'
@@ -41,3 +43,7 @@ jobs:
           python3 .github/release/verify_builder_inventory.py
           python3 .github/release/test_builder_inventory.py
           bash -n .github/release/record.sh
+      - name: Check extension-method namespaces
+        run: |
+          python3 .github/architecture/test_extension_namespaces.py
+          python3 .github/architecture/check_extension_namespaces.py
