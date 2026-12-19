@@ -1,6 +1,6 @@
-using Microsoft.Extensions.Logging;
-
-namespace Wiaoj.Polling.Internal;
+#pragma warning disable IDE0130 // Namespace does not match folder structure
+namespace Microsoft.Extensions.Logging;
+#pragma warning restore IDE0130
 
 internal static partial class PollingLog {
     [LoggerMessage(EventId = 1000, Level = LogLevel.Information,
