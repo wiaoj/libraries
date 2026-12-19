@@ -9,6 +9,7 @@ using StackExchange.Redis;
 using Testcontainers.Redis;
 using Wiaoj.DistributedCounter;
 using Wiaoj.DistributedCounter.StackExchangeRedis;
+using Wiaoj.DistributedCounter.StackExchangeRedis.Tests.Integration.Fixtures;
 using Xunit;
 
 namespace Wiaoj.RateLimiting.Tests.RedisComposition;
@@ -425,12 +426,20 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
             command => CounterParityScenario.ExecuteAsync(first, "fixture", command, ct),
             command => CounterParityScenario.ExecuteAsync(second, "fixture", command, ct));
         output.WriteLine("In-memory parity: 50 fixed-window and 50 GCRA races, with exact stored values and unchanged frozen-clock TTL.");
+        using CounterParityScenario.PermitSlot firstSlot = new(), secondSlot = new();
+        await CounterParityScenario.VerifyTypedAsync(
+            (tenant, command) => CounterParityScenario.ExecuteTypedAsync(first, firstSlot, $"tenant-{tenant}", command, ct),
+            (tenant, command) => CounterParityScenario.ExecuteTypedAsync(second, secondSlot, $"tenant-{tenant}", command, ct));
+        output.WriteLine("In-memory typed parity: root time budget, nested tenant/user, independent region sibling and host-local permits.");
 
         static ServiceProvider Provider(ICounterStorage storage) {
             ServiceCollection services = new();
             services.AddSingleton<TimeProvider, CounterParityScenario.Clock>();
             services.AddDistributedCounter(c => c.Services.AddSingleton(storage));
-            services.AddWiaojRateLimiting(CounterParityScenario.Register);
+            services.AddWiaojRateLimiting(rate => {
+                CounterParityScenario.Register(rate);
+                CounterParityScenario.RegisterTyped(rate);
+            });
             return services.BuildServiceProvider();
         }
     }
@@ -447,7 +456,8 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
         var serverVersion = await redis.ExecAsync(["redis-server", "--version"], ct);
         Assert.Equal(0, serverVersion.ExitCode);
         output.WriteLine($"Parity backend: {serverVersion.Stdout.Trim()}");
-        int port = redis.GetMappedPublicPort(6379);
+        await using RedisTestRelay relay = new(new IPEndPoint(IPAddress.Loopback, redis.GetMappedPublicPort(6379)));
+        int port = relay.Port;
         await using Child a = Child.Start(output);
         await using Child b = Child.Start(output);
         using HttpClient left = await a.ConnectAsync(port, control, sessions, ct);
@@ -456,20 +466,71 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
 
         await CounterParityScenario.VerifyAsync(command => Send(left, command), command => Send(right, command), hasAbsoluteExpiry: true);
         output.WriteLine("Redis parity: 50 fixed-window and 50 GCRA races, with exact stored values and unchanged absolute expiry.");
+        await CounterParityScenario.VerifyTypedAsync((tenant, command) => Send(left, command, tenant),
+            (tenant, command) => Send(right, command, tenant));
+        output.WriteLine("Redis two-process typed parity: root time budget, nested tenant/user, independent region sibling and host-local permits.");
 
+        string containerId = redis.Id;
+        relay.Partition();
         await redis.StopAsync(ct);
+        (HttpClient Writer, HttpClient Observer, string Key)[] outagePaths = [
+            (left, right, "outage-left"),
+            (right, left, "outage-right")
+        ];
         foreach(var algorithm in Enum.GetValues<CounterParityScenario.Algorithm>()) {
-            var failure = await Send(right, new(algorithm, CounterParityScenario.Operation.Acquire, "outage", 1));
-            Assert.Equal(RateLimitRejectionReason.StoreUnavailable, failure.Reason);
+            foreach(var path in outagePaths) {
+                var failure = await Send(path.Writer, new(algorithm, CounterParityScenario.Operation.Acquire, path.Key, 1));
+                Assert.True(failure.Allowed == false);
+                Assert.Equal(RateLimitRejectionReason.StoreUnavailable, failure.Reason);
+            }
+        }
+
+        await redis.StartAsync(ct);
+        Assert.Equal(containerId, redis.Id);
+        // Docker can change its ephemeral port on restart. Clients still own their original
+        // connections to the same leased loopback listener; only its upstream endpoint changes.
+        relay.Restore(new IPEndPoint(IPAddress.Loopback, redis.GetMappedPublicPort(6379)));
+        Assert.Equal(port, relay.Port);
+        using(var readinessDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct)) {
+            readinessDeadline.CancelAfter(TimeSpan.FromSeconds(20));
+            await Task.WhenAll(WaitUntilConnected(left, readinessDeadline.Token), WaitUntilConnected(right, readinessDeadline.Token));
+        }
+        foreach(var algorithm in Enum.GetValues<CounterParityScenario.Algorithm>()) {
+            foreach(var path in outagePaths) {
+                CounterParityScenario.Command request = new(algorithm, CounterParityScenario.Operation.Acquire, path.Key, CounterParityScenario.Limit);
+                var before = await Send(path.Observer, request with { Operation = CounterParityScenario.Operation.Read });
+                Assert.Equal(0, before.Value);
+                Assert.True((await Send(path.Writer, request)).Allowed == true);
+                var after = await Send(path.Observer, request with { Operation = CounterParityScenario.Operation.Read });
+                long expected = algorithm == CounterParityScenario.Algorithm.Gcra
+                    ? CounterParityScenario.Now.UtcTicks + CounterParityScenario.Window.Ticks
+                    : CounterParityScenario.Limit;
+                Assert.Equal(expected, after.Value);
+                Assert.True(after.Ttl > TimeSpan.Zero);
+                Assert.Equal(RateLimitRejectionReason.QuotaExceeded, (await Send(path.Observer, request)).Reason);
+            }
+        }
+        output.WriteLine("Redis recovery: the original two host processes rejected all three policies while the same Redis container was stopped, reconnected, and observed exact quota values after recovery.");
+
+        async Task WaitUntilConnected(HttpClient client, CancellationToken token) {
+            while(true) {
+                using HttpRequestMessage probe = new(HttpMethod.Get, "/fixture/provider-ready");
+                probe.Headers.Add("X-Fixture-Control", control);
+                probe.Headers.TryAddWithoutValidation("Authorization", sessions[0]);
+                using var response = await client.SendAsync(probe, token);
+                if(response.StatusCode == HttpStatusCode.NoContent) return;
+                Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+                await Task.Delay(TimeSpan.FromMilliseconds(100), token);
+            }
         }
 
         await a.StopAsync(ct);
         await b.StopAsync(ct);
 
-        async Task<CounterParityScenario.Observation> Send(HttpClient client, CounterParityScenario.Command command) {
+        async Task<CounterParityScenario.Observation> Send(HttpClient client, CounterParityScenario.Command command, int tenant = 0) {
             using HttpRequestMessage request = new(HttpMethod.Post, "/fixture/provider-parity") { Content = JsonContent.Create(command) };
             request.Headers.Add("X-Fixture-Control", control);
-            request.Headers.TryAddWithoutValidation("Authorization", sessions[0]);
+            request.Headers.TryAddWithoutValidation("Authorization", sessions[tenant]);
             using var response = await client.SendAsync(request, ct);
             response.EnsureSuccessStatusCode();
             return Assert.IsType<CounterParityScenario.Observation>(
