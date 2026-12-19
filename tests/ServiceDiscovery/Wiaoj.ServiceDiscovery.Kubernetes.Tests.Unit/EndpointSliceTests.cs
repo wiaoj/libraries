@@ -173,6 +173,51 @@ public sealed class EndpointSliceTests {
     }
 
     [Fact]
+    public async Task SuccessfulPaginationPublishesOnlyRemainingLeaseFromFirstRequest() {
+        ManualClock clock = new();
+        int calls = 0;
+        var source = new KubernetesEndpointSliceSource(Options, clock, (_, _) => {
+            clock.Advance(TimeSpan.FromSeconds(7));
+            return Task.FromResult(++calls == 1
+                ? Reply(Page("snapshot", "next", Slice("a", "10.96.0.2")))
+                : Reply(Page("snapshot", "", Slice("b", "10.96.0.3"))));
+        });
+        await using var snapshots = source.WatchAsync(Stop).GetAsyncEnumerator();
+        Assert.True(await snapshots.MoveNextAsync());
+        Assert.False(snapshots.Current.IsWithdrawn);
+        Assert.Equal(2, snapshots.Current.Endpoints.Length);
+        Assert.Equal(TimeSpan.FromSeconds(31), snapshots.Current.ValidUntil - snapshots.Current.ObservedAt);
+    }
+
+    [Fact]
+    public async Task AlreadyBufferedWatchFramesDoNotExtendTheStreamLease() {
+        ManualClock clock = new();
+        int calls = 0;
+        string Frame(string revision) => JsonSerializer.Serialize(new {
+            type = "BOOKMARK", @object = new { metadata = new { resourceVersion = revision } }
+        }) + "\n";
+        var source = new KubernetesEndpointSliceSource(Options, clock, (_, _) => {
+            if (++calls == 1)
+                return Task.FromResult(Reply(Page("list", "")));
+            clock.Advance(TimeSpan.FromSeconds(5));
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) {
+                Content = new StringContent(Frame("first") + Frame("second"))
+            });
+        });
+        await using var snapshots = source.WatchAsync(Stop).GetAsyncEnumerator();
+        Assert.True(await snapshots.MoveNextAsync());
+        Assert.True(await snapshots.MoveNextAsync());
+        Assert.Equal("first", snapshots.Current.Revision);
+        DateTimeOffset expiry = snapshots.Current.ValidUntil;
+        Assert.Equal(TimeSpan.FromSeconds(40), expiry - snapshots.Current.ObservedAt);
+        clock.Advance(TimeSpan.FromSeconds(6));
+        Assert.True(await snapshots.MoveNextAsync());
+        Assert.Equal("second", snapshots.Current.Revision);
+        Assert.Equal(expiry, snapshots.Current.ValidUntil);
+        Assert.Equal(TimeSpan.FromSeconds(34), expiry - snapshots.Current.ObservedAt);
+    }
+
+    [Fact]
     public async Task DelayedPaginatedListCannotPublishAfterDeadline() {
         ManualClock clock = new();
         int calls = 0;

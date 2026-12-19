@@ -79,8 +79,10 @@ cookies, plain HTTP and automatic credential discovery are not supported.
   resets only after an authoritative observation. Quiet EOF alone cannot renew
   authority. Buffered frames and a periodic relist must complete before the
   previous observation's monotonic 45-second lease and their request deadlines;
-  the consumer must also enforce the published expiry. No API round trip is
-  added to each consumer request.
+  the consumer must also enforce the published expiry. The budget for a fresh
+  LIST starts before its first request, and frames on one WATCH all share its
+  original stream-open budget; publication exposes only the remaining lifetime.
+  No API round trip is added to each consumer request.
 - Scope: 50 slice objects requested per page; at most 256 slices and 16,384
   eligible address/port entries before cross-slice deduplication. List pages
   and watch events are limited to 4 MiB and 1 MiB respectively; watch JSON must

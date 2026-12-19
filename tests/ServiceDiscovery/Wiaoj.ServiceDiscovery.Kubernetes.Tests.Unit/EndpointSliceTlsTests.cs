@@ -98,6 +98,13 @@ public sealed class EndpointSliceTlsTests {
             Assert.True(await snapshots.MoveNextAsync());
             Assert.Equal($"watch-{i}", snapshots.Current.Revision);
             Assert.NotNull(await request);
+            if (i < 5) {
+                // A complete LIST renews remaining authority because the WATCH began 20s ago.
+                request = server.ReceiveAsync(ct);
+                Assert.True(await snapshots.MoveNextAsync());
+                Assert.Equal("fixture", snapshots.Current.Revision);
+                Assert.NotNull(await request);
+            }
         }
 
         await File.WriteAllTextAsync(server.CaFile, "not a PEM bundle", ct);

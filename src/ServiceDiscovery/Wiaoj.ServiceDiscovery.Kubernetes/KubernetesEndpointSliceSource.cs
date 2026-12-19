@@ -66,9 +66,9 @@ public sealed class KubernetesEndpointSliceSource : IServiceEndpointSource {
 
             // A session owns its TLS handler. List into a staging map before publishing.
             var (slices, revision) = await ListAsync(SendAsync, started, ListDeadline, initialDeadline.Token).ConfigureAwait(false);
-            var initial = Snapshot(slices, revision);
+            var initial = Snapshot(slices, revision, started);
             RequireTimely(started, ListDeadline, initialDeadline.Token);
-            long lastAuthority = _clock.GetTimestamp();
+            long lastAuthority = started;
             yield return initial;
 
             while (true) {
@@ -89,10 +89,10 @@ public sealed class KubernetesEndpointSliceSource : IServiceEndpointSource {
                         if (++events > SliceProtocol.MaxWatchEvents)
                             throw new InvalidDataException("Kubernetes watch event limit exceeded.");
                         revision = ParseFrame(frame, slices);
-                        var observation = Snapshot(slices, revision);
+                        var observation = Snapshot(slices, revision, watchStarted);
                         RequireTimely(watchStarted, WatchDeadline, ct);
                         _ = RemainingLease(lastAuthority);
-                        lastAuthority = _clock.GetTimestamp();
+                        lastAuthority = watchStarted;
                         yield return observation;
                     }
 
@@ -114,10 +114,10 @@ public sealed class KubernetesEndpointSliceSource : IServiceEndpointSource {
                     clientStarted = started;
                 }
                 (slices, revision) = await ListAsync(SendAsync, started, budget, listDeadline.Token).ConfigureAwait(false);
-                var replacement = Snapshot(slices, revision);
+                var replacement = Snapshot(slices, revision, started);
                 RequireTimely(started, budget, listDeadline.Token);
                 _ = RemainingLease(lastAuthority);
-                lastAuthority = _clock.GetTimestamp();
+                lastAuthority = started;
                 yield return replacement;
             }
         }
@@ -233,11 +233,14 @@ public sealed class KubernetesEndpointSliceSource : IServiceEndpointSource {
     private static bool IsShapeError(Exception ex) =>
         ex is JsonException or KeyNotFoundException or InvalidOperationException;
 
-    private EndpointSnapshot Snapshot(Dictionary<string, ServiceEndpoint[]> slices, string revision) {
+    private EndpointSnapshot Snapshot(Dictionary<string, ServiceEndpoint[]> slices, string revision, long acquisitionStarted) {
         CheckBounds(slices);
+        var members = slices.Values.SelectMany(x => x)
+            .Distinct().OrderBy(x => x.Host, StringComparer.Ordinal).ThenBy(x => x.Port).ToArray();
         var now = _clock.GetUtcNow();
-        return EndpointSnapshot.Complete(revision, now, now + SnapshotLease, slices.Values.SelectMany(x => x)
-            .Distinct().OrderBy(x => x.Host, StringComparer.Ordinal).ThenBy(x => x.Port));
+        // Map the remaining monotonic budget to the neutral snapshot's wall-clock API.
+        // The last LIST page or another buffered frame on the same WATCH earns no extra time.
+        return EndpointSnapshot.Complete(revision, now, now + RemainingLease(acquisitionStarted), members);
     }
 
     private static void CheckBounds(Dictionary<string, ServiceEndpoint[]> slices) {
