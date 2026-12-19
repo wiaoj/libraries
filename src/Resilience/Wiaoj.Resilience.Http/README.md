@@ -138,3 +138,27 @@ for timeout strategies, distributed circuit breakers, and non-HTTP retry pipelin
 `Wiaoj.Http` interprets `Retry-After`. This package still owns retry eligibility,
 backoff and the maximum delay: a usable server hint is a minimum wait, and a
 hint beyond the configured maximum prevents the retry.
+
+### A write deadline can have an unknown outcome
+
+Use the core `ExecuteWithinAsync` for a deadline around the entire asynchronous
+operation. A deadline or caller cancellation can end the wait without proving
+that the server stopped. For POST, keep automatic retries disabled unless the
+server makes repeating the operation safe. Do not hedge or run a fallback write
+when the first write may already have committed.
+
+Assign a stable operation identity before sending. To reconcile an unknown
+outcome, use a separate bounded read of the application's operation-status
+endpoint with that same identity. No write is needed if the operation is already
+committed. A missing record does not by itself prove safety: the original
+request may still be running. A safe repeat requires an application transaction
+that deduplicates the same operation identity together with its effect or another
+authoritative guarantee that the first operation cannot commit.
+
+If your deadline wrapper may detach non-cooperative work, keep the
+`HttpResponseMessage` scoped to its producer and return only the needed value,
+so that a late response is released even after the caller stops waiting. The
+executable `HttpUnknownWriteOutcomeTests` illustrate this boundary with an
+in-memory commitment model and an intentionally non-cooperative HTTP producer.
+They do not prove durable storage, cross-process deduplication, or release of a
+LoadBalancing capacity lease.
