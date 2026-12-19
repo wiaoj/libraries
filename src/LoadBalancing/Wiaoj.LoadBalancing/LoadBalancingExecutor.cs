@@ -45,16 +45,20 @@ public sealed class LoadBalancingExecutor<TEndpoint> {
     }
 
     /// <summary>Checks one logical admission before selecting an endpoint, under the same deadline.</summary>
-    /// <remarks>Non-owning values only. A logical grant carries no permit. Any committed charge remains spent.</remarks>
-    public ValueTask<LogicalLoadBalancingResult<TResult, TRejection>> ExecuteOnceWithLogicalAdmissionAsync<TResult, TRejection>(
+    /// <remarks>
+    /// Non-owning values only. Admission and work must return their awaitables promptly; synchronous prefixes cannot
+    /// be interrupted. The host must keep callback and provider resources alive until settlement. A logical grant
+    /// carries no permit, and any committed charge remains spent.
+    /// </remarks>
+    public async ValueTask<LogicalLoadBalancingResult<TResult, TRejection>> ExecuteOnceWithLogicalAdmissionAsync<TResult, TRejection>(
         LoadBalancingContext context, LoadBalancingAttemptId attemptId, TimeSpan timeout,
         Func<CancellationToken, ValueTask<LogicalAdmissionDecision<TRejection>>> admit,
         Func<TEndpoint, CancellationToken, ValueTask<LoadBalancingWorkResult<TResult>>> operation,
         CancellationToken cancellationToken = default) {
         Preca.ThrowIfNull(admit);
         ValidateExecution(attemptId, operation, timeout);
-        return ExecuteWithinBudgetAsync<LogicalLoadBalancingResult<TResult, TRejection>>(timeout, RunAsync,
-            LoadBalancingExecutionResult<TResult>.DeadlineExceeded, abandon: null, cancellationToken);
+        return await ExecuteWithinBudgetAsync<LogicalLoadBalancingResult<TResult, TRejection>>(timeout, RunAsync,
+            LoadBalancingExecutionResult<TResult>.DeadlineExceeded, cancellationToken).ConfigureAwait(false);
 
         async Task<LogicalLoadBalancingResult<TResult, TRejection>> RunAsync(ExecutionBudget budget) {
             budget.ThrowIfStopped();
@@ -69,19 +73,30 @@ public sealed class LoadBalancingExecutor<TEndpoint> {
         }
     }
 
-    private ValueTask<LoadBalancingExecutionResult<TResult>> ExecuteCoreAsync<TResult>(
+    private async ValueTask<LoadBalancingExecutionResult<TResult>> ExecuteCoreAsync<TResult>(
         LoadBalancingContext context, LoadBalancingAttemptId attemptId, TimeSpan timeout,
         Func<TEndpoint, CancellationToken, ValueTask<LoadBalancingWorkResult<TResult>>> operation,
         Func<TResult, ValueTask>? cleanupAbandonedResult, CancellationToken cancellationToken) {
-        ValidateExecution(attemptId, operation, timeout);
-        return ExecuteWithinBudgetAsync(timeout, budget => RunOwnedAsync(context, attemptId, operation, cleanupAbandonedResult, budget),
-            LoadBalancingExecutionResult<TResult>.DeadlineExceeded,
-            cleanupAbandonedResult is null ? null : AbandonAsync, cancellationToken);
+        Preca.ThrowIfNull(attemptId);
+        Preca.ThrowIfNull(operation);
+        Preca.ThrowIf(timeout < TimeSpan.FromMilliseconds(1) || timeout > MaxTimerPeriod,
+            static () => new ArgumentOutOfRangeException(nameof(timeout), "The timeout must fit a positive timer delay."));
+        cancellationToken.ThrowIfCancellationRequested();
+        var budget = new ExecutionBudget(timeout, _clock, cancellationToken);
+        Task<LoadBalancingExecutionResult<TResult>> owner = RunOwnedAsync(context, attemptId, operation, cleanupAbandonedResult, budget);
+        await Task.WhenAny(owner, budget.Stopped).ConfigureAwait(false);
 
-        ValueTask AbandonAsync(LoadBalancingExecutionResult<TResult> result) =>
-            result.Status == LoadBalancingExecutionStatus.Completed
-                ? CleanupAbandonedAsync(result.Value, cleanupAbandonedResult)
-                : ValueTask.CompletedTask;
+        if(!budget.IsStopped) {
+            try {
+                return await owner.ConfigureAwait(false);
+            } finally {
+                _ = budget.FinishAsync();
+            }
+        }
+
+        _ = ObserveDetachedAsync(owner, budget, cleanupAbandonedResult);
+        cancellationToken.ThrowIfCancellationRequested();
+        return LoadBalancingExecutionResult<TResult>.DeadlineExceeded;
     }
 
     private static void ValidateExecution<TResult>(LoadBalancingAttemptId attemptId,
@@ -93,7 +108,7 @@ public sealed class LoadBalancingExecutor<TEndpoint> {
     }
 
     private async ValueTask<TOutcome> ExecuteWithinBudgetAsync<TOutcome>(TimeSpan timeout,
-        Func<ExecutionBudget, Task<TOutcome>> run, TOutcome expired, Func<TOutcome, ValueTask>? abandon,
+        Func<ExecutionBudget, Task<TOutcome>> run, TOutcome expired,
         CancellationToken cancellationToken) {
         cancellationToken.ThrowIfCancellationRequested();
         var budget = new ExecutionBudget(timeout, _clock, cancellationToken);
@@ -108,7 +123,7 @@ public sealed class LoadBalancingExecutor<TEndpoint> {
             }
         }
 
-        _ = ObserveDetachedAsync(owner, abandon, budget);
+        _ = ObserveDetachedAsync<TOutcome, object>(owner, budget);
         cancellationToken.ThrowIfCancellationRequested();
         return expired;
     }
@@ -167,14 +182,14 @@ public sealed class LoadBalancingExecutor<TEndpoint> {
         return LoadBalancingExecutionResult<TResult>.Completed(outcome.Value);
     }
 
-    private static async Task ObserveDetachedAsync<TOutcome>(Task<TOutcome> owner,
-        Func<TOutcome, ValueTask>? abandon, ExecutionBudget budget) {
+    private static async Task ObserveDetachedAsync<TOutcome, TResult>(Task<TOutcome> owner,
+        ExecutionBudget budget, Func<TResult, ValueTask>? cleanupAbandonedResult = null) {
         try {
             // Force an asynchronous handoff even when owner already completed. An abandoned
             // result's cleanup cannot hold the caller's stopped-wait continuation.
             var result = await owner.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
-            if(abandon is not null)
-                await abandon(result).ConfigureAwait(false);
+            if(cleanupAbandonedResult is not null && result is LoadBalancingExecutionResult<TResult> { Status: LoadBalancingExecutionStatus.Completed } completed)
+                await CleanupAbandonedAsync(completed.Value, cleanupAbandonedResult).ConfigureAwait(false);
         } catch(OperationCanceledException) when(budget.IsStopped) {
             // The caller has already received the cancellation/deadline outcome.
         } catch(Exception) {

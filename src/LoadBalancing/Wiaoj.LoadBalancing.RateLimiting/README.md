@@ -79,7 +79,10 @@ A refused policy returns its original `RateLimitRejection` (including
 `StoreUnavailable` and any genuine retry advice) without selecting an endpoint.
 If the deadline or caller cancellation wins while quota evaluation is still
 in progress, a later grant cannot start selection. A confirmed debit is not
-refunded when endpoint admission or actual work does not follow.
+refunded when endpoint admission or actual work does not follow. Quota and work
+callbacks must return their awaitables promptly. If the caller stops waiting,
+the host must keep the rate provider and callback resources alive until the
+operation settles.
 
 This is a named, rate-only guard: it does not bind an endpoint quota, hold
 workload permits, run a circuit, or retry. Registration-local endpoint quota

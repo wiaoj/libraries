@@ -331,26 +331,51 @@ public sealed class ExecutionOwnershipTests {
     }
 
     [Fact]
+    public async Task InvalidDeadlineOnExistingOverloadsReturnsFaultedValueTask() {
+        var clock = new ControlledClock();
+        var selector = new Selector((_, _, _) => throw new InvalidOperationException("Invalid deadline cannot select."));
+        var executor = new LoadBalancingExecutor<string>(selector, clock);
+
+        var plain = executor.ExecuteOnceAsync<int>(default, Attempt, TimeSpan.Zero,
+            static (_, _) => throw new InvalidOperationException("Invalid deadline cannot dispatch."), Cancellation);
+        var owned = executor.ExecuteOwnedOnceAsync<int>(default, Attempt, TimeSpan.Zero,
+            static (_, _) => throw new InvalidOperationException("Invalid deadline cannot dispatch."),
+            static _ => ValueTask.CompletedTask, Cancellation);
+
+        Assert.Equal("timeout", (await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => plain.AsTask())).ParamName);
+        Assert.Equal("timeout", (await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => owned.AsTask())).ParamName);
+        Assert.Equal(0, clock.Created);
+        Assert.Equal(0, selector.Calls);
+    }
+
+    [Fact]
     public async Task NamedLogicalPolicyChargesOnceAndRefusesBeforeSelection() {
         const string policy = "logical-upload";
         var clock = new ControlledClock();
         var services = new ServiceCollection();
         services.AddSingleton<TimeProvider>(clock);
-        services.AddWiaojRateLimiting(rate => rate.AddPolicy(policy, p => p.UseTokenBucket(1, TimeSpan.FromDays(1))));
+        services.AddWiaojRateLimiting(rate => rate.AddPolicy(policy, p => p.UseTokenBucket(2, TimeSpan.FromDays(1))));
         await using var provider = services.BuildServiceProvider();
         var limiter = provider.GetRequiredService<IRateLimiter>();
-        var lease = new Lease(new());
-        var selector = new Selector((_, _, _) => Grant(lease));
+        var first = new Lease(new());
+        var second = new Lease(new());
+        var leases = new Queue<Lease>([first, second]);
+        var selector = new Selector((_, _, _) => Grant(leases.Dequeue()));
         var executor = new LoadBalancingExecutor<string>(selector, clock);
         int workCalls = 0;
-        var granted = await RunAsync();
-        Assert.Equal(1, Assert.IsType<LoadBalancingExecutionResult<int>>(granted.Value).Value);
-        var denied = await RunAsync();
-        Assert.Equal(RateLimitRejectionReason.QuotaExceeded,
-            Assert.IsType<LogicalAdmissionRejected<RateLimitRejection>>(denied.Value).Reason.Reason);
-        Assert.Equal(1, workCalls);
-        Assert.Equal(1, selector.Calls);
-        Assert.Equal(1, lease.Releases);
+        Assert.Equal(1, Assert.IsType<LoadBalancingExecutionResult<int>>((await RunAsync()).Value).Value);
+        Assert.Equal(2, Assert.IsType<LoadBalancingExecutionResult<int>>((await RunAsync()).Value).Value);
+        var denied = Assert.IsType<LogicalAdmissionRejected<RateLimitRejection>>((await RunAsync()).Value).Reason;
+        var direct = await limiter.TryAcquireAsync(policy, "tenant", 1, Cancellation);
+        Assert.True(direct.TryGetValue(out RateLimitRejection expected));
+        Assert.Equal(RateLimitRejectionReason.QuotaExceeded, denied.Reason);
+        Assert.Equal(0L, denied.Remaining);
+        Assert.True(denied.RetryAfter > TimeSpan.Zero);
+        Assert.Equal(expected, denied);
+        Assert.Equal(2, workCalls);
+        Assert.Equal(2, selector.Calls);
+        Assert.Equal(1, first.Releases);
+        Assert.Equal(1, second.Releases);
 
         ValueTask<LogicalLoadBalancingResult<int, RateLimitRejection>> RunAsync() =>
             executor.ExecuteWithNamedRateLimitAsync(limiter, policy, "tenant", 1, default, Attempt, Deadline,
@@ -451,6 +476,7 @@ public sealed class ExecutionOwnershipTests {
 
     private sealed class ControlledClock : TimeProvider {
         private ControlledTimer? _timer;
+        public override long GetTimestamp() => 0;
         public TimeSpan Due { get; private set; }
         public int Created { get; private set; }
         public TaskCompletionSource Disposed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
