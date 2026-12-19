@@ -1,6 +1,8 @@
 namespace Wiaoj.Resilience.Internal;
 
 internal interface IResiliencePipelineStep {
+    ResiliencePipelineStepDescription Description { get; }
+
     ValueTask<TResult> ExecuteAsync<TResult>(
         string key,
         Func<CancellationToken, ValueTask<TResult>> next,

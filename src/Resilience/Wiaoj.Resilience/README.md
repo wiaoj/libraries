@@ -601,3 +601,19 @@ builder.Services.AddOpenTelemetry()
 ## License
 
 MIT
+
+### Inspect already-built pipeline steps
+
+Use `pipeline.TryDescribeSteps(out var steps)` on an already-resolved core
+pipeline to obtain an immutable snapshot of its configured outer-to-inner
+layers. Each entry has a layer kind and a binding: configured, supplied
+instance, default, named, or typed. The snapshot intentionally contains no
+operation keys, policy names, type names, or strategy state. It does not
+acquire circuit probes, spend retry quota, resolve dependency injection, or
+invoke callbacks. Empty built-in pipelines return true with no entries;
+opaque custom pipelines return false without executing them.
+
+This view describes the supported core pipeline only, not an external
+fallback/deadline wrapper, an HTTP handler chain, or the internals of a
+custom strategy. A snapshot is allocated only on inspection; inspecting
+configuration is a diagnostic operation, not part of request execution.
