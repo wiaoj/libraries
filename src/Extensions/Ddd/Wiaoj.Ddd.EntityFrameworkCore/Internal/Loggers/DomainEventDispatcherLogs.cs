@@ -1,6 +1,6 @@
-using Microsoft.Extensions.Logging;
-
-namespace Wiaoj.Ddd.EntityFrameworkCore.Internal.Loggers;
+#pragma warning disable IDE0130 // Namespace does not match folder structure
+namespace Microsoft.Extensions.Logging;
+#pragma warning restore IDE0130
 internal static partial class DomainEventDispatcherLogs {
 
     [LoggerMessage(
