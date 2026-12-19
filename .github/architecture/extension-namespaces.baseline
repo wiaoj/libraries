@@ -11,7 +11,6 @@ Extensions/Primitives/Wiaoj.Primitives/Cryptography/Asymmetric/Ecdsa/EcdsaPemExt
 Extensions/Primitives/Wiaoj.Primitives/Cryptography/Asymmetric/Ed25519/Ed25519PemExtensions.cs	PemString	Wiaoj.Primitives.Cryptography.Asymmetric	Wiaoj.Primitives.Cryptography
 Extensions/Primitives/Wiaoj.Primitives/Cryptography/Asymmetric/Rsa/RsaPemExtensions.cs	PemString	Wiaoj.Primitives.Cryptography.Asymmetric	Wiaoj.Primitives.Cryptography
 Extensions/Results/Wiaoj.Results.AspNetCore/ResultHttpExtensions.cs	Result	Wiaoj.Results.AspNetCore	Wiaoj.Results
-LoadBalancing/Wiaoj.LoadBalancing.Http/LoadBalancedHttpClientBuilderExtensions.cs	IHttpClientBuilder	Wiaoj.LoadBalancing.Http	Microsoft.Extensions.DependencyInjection
 Polling/Wiaoj.Polling/Internal/PollingLog.cs	ILogger	Wiaoj.Polling.Internal	Microsoft.Extensions.Logging
 Resilience/Wiaoj.Resilience/Diagnostics/ResilienceLogsExtensions.cs	ILogger	Wiaoj.Resilience.Diagnostics	Microsoft.Extensions.Logging
 Webhooks/Wiaoj.Webhooks.AspNetCore/Diagnostics/WebhookReceiverLoggerExtensions.cs	ILogger	Wiaoj.Webhooks.AspNetCore.Diagnostics	Microsoft.Extensions.Logging
