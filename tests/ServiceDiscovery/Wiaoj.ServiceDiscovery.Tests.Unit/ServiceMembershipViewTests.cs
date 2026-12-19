@@ -122,6 +122,62 @@ public sealed class ServiceMembershipViewTests {
         await source.CompleteAsync(watch);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StreamEndInvalidatesBeforeAwaitingEnumeratorCleanup(bool fail) {
+        var view = new ServiceMembershipView(new ControlledClock());
+        var source = new HeldDisposalSource(fail);
+        Task watch = view.ObserveAsync(source);
+        try {
+            await source.Published.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.NotNull(view.Read());
+
+            source.End.TrySetResult();
+            await source.Disposing.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.False(watch.IsCompleted);
+            Assert.Null(view.Read());
+        }
+        finally {
+            source.End.TrySetResult();
+            source.Release.TrySetResult();
+            if(fail)
+                await Assert.ThrowsAsync<InvalidOperationException>(() => watch.WaitAsync(TimeSpan.FromSeconds(5)));
+            else
+                await watch.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+    }
+
+    private sealed class HeldDisposalSource(bool fail) :
+            IServiceEndpointSource, IAsyncEnumerable<EndpointSnapshot>, IAsyncEnumerator<EndpointSnapshot> {
+        private int _reads;
+        internal TaskCompletionSource Published { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource End { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Disposing { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public EndpointSnapshot Current { get; } = Complete();
+
+        public IAsyncEnumerable<EndpointSnapshot> WatchAsync(CancellationToken cancellationToken = default) => this;
+        public IAsyncEnumerator<EndpointSnapshot> GetAsyncEnumerator(CancellationToken cancellationToken = default) => this;
+
+        public async ValueTask<bool> MoveNextAsync() {
+            if(++_reads == 1)
+                return true;
+
+            Published.TrySetResult();
+            await End.Task;
+            if(fail)
+                throw new InvalidOperationException("source failed");
+
+            return false;
+        }
+
+        public ValueTask DisposeAsync() {
+            Disposing.TrySetResult();
+            return new(Release.Task);
+        }
+    }
+
     private static EndpointSnapshot Complete() =>
         EndpointSnapshot.Complete("opaque", Epoch, Epoch.AddSeconds(30), [new ServiceEndpoint("worker", 443)]);
 

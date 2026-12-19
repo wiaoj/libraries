@@ -26,10 +26,12 @@ public sealed class ServiceMembershipView {
             _current = mine;
         }
 
+        IAsyncEnumerator<EndpointSnapshot>? snapshots = null;
         try {
-            await foreach(EndpointSnapshot observation in source.WatchAsync(cancellationToken)
-                    .WithCancellation(cancellationToken).ConfigureAwait(false)) {
+            snapshots = source.WatchAsync(cancellationToken).GetAsyncEnumerator(cancellationToken);
+            while(await snapshots.MoveNextAsync().ConfigureAwait(false)) {
                 cancellationToken.ThrowIfCancellationRequested();
+                EndpointSnapshot observation = snapshots.Current;
                 lock(_gate) {
                     if(!ReferenceEquals(_current, mine))
                         continue;
@@ -50,6 +52,9 @@ public sealed class ServiceMembershipView {
                 if(ReferenceEquals(_current, mine))
                     _current = null;
             }
+
+            if(snapshots is not null)
+                await snapshots.DisposeAsync().ConfigureAwait(false);
         }
     }
 
