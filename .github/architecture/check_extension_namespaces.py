@@ -28,7 +28,6 @@ EXTENSION_BLOCK = re.compile(r'extension\s*\(\s*([\w.]+)(?:<[^>]*>)?\??\s+\w+\s*
 FRAMEWORK_NAMESPACES = {
     'IServiceCollection': 'Microsoft.Extensions.DependencyInjection',
     'IHttpClientBuilder': 'Microsoft.Extensions.DependencyInjection',
-    'IEndpointRouteBuilder': 'Microsoft.AspNetCore.Routing',
     'ModelBuilder': 'Microsoft.EntityFrameworkCore',
     'ILogger': 'Microsoft.Extensions.Logging',
 }
