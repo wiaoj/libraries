@@ -8,13 +8,14 @@ cannot resolve generic parameters, arbitrary nested receivers or every framework
 
 - A type declared in this repository must match the namespace that declares it.
 - A small explicit map covers the framework builders named in `CONTRIBUTING.md`
-  (`IServiceCollection`, `IHttpClientBuilder`, `ModelBuilder`, `ILogger`).
+  (`IServiceCollection`, `IHttpClientBuilder`, `ModelBuilder`).
 - Any other receiver is printed as `unresolved` and does not fail the check. This is
-  deliberate for types such as `IEndpointRouteBuilder`: its mapping extensions
+  deliberate for BCL types such as `ILogger`, `Task` or `RedisValue`: forcing their
+  extensions into a framework namespace pollutes it and only moves the mismatch behind
+  an `IDE0130` pragma. Package-owned diagnostics namespaces are the better home.
+- `IEndpointRouteBuilder` is also reported rather than enforced: its mapping extensions
   conventionally live in `Microsoft.AspNetCore.Builder`, while the type itself is
-  declared in `Microsoft.AspNetCore.Routing`. Moving them to `Routing` broke the
-  ASP.NET Core test consumers, so the ambiguity is reported for review instead of
-  being decided by the checker.
+  declared in `Microsoft.AspNetCore.Routing`.
 
 ## Baseline
 
@@ -22,11 +23,9 @@ cannot resolve generic parameters, arbitrary nested receivers or every framework
 violation and for a baseline entry that no longer reproduces. Regenerate it deliberately
 with `--write-baseline` after reviewing the diff.
 
-## Accepted exception
+## Reported, not enforced
 
 The six `Wiaoj.Webhooks` `ILogger` extension classes stay in their package diagnostics
-namespaces. Moving them to `Microsoft.Extensions.Logging` makes the `LoggerMessage`
-source generator stop emitting the partial implementations (CS8795) in those projects,
-while the same move works in `Wiaoj.Polling`, `Wiaoj.Resilience`,
-`Wiaoj.BloomFilter` and `Wiaoj.DistributedCounter`. Resolve this with a generator fix or
-an explicit wrapper before removing those baseline entries.
+namespaces and appear in the unresolved report. Moving them previously made the
+`LoggerMessage` generator emit no implementations in those projects (CS8795); that is
+recorded on #624 for a generator-level fix.
