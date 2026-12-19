@@ -35,10 +35,10 @@ public sealed class RedisCircuitProcessWorker {
         services.AddDistributedCounter(counter => counter.UseRedis(connection));
         // Use the same registration as a real consumer: the Resilience builder
         // selects immediate storage for circuit state, not the counter default.
-        services.AddWiaojResilience(resilience => resilience.AddConsecutiveBreaker(policyName, options => {
-            options.BreakDuration = BreakDuration;
-            options.FailureThreshold = 2;
-            options.KeyPrefix = prefix;
+        services.AddWiaojResilience(resilience => resilience.AddConsecutiveBreaker(policyName, circuit => {
+            circuit.BreakDuration = BreakDuration;
+            circuit.FailureThreshold = 2;
+            circuit.KeyPrefix = prefix;
         }));
         await using ServiceProvider provider = services.BuildServiceProvider();
         ICircuitBreaker breaker = provider.GetRequiredService<ICircuitBreakerFactory>().Create(policyName);
