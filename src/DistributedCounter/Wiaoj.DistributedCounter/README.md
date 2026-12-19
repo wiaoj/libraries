@@ -284,7 +284,9 @@ CounterValue[] committedValues = new CounterValue[2];
 CounterGroupLimitResult result = await transfers.TryTransferAsync(move, committedValues, cancellationToken);
 ```
 
-The source must exist and be live. Both live counters keep their absolute
+The source must exist and be live at the single InMemory clock sample taken
+before waiting for the publication gate. Liveness is not re-evaluated at
+physical publication. Both live counters keep their absolute
 deadlines; a missing or expired destination starts at zero with the given
 initial expiry. The source floor and optional destination ceiling are inclusive,
 and values and amount use exact signed Int64 arithmetic. Both keys and both

@@ -7,6 +7,8 @@ namespace Wiaoj.DistributedCounter;
 /// </remarks>
 public interface IAtomicCounterTransferStorage : ICounterStorage {
     /// <summary>Debits one live source and credits the destination, or changes neither key nor deadline.</summary>
+    /// <remarks>The provider defines its liveness sampling point. InMemory samples its clock once before waiting
+    /// for the publication gate; expiry is evaluated at that sample, not at the physical commit.</remarks>
     /// <param name="transfer">Two initialized distinct keys and a strictly positive amount.</param>
     /// <param name="resultDestination">
     /// At least two slots, written in source-then-destination order only on known commit.
