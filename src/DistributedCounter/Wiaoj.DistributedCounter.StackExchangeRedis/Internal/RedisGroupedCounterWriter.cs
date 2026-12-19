@@ -69,6 +69,77 @@ internal sealed class RedisGroupedCounterWriter(IDatabase database, string group
         }
     }
 
+    internal enum SnapshotStatus { Captured, Rejected, Cancelled, Unavailable }
+    internal readonly record struct SnapshotKey(RedisGroupedCounterWriter Route, CounterKey Member);
+    internal readonly record struct SnapshotOutcome(SnapshotStatus Status, IReadOnlyList<CounterValue?>? Values = null);
+
+    // Read from the exact owned packed key on its primary. Never fall back to scalar keys
+    // or to a mutating script (even when EVAL_RO is unavailable).
+    internal async ValueTask<SnapshotOutcome> ReadSnapshotAsync(ReadOnlyMemory<SnapshotKey> keys,
+        CancellationToken cancellationToken = default) {
+        if(cancellationToken.IsCancellationRequested) return new(SnapshotStatus.Cancelled);
+        if(keys.IsEmpty) return new(SnapshotStatus.Captured, []);
+        object[]? command = BuildSnapshotCommand(keys.Span);
+        if(command is null) return new(SnapshotStatus.Rejected);
+        if(cancellationToken.IsCancellationRequested) return new(SnapshotStatus.Cancelled);
+        Task<RedisResult>? dispatched = null;
+        try {
+            const CommandFlags flags = CommandFlags.DemandMaster | CommandFlags.NoRedirect;
+            // StackExchange.Redis 2.10.14's script overload serializes EVAL/EVALSHA even for
+            // its read-only variants. An explicit command preserves EVAL_RO on the wire.
+            dispatched = database.ExecuteAsync(ReadOnlyScriptCommand, command, flags);
+            RedisResult result = await dispatched.WaitAsync(cancellationToken).ConfigureAwait(false);
+            return ParseSnapshotReply((string[]?)result, command.Length - SnapshotCommandPrefixLength);
+        }
+        catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested) {
+            if(dispatched is not null) {
+                // WaitAsync cancels the wait, not an enqueued command. Observe any later failure
+                // without replaying the read or tying up the cancelled caller.
+                _ = dispatched.ContinueWith(static task => { _ = task.Exception; }, CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            }
+            return new(SnapshotStatus.Cancelled);
+        }
+        catch(Exception error) when(error is RedisTimeoutException or RedisException or InvalidCastException) {
+            return new(SnapshotStatus.Unavailable);
+        }
+    }
+
+    private const string ReadOnlyScriptCommand = "EVAL_RO";
+    private const int SnapshotCommandPrefixLength = 3;
+
+    private object[]? BuildSnapshotCommand(ReadOnlySpan<SnapshotKey> keys) {
+        if(keys.Length > MaxMembers) return null;
+        HashSet<CounterKey> seen = new(keys.Length, CounterKey.OrdinalComparer);
+        var command = new object[keys.Length + SnapshotCommandPrefixLength];
+        command[0] = Read;
+        command[1] = 1;
+        // ExecuteAsync chooses the cluster slot from arguments typed as RedisKey.
+        command[2] = this.PackedKey;
+        for(int i = 0; i < keys.Length; i++) {
+            SnapshotKey key = keys[i];
+            if(!ReferenceEquals(key.Route, this) || !IsSupportedMember(key.Member.Value) || !seen.Add(key.Member))
+                return null;
+            command[i + SnapshotCommandPrefixLength] = key.Member.Value;
+        }
+        return command;
+    }
+
+    internal static SnapshotOutcome ParseSnapshotReply(string[]? reply, int expectedCount) {
+        if(reply is null || reply.Length == 0) return new(SnapshotStatus.Unavailable);
+        if(reply.Length == 1 && reply[0] is "invalid" or "bounds") return new(SnapshotStatus.Rejected);
+        if(reply[0] != "ok" || reply.Length != expectedCount + 1) return new(SnapshotStatus.Unavailable);
+        CounterValue?[] values = new CounterValue?[expectedCount];
+        for(int i = 0; i < values.Length; i++) {
+            string? value = reply[i + 1];
+            if(value is "") continue; // Absence is deliberately distinct from canonical "0".
+            if(value is null || !TryParseCanonicalReplyValue(value, out long parsed))
+                return new(SnapshotStatus.Unavailable);
+            values[i] = new CounterValue(parsed);
+        }
+        return new(SnapshotStatus.Captured, values);
+    }
+
     internal static Outcome ParseReply(string[]? reply, ReadOnlySpan<RedisValue> submittedArguments) {
         int count = submittedArguments.Length / ArgumentStride;
         if(reply is null || reply.Length == 0 || submittedArguments.Length % ArgumentStride != 0)
@@ -143,8 +214,8 @@ internal sealed class RedisGroupedCounterWriter(IDatabase database, string group
         return true;
     }
 
-    // Exact decimal add/compare are isolated here pending shared contract integration.
-    private const string Apply = """
+    // Both commands validate exactly the same packed format and read the same server clock.
+    private const string PackedStatePrelude = """
         local int64_min = '-9223372036854775808'
         local int64_max = '9223372036854775807'
 
@@ -226,6 +297,9 @@ internal sealed class RedisGroupedCounterWriter(IDatabase database, string group
                not int64(field[1]) or type(field[2]) ~= 'number' or field[2] < 0 or
                field[2] > 9007199254740991 or field[2] % 1 ~= 0 then return {'invalid'} end
         end
+        """;
+
+    private const string Apply = PackedStatePrelude + "\n" + """
         for id, field in pairs(state) do
             if field[2] ~= 0 and field[2] <= now then state[id], count = nil, count - 1 end
         end
@@ -268,6 +342,23 @@ internal sealed class RedisGroupedCounterWriter(IDatabase database, string group
             args[3], args[4] = 'PXAT', string.format('%.0f', latest)
         end
         redis.call('SET', unpack(args))
+        return reply
+        """;
+
+    private const string Read = PackedStatePrelude + "\n" + """
+        if #ARGV == 0 or #ARGV > max_batch then return {'bounds'} end
+        local seen, reply = {}, {'ok'}
+        for i = 1, #ARGV do
+            local id = ARGV[i]
+            if #id == 0 or #id > 64 or seen[id] then return {'invalid'} end
+            seen[id] = true
+            local field = state[id]
+            if field and (field[2] == 0 or field[2] > now) then
+                reply[#reply + 1] = field[1]
+            else
+                reply[#reply + 1] = ''
+            end
+        end
         return reply
         """;
 }
