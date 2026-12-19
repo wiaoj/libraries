@@ -10,6 +10,9 @@ internal sealed class EndpointAccounting(
 
     public int InFlight => Volatile.Read(ref _inFlight);
     public bool IsDraining { get; set; }
+    // The outer pool gate protects this generation, including capture and revalidation.
+    public long AdmissionGeneration { get; private set; }
+    public void InvalidatePendingAdmission() => AdmissionGeneration++;
 
     public void Reserve() {
         if(poolCapacity is null)

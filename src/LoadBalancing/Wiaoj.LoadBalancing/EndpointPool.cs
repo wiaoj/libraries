@@ -45,6 +45,9 @@ public sealed partial class EndpointPool<T> : IEndpointPool<T> {
     }
 
     public IReadOnlyList<IEndpointState<T>> Endpoints => _entries;
+    internal bool RequiresExternalCapacity => _options.RequireExternalCapacity;
+    internal void ReportUntransferredCapacityReleaseFailure() =>
+        LoadBalancingInstrumentation.UntransferredCapacityReleaseFailed(_logger);
 
     public void UpdateEndpoints(IEnumerable<EndpointDefinition<T>> definitions) {
         ThrowIfReentrant();
@@ -79,6 +82,10 @@ public sealed partial class EndpointPool<T> : IEndpointPool<T> {
                     !ReferenceEquals(previous.Accounting, entry.Accounting);
                 if(_options.RequireActiveReadiness && !isNew && previous is { } retained && retained.IsEnabled != definition.IsEnabled)
                     entry.Accounting.Signals?.ResetReadiness();
+
+                if(entry.IsEnabled != definition.IsEnabled ||
+                    entry.MaxInFlight != EndpointRuntime<T>.ResolveLimit(definition, _options))
+                    entry.Accounting.InvalidatePendingAdmission();
 
                 if((entry.Accounting.Signals?.SetAdministrativeEligibility(definition.IsEnabled && !entry.Accounting.IsDraining) is true) ||
                     (isNew && definition.IsEnabled && _options.SlowStart is not null && !_options.RequireActiveReadiness))
@@ -117,8 +124,10 @@ public sealed partial class EndpointPool<T> : IEndpointPool<T> {
                             throw new InvalidOperationException("A draining backend cannot be enabled until it is idle.");
                         entry.Accounting.IsDraining = false;
                     }
-                    if(resetReadiness)
+                    if(resetReadiness) {
                         entry.Accounting.Signals?.ResetReadiness();
+                        entry.Accounting.InvalidatePendingAdmission();
+                    }
                     changed = resetReadiness;
                     warmup = entry.Accounting.Signals?.SetAdministrativeEligibility(isEnabled && !entry.Accounting.IsDraining) is true;
                     entry.IsEnabled = isEnabled;
@@ -151,8 +160,10 @@ public sealed partial class EndpointPool<T> : IEndpointPool<T> {
                     continue;
 
                 started = !entry.Accounting.IsDraining;
-                if(started)
+                if(started) {
                     entry.Accounting.Signals?.ResetReadiness();
+                    entry.Accounting.InvalidatePendingAdmission();
+                }
                 entry.Accounting.IsDraining = true;
                 entry.Accounting.Signals?.SetAdministrativeEligibility(false);
                 Task drain = entry.Accounting.WaitUntilIdle();
@@ -175,15 +186,18 @@ public sealed partial class EndpointPool<T> : IEndpointPool<T> {
         bool preview,
         [NotNullWhen(true)] out ILoadBalancerLease<T>? lease,
         out LoadBalancingDecision decision,
-        IReadOnlyList<IEndpointState<T>>? expectedSnapshot = null, IReadOnlySet<EndpointId>? excluded = null) {
+        IReadOnlyList<IEndpointState<T>>? expectedSnapshot = null, IReadOnlySet<EndpointId>? excluded = null,
+        PendingCapacityAdmission<T>? pendingAdmission = null) {
         ThrowIfReentrant();
         string phase = "selection";
         if(preview)
-            return DecideCore(policy, options, in context, preview, out lease, out decision, expectedSnapshot, excluded, ref phase);
+            return DecideCore(policy, options, in context, preview, out lease, out decision, expectedSnapshot, excluded,
+                pendingAdmission, ref phase);
 
         var activity = LoadBalancingInstrumentation.StartSelection();
         try {
-            bool selected = DecideCore(policy, options, in context, preview, out lease, out decision, expectedSnapshot, excluded, ref phase);
+            bool selected = DecideCore(policy, options, in context, preview, out lease, out decision, expectedSnapshot, excluded,
+                pendingAdmission, ref phase);
             if(selected)
                 LoadBalancingInstrumentation.LeaseReserved();
             bool internalInvariantFailure = decision.Reason == LoadBalancingDecisionReason.InvalidPolicySelection &&
@@ -205,9 +219,14 @@ public sealed partial class EndpointPool<T> : IEndpointPool<T> {
         bool preview,
         [NotNullWhen(true)] out ILoadBalancerLease<T>? lease,
         out LoadBalancingDecision decision,
-        IReadOnlyList<IEndpointState<T>>? expectedSnapshot, IReadOnlySet<EndpointId>? excluded, ref string phase) {
+        IReadOnlyList<IEndpointState<T>>? expectedSnapshot, IReadOnlySet<EndpointId>? excluded,
+        PendingCapacityAdmission<T>? pendingAdmission, ref string phase) {
         lease = null;
         decision = default;
+        if(_options.RequireExternalCapacity && pendingAdmission is null) {
+            decision = decision with { Reason = LoadBalancingDecisionReason.ExternalCapacityRequired };
+            return false;
+        }
         if(preview && (options.Filter is not null || policy is not IPreviewableLoadBalancingPolicy<T>)) {
             decision = decision with { Reason = LoadBalancingDecisionReason.PreviewUnsupported };
             return false;
@@ -324,8 +343,9 @@ public sealed partial class EndpointPool<T> : IEndpointPool<T> {
                 // Capture the generation with the final health check so no pre-cooldown lease
                 // can record an observation against the new generation.
                 EndpointObservationToken observation = default;
+                long readinessRevision = 0;
                 EndpointSignalExclusion finalExclusion =
-                    selected.Accounting.Signals?.BeginObservation(selected.InFlight, out observation)
+                    selected.Accounting.Signals?.BeginObservation(selected.InFlight, out observation, out readinessRevision)
                     ?? EndpointSignalExclusion.None;
                 if(finalExclusion != EndpointSignalExclusion.None) {
                     decision = decision with {
@@ -340,12 +360,24 @@ public sealed partial class EndpointPool<T> : IEndpointPool<T> {
                 var reservation = new LoadBalancerLease<T>(selected, options.TimeProvider, observation, _logger);
                 selected.Accounting.Reserve();
                 LoadBalancingInstrumentation.IncrementActive();
+                pendingAdmission?.Capture(selected, observation, readinessRevision);
                 lease = reservation;
                 decision = decision with { Reason = LoadBalancingDecisionReason.Selected, SelectedEndpointId = selected.Id };
                 return true;
             } finally {
                 ArrayPool<IEndpointState<T>>.Shared.Return(buffer, clearArray: true);
             }
+        }
+    }
+
+    internal bool IsPendingAdmissionCurrent(PendingCapacityAdmission<T> ticket) {
+        ThrowIfReentrant();
+        using(_gate.EnterScope()) {
+            return ticket.Runtime is { } runtime && _entriesById.TryGetValue(runtime.Id, out var current) &&
+                ReferenceEquals(runtime, current) && current.IsEnabled && !current.Accounting.IsDraining &&
+                ticket.AdministrativeGeneration == current.Accounting.AdmissionGeneration &&
+                (current.Accounting.Signals?.IsPendingAdmissionCurrent(ticket.Observation, ticket.ReadinessRevision,
+                    current.InFlight) ?? true);
         }
     }
 

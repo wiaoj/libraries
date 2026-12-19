@@ -47,6 +47,52 @@ selected. The additional aggregate gate and counter are allocated only for
 a configured pool; there are no new per-lease allocations or network calls
 in the unconfigured path. This source change is not a throughput benchmark.
 
+### Required external capacity
+
+Set `RequireExternalCapacity` on the pool and explicitly construct an
+`AsyncLoadBalancer<T>` over that exact pool, policy, stable pool ID and
+authority. Ordinary selectors referencing the protected pool refuse
+before ranking; unrelated pools, including different DI keys, are unchanged.
+The application owns and configures the authority for the lifetime of the
+selector. There is no fallback provider, transport wiring, or async DI
+registration convention in this slice.
+
+```csharp
+var pool = new EndpointPool<Uri>(endpoints, new EndpointPoolOptions
+{
+    RequireExternalCapacity = true,
+    MaxInFlight = 16
+});
+IAsyncLoadBalancer<Uri> selector = new AsyncLoadBalancer<Uri>(
+    pool, new RoundRobinPolicy<Uri>(), new LoadBalancingPoolId("payments"), capacityProvider);
+var admission = await selector.AcquireAsync(context, attemptId, cancellationToken);
+if (admission.TryGetLease(out var lease))
+{
+    await using (lease)
+    {
+        await SendAndConsumeResponseAsync(lease.Endpoint, cancellationToken);
+    }
+}
+```
+
+Pending calls hold provisional local capacity, but do not hold the pool lock
+across the provider call. A grant only transfers after checking the selected
+registration and its eligibility generation. This is the admission boundary;
+subsequent drain allows already transferred leases to finish. Only a provider's
+endpoint-local busy result can try another candidate. A pool-wide busy or
+unavailable result stops selection. Cancellation that arrives while a provider
+is running waits for its outcome so a late grant can be released without
+starting the operation. Dispose the returned lease after the actual physical
+work settles. The lease releases external capacity first and always releases
+its local slot when that disposal finishes, even if it fails. A remote
+release failure is not proof the remote slot was reclaimed. On a transferred
+lease, disposal reports the error to its owner. If a pending grant must instead
+be discarded, the original cancellation or denial is preserved; a release fault
+is reported separately through the warning and
+`wiaoj.load_balancing.capacity.cleanup_failures` metric with phase
+`untransferred`. Provider reservation disposal must not wait for the same
+admission or joint lease whose release is in progress.
+
 For DI, the modular overloads configure each pool without repeating its key
 inside endpoint callbacks:
 
