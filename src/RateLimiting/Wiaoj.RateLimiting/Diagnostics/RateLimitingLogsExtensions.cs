@@ -61,4 +61,11 @@ internal static partial class RateLimitingLogsExtensions {
         Message = "Request short-circuited by local negative cache. Key: '{Key}', Algorithm: {Algorithm}, RetryAfter: {RetryAfterSeconds:F3}s")]
     public static partial void LogNegativeCacheHit(
         this ILogger logger, string key, string algorithm, double retryAfterSeconds);
+
+    [LoggerMessage(
+        EventId = 1009,
+        Level = LogLevel.Debug,
+        Message = "Request short-circuited by local negative cache. Algorithm: {Algorithm}, RetryAfter: {RetryAfterSeconds:F3}s")]
+    internal static partial void LogBoundedNegativeCacheHit(
+        this ILogger logger, string algorithm, double retryAfterSeconds);
 }

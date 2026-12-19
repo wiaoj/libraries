@@ -1,4 +1,5 @@
-﻿using Microsoft.Extensions.Time.Testing;
+using Microsoft.Extensions.Time.Testing;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Wiaoj.RateLimiting.Tests.Unit.Resilience;
 
@@ -166,6 +167,114 @@ public sealed class NegativeCacheRateLimiterTests {
             // Assert
             Assert.True(decision.IsAllowed);
             Assert.Equal(2, inner.CallCount);
+        }
+    }
+
+    public sealed class TheBoundedCache {
+        private static CancellationToken Ct => TestContext.Current.CancellationToken;
+        private static readonly TimeSpan Window = TimeSpan.FromMinutes(1);
+
+        [Fact]
+        public async Task OldestDenialIsEvictedButItsAuthoritativeQuotaIsStillConsumed() {
+            FakeTimeProvider clock = new();
+            CountingAlgorithm inner = new(new TokenBucketRateLimiter(1, Window, clock));
+            NegativeCacheRateLimiter cache = new(inner, clock, NullLogger<NegativeCacheRateLimiter>.Instance, 2);
+
+            foreach(string key in new[] { "a", "b", "c" }) {
+                Assert.True((await cache.TryAcquireAsync(key, 1, Ct)).IsAllowed);
+                Assert.False((await cache.TryAcquireAsync(key, 1, Ct)).IsAllowed);
+            }
+            Assert.Equal(2, cache.RetainedEntryCount);
+            Assert.Equal(6, inner.Calls);
+            Assert.False((await cache.TryAcquireAsync("b", 1, Ct)).IsAllowed);
+            Assert.Equal(6, inner.Calls);
+            Assert.False((await cache.TryAcquireAsync("a", 1, Ct)).IsAllowed);
+            Assert.Equal(7, inner.Calls);
+            Assert.Equal(2, cache.RetainedEntryCount);
+
+            clock.Advance(Window);
+            Assert.True((await cache.TryAcquireAsync("a", 1, Ct)).IsAllowed);
+            Assert.Equal(8, inner.Calls);
+        }
+
+        [Fact]
+        public async Task ConcurrentExpiryAndReacquisitionKeepsTheCacheBoundedWithoutRestoringQuota() {
+            const int maxEntries = 8;
+            FakeTimeProvider clock = new();
+            CountingAlgorithm inner = new(new TokenBucketRateLimiter(1, Window, clock));
+            NegativeCacheRateLimiter cache = new(inner, clock, NullLogger<NegativeCacheRateLimiter>.Instance, maxEntries);
+            string[] keys = Enumerable.Range(0, 16).Select(i => $"key-{i}").ToArray();
+
+            for(int round = 0; round < 50; round++) {
+                TaskCompletionSource<bool> start = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                Task<RateLimitDecision[]>[] traffic = keys.Select(Compete).ToArray();
+                start.SetResult(true);
+                foreach(var results in await Task.WhenAll(traffic)) {
+                    Assert.Single(results, r => r.IsAllowed);
+                    Assert.All(results.Where(r => !r.IsAllowed),
+                        decision => Assert.Equal(RateLimitRejectionReason.QuotaExceeded, decision.RejectionReason));
+                }
+                Assert.Equal(maxEntries, cache.RetainedEntryCount);
+                clock.Advance(Window);
+
+                async Task<RateLimitDecision[]> Compete(string key) {
+                    await start.Task.WaitAsync(Ct);
+                    return await Task.WhenAll(Attempt(), Attempt(), Attempt());
+
+                    Task<RateLimitDecision> Attempt() =>
+                        Task.Run(async () => await cache.TryAcquireAsync(key, 1, Ct), Ct);
+                }
+            }
+        }
+
+        [Fact]
+        public async Task CacheResetCannotBeUndoneByAnInFlightDenial() {
+            FakeTimeProvider clock = new();
+            var release = new TaskCompletionSource<RateLimitDecision>(TaskCreationOptions.RunContinuationsAsynchronously);
+            CountingAlgorithm inner = new(new AsyncAlgorithm(release));
+            NegativeCacheRateLimiter cache = new(inner, clock, NullLogger<NegativeCacheRateLimiter>.Instance, 1);
+
+            var inflight = cache.TryAcquireAsync("old", 1, Ct).AsTask();
+            Assert.Equal(1, inner.Calls);
+            cache.Reset();
+            release.SetResult(RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, Window));
+            Assert.False((await inflight).IsAllowed);
+            Assert.Equal(0, cache.RetainedEntryCount);
+            Assert.False((await cache.TryAcquireAsync("old", 1, Ct)).IsAllowed);
+            Assert.Equal(2, inner.Calls);
+        }
+
+        [Fact]
+        public async Task StoreUnavailabilityIsNeverCachedEvenIfTheProviderSuppliesRetryAdvice() {
+            FakeTimeProvider clock = new();
+            MockRateLimitAlgorithm inner = new();
+            NegativeCacheRateLimiter cache = new(inner, clock, NullLogger<NegativeCacheRateLimiter>.Instance, 1);
+            RateLimitDecision unavailable = RateLimitDecision.Denied(RateLimitRejectionReason.StoreUnavailable, Window);
+            inner.SetOutcome(unavailable);
+            Assert.Equal(unavailable, await cache.TryAcquireAsync("client", 1, Ct));
+            Assert.Equal(0, cache.RetainedEntryCount);
+            inner.SetOutcome(RateLimitDecision.Allowed());
+            Assert.True((await cache.TryAcquireAsync("client", 1, Ct)).IsAllowed);
+            Assert.Equal(2, inner.CallCount);
+        }
+
+        [Fact]
+        public void CapacityMustBePositive() =>
+            Assert.Throws<ArgumentOutOfRangeException>(() => new NegativeCacheRateLimiter(new MockRateLimitAlgorithm(),
+                TimeProvider.System, NullLogger<NegativeCacheRateLimiter>.Instance, 0));
+
+        private sealed class CountingAlgorithm(IRateLimitAlgorithm inner) : IRateLimitAlgorithm {
+            private int _calls;
+            internal int Calls => Volatile.Read(ref this._calls);
+            public ValueTask<RateLimitDecision> TryAcquireAsync(string key, int cost, CancellationToken cancellationToken = default) {
+                Interlocked.Increment(ref this._calls);
+                return inner.TryAcquireAsync(key, cost, cancellationToken);
+            }
+        }
+
+        private sealed class AsyncAlgorithm(TaskCompletionSource<RateLimitDecision> release) : IRateLimitAlgorithm {
+            public ValueTask<RateLimitDecision> TryAcquireAsync(string key, int cost, CancellationToken cancellationToken = default) =>
+                new(release.Task.WaitAsync(cancellationToken));
         }
     }
 
