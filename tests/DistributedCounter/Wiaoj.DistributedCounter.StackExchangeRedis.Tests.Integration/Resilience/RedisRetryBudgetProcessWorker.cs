@@ -23,6 +23,7 @@ public sealed class RedisRetryBudgetProcessWorker {
         await using StreamWriter output = new(pipe, leaveOpen: true) { AutoFlush = true };
         ConfigurationOptions options = ConfigurationOptions.Parse(Assert.IsType<string>(await input.ReadLineAsync(ct)));
         _ = RedisCounterProcessWorker.LoopbackEndpoint(options);
+        options.AsyncTimeout = 45_000;
         options.BacklogPolicy = BacklogPolicy.FailFast;
         options.ReconnectRetryPolicy = new LinearRetry(100);
         string prefix = Assert.IsType<string>(await input.ReadLineAsync(ct));
