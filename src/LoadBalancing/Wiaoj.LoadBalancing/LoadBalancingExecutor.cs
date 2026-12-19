@@ -106,12 +106,12 @@ public sealed class LoadBalancingExecutor<TEndpoint> {
                 if(decision is not (EndpointCheckAllowed or EndpointCheckRejected<TRejection>))
                     throw new InvalidOperationException("Endpoint policy did not return a decision.");
             } catch {
-                await ReleaseAfterFailureAsync(lease).ConfigureAwait(false);
+                await ReleaseAfterRejectionOrFailureAsync(lease).ConfigureAwait(false);
                 throw;
             }
 
             if(decision is EndpointCheckRejected<TRejection> rejection) {
-                await lease.DisposeAsync().ConfigureAwait(false);
+                await ReleaseAfterRejectionOrFailureAsync(lease).ConfigureAwait(false);
                 return rejectedOutcome(endpointId, rejection.Reason);
             }
 
@@ -211,7 +211,7 @@ public sealed class LoadBalancingExecutor<TEndpoint> {
                 }
             }
         } catch {
-            await ReleaseAfterFailureAsync(lease).ConfigureAwait(false);
+            await ReleaseAfterRejectionOrFailureAsync(lease).ConfigureAwait(false);
             throw;
         }
 
@@ -225,7 +225,7 @@ public sealed class LoadBalancingExecutor<TEndpoint> {
         return LoadBalancingExecutionResult<TResult>.Completed(outcome.Value);
     }
 
-    private static async ValueTask ReleaseAfterFailureAsync(IAsyncLoadBalancerLease<TEndpoint> lease) {
+    private static async ValueTask ReleaseAfterRejectionOrFailureAsync(IAsyncLoadBalancerLease<TEndpoint> lease) {
         try {
             await lease.DisposeAsync().ConfigureAwait(false);
         } catch(Exception) {

@@ -102,7 +102,9 @@ use the same identifiers.
 
 Capacity is acquired first. One unit is charged to the selected endpoint;
 a refused quota returns its original reason, remaining allowance and retry
-advice, releases the lease and does not dispatch or select again. An
+advice, attempts lease release exactly once and does not dispatch or select
+again. A release error is recorded separately and does not replace that
+refusal or assert that external capacity was returned. An
 unclassified provider exception propagates after lease cleanup. If the
 caller stops waiting during the quota check, a late grant releases rather
 than starting work. Dispatched work keeps its lease until actual settlement.

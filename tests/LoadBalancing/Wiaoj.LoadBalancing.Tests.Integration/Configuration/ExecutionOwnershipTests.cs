@@ -505,22 +505,29 @@ public sealed class ExecutionOwnershipTests {
         int dispatched = 0;
         var waiting = executor.ExecuteOnceAsync(default, Attempt, Deadline, (_, _) =>
             ValueTask.FromResult(new LoadBalancingWorkResult<int>(Interlocked.Increment(ref dispatched))), caller.Token).AsTask();
-        await entered.Task.WaitAsync(TestGuard, Cancellation);
-        Assert.Equal(1, clock.Created);
-        Assert.Equal(1, Assert.Single(pool.Endpoints).InFlight);
-        if(callerCancels) {
-            await caller.CancelAsync();
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting.WaitAsync(TestGuard, Cancellation));
-        } else {
-            clock.Expire();
-            var expired = await waiting.WaitAsync(TestGuard, Cancellation);
-            Assert.Equal(LoadBalancingExecutionStatus.DeadlineExceeded,
-                Assert.IsType<LoadBalancingExecutionResult<int>>(expired.Value).Status);
-        }
+        bool failed = false;
+        try {
+            await entered.Task.WaitAsync(TestGuard, Cancellation);
+            Assert.Equal(1, clock.Created);
+            Assert.Equal(1, Assert.Single(pool.Endpoints).InFlight);
+            if(callerCancels) {
+                await caller.CancelAsync();
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting.WaitAsync(TestGuard, Cancellation));
+            } else {
+                clock.Expire();
+                var expired = await waiting.WaitAsync(TestGuard, Cancellation);
+                Assert.Equal(LoadBalancingExecutionStatus.DeadlineExceeded,
+                    Assert.IsType<LoadBalancingExecutionResult<int>>(expired.Value).Status);
+            }
 
-        Assert.Equal(0, Assert.Single(authority.Permits).Releases);
-        decision.SetResult(RateLimitDecision.Allowed());
-        await clock.Disposed.Task.WaitAsync(TestGuard, Cancellation);
+            Assert.Equal(0, Assert.Single(authority.Permits).Releases);
+        } catch {
+            failed = true;
+            throw;
+        } finally {
+            decision.TrySetResult(RateLimitDecision.Allowed());
+            await DrainEndpointGateAsync(clock, failed);
+        }
         Assert.Equal(0, dispatched);
         Assert.Equal(1, Assert.Single(authority.Permits).Releases);
         Assert.Equal(0, Assert.Single(pool.Endpoints).InFlight);
@@ -543,15 +550,22 @@ public sealed class ExecutionOwnershipTests {
             entered.TrySetResult();
             return new ValueTask<LoadBalancingWorkResult<int>>(physicalWork.Task);
         }, Cancellation).AsTask();
-        await entered.Task.WaitAsync(TestGuard, Cancellation);
-        clock.Expire();
-        var result = await waiting.WaitAsync(TestGuard, Cancellation);
-        Assert.Equal(LoadBalancingExecutionStatus.DeadlineExceeded,
-            Assert.IsType<LoadBalancingExecutionResult<int>>(result.Value).Status);
-        Assert.Equal(1, Assert.Single(pool.Endpoints).InFlight);
-        Assert.Equal(0, Assert.Single(authority.Permits).Releases);
-        physicalWork.SetResult(new(1));
-        await clock.Disposed.Task.WaitAsync(TestGuard, Cancellation);
+        bool failed = false;
+        try {
+            await entered.Task.WaitAsync(TestGuard, Cancellation);
+            clock.Expire();
+            var result = await waiting.WaitAsync(TestGuard, Cancellation);
+            Assert.Equal(LoadBalancingExecutionStatus.DeadlineExceeded,
+                Assert.IsType<LoadBalancingExecutionResult<int>>(result.Value).Status);
+            Assert.Equal(1, Assert.Single(pool.Endpoints).InFlight);
+            Assert.Equal(0, Assert.Single(authority.Permits).Releases);
+        } catch {
+            failed = true;
+            throw;
+        } finally {
+            physicalWork.TrySetResult(new(1));
+            await DrainEndpointGateAsync(clock, failed);
+        }
         Assert.Equal(0, Assert.Single(pool.Endpoints).InFlight);
         Assert.Equal(1, Assert.Single(authority.Permits).Releases);
     }
@@ -592,6 +606,35 @@ public sealed class ExecutionOwnershipTests {
             throw new InvalidOperationException("Admission or quota did not grant.");
     }
 
+    [Fact]
+    public async Task OriginalTypedEndpointQuotaRefusalSurvivesThrowingExternalRelease() {
+        const string policy = "endpoint-refused";
+        var refusal = RateLimitDecision.Denied(RateLimitRejectionReason.StoreUnavailable, remaining: 3);
+        var services = new ServiceCollection();
+        services.AddWiaojRateLimiting(rate => rate.AddPolicy(policy, p => p.UseAlgorithm(_ =>
+            new FixtureEndpointAlgorithm(() => ValueTask.FromResult(refusal)))));
+        await using var provider = services.BuildServiceProvider();
+        var pool = CreateEndpointQuotaPool();
+        var authority = new EndpointPermitProvider(throwOnRelease: true);
+        var executor = new NamedEndpointRateLimitedExecutor<string>(
+            new(pool, new RoundRobinPolicy<string>(), new("coord"), authority), provider.GetRequiredService<IRateLimiter>(), policy);
+        var result = await executor.ExecuteOnceAsync<int>(default, Attempt, Deadline,
+            static (_, _) => throw new InvalidOperationException("A denied endpoint must not dispatch."), Cancellation);
+
+        Assert.True(refusal.TryGetValue(out RateLimitRejection expected));
+        Assert.Equal(expected, Assert.IsType<EndpointRateLimitRejected>(result.Value).Rejection);
+        Assert.Equal(1, Assert.Single(authority.Permits).Releases);
+        Assert.Equal(0, Assert.Single(pool.Endpoints).InFlight);
+    }
+
+    private static async Task DrainEndpointGateAsync(ControlledClock clock, bool preservePrimaryFailure) {
+        try {
+            await clock.Disposed.Task.WaitAsync(TestGuard, CancellationToken.None);
+        } catch(TimeoutException) when(preservePrimaryFailure) {
+            // The gate has been opened; a drain timeout must not replace the original test failure.
+        }
+    }
+
     private static EndpointPool<string> CreateEndpointQuotaPool() =>
         new([new(EndpointId.From("backend"), "worker")], new EndpointPoolOptions { RequireExternalCapacity = true });
 
@@ -600,7 +643,7 @@ public sealed class ExecutionOwnershipTests {
             decide();
     }
 
-    private sealed class EndpointPermitProvider(bool refuse = false) : ILoadBalancingCapacityProvider {
+    private sealed class EndpointPermitProvider(bool refuse = false, bool throwOnRelease = false) : ILoadBalancingCapacityProvider {
         public List<EndpointPermit> Permits { get; } = [];
         public List<LoadBalancingCapacityRequest> Requests { get; } = [];
         public ValueTask<LoadBalancingCapacityResult> ReserveAsync(LoadBalancingCapacityRequest request,
@@ -608,18 +651,19 @@ public sealed class ExecutionOwnershipTests {
             Requests.Add(request);
             if(refuse)
                 return ValueTask.FromResult(LoadBalancingCapacityResult.Unavailable);
-            var permit = new EndpointPermit();
+            var permit = new EndpointPermit(throwOnRelease);
             Permits.Add(permit);
             return ValueTask.FromResult(LoadBalancingCapacityResult.Granted(permit));
         }
     }
 
-    private sealed class EndpointPermit : IAsyncDisposable {
+    private sealed class EndpointPermit(bool throwOnRelease) : IAsyncDisposable {
         private int _releases;
         public int Releases => Volatile.Read(ref _releases);
         public ValueTask DisposeAsync() {
             Interlocked.Increment(ref _releases);
-            return ValueTask.CompletedTask;
+            return throwOnRelease ? ValueTask.FromException(new InvalidOperationException("Fixture external release failed."))
+                : ValueTask.CompletedTask;
         }
     }
 
