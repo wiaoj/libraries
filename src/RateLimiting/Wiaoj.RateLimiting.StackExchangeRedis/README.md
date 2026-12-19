@@ -33,3 +33,17 @@ Redis integer credit exact. Small backwards adjustments do not mint credit;
 a larger detected time regression fails closed. Expiry, failover, eviction,
 or deleting Redis data cannot protect state that is no longer present.
 This package is excluded from the release train.
+
+## Read-only headroom
+
+A resolved named policy implements IRateLimitHeadroom. PeekAsync samples the
+same Redis primary clock and projects whole units remaining and the time to
+full refill, without creating keys, spending, or changing their deadline.
+Redis 7 or later is required for the read-only script command. The Redis identity
+needs EVAL_RO plus TIME, STRLEN and GET on the primary; unsupported servers or
+permission denials fail explicitly and never fabricate an allowance. A concurrent
+debit can make the snapshot stale immediately; it does not grant admission.
+Missing or already expired state projects full capacity without persisting it.
+Unverifiable state and unavailable Redis fail the observation rather than
+reporting a fabricated full bucket or switching to a local quota. There is
+no adapter retry.

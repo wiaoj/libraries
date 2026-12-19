@@ -3,7 +3,8 @@ using StackExchange.Redis;
 namespace Wiaoj.RateLimiting.StackExchangeRedis;
 
 internal sealed class RedisTokenBucketRateLimiter(IDatabase database, string scope, string policy, int capacity, long periodMs)
-    : IRateLimitAlgorithm {
+    : IRateLimitAlgorithm, IRateLimitHeadroom {
+    private const CommandFlags DispatchFlags = CommandFlags.DemandMaster | CommandFlags.NoRedirect | CommandFlags.NoScriptCache;
     private static readonly RateLimitDecision Unconfirmed = RateLimitDecision.Denied(RateLimitRejectionReason.StoreUnavailable);
 
     public async ValueTask<RateLimitDecision> TryAcquireAsync(string key, int cost, CancellationToken cancellationToken = default) {
@@ -17,7 +18,7 @@ internal sealed class RedisTokenBucketRateLimiter(IDatabase database, string sco
         Task<RedisResult> dispatch;
         try {
             dispatch = database.ScriptEvaluateAsync(RedisTokenBucketScript.Provider, [stateKey], [capacity, periodMs, cost],
-                flags: CommandFlags.DemandMaster | CommandFlags.NoRedirect | CommandFlags.NoScriptCache);
+                flags: DispatchFlags);
         }
         catch(Exception error) when(error is RedisException or RedisTimeoutException) {
             return Unconfirmed;
@@ -43,12 +44,48 @@ internal sealed class RedisTokenBucketRateLimiter(IDatabase database, string sco
         }
         catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested) {
             // The physical command still belongs to Redis. Observe a late fault; never send it again.
-            _ = dispatch.ContinueWith(static task => _ = task.Exception, CancellationToken.None,
-                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            ObserveFault(dispatch);
             return Unconfirmed;
         }
         catch(Exception error) when(error is RedisException or RedisTimeoutException or InvalidCastException or FormatException or OverflowException) {
             return Unconfirmed;
         }
     }
+
+    public async ValueTask<RateLimitHeadroom> PeekAsync(string key, CancellationToken cancellationToken = default) {
+        cancellationToken.ThrowIfCancellationRequested();
+        RedisKey stateKey = RedisTokenBucketKey.Create(scope, policy, key);
+        cancellationToken.ThrowIfCancellationRequested();
+        Task<RedisResult> read = database.ScriptEvaluateReadOnlyAsync(RedisTokenBucketScript.Headroom,
+            [stateKey], [capacity, periodMs], flags: DispatchFlags);
+        try {
+            var reply = (RedisResult[]?)await read.WaitAsync(cancellationToken).ConfigureAwait(false);
+            if(reply is { Length: 3 } && (string?)reply[0] == "headroom") {
+                long credit = (long)reply[1];
+                long resetMs = (long)reply[2];
+                long full = capacity * periodMs;
+                if(credit >= 0 && credit <= full && resetMs >= 0 &&
+                   resetMs <= periodMs + RedisTokenBucketScript.MaxBackstepMilliseconds && (resetMs == 0) == (credit == full))
+                    return RateLimitHeadroom.Of(capacity, credit / periodMs, TimeSpan.FromMilliseconds(resetMs));
+            }
+            throw UnknownHeadroom();
+        }
+        catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested) {
+            // A canceled read does not need allowance reconciliation; observe any late transport fault.
+            ObserveFault(read);
+            throw;
+        }
+        catch(Exception error) when(error is InvalidCastException or FormatException or OverflowException) {
+            throw UnknownHeadroom();
+        }
+    }
+
+    private static InvalidOperationException UnknownHeadroom() =>
+        new("Redis token bucket headroom could not be verified.");
+
+    private static void ObserveFault(Task pending) {
+        _ = pending.ContinueWith(static task => _ = task.Exception, CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+    }
+
 }
