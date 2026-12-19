@@ -636,3 +636,18 @@ replace the provider through the host when configuration changes. Existing
 pipeline instances, including in-flight operations and their strategy/budget
 identities, are not updated in place. This does not implement a hot-reload
 contract, last-known-good activation, or a change to default-policy resolution.
+
+### Observe deadline and terminal fallback decisions
+
+The existing `Wiaoj.Resilience` source emits a
+`resilience.pipeline.boundary` span when a caller uses the overall deadline
+or terminal fallback helpers. It joins the current trace, without attaching
+the operation key or application exception. The sampled flags
+`resilience.deadline.primary_expired` and `resilience.deadline.total_expired`
+describe actual library cutoffs, not arbitrary exceptions of type
+`TimeoutException`. The primary flag can be true even when fallback succeeds.
+The `resilience.fallback.started` event records actual invocation, with
+`resilience.fallback.trigger` set to `result` or `exception`; a candidate
+selected then cancelled before invocation does not emit the event.
+Propagation-only sampling carries context but no new decision attributes.
+Older circuit and timeout diagnostics retain their existing fields.
