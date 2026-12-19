@@ -30,4 +30,4 @@ jobs:
         run: >-
           dotnet test --project tests/RateLimiting/Wiaoj.RateLimiting.Tests.RedisComposition/Wiaoj.RateLimiting.Tests.RedisComposition.csproj
           -c Release --no-build --no-restore --filter-class Wiaoj.RateLimiting.Tests.RedisComposition.QuotaCompositionTests
-          --minimum-expected-tests 11 --output Detailed
+          --minimum-expected-tests 12 --output Detailed

@@ -10,7 +10,7 @@ services.AddWiaojRateLimiting(rate => rate.AddPolicy("upload", policy =>
     policy.UseStackExchangeRedisTokenBucket("production-catalog", 40, TimeSpan.FromSeconds(10))));
 ```
 
-The stable Redis key uses a versioned digest of the scope, policy and
+Register this with a top-level named AddPolicy only; default policies, composite tiers and typed policies are not supported. The stable Redis key uses a versioned digest of the scope, policy and
 partition. The fixed-point bucket refills and spends in one primary execution
 using Redis TIME; application clock differences do not influence the bucket.
 The exact policy shape is checked against the existing record. Changing shape

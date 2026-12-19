@@ -24,13 +24,13 @@ public interface IRateLimitPolicyBuilder {
     IRateLimitPolicyBuilder UseAlgorithm(Func<IServiceProvider, IRateLimitAlgorithm> factory);
 
     /// <summary>
-    /// Registers a policy that must preserve its algorithm's exact decisions without builder decorators.
+    /// Registers a top-level named policy without decorators or reuse in built-in policy composition.
     /// </summary>
     /// <param name="factory">The algorithm factory delegate.</param>
     /// <returns>The policy builder instance for chaining.</returns>
     /// <remarks>Used when an in-flight debit may commit without a reply. A decorator cannot
     /// synthesize an admission for that operation. Builders that do not support this invariant reject it.</remarks>
-    IRateLimitPolicyBuilder UseAlgorithmWithoutDecorators(Func<IServiceProvider, IRateLimitAlgorithm> factory) =>
+    IRateLimitPolicyBuilder UseStandaloneNamedAlgorithm(Func<IServiceProvider, IRateLimitAlgorithm> factory) =>
         throw new NotSupportedException("This builder cannot protect an algorithm from policy decorators.");
 
     /// <summary>

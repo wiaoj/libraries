@@ -16,7 +16,7 @@ public static class StackExchangeRedisRateLimitPolicyBuilderExtensions {
     /// <param name="database">The configured Redis logical database, or -1 for the connection default.</param>
     /// <returns>The same policy builder.</returns>
     /// <remarks>The host owns the singleton <see cref="IConnectionMultiplexer"/>. This policy rejects
-    /// generic decorators, performs no automatic resend or local fallback, and uses StoreUnavailable
+    /// generic decorators and built-in composition, performs no automatic resend or local fallback, and uses StoreUnavailable
     /// when an outcome cannot be confirmed.</remarks>
     public static IRateLimitPolicyBuilder UseStackExchangeRedisTokenBucket(this IRateLimitPolicyBuilder builder,
         string scope, int capacity, TimeSpan refillPeriod, int database = -1) {
@@ -32,7 +32,7 @@ public static class StackExchangeRedisRateLimitPolicyBuilderExtensions {
         ArgumentOutOfRangeException.ThrowIfLessThan(database, -1);
         long periodMilliseconds = refillPeriod.Ticks / TimeSpan.TicksPerMillisecond;
 
-        return builder.UseAlgorithmWithoutDecorators(services => new RedisTokenBucketRateLimiter(
+        return builder.UseStandaloneNamedAlgorithm(services => new RedisTokenBucketRateLimiter(
             services.GetRequiredService<IConnectionMultiplexer>().GetDatabase(database), scope, policy, capacity, periodMilliseconds));
     }
 }

@@ -19,7 +19,7 @@ internal sealed class RedisTokenBucketRateLimiter(IDatabase database, string sco
             dispatch = database.ScriptEvaluateAsync(RedisTokenBucketScript.Provider, [stateKey], [capacity, periodMs, cost],
                 flags: CommandFlags.DemandMaster | CommandFlags.NoRedirect | CommandFlags.NoScriptCache);
         }
-        catch(RedisException) {
+        catch(Exception error) when(error is RedisException or RedisTimeoutException) {
             return Unconfirmed;
         }
 
@@ -47,7 +47,7 @@ internal sealed class RedisTokenBucketRateLimiter(IDatabase database, string sco
                 TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
             return Unconfirmed;
         }
-        catch(Exception error) when(error is RedisException or InvalidCastException or FormatException or OverflowException) {
+        catch(Exception error) when(error is RedisException or RedisTimeoutException or InvalidCastException or FormatException or OverflowException) {
             return Unconfirmed;
         }
     }

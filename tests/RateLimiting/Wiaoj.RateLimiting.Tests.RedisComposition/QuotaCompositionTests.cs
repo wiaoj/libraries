@@ -350,9 +350,10 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
         await RedisBucketProviderProof.VerifyAsync(first.GetDatabase(), second.GetDatabase(), NewFixtureKey(), ct);
     }
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task RedisBucketConfirmedDebitWithoutAcknowledgementIsNotRetried(bool cancelAfterDispatch) {
+    [InlineData("disconnect")]
+    [InlineData("cancel")]
+    [InlineData("timeout")]
+    public async Task RedisBucketConfirmedDebitWithoutAcknowledgementIsNotRetried(string observationEnds) {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         deadline.CancelAfter(TimeSpan.FromMinutes(1));
         CancellationToken ct = deadline.Token;
@@ -362,7 +363,7 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
         IDatabase state = observer.GetDatabase();
         await using RedisTestRelay relay = new(new IPEndPoint(IPAddress.Loopback, redis.GetMappedPublicPort(6379)));
         ConfigurationOptions settings = new() {
-            AsyncTimeout = 20_000,
+            AsyncTimeout = observationEnds == "timeout" ? 12_000 : 20_000,
             BacklogPolicy = BacklogPolicy.FailFast,
             ReconnectRetryPolicy = new LinearRetry(100),
             ConnectRetry = 0
@@ -397,9 +398,16 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
             Assert.StartsWith("v1:4:86400000:259200000:", committed.ToString());
             Assert.NotNull(expires);
             Assert.False(ambiguous.IsCompleted, "The independent observer must confirm the commit before the sender returns.");
-            if(cancelAfterDispatch) {
+            if(observationEnds == "cancel") {
                 sendToken.Cancel();
                 AssertUnconfirmed(await ambiguous.WaitAsync(ct));
+            }
+            if(observationEnds == "timeout") {
+                // A read-only witness on the same suppressed connection proves the driver reports
+                // RedisTimeoutException here without closing the socket or canceling the waiter.
+                await Assert.ThrowsAsync<RedisTimeoutException>(() => sender.GetDatabase().PingAsync().WaitAsync(ct));
+                AssertUnconfirmed(await ambiguous.WaitAsync(ct));
+                Assert.False(sendToken.IsCancellationRequested);
             }
         }
         finally { relay.Partition(); }
@@ -410,12 +418,16 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
             reconnect.CancelAfter(TimeSpan.FromSeconds(10));
             while(true) {
                 try { await sender.GetDatabase().PingAsync().WaitAsync(reconnect.Token); break; }
-                catch(RedisException) { await Task.Delay(TimeSpan.FromMilliseconds(20), reconnect.Token); }
+                catch(Exception error) when(error is RedisException or RedisTimeoutException) { await Task.Delay(TimeSpan.FromMilliseconds(20), reconnect.Token); }
             }
         }
 
-        // Confirm the same client can submit a distinct new debit, without replaying the old one.
-        Assert.True((await limiter.TryAcquireAsync(policyName, "another-resource", 1, ct)).IsAllowed);
+        // This looks like a generated alias, but is registered as a genuinely distinct top-level policy.
+        const string separatePolicy = "fixture:tier_1";
+        Assert.True((await limiter.TryAcquireAsync(separatePolicy, partition, 1, ct)).IsAllowed);
+        RedisKey separate = RedisTokenBucketKey.Create(scope, separatePolicy, partition);
+        Assert.NotEqual(key, separate);
+        Assert.StartsWith("v1:4:86400000:259200000:", (await state.StringGetAsync(separate).WaitAsync(ct)).ToString());
         Assert.Equal(committed, await state.StringGetAsync(key).WaitAsync(ct));
         Assert.Equal(expires, await state.KeyExpireTimeAsync(key).WaitAsync(ct));
 
@@ -428,7 +440,7 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
     }
 
     [Fact]
-    public void RedisBucketRejectsDecoratorsBeforeResolvingOrUsingRedis() {
+    public void RedisBucketRejectsDecoratorsAndCompositionBeforeUsingRedis() {
         foreach(bool configureFirst in new[] { false, true }) {
             ServiceCollection services = new();
             // No multiplexer exists, so a factory invocation would fail for a different reason.
@@ -440,14 +452,45 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
             using var provider = services.BuildServiceProvider();
             var error = Assert.Throws<InvalidOperationException>(() => provider.GetRequiredService<IRateLimiter>());
             Assert.Contains("does not support decorators", error.Message, StringComparison.Ordinal);
+
+            ServiceCollection composed = new();
+            composed.AddWiaojRateLimiting(rate => rate.AddPolicy("fixture", outer => {
+                if(configureFirst) outer.WithFailOpen();
+                outer.UseComposite(child => child.UseStackExchangeRedisTokenBucket("fixture", 4, CounterParityScenario.RedisBucketPeriod));
+                if(!configureFirst) outer.WithFailOpen();
+            }));
+            using var composedProvider = composed.BuildServiceProvider();
+            var composedLimiter = composedProvider.GetRequiredService<IRateLimiter>();
+            var compositeError = Assert.Throws<InvalidOperationException>(() => composedLimiter.GetPolicy("fixture"));
+            Assert.Contains("requires a top-level named policy", compositeError.Message, StringComparison.Ordinal);
         }
+
+        ServiceCollection defaulted = new();
+        var defaultBuilder = defaulted.AddWiaojRateLimiting();
+        var defaultError = Assert.Throws<InvalidOperationException>(() => defaultBuilder.UseDefaultPolicy(
+            policy => policy.UseStackExchangeRedisTokenBucket("fixture", 4, CounterParityScenario.RedisBucketPeriod)));
+        Assert.Contains("requires a top-level named policy", defaultError.Message, StringComparison.Ordinal);
+
+        ServiceCollection typed = new();
+        typed.AddWiaojRateLimiting(rate => {
+            rate.AddPolicy("fixture", policy =>
+                policy.UseStackExchangeRedisTokenBucket("fixture", 4, CounterParityScenario.RedisBucketPeriod));
+            rate.AddPolicy<RedisBucketRequest>(policy => policy.UsePolicy("fixture"));
+        });
+        using var typedProvider = typed.BuildServiceProvider();
+        var typedError = Assert.Throws<InvalidOperationException>(() => typedProvider.GetRequiredService<IRequestLimiter<RedisBucketRequest>>());
+        Assert.Contains("not by typed admission", typedError.Message, StringComparison.Ordinal);
     }
+
+    private sealed record RedisBucketRequest;
 
     private static ServiceProvider RedisBucketHost(IConnectionMultiplexer connection, string scope, string policy) {
         ServiceCollection services = new();
         services.AddSingleton(connection);
-        services.AddWiaojRateLimiting(rate => rate.AddPolicy(policy,
-            builder => builder.UseStackExchangeRedisTokenBucket(scope, 4, CounterParityScenario.RedisBucketPeriod)));
+        services.AddWiaojRateLimiting(rate => {
+            rate.AddPolicy(policy, builder => builder.UseStackExchangeRedisTokenBucket(scope, 4, CounterParityScenario.RedisBucketPeriod));
+            rate.AddPolicy("fixture:tier_1", builder => builder.UseStackExchangeRedisTokenBucket(scope, 4, CounterParityScenario.RedisBucketPeriod));
+        });
         return services.BuildServiceProvider();
     }
 
