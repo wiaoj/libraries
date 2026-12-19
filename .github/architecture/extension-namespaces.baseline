@@ -25,6 +25,5 @@ Webhooks/Wiaoj.Webhooks.Resilience/Diagnostics/WebhookResilienceLoggerExtensions
 Webhooks/Wiaoj.Webhooks.Transports.InMemory/Diagnostics/InMemoryTransportLoggerExtensions.cs	ILogger	Wiaoj.Webhooks.Transports.InMemory.Diagnostics	Microsoft.Extensions.Logging
 Webhooks/Wiaoj.Webhooks/Diagnostics/WebhookLoggerExtensions.cs	ILogger	Wiaoj.Webhooks.Diagnostics	Microsoft.Extensions.Logging
 WellKnown/Wiaoj.WellKnown.AspNetCore/WellKnownEndpointExtensions.cs	IEndpointRouteBuilder	Microsoft.AspNetCore.Routing	Microsoft.Extensions.DependencyInjection
-WellKnown/Wiaoj.WellKnown.AspNetCore/WellKnownProtectedResourceBuilderExtensions.cs	IWellKnownBuilder	Microsoft.Extensions.DependencyInjection	Wiaoj.WellKnown
 WellKnown/Wiaoj.WellKnown.AspNetCore/WellKnownServerBuilderExtensions.cs	IWellKnownBuilder	Microsoft.Extensions.DependencyInjection	Wiaoj.WellKnown
 WellKnown/Wiaoj.WellKnown.Discovery/OAuthDiscoveryServiceExtensions.cs	IWellKnownBuilder	Microsoft.Extensions.DependencyInjection	Wiaoj.WellKnown
