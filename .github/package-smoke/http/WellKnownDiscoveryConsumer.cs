@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using Wiaoj.WellKnown;
 using Wiaoj.WellKnown.Discovery;
 
 ServiceCollection services = new();
