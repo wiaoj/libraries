@@ -102,4 +102,25 @@ public sealed class ServiceDiscoveryEndpointPoolBridge<TEndpoint> {
         this._withdrawn = false;
         return new(ServiceDiscoveryBridgeOutcome.Applied, definitions.Length);
     }
+
+    /// <summary>Applies every observation from one subscription until it ends or is cancelled.</summary>
+    /// <param name="source">The discovery source.</param>
+    /// <param name="incarnation">
+    /// The incarnation that fences this subscription. Use a new value for every reconnect; a late delivery
+    /// from the previous subscription is then rejected.
+    /// </param>
+    /// <param name="cancellationToken">Stops enumeration and application.</param>
+    /// <returns>The number of observations that changed the pool.</returns>
+    public async ValueTask<int> RunAsync(IServiceEndpointSource source, long incarnation,
+        CancellationToken cancellationToken = default) {
+        Preca.ThrowIfNull(source);
+
+        int changes = 0;
+        await foreach(EndpointSnapshot snapshot in source.WatchAsync(cancellationToken).ConfigureAwait(false)) {
+            if(this.Apply(incarnation, snapshot, cancellationToken).Changed)
+                changes++;
+        }
+
+        return changes;
+    }
 }

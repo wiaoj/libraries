@@ -106,4 +106,42 @@ public sealed class ServiceDiscoveryEndpointPoolBridgeTests {
         Assert.Throws<OperationCanceledException>(() => bridge.Apply(1, Complete("r1", new ServiceEndpoint("worker", 80)), cancelled.Token));
         Assert.Empty(pool.Updates);
     }
+
+    private sealed class FakeSource(params EndpointSnapshot[] snapshots) : IServiceEndpointSource {
+        public async IAsyncEnumerable<EndpointSnapshot> WatchAsync(
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default) {
+            foreach(EndpointSnapshot snapshot in snapshots) {
+                cancellationToken.ThrowIfCancellationRequested();
+                yield return snapshot;
+                await Task.Yield();
+            }
+        }
+    }
+
+    [Fact]
+    public async Task RunAppliesEveryObservationOfOneSubscription() {
+        var (bridge, pool, _) = Create();
+        FakeSource source = new(
+            Complete("r1", new ServiceEndpoint("worker-a", 80)),
+            Complete("r2", new ServiceEndpoint("worker-b", 80)),
+            EndpointSnapshot.Withdrawn(Now));
+
+        int changes = await bridge.RunAsync(source, incarnation: 5, TestContext.Current.CancellationToken);
+
+        Assert.Equal(3, changes);
+        Assert.Equal(3, pool.Updates.Count);
+        Assert.Empty(pool.Updates[^1]);
+    }
+
+    [Fact]
+    public async Task RunStopsOnCancellation() {
+        var (bridge, pool, _) = Create();
+        FakeSource source = new(Complete("r1", new ServiceEndpoint("worker", 80)), Complete("r2"));
+        using CancellationTokenSource cancelled = new();
+        cancelled.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => bridge.RunAsync(source, incarnation: 1, cancelled.Token).AsTask());
+        Assert.Empty(pool.Updates);
+    }
 }
