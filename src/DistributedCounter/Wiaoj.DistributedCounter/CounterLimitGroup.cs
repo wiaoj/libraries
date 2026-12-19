@@ -42,7 +42,7 @@ public sealed class CounterLimitGroup {
 
         IAtomicCounterGroupLimitStorage? storage = null;
         CounterLimitUpdate[] updates = new CounterLimitUpdate[targets.Length];
-        HashSet<CounterKey> keys = new(targets.Length);
+        HashSet<CounterKey> keys = [with(targets.Length)];
         for(int i = 0; i < targets.Length; i++) {
             cancellationToken.ThrowIfCancellationRequested();
             CounterLimitTarget target = targets[i];
@@ -71,8 +71,9 @@ public sealed class CounterLimitGroup {
     /// <param name="cancellationToken">Cancellation observed before the provider's commit boundary prevents a write.</param>
     /// <returns>The selected provider's known atomic group decision.</returns>
     public ValueTask<CounterGroupLimitResult> TryIncrementAsync(Memory<CounterValue> resultDestination,
-        CancellationToken cancellationToken = default) =>
-        this._storage.TryIncrementAtomicallyAsync(this._updates, resultDestination, cancellationToken);
+        CancellationToken cancellationToken = default) {
+        return this._storage.TryIncrementAtomicallyAsync(this._updates, resultDestination, cancellationToken);
+    }
 
     /// <summary>Finds the original input position of a rejecting physical key, or -1 if it was not submitted.</summary>
     /// <param name="key">The resolved key reported by the provider.</param>

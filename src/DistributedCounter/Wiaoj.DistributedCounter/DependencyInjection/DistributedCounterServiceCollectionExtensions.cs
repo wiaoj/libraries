@@ -47,10 +47,11 @@ public static class DistributedCounterServiceCollectionExtensions {
         return new DistributedCounterBuilder(services);
     }
 
-    private static ICounterStorage GetDefaultStorage(IServiceProvider provider) =>
-        provider.GetService<ICounterStorage>() ?? throw new InvalidOperationException(
+    private static ICounterStorage GetDefaultStorage(IServiceProvider provider) {
+        return provider.GetService<ICounterStorage>() ?? throw new InvalidOperationException(
             "The default distributed counter services require an ICounterStorage. " +
             "Choose a storage in AddDistributedCounter(...) or register an ICounterStorage.");
+    }
 
     /// <summary>
     /// Adds distributed counter infrastructure and configures it using a builder delegate.
@@ -58,9 +59,7 @@ public static class DistributedCounterServiceCollectionExtensions {
     /// <param name="services">The target service collection.</param>
     /// <param name="configure">The builder action.</param>
     /// <returns>The original <see cref="IServiceCollection"/>.</returns>
-    public static IServiceCollection AddDistributedCounter(
-        this IServiceCollection services,
-        Action<IDistributedCounterBuilder> configure) {
+    public static IServiceCollection AddDistributedCounter(this IServiceCollection services, Action<IDistributedCounterBuilder> configure) {
         Preca.ThrowIfNull(services);
         Preca.ThrowIfNull(configure);
 

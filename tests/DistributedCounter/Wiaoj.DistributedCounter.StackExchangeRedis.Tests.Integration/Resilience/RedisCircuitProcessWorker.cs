@@ -32,7 +32,7 @@ public sealed class RedisCircuitProcessWorker {
         var services = new ServiceCollection();
         FakeTimeProvider clock = new(new DateTimeOffset(2026, 9, 10, 1, 2, 3, TimeSpan.Zero));
         services.AddSingleton<TimeProvider>(clock);
-        services.AddDistributedCounter(counter => counter.UseRedis(connection));
+        services.AddDistributedCounter(counter => counter.UseRedisConnection(connection));
         // Use the same registration as a real consumer: the Resilience builder
         // selects immediate storage for circuit state, not the counter default.
         services.AddWiaojResilience(resilience => resilience.AddConsecutiveBreaker(policyName, circuit => {

@@ -11,7 +11,7 @@ public sealed class RedisUntrackedImmediateFactoryTests(RedisTestFixture fixture
         string name = $"untracked:{Guid.NewGuid():N}";
         ServiceCollection services = new();
         services.AddDistributedCounter(builder => {
-            builder.UseRedis(fixture.Connection);
+            builder.UseRedisConnection(fixture.Connection);
             builder.AddImmediateCounter(name);
         });
         await using ServiceProvider provider = services.BuildServiceProvider();

@@ -51,7 +51,7 @@ using Wiaoj.DistributedCounter;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddDistributedCounter(counter => {
-    counter.UseRedis("localhost:6379,abortConnect=false");
+    counter.UseRedisConnection("localhost:6379,abortConnect=false");
     counter.AddAutoFlush();
 
     counter.AddImmediateCounter<RateLimitTag>();
@@ -73,7 +73,7 @@ builder.Services.AddDistributedCounter(counter => {
         SyncTimeout = 3000
     };
 
-    counter.UseRedis(redisOptions);
+    counter.UseRedisConnection(redisOptions);
     counter.AddAutoFlush();
 });
 ```
@@ -85,7 +85,8 @@ builder.Services.AddSingleton<IConnectionMultiplexer>(
     _ => ConnectionMultiplexer.Connect("localhost:6379"));
 
 builder.Services.AddDistributedCounter(counter => {
-    counter.UseRedis();
+    counter.UseRedisConnection();
+    // TryAddSingleton: a multiplexer already registered by the host is reused, not replaced.
     counter.AddAutoFlush();
 });
 ```

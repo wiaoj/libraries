@@ -5,6 +5,7 @@ using System.Buffers;
 using System.Diagnostics;
 using Wiaoj.DistributedCounter.Diagnostics;
 using Wiaoj.DistributedCounter.Internal;
+using Wiaoj.DistributedCounter.Internal.Logging;
 
 namespace Wiaoj.DistributedCounter.Hosting;
 
@@ -22,11 +23,10 @@ internal sealed class CounterAutoFlushService : BackgroundService {
     /// <summary>
     /// Initializes a new instance of the <see cref="CounterAutoFlushService"/> class.
     /// </summary>
-    public CounterAutoFlushService(
-        IDistributedCounterFactory factory,
-        IOptions<DistributedCounterOptions> options,
-        TimeProvider timeProvider,
-        ILogger<CounterAutoFlushService> logger) {
+    public CounterAutoFlushService(IDistributedCounterFactory factory,
+                                   IOptions<DistributedCounterOptions> options,
+                                   TimeProvider timeProvider,
+                                   ILogger<CounterAutoFlushService> logger) {
 
         this._options = options.Value;
         this._timeProvider = timeProvider;
@@ -34,8 +34,7 @@ internal sealed class CounterAutoFlushService : BackgroundService {
 
         if(factory is IBufferedCounterSource source) {
             this._source = source;
-        }
-        else {
+        } else {
             throw new InvalidOperationException("The configured IDistributedCounterFactory does not implement IBufferedCounterSource. Auto-flush cannot operate.");
         }
     }
@@ -54,16 +53,13 @@ internal sealed class CounterAutoFlushService : BackgroundService {
                 if(Volatile.Read(ref this._shutdownStarted) != 0) break;
                 try {
                     await FlushAllStoragesAsync(stoppingToken).ConfigureAwait(false);
-                }
-                catch(OperationCanceledException ex) when(IsExpectedCancellation(ex, stoppingToken)) {
+                } catch(OperationCanceledException ex) when(IsExpectedCancellation(ex, stoppingToken)) {
                     break;
-                }
-                catch(Exception ex) {
+                } catch(Exception ex) {
                     this._logger.LogError(ex, "Critical failure occurred during distributed counter auto-flush loop.");
                 }
             }
-        }
-        catch(OperationCanceledException ex) when(IsExpectedCancellation(ex, stoppingToken)) { }
+        } catch(OperationCanceledException ex) when(IsExpectedCancellation(ex, stoppingToken)) { }
     }
 
     /// <inheritdoc/>
@@ -71,8 +67,7 @@ internal sealed class CounterAutoFlushService : BackgroundService {
         if(Interlocked.Exchange(ref this._shutdownStarted, 1) != 0) {
             try {
                 await this._shutdownFinished.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
-            }
-            catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested) { }
+            } catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested) { }
             return;
         }
 
@@ -93,11 +88,9 @@ internal sealed class CounterAutoFlushService : BackgroundService {
                 CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
                 TaskScheduler.Default);
             await finalFlush.WaitAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested) {
+        } catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested) {
             this._logger.LogDebug("Shutdown stopped waiting for the distributed counter flush.");
-        }
-        finally {
+        } finally {
             this._shutdownFinished.TrySetResult();
         }
     }
@@ -107,17 +100,16 @@ internal sealed class CounterAutoFlushService : BackgroundService {
             cancellationToken.ThrowIfCancellationRequested();
             this._logger.LogInformation("Application is stopping. Performing final distributed counter flush...");
             await FlushAllStoragesAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch(OperationCanceledException ex) when(IsExpectedCancellation(ex, cancellationToken)) {
+        } catch(OperationCanceledException ex) when(IsExpectedCancellation(ex, cancellationToken)) {
             this._logger.LogDebug("The final distributed counter flush was canceled during shutdown.");
-        }
-        catch(Exception ex) {
+        } catch(Exception ex) {
             this._logger.LogError(ex, "Final batch flush failed during shutdown.");
         }
     }
 
-    private static bool IsExpectedCancellation(OperationCanceledException exception, CancellationToken token) =>
-        token.IsCancellationRequested && exception.CancellationToken == token;
+    private static bool IsExpectedCancellation(OperationCanceledException exception, CancellationToken token) {
+        return token.IsCancellationRequested && exception.CancellationToken == token;
+    }
 
     private async Task FlushAllStoragesAsync(CancellationToken cancellationToken) {
         cancellationToken.ThrowIfCancellationRequested();
@@ -131,13 +123,12 @@ internal sealed class CounterAutoFlushService : BackgroundService {
         }
     }
 
-    internal async Task FlushStorageBatchAsync(
-        ICounterStorage storage,
-        IEnumerable<BufferedDistributedCounter> counters,
-        CancellationToken cancellationToken) {
+    internal async Task FlushStorageBatchAsync(ICounterStorage storage,
+                                               IEnumerable<BufferedDistributedCounter> counters,
+                                               CancellationToken cancellationToken) {
 
         using Activity? activity = DistributedCounterTracing.Source.StartActivity("distributed_counter.flush_batch");
-        BufferedDistributedCounter[] candidates = counters.ToArray();
+        BufferedDistributedCounter[] candidates = [.. counters];
         if(candidates.Length == 0) return;
 
         CounterUpdate[] updates = ArrayPool<CounterUpdate>.Shared.Rent(candidates.Length);
@@ -168,19 +159,16 @@ internal sealed class CounterAutoFlushService : BackgroundService {
                 if(storage is ICounterBatchOutcomeStorage reporting) {
                     await reporting.BatchIncrementWithOutcomesAsync(updates.AsMemory(0, captured),
                         outcomes.AsMemory(0, captured), cancellationToken).ConfigureAwait(false);
-                }
-                else {
+                } else {
                     await storage.BatchIncrementAsync(updates.AsMemory(0, captured),
                         values.AsMemory(0, captured), cancellationToken).ConfigureAwait(false);
                     for(int i = 0; i < captured; i++) {
                         outcomes[i] = new(CounterBatchOutcomeStatus.Applied, values[i]);
                     }
                 }
-            }
-            catch(Exception ex) {
+            } catch(Exception ex) {
                 failure = ex;
-            }
-            finally {
+            } finally {
                 // Release every acquired per-key lease before diagnostics; diagnostic code cannot requeue a success.
                 for(int i = 0; i < captured; i++) {
                     CounterBatchOutcome outcome = outcomes[i];
@@ -230,8 +218,7 @@ internal sealed class CounterAutoFlushService : BackgroundService {
             if(unknown == 0 && rejected == 0) {
                 this._logger.LogBatchFlushCompleted(captured, elapsed.TotalMilliseconds);
             }
-        }
-        finally {
+        } finally {
             ArrayPool<CounterUpdate>.Shared.Return(updates, clearArray: true);
             ArrayPool<BufferedDistributedCounter>.Shared.Return(owners, clearArray: true);
             ArrayPool<CounterBatchOutcome>.Shared.Return(outcomes);

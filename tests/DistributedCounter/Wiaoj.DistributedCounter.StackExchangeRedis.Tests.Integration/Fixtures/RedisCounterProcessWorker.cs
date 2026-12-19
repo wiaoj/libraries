@@ -31,7 +31,7 @@ public sealed class RedisCounterProcessWorker {
         IServiceCollection services = new ServiceCollection();
         services.AddSingleton<IConnectionMultiplexer>(connection);
         services.AddDistributedCounter(builder => {
-            builder.UseRedis();
+            builder.UseRedisConnection();
             builder.AddBufferedCounter<ProcessCounterTag>();
         });
         await using ServiceProvider node = services.BuildServiceProvider();

@@ -32,19 +32,25 @@ internal sealed partial class InMemoryCounterStorage : ICounterBatchOutcomeStora
 
     // Only null denotes a persistent key; the last representable instant is a valid finite deadline.
     private readonly record struct CounterEntry(long Value, DateTimeOffset? ExpiresAt) {
-        internal bool IsLiveAt(DateTimeOffset now) => ExpiresAt is not { } deadline || now < deadline;
-        internal TimeSpan? RemainingAt(DateTimeOffset now) => ExpiresAt - now;
+        internal bool IsLiveAt(DateTimeOffset now) {
+            return ExpiresAt is not { } deadline || now < deadline;
+        }
+
+        internal TimeSpan? RemainingAt(DateTimeOffset now) {
+            return ExpiresAt - now;
+        }
     }
 
-    private static DateTimeOffset? Deadline(CounterExpiry expiry, DateTimeOffset now) =>
-        expiry.Value is { } ttl ? now.Add(ttl) : null;
+    private static DateTimeOffset? Deadline(CounterExpiry expiry, DateTimeOffset now) {
+        return expiry.Value is { } ttl ? now.Add(ttl) : null;
+    }
 
     /// <inheritdoc/>
     public ValueTask<CounterValue> AtomicIncrementAsync(CounterKey key, long amount, CounterExpiry expiry, CancellationToken cancellationToken) {
         cancellationToken.ThrowIfCancellationRequested();
 
         DateTimeOffset now = this._timeProvider.GetUtcNow();
-        using var lease = this.EnterMutation(cancellationToken);
+        using MutationLease lease = this.EnterMutation(cancellationToken);
         DateTimeOffset? expiresAt = Deadline(expiry, now);
 
         CounterEntry entry = this._counters.AddOrUpdate(
@@ -63,7 +69,7 @@ internal sealed partial class InMemoryCounterStorage : ICounterBatchOutcomeStora
         cancellationToken.ThrowIfCancellationRequested();
 
         DateTimeOffset now = this._timeProvider.GetUtcNow();
-        using var lease = this.EnterShared(cancellationToken);
+        using SharedStateLease lease = this.EnterShared(cancellationToken);
         if(this._counters.TryGetValue(key.Value, out CounterEntry entry) && entry.IsLiveAt(now)) {
             return new ValueTask<CounterValue>(entry.Value);
         }
@@ -84,7 +90,7 @@ internal sealed partial class InMemoryCounterStorage : ICounterBatchOutcomeStora
         cancellationToken.ThrowIfCancellationRequested();
 
         DateTimeOffset now = this._timeProvider.GetUtcNow();
-        using var lease = this.EnterShared(cancellationToken);
+        using SharedStateLease lease = this.EnterShared(cancellationToken);
 
         if(!this._counters.TryGetValue(key.Value, out CounterEntry entry) || !entry.IsLiveAt(now)) {
             return new ValueTask<TimeSpan?>((TimeSpan?)null);
@@ -95,7 +101,7 @@ internal sealed partial class InMemoryCounterStorage : ICounterBatchOutcomeStora
 
     /// <inheritdoc/>
     public ValueTask DeleteAsync(CounterKey key, CancellationToken cancellationToken) {
-        using var lease = this.EnterMutation(cancellationToken);
+        using MutationLease lease = this.EnterMutation(cancellationToken);
 
         this._counters.TryRemove(key.Value, out _);
         return ValueTask.CompletedTask;
@@ -106,7 +112,7 @@ internal sealed partial class InMemoryCounterStorage : ICounterBatchOutcomeStora
         cancellationToken.ThrowIfCancellationRequested();
 
         DateTimeOffset now = this._timeProvider.GetUtcNow();
-        using var lease = this.EnterMutation(cancellationToken);
+        using MutationLease lease = this.EnterMutation(cancellationToken);
         DateTimeOffset? expiresAt = Deadline(expiry, now);
         this._counters[key.Value] = new CounterEntry(value.Value, expiresAt);
         return ValueTask.CompletedTask;
@@ -133,8 +139,7 @@ internal sealed partial class InMemoryCounterStorage : ICounterBatchOutcomeStora
                 CounterUpdate update = plan[i];
                 if(this._counters.TryGetValue(update.Key.Value, out CounterEntry current) && current.IsLiveAt(now)) {
                     next[i] = new(checked(current.Value + update.Amount), current.ExpiresAt);
-                }
-                else {
+                } else {
                     next[i] = new(update.Amount, Deadline(update.Expiry, now));
                 }
             }
@@ -146,8 +151,7 @@ internal sealed partial class InMemoryCounterStorage : ICounterBatchOutcomeStora
                 this._counters[plan[i].Key.Value] = next[i];
                 destination[i] = new(next[i].Value);
             }
-        }
-        finally {
+        } finally {
             this.CompleteMutation();
             this._transactionGate.ExitWriteLock();
         }
@@ -241,8 +245,7 @@ internal sealed partial class InMemoryCounterStorage : ICounterBatchOutcomeStora
                 destination[i] = new(next[i].Value);
             }
             return new(default, PlanRejection.Applied);
-        }
-        finally {
+        } finally {
             this.CompleteMutation();
             this._transactionGate.ExitWriteLock();
         }
@@ -304,8 +307,7 @@ internal sealed partial class InMemoryCounterStorage : ICounterBatchOutcomeStora
                         ? new CounterValue(entry.Value) : null;
                 }
                 return ValueTask.FromResult(CounterSnapshotStatus.Captured);
-            }
-            finally {
+            } finally {
                 this._transactionGate.ExitWriteLock();
             }
         }
@@ -321,8 +323,7 @@ internal sealed partial class InMemoryCounterStorage : ICounterBatchOutcomeStora
             // Every earlier mutation has released its lease; every later mutation will
             // see the sticky flag while still holding the shared or exclusive gate.
             if(!this._publicationTracking) Volatile.Write(ref this._publicationTracking, true);
-        }
-        finally {
+        } finally {
             this._transactionGate.ExitWriteLock();
         }
     }
@@ -333,8 +334,9 @@ internal sealed partial class InMemoryCounterStorage : ICounterBatchOutcomeStora
         if(Volatile.Read(ref this._publicationTracking)) Interlocked.Increment(ref this._publicationVersion);
     }
 
-    private MutationLease EnterMutation(CancellationToken cancellationToken) =>
-        new(this, this.EnterShared(cancellationToken));
+    private MutationLease EnterMutation(CancellationToken cancellationToken) {
+        return new(this, this.EnterShared(cancellationToken));
+    }
 
     private readonly struct MutationLease(InMemoryCounterStorage owner, SharedStateLease lease) : IDisposable {
         public void Dispose() {
@@ -355,11 +357,15 @@ internal sealed partial class InMemoryCounterStorage : ICounterBatchOutcomeStora
     }
 
     private readonly struct SharedStateLease(ReaderWriterLockSlim gate) : IDisposable {
-        public void Dispose() => gate.ExitReadLock();
+        public void Dispose() {
+            gate.ExitReadLock();
+        }
     }
 
     /// <inheritdoc/>
-    public void Dispose() => this._transactionGate.Dispose();
+    public void Dispose() {
+        this._transactionGate.Dispose();
+    }
 
     /// <inheritdoc/>
     public ValueTask BatchIncrementAsync(ReadOnlyMemory<CounterUpdate> updates, Memory<long> resultDestination, CancellationToken cancellationToken) {
@@ -368,7 +374,7 @@ internal sealed partial class InMemoryCounterStorage : ICounterBatchOutcomeStora
         ReadOnlySpan<CounterUpdate> span = updates.Span;
         Span<long> dest = resultDestination.Span;
         DateTimeOffset now = this._timeProvider.GetUtcNow();
-        using var lease = this.EnterMutation(cancellationToken);
+        using MutationLease lease = this.EnterMutation(cancellationToken);
 
         for(int i = 0; i < span.Length; i++) {
             // Checked per-iteration too: a batch can be large enough that a mid-batch
@@ -407,10 +413,9 @@ internal sealed partial class InMemoryCounterStorage : ICounterBatchOutcomeStora
             CounterUpdate update = updates.Span[i];
             outcomes.Span[i] = default;
             try {
-                CounterValue result = this.AtomicIncrementAsync(update.Key, update.Amount, update.Expiry, CancellationToken.None).Result;
+                CounterValue result = AtomicIncrementAsync(update.Key, update.Amount, update.Expiry, CancellationToken.None).Result;
                 outcomes.Span[i] = new(CounterBatchOutcomeStatus.Applied, result.Value);
-            }
-            catch(OverflowException) {
+            } catch(OverflowException) {
                 // A checked sum cannot publish a dictionary entry or change its expiration.
                 outcomes.Span[i] = new(CounterBatchOutcomeStatus.NotApplied, 0);
             }
@@ -424,12 +429,12 @@ internal sealed partial class InMemoryCounterStorage : ICounterBatchOutcomeStora
         cancellationToken.ThrowIfCancellationRequested();
         ArgumentNullException.ThrowIfNull(keys);
         // The input may be user code; do not run its iterator while holding the storage gate.
-        CounterKey[] requested = keys.ToArray();
+        CounterKey[] requested = [.. keys];
         cancellationToken.ThrowIfCancellationRequested();
 
         Dictionary<CounterKey, CounterValue> result = [];
         DateTimeOffset now = this._timeProvider.GetUtcNow();
-        using var lease = this.EnterShared(cancellationToken);
+        using SharedStateLease lease = this.EnterShared(cancellationToken);
 
         foreach(CounterKey key in requested) {
             long val = this._counters.TryGetValue(key.Value, out CounterEntry v) && v.IsLiveAt(now) ? v.Value : 0;
@@ -445,7 +450,7 @@ internal sealed partial class InMemoryCounterStorage : ICounterBatchOutcomeStora
         ReadOnlySpan<CounterKey> span = keys.Span;
         Span<CounterValue> dest = destination.Span;
         DateTimeOffset now = this._timeProvider.GetUtcNow();
-        using var lease = this.EnterShared(cancellationToken);
+        using SharedStateLease lease = this.EnterShared(cancellationToken);
 
         for(int i = 0; i < span.Length; i++) {
             string keyVal = span[i].Value;
@@ -461,7 +466,7 @@ internal sealed partial class InMemoryCounterStorage : ICounterBatchOutcomeStora
         cancellationToken.ThrowIfCancellationRequested();
 
         DateTimeOffset now = this._timeProvider.GetUtcNow();
-        using var lease = this.EnterMutation(cancellationToken);
+        using MutationLease lease = this.EnterMutation(cancellationToken);
         DateTimeOffset? expiresAt = Deadline(expiry, now);
 
         while(!cancellationToken.IsCancellationRequested) {
@@ -486,13 +491,11 @@ internal sealed partial class InMemoryCounterStorage : ICounterBatchOutcomeStora
                         return new ValueTask<CounterLimitResult>(
                             new CounterLimitResult(IsAllowed: true, CurrentValue: nextValue, Remaining: long.CreateSaturating((Int128)limit - nextValue), Ttl: nextEntry.RemainingAt(now)));
                     }
-                }
-                else if(this._counters.TryAdd(key.Value, nextEntry)) {
+                } else if(this._counters.TryAdd(key.Value, nextEntry)) {
                     return new ValueTask<CounterLimitResult>(
                         new CounterLimitResult(IsAllowed: true, CurrentValue: nextValue, Remaining: long.CreateSaturating((Int128)limit - nextValue), Ttl: nextEntry.RemainingAt(now)));
                 }
-            }
-            else {
+            } else {
                 if(this._counters.TryUpdate(key.Value, nextEntry, current)) {
                     return new ValueTask<CounterLimitResult>(
                         new CounterLimitResult(IsAllowed: true, CurrentValue: nextValue, Remaining: long.CreateSaturating((Int128)limit - nextValue), Ttl: nextEntry.RemainingAt(now)));
@@ -508,7 +511,7 @@ internal sealed partial class InMemoryCounterStorage : ICounterBatchOutcomeStora
         cancellationToken.ThrowIfCancellationRequested();
 
         DateTimeOffset now = this._timeProvider.GetUtcNow();
-        using var lease = this.EnterMutation(cancellationToken);
+        using MutationLease lease = this.EnterMutation(cancellationToken);
         DateTimeOffset? expiresAt = Deadline(expiry, now);
 
         while(!cancellationToken.IsCancellationRequested) {
@@ -532,13 +535,11 @@ internal sealed partial class InMemoryCounterStorage : ICounterBatchOutcomeStora
                         return new ValueTask<CounterLimitResult>(
                             new CounterLimitResult(IsAllowed: true, CurrentValue: nextValue, Remaining: long.CreateSaturating((Int128)nextValue - minLimit), Ttl: nextEntry.RemainingAt(now)));
                     }
-                }
-                else if(this._counters.TryAdd(key.Value, nextEntry)) {
+                } else if(this._counters.TryAdd(key.Value, nextEntry)) {
                     return new ValueTask<CounterLimitResult>(
                         new CounterLimitResult(IsAllowed: true, CurrentValue: nextValue, Remaining: long.CreateSaturating((Int128)nextValue - minLimit), Ttl: nextEntry.RemainingAt(now)));
                 }
-            }
-            else {
+            } else {
                 if(this._counters.TryUpdate(key.Value, nextEntry, current)) {
                     return new ValueTask<CounterLimitResult>(
                         new CounterLimitResult(IsAllowed: true, CurrentValue: nextValue, Remaining: long.CreateSaturating((Int128)nextValue - minLimit), Ttl: nextEntry.RemainingAt(now)));
@@ -560,7 +561,7 @@ internal sealed partial class InMemoryCounterStorage : ICounterBatchOutcomeStora
         cancellationToken.ThrowIfCancellationRequested();
 
         DateTimeOffset now = this._timeProvider.GetUtcNow();
-        using var lease = this.EnterMutation(cancellationToken);
+        using MutationLease lease = this.EnterMutation(cancellationToken);
         DateTimeOffset? expiresAt = Deadline(expiry, now);
 
         while(!cancellationToken.IsCancellationRequested) {
@@ -579,12 +580,10 @@ internal sealed partial class InMemoryCounterStorage : ICounterBatchOutcomeStora
                     if(this._counters.TryUpdate(key.Value, newEntry, current)) {
                         return new ValueTask<bool>(true);
                     }
-                }
-                else if(this._counters.TryAdd(key.Value, newEntry)) {
+                } else if(this._counters.TryAdd(key.Value, newEntry)) {
                     return new ValueTask<bool>(true);
                 }
-            }
-            else {
+            } else {
                 if(this._counters.TryUpdate(key.Value, newEntry, current)) {
                     return new ValueTask<bool>(true);
                 }

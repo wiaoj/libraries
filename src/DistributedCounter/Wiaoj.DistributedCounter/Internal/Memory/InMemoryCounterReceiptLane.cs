@@ -9,10 +9,12 @@ internal sealed partial class InMemoryCounterStorage {
     /// Activates exactly one receipt policy for this process-local storage instance, without changing
     /// ordinary counters or introducing a separate data/receipt service.
     /// </summary>
-    internal ReceiptLane OpenReceiptLane(TimeSpan retention, int capacity) =>
-        ReceiptLane.Open(this, retention, capacity);
+    internal ReceiptLane OpenReceiptLane(TimeSpan retention, int capacity) {
+        return ReceiptLane.Open(this, retention, capacity);
+    }
 
     internal sealed class ReceiptLane {
+        internal const int MinimumCapacity = 1;
         internal const int MaximumCapacity = 256;
         internal static readonly TimeSpan MaximumRetention = TimeSpan.FromDays(1);
         private const int MaxKeyCharacters = 256;
@@ -20,8 +22,7 @@ internal sealed partial class InMemoryCounterStorage {
 
         private readonly InMemoryCounterStorage _owner;
 
-        private ImmutableDictionary<ReceiptIdentity, Receipt> _receipts =
-            ImmutableDictionary<ReceiptIdentity, Receipt>.Empty;
+        private ImmutableDictionary<ReceiptIdentity, Receipt> _receipts = [];
 
         private ReceiptLane(InMemoryCounterStorage owner, TimeSpan retention, int capacity) {
             this._owner = owner;
@@ -35,8 +36,10 @@ internal sealed partial class InMemoryCounterStorage {
         internal static ReceiptLane Open(InMemoryCounterStorage owner, TimeSpan retention, int capacity) {
             if(retention <= TimeSpan.Zero || retention > MaximumRetention)
                 throw new ArgumentOutOfRangeException(nameof(retention), "Receipt retention must be positive and at most one day.");
-            if(capacity is < 1 or > MaximumCapacity)
-                throw new ArgumentOutOfRangeException(nameof(capacity), "Receipt capacity must be between one and 256.");
+            if(capacity is < MinimumCapacity or > MaximumCapacity)
+                throw new ArgumentOutOfRangeException(
+                    nameof(capacity),
+                    $"Receipt capacity must be between {MinimumCapacity} and {MaximumCapacity}.");
 
             owner._transactionGate.EnterWriteLock();
             try {
@@ -46,14 +49,13 @@ internal sealed partial class InMemoryCounterStorage {
                     return existing;
                 }
 
-                var lane = new ReceiptLane(owner, retention, capacity);
+                ReceiptLane lane = new(owner, retention, capacity);
                 // The receipt and snapshot both sample caller-provided time outside this gate.
                 // Enable the same opt-in write stamp before the receipt lane can be used.
                 Volatile.Write(ref owner._publicationTracking, true);
                 owner._receiptLane = lane;
                 return lane;
-            }
-            finally {
+            } finally {
                 owner._transactionGate.ExitWriteLock();
             }
         }
@@ -77,8 +79,7 @@ internal sealed partial class InMemoryCounterStorage {
                     cancellationToken.ThrowIfCancellationRequested();
                     if(version != Volatile.Read(ref this._owner._publicationVersion)) continue;
                     return ValueTask.FromResult(this.Apply(identity, amount, initialExpiry, now, cancellationToken));
-                }
-                finally {
+                } finally {
                     this._owner._transactionGate.ExitWriteLock();
                 }
             }

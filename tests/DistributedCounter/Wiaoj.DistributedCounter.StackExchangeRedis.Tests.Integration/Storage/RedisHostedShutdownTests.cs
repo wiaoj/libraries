@@ -27,7 +27,7 @@ public sealed class RedisHostedShutdownTests(RedisTestFixture fixture) {
                 options.AutoFlushInterval = TimeSpan.FromHours(1);
                 options.GlobalKeyPrefix = $"wiaoj:shutdown-test:{Guid.NewGuid():N}:";
             });
-            counter.UseRedis(fixture.ConnectionString);
+            counter.UseRedisConnection(fixture.ConnectionString);
             counter.AddBufferedCounter<ShutdownTag>();
             counter.AddAutoFlush();
         });

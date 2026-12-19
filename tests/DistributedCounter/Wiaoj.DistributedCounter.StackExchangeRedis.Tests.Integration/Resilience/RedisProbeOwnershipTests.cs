@@ -88,7 +88,7 @@ public sealed class RedisProbeOwnershipTests(RedisTestFixture fixture) {
     private ServiceProvider CreateProvider(TimeProvider clock) {
         ServiceCollection services = new();
         services.AddSingleton(clock);
-        services.AddDistributedCounter(c => c.UseRedis(fixture.Connection));
+        services.AddDistributedCounter(c => c.UseRedisConnection(fixture.Connection));
         return services.BuildServiceProvider();
     }
 

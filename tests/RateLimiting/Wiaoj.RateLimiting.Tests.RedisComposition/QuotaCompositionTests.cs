@@ -299,7 +299,7 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
         await using var connection = await ConnectionMultiplexer.ConnectAsync(settings).WaitAsync(ct);
 
         ServiceCollection redisServices = new();
-        redisServices.AddDistributedCounter(counters => counters.UseRedis(connection));
+        redisServices.AddDistributedCounter(counters => counters.UseRedisConnection(connection));
         using var redisProvider = redisServices.BuildServiceProvider();
         var redisStore = redisProvider.GetRequiredService<ICounterStorage>();
 
@@ -697,7 +697,7 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
 
         static ServiceProvider Provider(ConnectionMultiplexer connection, string policy) {
             ServiceCollection services = new();
-            services.AddDistributedCounter(c => c.UseRedis(connection).AddImmediateCounter(policy));
+            services.AddDistributedCounter(c => c.UseRedisConnection(connection).AddImmediateCounter(policy));
             return services.BuildServiceProvider();
         }
     }

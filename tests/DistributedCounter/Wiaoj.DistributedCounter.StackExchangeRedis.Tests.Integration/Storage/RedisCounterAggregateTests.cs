@@ -12,7 +12,7 @@ public sealed class RedisCounterAggregateTests(RedisTestFixture fixture) {
         ServiceCollection services = new();
         services.AddDistributedCounter(builder => {
             builder.Configure(options => options.GlobalKeyPrefix = prefix);
-            builder.UseRedis(fixture.Connection);
+            builder.UseRedisConnection(fixture.Connection);
             builder.AddImmediateCounter("fixed");
             builder.AddImmediateCounter("moving");
         });

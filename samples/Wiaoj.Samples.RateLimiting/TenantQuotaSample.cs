@@ -21,7 +21,7 @@ internal static class TenantQuotaSample {
             AutoReplenishment = autoReplenish,
             QueueLimit = 0
         }));
-        builder.Services.AddDistributedCounter(counter => counter.UseRedis(_ => {
+        builder.Services.AddDistributedCounter(counter => counter.UseRedisConnection(_ => {
             ConfigurationOptions options = ConfigurationOptions.Parse(redis);
             options.AbortOnConnectFail = false;
             options.BacklogPolicy = BacklogPolicy.FailFast;
