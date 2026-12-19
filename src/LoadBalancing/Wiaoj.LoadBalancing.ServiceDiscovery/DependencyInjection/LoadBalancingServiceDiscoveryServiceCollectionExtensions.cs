@@ -35,4 +35,19 @@ public static class LoadBalancingServiceDiscoveryServiceCollectionExtensions {
         });
         return services;
     }
+
+    /// <summary>Adds the bridge and its hosted subscription loop.</summary>
+    /// <remarks>
+    /// An <see cref="Wiaoj.ServiceDiscovery.IServiceEndpointSource"/> must be registered in this collection.
+    /// Every reconnect uses a new incarnation, fencing late deliveries from the previous subscription.
+    /// </remarks>
+    /// <param name="services">The service collection.</param>
+    /// <param name="configure">Configures the endpoint mapping and optional pool key.</param>
+    /// <returns>The service collection for chaining.</returns>
+    public static IServiceCollection AddLoadBalancingServiceDiscoveryBridgeHost<TEndpoint>(
+        this IServiceCollection services, Action<LoadBalancingServiceDiscoveryOptions<TEndpoint>>? configure = null) {
+        services.AddLoadBalancingServiceDiscoveryBridge(configure);
+        services.AddHostedService<ServiceDiscoveryBridgeService<TEndpoint>>();
+        return services;
+    }
 }

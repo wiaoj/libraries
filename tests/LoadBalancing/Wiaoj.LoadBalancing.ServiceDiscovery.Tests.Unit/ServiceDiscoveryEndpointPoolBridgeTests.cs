@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Wiaoj.ServiceDiscovery;
 
@@ -9,9 +10,12 @@ public sealed class ServiceDiscoveryEndpointPoolBridgeTests {
 
     private sealed class RecordingPool : IEndpointPool<string> {
         public List<EndpointDefinition<string>[]> Updates { get; } = [];
+        public TaskCompletionSource FirstUpdate { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public IReadOnlyList<IEndpointState<string>> Endpoints => [];
-        public void UpdateEndpoints(IEnumerable<EndpointDefinition<string>> definitions) =>
+        public void UpdateEndpoints(IEnumerable<EndpointDefinition<string>> definitions) {
             this.Updates.Add(definitions.ToArray());
+            this.FirstUpdate.TrySetResult();
+        }
         public bool SetEnabled(EndpointId endpointId, bool isEnabled) => false;
         public ValueTask<bool> DrainAsync(EndpointId endpointId, CancellationToken cancellationToken = default) =>
             ValueTask.FromResult(false);
@@ -163,5 +167,27 @@ public sealed class ServiceDiscoveryEndpointPoolBridgeTests {
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
             () => bridge.RunAsync(source, incarnation: 1, cancelled.Token).AsTask());
         Assert.Empty(pool.Updates);
+    }
+
+    [Fact]
+    public async Task HostAppliesTheSubscriptionThenStops() {
+        var (bridge, pool, time) = Create();
+        BlockingSource source = new(Complete("r1", new ServiceEndpoint("worker", 80)));
+        ServiceDiscoveryBridgeService<string> service = new(bridge, source, time,
+            NullLogger<ServiceDiscoveryBridgeService<string>>.Instance, TimeSpan.Zero);
+
+        await service.StartAsync(TestContext.Current.CancellationToken);
+        await pool.FirstUpdate.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        await service.StopAsync(TestContext.Current.CancellationToken);
+
+        Assert.Single(pool.Updates);
+    }
+
+    private sealed class BlockingSource(EndpointSnapshot snapshot) : IServiceEndpointSource {
+        public async IAsyncEnumerable<EndpointSnapshot> WatchAsync(
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default) {
+            yield return snapshot;
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+        }
     }
 }
