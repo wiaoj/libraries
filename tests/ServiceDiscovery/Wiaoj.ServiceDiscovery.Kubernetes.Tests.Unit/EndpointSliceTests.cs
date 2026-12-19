@@ -309,6 +309,33 @@ public sealed class EndpointSliceTests {
         Assert.Equal(TimeSpan.FromMilliseconds(milliseconds), KubernetesEndpointSliceSource.FailureBackoff(failures, jitter));
 
     [Theory]
+    [InlineData("http--endpoint-discovery-listener")]
+    [InlineData("123")]
+    [InlineData("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")]
+    public async Task ServicePortDnsLabelMatchesEndpointSlicePort(string portName) {
+        var options = new KubernetesEndpointSliceOptions {
+            Namespace = "discovery", ServiceName = "preview", PortName = portName
+        };
+        var source = new KubernetesEndpointSliceSource(options, null, (_, _) => Task.FromResult(Reply(
+            Page("ok", "", Slice("a", "10.96.0.2", portName: portName)))));
+        await using var snapshots = source.WatchAsync(Stop).GetAsyncEnumerator();
+        Assert.True(await snapshots.MoveNextAsync());
+        Assert.Equal(8080, Assert.Single(snapshots.Current.Endpoints).Port);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("UPPER")]
+    [InlineData("-http")]
+    [InlineData("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")]
+    public void RejectsInvalidOrUnnamedConfiguredPort(string portName) {
+        var options = new KubernetesEndpointSliceOptions {
+            Namespace = "discovery", ServiceName = "preview", PortName = portName
+        };
+        Assert.Throws<ArgumentException>(() => new KubernetesEndpointSliceSource(options));
+    }
+
+    [Theory]
     [InlineData("http://example.test/")]
     [InlineData("https://example.test/prefix/..")]
     [InlineData("https://example.test/#fragment")]
@@ -359,12 +386,12 @@ public sealed class EndpointSliceTests {
         metadata = new { resourceVersion = revision, @continue = next }, items
     };
     private static object Slice(string uid, string address, string family = "IPv4", string ns = "discovery",
-        string service = "preview", string owner = "owner", bool ready = true, bool terminating = false, string protocol = "TCP") => new {
+        string service = "preview", string owner = "owner", bool ready = true, bool terminating = false, string protocol = "TCP", string portName = "http") => new {
         metadata = new {
             uid, @namespace = ns, labels = new Dictionary<string, string> { ["kubernetes.io/service-name"] = service },
             ownerReferences = new[] { new { apiVersion = "v1", kind = "Service", name = service, uid = owner } }
         },
-        addressType = family, ports = new[] { new { name = "http", port = 8080, protocol } },
+        addressType = family, ports = new[] { new { name = portName, port = 8080, protocol } },
         endpoints = new[] { new { addresses = new[] { address }, conditions = new { ready, terminating } } }
     };
 }

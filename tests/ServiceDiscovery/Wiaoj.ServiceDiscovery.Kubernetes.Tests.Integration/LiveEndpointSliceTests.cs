@@ -16,7 +16,7 @@ public sealed class LiveEndpointSliceTests {
         CancellationToken ct = timeout.Token;
 
         var source = new KubernetesEndpointSliceSource(new KubernetesEndpointSliceOptions {
-            ApiServer = origin, Namespace = "discovery", ServiceName = "preview", PortName = "http",
+            ApiServer = origin, Namespace = "discovery", ServiceName = "preview", PortName = "http--endpoint-discovery-listener",
             CertificateAuthorityFile = Path.Combine(fixture.FullName, "ca.pem"),
             TokenFile = Path.Combine(fixture.FullName, "token")
         });

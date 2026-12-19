@@ -22,8 +22,7 @@ public sealed class KubernetesEndpointSliceOptions {
     public string? CertificateAuthorityFile { get; init; } = MountedIdentity + "ca.crt";
 
     internal void Validate() {
-        if (!IsLabel(Namespace) || !IsLabel(ServiceName) || !IsLabel(PortName) || PortName.Length > 15 ||
-            !PortName.Any(char.IsAsciiLetterLower) || PortName.Contains("--", StringComparison.Ordinal))
+        if (!IsLabel(Namespace) || !IsLabel(ServiceName) || !IsLabel(PortName))
             throw new ArgumentException("Namespace, service name and named port must be bounded DNS labels.");
         if ((ServiceUid is not null && (string.IsNullOrWhiteSpace(ServiceUid) || ServiceUid.Length > 128 ||
                 ServiceUid.Any(char.IsWhiteSpace) || ServiceUid.Any(char.IsControl))) || string.IsNullOrWhiteSpace(TokenFile)

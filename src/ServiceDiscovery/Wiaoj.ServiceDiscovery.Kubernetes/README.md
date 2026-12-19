@@ -62,7 +62,9 @@ cookies, plain HTTP and automatic credential discovery are not supported.
   there, watch changes are applied by EndpointSlice UID and republished as
   whole snapshots. Duplicates across overlapping slices do not add weight.
 - Only explicit ready, non-terminating addresses on the chosen named TCP port
-  are eligible. Ambiguous named ports are excluded. The configured IP family
+  are eligible. `PortName` is the nonempty Kubernetes DNS label on [ServicePort](https://kubernetes.io/docs/reference/kubernetes-api/core/service-v1/)
+  and [EndpointPort](https://kubernetes.io/docs/reference/kubernetes-api/discovery/endpoint-slice-v1/),
+  not a Pod container port name. Ambiguous named ports are excluded. The configured IP family
   must agree with both the object's addressType and its IP literal. Loopback,
   unspecified, link-local, broadcast, multicast, benchmark, reserved, scoped
   and IPv4-translated addresses are rejected. `AllowedPodNetworks` can further
@@ -89,8 +91,9 @@ cookies, plain HTTP and automatic credential discovery are not supported.
   be LF/CRLF-delimited, with a truncated frame treated as loss. A complete LIST
   uses one deadline of at most 15 seconds across every page; watch requests 20
   seconds server time and enforce a 25-second client deadline. Cancellation
-  propagates before publication, and disposing the enumerator closes the
-  outstanding HTTP stream and private TLS handler.
+  propagates before publication. To stop a pending read, cancel the subscriber
+  token, await the pending `MoveNextAsync` (handling cancellation), and then
+  dispose the enumerator. Do not call `DisposeAsync` concurrently with a read.
 
 Protocol references: [Kubernetes API concepts](https://kubernetes.io/docs/reference/using-api/api-concepts/),
 [EndpointSlice conditions and ownership](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).

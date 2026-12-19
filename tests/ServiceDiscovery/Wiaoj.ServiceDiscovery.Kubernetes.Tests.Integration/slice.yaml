@@ -5,8 +5,10 @@ metadata:
   namespace: discovery
 spec:
   ports:
-    - name: http
+    - name: http--endpoint-discovery-listener
       port: 8080
+    - name: "123"
+      port: 8081
 ---
 apiVersion: discovery.k8s.io/v1
 kind: EndpointSlice
@@ -18,8 +20,11 @@ metadata:
     endpointslice.kubernetes.io/managed-by: wiaoj-integration-test
 addressType: IPv4
 ports:
-  - name: http
+  - name: http--endpoint-discovery-listener
     port: 8080
+    protocol: TCP
+  - name: "123"
+    port: 8081
     protocol: TCP
 endpoints:
   - addresses: ["10.96.0.23"]
