@@ -4,7 +4,6 @@ using Wiaoj.Preconditions;
 using Wiaoj.ServiceDiscovery;
 
 namespace Wiaoj.LoadBalancing.ServiceDiscovery;
-
 /// <summary>Keeps a discovery subscription applied to a bridge for the lifetime of the host.</summary>
 /// <remarks>
 /// Every reconnect increments the incarnation, so late deliveries from the previous subscription are fenced.
@@ -56,7 +55,7 @@ public sealed class ServiceDiscoveryBridgeService<TEndpoint> : BackgroundService
             catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested) {
                 break;
             }
-            catch(Exception error) {
+            catch(Exception error) when(error is not (OutOfMemoryException or AccessViolationException)) {
                 ServiceDiscoveryBridgeLogs.SubscriptionFailed(this._logger, error);
             }
 

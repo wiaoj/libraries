@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Wiaoj.LoadBalancing;
 using Wiaoj.LoadBalancing.ServiceDiscovery;
 using Wiaoj.Preconditions;
@@ -26,7 +27,7 @@ public static class LoadBalancingServiceDiscoveryServiceCollectionExtensions {
         if(options.Map is null)
             throw new InvalidOperationException("A ServiceEndpoint mapping is required.");
 
-        services.AddSingleton(provider => {
+        services.TryAddSingleton(provider => {
             IEndpointPool<TEndpoint> pool = options.PoolKey is null
                 ? provider.GetRequiredService<IEndpointPool<TEndpoint>>()
                 : provider.GetRequiredKeyedService<IEndpointPool<TEndpoint>>(options.PoolKey);
