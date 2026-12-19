@@ -16,7 +16,7 @@ public sealed class RateLimitDecisionTests {
         Assert.False(allowed is RateLimitRejection);
         Assert.False(denied is RateLimitAdmission);
         Assert.True(default(RateLimitDecision) is RateLimitRejection { Reason: RateLimitRejectionReason.Unspecified });
-        Assert.Equal(RateLimitRejectionReason.None, allowed.RejectionReason);
+        Assert.Equal(RateLimitRejectionReason.Admitted, allowed.RejectionReason);
         Assert.Equal(RateLimitDecision.Allowed(3), allowed);
         Assert.Equal(RateLimitDecision.Denied(RateLimitRejectionReason.CostExceedsCapacity, remaining: 2), denied);
         Assert.Equal(default, RateLimitDecision.Denied(RateLimitRejectionReason.Unspecified));
@@ -26,7 +26,7 @@ public sealed class RateLimitDecisionTests {
     [Fact]
     public void Cases_RejectInvalidMetadataAndExposeNoSetters() {
         Assert.Throws<ArgumentOutOfRangeException>(() => new RateLimitAdmission(-1));
-        Assert.Throws<ArgumentOutOfRangeException>(() => new RateLimitRejection(RateLimitRejectionReason.None));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new RateLimitRejection(RateLimitRejectionReason.Admitted));
         Assert.Throws<ArgumentOutOfRangeException>(() => new RateLimitRejection(RateLimitRejectionReason.QuotaExceeded, remaining: -1));
         Assert.Throws<ArgumentException>(() => new RateLimitRejection(RateLimitRejectionReason.CostExceedsCapacity, TimeSpan.Zero));
         foreach(var type in new[] { typeof(RateLimitDecision), typeof(RateLimitAdmission), typeof(RateLimitRejection) }) {
@@ -117,7 +117,7 @@ public sealed class RateLimitDecisionTests {
 
     [Fact]
     public void Denied_RejectsInvalidCombinations() {
-        Assert.Throws<ArgumentOutOfRangeException>(() => RateLimitDecision.Denied(RateLimitRejectionReason.None));
+        Assert.Throws<ArgumentOutOfRangeException>(() => RateLimitDecision.Denied(RateLimitRejectionReason.Admitted));
         Assert.Throws<ArgumentOutOfRangeException>(() => RateLimitDecision.Denied((RateLimitRejectionReason)255));
         Assert.Throws<ArgumentOutOfRangeException>(() => RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, remaining: -1));
         Assert.Throws<ArgumentOutOfRangeException>(() => RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, TimeSpan.FromTicks(-1)));
