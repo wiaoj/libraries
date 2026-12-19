@@ -1,4 +1,6 @@
-namespace Wiaoj.Http.AspNetCore;
+#pragma warning disable IDE0130 // Namespace does not match folder structure
+namespace Wiaoj.Http;
+#pragma warning restore IDE0130
 
 /// <summary>Conveniences for the result of HandlePreconditions.</summary>
 public static class PreconditionResultExtensions {

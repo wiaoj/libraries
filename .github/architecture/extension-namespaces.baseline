@@ -16,7 +16,6 @@ Extensions/Primitives/Wiaoj.Primitives/Cryptography/Asymmetric/Ed25519/Ed25519Pe
 Extensions/Primitives/Wiaoj.Primitives/Cryptography/Asymmetric/Rsa/RsaPemExtensions.cs	PemString	Wiaoj.Primitives.Cryptography.Asymmetric	Wiaoj.Primitives.Cryptography
 Extensions/Results/Wiaoj.Results.AspNetCore/ResultHttpExtensions.cs	Result	Wiaoj.Results.AspNetCore	Wiaoj.Results
 Extensions/Results/Wiaoj.Results.AspNetCore/ResultJsonHttpExtensions.cs	Result	Wiaoj.Results.AspNetCore	Wiaoj.Results
-Http/Wiaoj.Http.AspNetCore/PreconditionResultExtensions.cs	HttpResult	Wiaoj.Http.AspNetCore	Wiaoj.Http
 Idempotency/Wiaoj.Idempotency.StackExchangeRedis/RedisIdempotencyServiceCollectionExtensions.cs	IServiceCollection	Wiaoj.Idempotency.StackExchangeRedis	Microsoft.Extensions.DependencyInjection
 LoadBalancing/Wiaoj.LoadBalancing.HealthChecks/EndpointReadinessBuilderExtensions.cs	ILoadBalancingBuilder	Wiaoj.LoadBalancing.HealthChecks	Wiaoj.LoadBalancing
 LoadBalancing/Wiaoj.LoadBalancing.Http/LoadBalancedHttpClientBuilderExtensions.cs	IHttpClientBuilder	Wiaoj.LoadBalancing.Http	Microsoft.Extensions.DependencyInjection
