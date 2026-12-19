@@ -7,6 +7,17 @@ on:
       - '.github/workflows/publish.yml'
       - '.github/workflows/release-input-regression.yml'
       - 'src/**/*.csproj'
+      - 'src/**/*Builder.cs'
+      - 'src/**/*Builder.*.cs'
+      - 'src/**/*BuilderExtensions.cs'
+      - 'src/**/*BuilderExtensions.*.cs'
+      - 'src/**/*Options.cs'
+      - 'src/**/*Options.*.cs'
+      - 'src/**/*ServiceCollectionExtensions.cs'
+      - 'src/**/*ServiceCollectionExtensions.*.cs'
+      - 'src/**/*RegistrationExtensions.cs'
+      - 'src/**/*RegistrationExtensions.*.cs'
+      - 'docs/epics/577-builder-inventory.tsv'
       - 'src/Directory.Build.props'
       - 'CHANGELOG.md'
       - 'Wiaoj.Libs.slnx'
@@ -27,4 +38,6 @@ jobs:
           python3 .github/release/verify.py --version
           python3 .github/release/verify.py --scope
           python3 .github/release/test_train.py
+          python3 .github/release/verify_builder_inventory.py
+          python3 .github/release/test_builder_inventory.py
           bash -n .github/release/record.sh

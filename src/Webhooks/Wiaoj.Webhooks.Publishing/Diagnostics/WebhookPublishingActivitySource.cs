@@ -20,13 +20,11 @@ internal static class WebhookPublishingActivitySource {
     /// Starts a new activity representing an event publishing operation.
     /// </summary>
     /// <param name="eventName">The domain event name.</param>
-    /// <param name="namespace">The target webhook namespace.</param>
     /// <returns>The started <see cref="Activity"/>, or <see langword="null"/> when nobody is listening.</returns>
-    public static Activity? StartPublishActivity(string eventName, string @namespace) {
+    public static Activity? StartPublishActivity(string eventName) {
         Activity? activity = Instance.StartActivity("webhook.publish", ActivityKind.Producer);
 
         activity?.SetTag("webhook.event_name", eventName);
-        activity?.SetTag("webhook.namespace", @namespace);
 
         return activity;
     }

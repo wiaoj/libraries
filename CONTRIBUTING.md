@@ -61,7 +61,7 @@ public static IServiceCollection AddX(this IServiceCollection services, Action<I
 ```csharp
 services.AddIdentifiers().UseAesCodec();
 
-services.AddWebhooks(webhooks => {
+services.AddWiaojWebhooks(webhooks => {
     webhooks.AddPublishing(...);
     webhooks.UseInMemoryTransport();
 });
@@ -165,4 +165,4 @@ change. Do not point the baseline at a version that is not on the feed.
 These predate the rules above. Align them when you next change their public API, and remove them from this list.
 
 - `Wiaoj.Mediator`: `AddMediator` offers only the callback overload.
-- `Wiaoj.Webhooks.AspNetCore`: `AddInbound(Action<WebhookInboundBuilder>? configure = null)` is a nested builder that takes an optional callback, and `WebhookInboundBuilder` is a class, not an interface. `WebhookBuilderInboundExtensions` is in `Microsoft.Extensions.DependencyInjection` rather than `Wiaoj.Webhooks`.
+- `Wiaoj.Webhooks.AspNetCore`: use nested `AddInboundReceiver` with `AddWiaojWebhooks` when configuring the webhook engine, or standalone `AddInboundReceiver` for a receiver-only host.

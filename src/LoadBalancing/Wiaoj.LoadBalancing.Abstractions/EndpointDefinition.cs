@@ -37,7 +37,7 @@ public sealed record EndpointDefinition<T> {
 
     public bool IsEnabled { get; init; }
 
-    /// <summary>Maximum concurrent leases; null leaves this backend uncapped.</summary>
+    /// <summary>Maximum concurrent leases; null uses the pool's endpoint default, if configured.</summary>
     public int? MaxInFlight {
         get;
         init {

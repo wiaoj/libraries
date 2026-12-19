@@ -1,4 +1,4 @@
-﻿using System.Net;
+using System.Net;
 using System.Text;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -38,7 +38,7 @@ public sealed class InboundHubIntegrationTests : IAsyncLifetime {
             webhooks.UseInMemoryTransport()
                     .AllowPrivateNetworks();
 
-            webhooks.AddInbound(inbound => {
+            webhooks.AddInboundReceiver(inbound => {
                 inbound.AddPolicy("GitHub", policy => policy
                     .WithSigner<GitHubWebhookSigner>()
                     .WithEventFromHeader("X-GitHub-Event")

@@ -56,7 +56,7 @@ public sealed class WebhookReceiverEndpointFilter<TEvent> : IEndpointFilter wher
         // 1. Resolve Effective Policy
         WebhookReceiverPolicy policy = ResolveEffectivePolicy(inboundOptions.Value, eventName);
 
-        using Activity? activity = WebhookInboundActivitySource.StartInboundActivity(policy.Name, httpContext.Request.Path);
+        using Activity? activity = WebhookInboundActivitySource.StartInboundActivity(policy.Name, routeTemplate);
         activity?.SetTag("webhook.event_name", eventName);
 
         TagList telemetryTags = new() {
