@@ -79,6 +79,13 @@ millisecond TTL. The checks compare positive bounds, not identical durations bet
 Independent process-local concurrency permits are exercised by the existing
 mixed-policy test and are not made distributed by Redis.
 
+A separate GCRA key proves time-based recovery without resetting or expiring the
+stored theoretical arrival time. Both providers deny one tick before capacity
+returns without renewing expiry. At the exact boundary two hosts compete for
+the one recovered unit: one wins, the other sees the full retry interval, and
+the shared record advances by precisely one interval. The per-request test
+clock advances the algorithm only; Redis expiry remains on the server clock.
+
 Redis is stopped deliberately to verify an explicit unavailable decision for
 all three named algorithms. The same container is restarted and the original
 two host clients must reconnect within a bounded readiness window. An existing

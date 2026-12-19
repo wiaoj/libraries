@@ -57,7 +57,7 @@ public sealed class QuotaHost {
 
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
-        builder.Services.AddSingleton<TimeProvider>(new FrozenClock());
+        builder.Services.AddSingleton<TimeProvider, CounterParityScenario.Clock>();
         builder.Services.AddDistributedCounter(counter => counter.UseRedis(connection));
         builder.Services.AddWiaojRateLimiting(limiter => {
             CounterParityScenario.Register(limiter);
@@ -194,11 +194,6 @@ public sealed class QuotaHost {
         return Results.Problem(statusCode: StatusCodes.Status429TooManyRequests, type: type, title: "Quota exceeded");
     }
 
-    private sealed class FrozenClock : TimeProvider {
-        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
-        public override long GetTimestamp() => 0;
-        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch;
-    }
 
     private enum Fault { None, BeforeDispatch, AfterCommit }
 
