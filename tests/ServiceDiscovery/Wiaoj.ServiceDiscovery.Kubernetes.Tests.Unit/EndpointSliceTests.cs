@@ -553,6 +553,21 @@ public sealed class EndpointSliceTests {
     }
 
     [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("service uid")]
+    [InlineData("service\u00a0uid")]
+    [InlineData("service\r\nuid")]
+    [InlineData("service\u0001uid")]
+    [InlineData("service\u007fuid")]
+    public void RejectsWhitespaceOrControlsInServiceUid(string uid) {
+        var options = new KubernetesEndpointSliceOptions {
+            Namespace = "discovery", ServiceName = "preview", PortName = "http", ServiceUid = uid
+        };
+        Assert.Throws<ArgumentException>(() => new KubernetesEndpointSliceSource(options));
+    }
+
+    [Theory]
     [InlineData("http://example.test/")]
     [InlineData("https://example.test/prefix/..")]
     [InlineData("https://example.test/#fragment")]
