@@ -8,6 +8,15 @@ The current source uses the bugfixed, lock-based pool. One short pool gate order
 
 Lease disposal claims release exactly once with `Interlocked.Exchange`. Only telemetry-enabled leases allocate a separate gate to order an observation against disposal; leases without telemetry do not. Registration accounting coordinates a drain waiter with the final decrement. Cancellation cancels only the wait. Smooth weighted round robin uses the measured synchronized schedule. Power of two choices still uses `Random.Shared` directly; the injectable API and its compatibility monitor were not restored.
 
+If a local pool ceiling is configured, a small aggregate capacity gate also
+serializes publication of the pair of counters. The outer pool gate orders all
+acquisitions; between eligibility checks and charge, no competing acquisition
+can increase either count and releases can only decrease them. Release takes
+the capacity gate and then the endpoint accounting gate, never the outer pool
+gate; drain takes the outer pool gate and then the endpoint accounting gate
+without acquiring the capacity gate. No callbacks or inline drain continuations
+run under the capacity gate. If no ceiling is configured, no aggregate gate is created.
+
 Admission rechecks passive cooldown and captures the observation generation together before reserving the selected endpoint. An older lease can record a health change while ranking runs; the final check prevents that change from admitting a stale-generation request. Cooldown, capacity, routing, HTTP streaming and ownership behavior otherwise stay as documented. The CAS experiment's source and benchmark evidence were archived locally before this restore.
 
 The restored implementation passed **68 Windows Release tests** (39 unit and 29 integration), with zero failures or skips, and built with zero warnings or errors. Separate acquisition and HTTP lifecycle runs passed 20 and 25 tests respectively. The network-free console smoke test passed. CAS-specific tests now verify ordered membership replacement with isolated old-lease accounting and least-in-flight selection after the preceding reservation commits. Drain wakeup, concurrent round-robin distribution and policy schedule coverage were retained.

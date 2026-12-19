@@ -31,6 +31,22 @@ the operation, including on cancellation when the underlying work has not yet
 settled. Configure readiness, warm-up, and passive health explicitly. Core
 does not start timers, contact backends, or retry operations itself.
 
+An optional `EndpointPoolOptions.MaxInFlight` caps simultaneous leases across
+all selectors on one pool. `DefaultEndpointMaxInFlight` supplies a local
+endpoint default; an explicit `EndpointDefinition<T>.MaxInFlight` takes
+precedence for that endpoint. For example, a pool of 60 with an endpoint
+default of 30 and a primary override of 40 can grant 40 on primary and at most
+20 on secondary while those leases are held. Rejections do not reserve either
+counter. The counters are process-local; separately registered pools and
+separate hosts do not share them. An outstanding lease counts against the
+pool until released, even when its endpoint is replaced. A canceled drain
+wait does not release the operation's lease.
+
+Existing configurations remain endpoint-only unless a pool ceiling is
+selected. The additional aggregate gate and counter are allocated only for
+a configured pool; there are no new per-lease allocations or network calls
+in the unconfigured path. This source change is not a throughput benchmark.
+
 For DI, the modular overloads configure each pool without repeating its key
 inside endpoint callbacks:
 
