@@ -50,12 +50,14 @@ public sealed class SlidingWindowLogReclamationTests {
         Assert.True((await limiter.TryAcquireAsync("key", 2, ct)).IsAllowed);
     }
 
-    [Fact]
-    public async Task Retired_holder_cannot_admit_alongside_its_replacement() {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Retired_holder_cannot_admit_alongside_its_replacement(bool bounded) {
         CancellationToken ct = TestContext.Current.CancellationToken;
         for(int iteration = 0; iteration < 64; iteration++) {
             var clock = new GatedClock();
-            SlidingWindowLogRateLimiter limiter = new(1, Window, clock);
+            SlidingWindowLogRateLimiter limiter = bounded ? new(1, Window, 1, clock) : new(1, Window, clock);
             // The delayed request publishes a holder before sampling the clock.
             // Let maintenance retire it while a replacement fills quota.
 
@@ -69,6 +71,10 @@ public sealed class SlidingWindowLogReclamationTests {
                 clock.Advance(TimeSpan.FromSeconds(3));
                 Assert.Equal(0, limiter.TrackedKeyCount);
                 Assert.True((await limiter.TryAcquireAsync("race", 1, ct)).IsAllowed);
+                if(bounded) {
+                    var saturated = await limiter.TryAcquireAsync("other", 1, ct);
+                    Assert.Equal(RateLimitRejectionReason.PartitionLimitReached, saturated.RejectionReason);
+                }
             } finally {
                 clock.Resume();
             }

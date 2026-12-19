@@ -2,11 +2,6 @@ using Wiaoj.Preconditions;
 
 namespace Wiaoj.RateLimiting;
 
-/// <summary>The result of checking ordered rate limit tiers.</summary>
-/// <param name="Decision">The first denial, or the last tier's allowed decision.</param>
-/// <param name="RejectedPolicyName">The first policy to deny the acquisition, or null when allowed.</param>
-public readonly record struct RateLimitTierDecision(RateLimitDecision Decision, string? RejectedPolicyName);
-
 /// <summary>Runs named policies with independent keys without depending on a host or transport.</summary>
 public static class RateLimitTierExtensions {
     /// <summary>Acquires the same cost in each tier in order until one denies.</summary>

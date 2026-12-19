@@ -13,14 +13,17 @@ namespace Wiaoj.RateLimiting;
 /// A leaky-bucket-as-queue traffic shaping <see cref="IRateLimitAlgorithm"/> that smooths bursts by delaying admitted requests.
 /// Utilizes <see cref="MonotonicTimestamp"/> to guarantee immune operation against system wall-clock skew and NTP corrections.
 /// </summary>
-public sealed class LeakyBucketQueueRateLimiter : IRateLimitAlgorithm {
+/// <remarks>Cancellation before a slot starts refunds it only while it is the latest reservation. Other reservations keep their scheduled times.</remarks>
+public sealed partial class LeakyBucketQueueRateLimiter : IRateLimitAlgorithm {
     private const string AlgorithmName = "LeakyBucketQueue";
     private readonly int _capacity;
     private readonly long _emissionIntervalTicks;
     private readonly long _maxBacklogTicks;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<LeakyBucketQueueRateLimiter> _logger;
-    private readonly ConcurrentDictionary<string, MonotonicTimestamp> _state = new(StringComparer.Ordinal);
+    private readonly string _policyName;
+    private readonly ConcurrentDictionary<string, QueueState> _state = new(StringComparer.Ordinal);
+    private readonly BoundedTracking? _tracking;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="LeakyBucketQueueRateLimiter"/> class.
@@ -55,7 +58,27 @@ public sealed class LeakyBucketQueueRateLimiter : IRateLimitAlgorithm {
         int capacity,
         TimeSpan period,
         TimeProvider timeProvider,
-        ILogger<LeakyBucketQueueRateLimiter> logger) {
+        ILogger<LeakyBucketQueueRateLimiter> logger)
+        : this(capacity, period, null, timeProvider, logger) { }
+
+    /// <summary>Creates a traffic-shaping queue with a hard limit on retained keys.</summary>
+    /// <param name="capacity">The maximum queue backlog capacity before requests are rejected.</param>
+    /// <param name="period">The duration required for a full backlog to drain to empty.</param>
+    /// <param name="maxTrackedKeys">Positive maximum tracked keys, including queues detached by reset that still have pending waits.</param>
+    public LeakyBucketQueueRateLimiter(int capacity, TimeSpan period, int maxTrackedKeys)
+        : this(capacity, period, maxTrackedKeys, TimeProvider.System) { }
+
+    /// <summary>Creates a bounded traffic-shaping queue with the supplied clock.</summary>
+    /// <param name="capacity">The maximum queue backlog capacity before requests are rejected.</param>
+    /// <param name="period">The duration required for a full backlog to drain to empty.</param>
+    /// <param name="maxTrackedKeys">Positive maximum tracked keys, including queues detached by reset that still have pending waits.</param>
+    /// <param name="timeProvider">Clock used for scheduling and reclamation.</param>
+    public LeakyBucketQueueRateLimiter(int capacity, TimeSpan period, int maxTrackedKeys, TimeProvider timeProvider)
+        : this(capacity, period, maxTrackedKeys, timeProvider, NullLogger<LeakyBucketQueueRateLimiter>.Instance) { }
+
+    internal LeakyBucketQueueRateLimiter(
+        int capacity, TimeSpan period, int? maxTrackedKeys, TimeProvider timeProvider,
+        ILogger<LeakyBucketQueueRateLimiter> logger, string? policyName = null) {
         Preca.ThrowIfNegativeOrZero(capacity);
         Preca.ThrowIfNegativeOrZero(period);
         Preca.ThrowIfNull(timeProvider);
@@ -66,6 +89,11 @@ public sealed class LeakyBucketQueueRateLimiter : IRateLimitAlgorithm {
         this._maxBacklogTicks = this._emissionIntervalTicks * capacity;
         this._timeProvider = timeProvider;
         this._logger = logger;
+        this._policyName = policyName ?? RateLimitingTracing.DefaultPolicyName;
+        if(maxTrackedKeys is int max) {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(max, nameof(maxTrackedKeys));
+            this._tracking = new BoundedTracking(this._state, max);
+        }
     }
 
     /// <inheritdoc/>
@@ -79,97 +107,217 @@ public sealed class LeakyBucketQueueRateLimiter : IRateLimitAlgorithm {
         cancellationToken.ThrowIfCancellationRequested();
 
         if(cost > this._capacity) {
-            MonotonicTimestamp timestamp = this._timeProvider.GetMonotonicTimestamp();
-            long available = GcraMath.ComputeRemaining(this._state.GetValueOrDefault(key, timestamp), timestamp,
-                this._maxBacklogTicks, this._emissionIntervalTicks);
-            RateLimitDecision overCapacityDecision = RateLimitDecision.Denied(
-                RateLimitRejectionReason.CostExceedsCapacity, remaining: available);
-            RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, overCapacityDecision);
-            return ValueTask.FromResult(overCapacityDecision);
+            RateLimitDecision denied = RateLimitDecision.Denied(
+                RateLimitRejectionReason.CostExceedsCapacity, remaining: this.ReadRemaining(key));
+            RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, cost, denied, this._policyName);
+            return ValueTask.FromResult(denied);
         }
 
-        MonotonicTimestamp now = this._timeProvider.GetMonotonicTimestamp();
-        TimeSpan incrementDuration = TimeSpan.FromTicks(this._emissionIntervalTicks * cost);
-
+        TimeSpan increment = TimeSpan.FromTicks(this._emissionIntervalTicks * cost);
         while(!cancellationToken.IsCancellationRequested) {
-            bool exists = this._state.TryGetValue(key, out MonotonicTimestamp existingTat);
-            MonotonicTimestamp baseline = (!exists || now > existingTat) ? now : existingTat;
-            MonotonicTimestamp newTat = baseline + incrementDuration;
-
-            TimeSpan backlog = newTat - now;
-
-            if(backlog.Ticks > this._maxBacklogTicks) {
-                MonotonicTimestamp rejectAllowAt = newTat - TimeSpan.FromTicks(this._maxBacklogTicks);
-                TimeSpan retryAfter = TimeSpan.Max((rejectAllowAt - now), TimeSpan.Zero);
-                RateLimitDecision deniedDecision = RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, retryAfter, remaining: 0);
-                RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, deniedDecision);
-                return ValueTask.FromResult(deniedDecision);
-            }
-
-            bool updated = exists
-                ? this._state.TryUpdate(key, newTat, existingTat)
-                : this._state.TryAdd(key, newTat);
-
-            if(updated) {
-                TimeSpan wait = TimeSpan.Max((baseline - now), TimeSpan.Zero);
-
-                if(wait == TimeSpan.Zero) {
-                    long remaining = GcraMath.ComputeRemaining(newTat, now, this._maxBacklogTicks, this._emissionIntervalTicks);
-                    RateLimitDecision allowedDecision = RateLimitDecision.Allowed(remaining);
-                    RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, allowedDecision);
-                    return ValueTask.FromResult(allowedDecision);
+            if(!this._state.TryGetValue(key, out QueueState? queue)) {
+                if(this._tracking is { } tracking) {
+                    var attempted = this.TryTrackCold(tracking, key, increment, cancellationToken);
+                    if(attempted is not { } coldDecision) {
+                        continue;
+                    }
+                    if(coldDecision.RejectionReason == RateLimitRejectionReason.AcquisitionCanceled) {
+                        return ValueTask.FromResult(coldDecision);
+                    }
+                    if(coldDecision.RejectionReason == RateLimitRejectionReason.PartitionLimitReached) {
+                        RateLimitingMetrics.RecordDecision(this._policyName, AlgorithmName, coldDecision, cost);
+                    }
+                    else {
+                        RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, cost, coldDecision, this._policyName);
+                    }
+                    return ValueTask.FromResult(coldDecision);
                 }
 
-                RateLimitingDiagnostics.RecordQueueSuspended(this._logger, AlgorithmName, key, cost, wait);
-                return new ValueTask<RateLimitDecision>(WaitForTurnAndCompleteAsync(key, cost, incrementDuration, wait, cancellationToken));
+                MonotonicTimestamp now = this._timeProvider.GetMonotonicTimestamp();
+                if(cancellationToken.IsCancellationRequested) {
+                    break;
+                }
+                MonotonicTimestamp tat = now + increment;
+                if(!this._state.TryAdd(key, new QueueState(tat))) {
+                    continue;
+                }
+
+                RateLimitDecision first = RateLimitDecision.Allowed(this.ComputeRemaining(tat, now));
+                RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, cost, first, this._policyName);
+                return ValueTask.FromResult(first);
             }
+
+            Reservation? reservation = null;
+            RateLimitDecision decision = default;
+            lock(queue.Gate) {
+                if(cancellationToken.IsCancellationRequested) {
+                    break;
+                }
+                if(queue.Retired) {
+                    continue;
+                }
+
+                MonotonicTimestamp now = this._timeProvider.GetMonotonicTimestamp();
+                if(cancellationToken.IsCancellationRequested) {
+                    break;
+                }
+                if(queue.Retired) {
+                    continue;
+                }
+                MonotonicTimestamp start = now > queue.Tat ? now : queue.Tat;
+                MonotonicTimestamp end = start + increment;
+                TimeSpan backlog = end - now;
+
+                if(backlog.Ticks > this._maxBacklogTicks) {
+                    MonotonicTimestamp allowAt = end - TimeSpan.FromTicks(this._maxBacklogTicks);
+                    decision = RateLimitDecision.Denied(
+                        RateLimitRejectionReason.QuotaExceeded,
+                        TimeSpan.Max(allowAt - now, TimeSpan.Zero),
+                        remaining: 0);
+                }
+                else {
+                    queue.Tat = end;
+                    TimeSpan wait = start - now;
+                    if(wait == TimeSpan.Zero) {
+                        queue.RefundableTail = null;
+                        decision = RateLimitDecision.Allowed(this.ComputeRemaining(end, now));
+                    }
+                    else {
+                        reservation = new Reservation(queue, start, wait);
+                        queue.RefundableTail = reservation;
+                        if(this._tracking is not null) {
+                            queue.Pending++;
+                        }
+                    }
+                }
+            }
+
+            if(reservation is not null) {
+                try {
+                    RateLimitingDiagnostics.RecordQueueSuspended(this._logger, AlgorithmName, cost, reservation.Wait, this._policyName);
+                }
+                catch {
+                    this.AbandonReservation(reservation);
+                    throw;
+                }
+                return new ValueTask<RateLimitDecision>(this.WaitForTurnAsync(cost, reservation, cancellationToken));
+            }
+
+            RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, cost, decision, this._policyName);
+            return ValueTask.FromResult(decision);
         }
 
         return ValueTask.FromResult(RateLimitDecision.Denied(RateLimitRejectionReason.AcquisitionCanceled));
     }
 
-    private async Task<RateLimitDecision> WaitForTurnAndCompleteAsync(
-        string key,
+    private async Task<RateLimitDecision> WaitForTurnAsync(
         int cost,
-        TimeSpan incrementDuration,
-        TimeSpan wait,
+        Reservation reservation,
         CancellationToken cancellationToken) {
-
-        long startTimestamp = this._timeProvider.GetTimestamp();
+        TimeSpan actualElapsed;
         try {
-            await this._timeProvider.Delay(wait, cancellationToken).ConfigureAwait(false);
+            long startTimestamp = this._timeProvider.GetTimestamp();
+            await this._timeProvider.Delay(reservation.Wait, cancellationToken).ConfigureAwait(false);
+            actualElapsed = this._timeProvider.GetElapsedTime(startTimestamp);
         }
         catch(OperationCanceledException) {
-            RollbackTat(key, incrementDuration);
-            RateLimitingDiagnostics.RecordQueueCancelled(this._logger, AlgorithmName, key, cost);
+            this.SettleReservation(reservation, canceled: true);
+            RateLimitingDiagnostics.RecordQueueCancelled(this._logger, AlgorithmName, cost);
+            throw;
+        }
+        catch {
+            this.AbandonReservation(reservation);
             throw;
         }
 
-        TimeSpan actualElapsed = this._timeProvider.GetElapsedTime(startTimestamp);
-        RateLimitingDiagnostics.RecordQueueReleased(this._logger, AlgorithmName, key, actualElapsed);
+        long remaining = this.SettleReservation(reservation, canceled: false);
+        RateLimitingDiagnostics.RecordQueueReleased(this._logger, AlgorithmName, actualElapsed);
 
-        MonotonicTimestamp now = this._timeProvider.GetMonotonicTimestamp();
-        MonotonicTimestamp currentTat = this._state.GetValueOrDefault(key, now);
-        long remaining = GcraMath.ComputeRemaining(currentTat, now, this._maxBacklogTicks, this._emissionIntervalTicks);
-        RateLimitDecision allowedDecision = RateLimitDecision.Allowed(remaining);
-
-        RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, allowedDecision);
-        return allowedDecision;
+        RateLimitDecision decision = RateLimitDecision.Allowed(remaining);
+        RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, cost, decision, this._policyName);
+        return decision;
     }
 
-    private void RollbackTat(string key, TimeSpan rollbackDuration) {
-        while(this._state.TryGetValue(key, out MonotonicTimestamp existing)) {
-            MonotonicTimestamp rolledBack = existing - rollbackDuration;
-            if(this._state.TryUpdate(key, rolledBack, existing)) {
-                break;
+    private long SettleReservation(Reservation reservation, bool canceled) {
+        QueueState queue = reservation.Owner;
+        lock(queue.Gate) {
+            try {
+                MonotonicTimestamp now = this._timeProvider.GetMonotonicTimestamp();
+                // A predecessor must not move a successor's already promised slot.
+                if(canceled && ReferenceEquals(queue.RefundableTail, reservation) && now < reservation.StartsAt) {
+                    queue.Tat = reservation.StartsAt;
+                }
+                return this.ComputeRemaining(queue.Tat, now);
+            }
+            finally {
+                this.ReleaseReservationUnderGate(reservation);
             }
         }
     }
 
+    private void AbandonReservation(Reservation reservation) {
+        lock(reservation.Owner.Gate) {
+            this.ReleaseReservationUnderGate(reservation);
+        }
+    }
+
+    private void ReleaseReservationUnderGate(Reservation reservation) {
+        QueueState queue = reservation.Owner;
+        if(ReferenceEquals(queue.RefundableTail, reservation)) {
+            queue.RefundableTail = null;
+        }
+        this._tracking?.SettleUnderGate(queue);
+    }
+
+    private long ReadRemaining(string key) {
+        if(this._tracking is { } tracking) {
+            lock(tracking.Gate) {
+                MonotonicTimestamp now = this._timeProvider.GetMonotonicTimestamp();
+                return this.ComputeRemaining(
+                    this._state.TryGetValue(key, out QueueState? current) ? current.Tat : now, now);
+            }
+        }
+
+        if(!this._state.TryGetValue(key, out QueueState? queue)) {
+            MonotonicTimestamp now = this._timeProvider.GetMonotonicTimestamp();
+            return this.ComputeRemaining(now, now);
+        }
+
+        lock(queue.Gate) {
+            return this.ComputeRemaining(queue.Tat, this._timeProvider.GetMonotonicTimestamp());
+        }
+    }
+
+    private long ComputeRemaining(MonotonicTimestamp tat, MonotonicTimestamp now) {
+        return GcraMath.ComputeRemaining(tat, now, this._maxBacklogTicks, this._emissionIntervalTicks);
+    }
+
+    private sealed class QueueState(MonotonicTimestamp tat, Lock? gate = null) {
+        public Lock Gate { get; } = gate ?? new();
+        public MonotonicTimestamp Tat { get; set; } = tat;
+        public Reservation? RefundableTail { get; set; }
+        public int Pending { get; set; }
+        public bool Retired { get; set; }
+    }
+
+    private sealed class Reservation(QueueState owner, MonotonicTimestamp startsAt, TimeSpan wait) {
+        public QueueState Owner { get; } = owner;
+        public MonotonicTimestamp StartsAt { get; } = startsAt;
+        public TimeSpan Wait { get; } = wait;
+    }
+
     /// <summary>
-    /// Clears all tracked in-memory queue state.
+    /// Clears tracked queues for new admissions. Already scheduled waits keep their original queue and time.
+    /// Detached queues still count toward the bounded limit until their last wait settles.
     /// </summary>
     public void Reset() {
-        this._state.Clear();
+        if(this._tracking is not { } tracking) {
+            this._state.Clear();
+            return;
+        }
+
+        lock(tracking.Gate) {
+            tracking.ResetUnderGate();
+        }
     }
 }

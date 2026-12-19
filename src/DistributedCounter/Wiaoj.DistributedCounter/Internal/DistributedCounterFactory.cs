@@ -8,7 +8,7 @@ namespace Wiaoj.DistributedCounter.Internal;
 /// <summary>
 /// Default factory implementation for creating, resolving, and tracking <see cref="IDistributedCounter"/> instances.
 /// </summary>
-internal sealed class DistributedCounterFactory : IDistributedCounterFactory, IBufferedCounterSource {
+internal sealed class DistributedCounterFactory : IDistributedCounterFactory, IUntrackedImmediateCounterFactory, IBufferedCounterSource {
     private readonly ICounterStorage _defaultStorage;
     private readonly ICounterKeyBuilder _keyBuilder;
     private readonly DistributedCounterOptions _options;
@@ -82,6 +82,22 @@ internal sealed class DistributedCounterFactory : IDistributedCounterFactory, IB
         return GetOrCreate(name, counterKey);
     }
 
+    public IDistributedCounter CreateUntrackedImmediate<TKey>(string name, TKey key) where TKey : notnull {
+        Preca.ThrowIfNullOrWhiteSpace(name);
+        Preca.ThrowIfNull(key);
+        this._options.Registrations.TryGetValue(name, out CounterConfiguration? config);
+        if((config?.Strategy ?? this._options.DefaultStrategy) != CounterStrategy.Immediate) {
+            throw new InvalidOperationException("Untracked handles require an immediate counter strategy.");
+        }
+
+        if(config is not null && (config.StorageFactory is not null || config.StorageKey is not null || config.StorageType is not null)) {
+            throw new InvalidOperationException("Untracked handles require the factory's shared default storage.");
+        }
+
+        CounterKey resolvedKey = this._keyBuilder.Build(name, key, this._options);
+        return new ImmediateDistributedCounter(resolvedKey, this._defaultStorage);
+    }
+
     IEnumerable<BufferedDistributedCounter> IBufferedCounterSource.GetBufferedCounters() {
         return this._bufferedCounters;
     }
@@ -102,7 +118,7 @@ internal sealed class DistributedCounterFactory : IDistributedCounterFactory, IB
             ICounterStorage storage = ResolveStorage(config);
 
             if(strategy == CounterStrategy.Immediate) {
-                return new ImmediateDistributedCounter(key, storage);
+                return new ImmediateDistributedCounter(key, storage) { RegistrationName = name };
             }
 
             BufferedDistributedCounter buffered = new(key, storage);

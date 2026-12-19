@@ -1,0 +1,14 @@
+# Conditional increment decision (#576)
+
+**No-go for another public API today.** Use the existing immediate counter when the condition is a single-key numerical bound or an expected-value transition. These are not substitutes for multi-key transfers or a new provider-side predicate.
+
+An upload coordinator has two simple cases:
+
+- Admit one unit only if the result is at most four: `counter.TryIncrementAsync(1, 4, CounterExpiry.Infinite, cancellationToken)`. For a lower bound on a decrement use `TryDecrementAsync`. The provider evaluates the bound and updates as one operation; callers do not have to retry a read/update race.
+- Close an empty intake: if the application models the closed state as a reserved value, CAS directly from known empty to closed (`TryCompareExchangeAsync(new CounterValue(0), new CounterValue(-1), CounterExpiry.Infinite, cancellationToken)`). Initialization and preventing other writers from treating that marker as an ordinary number are the caller's responsibility. Do not use this sentinel on the same key as unrestricted increments.
+
+For a condition the application must compute from a freshly observed value, an immediate read plus a bounded CAS loop can be appropriate: read, reject if the predicate fails, convert the candidate with checked arithmetic, attempt CAS, and recompute only after a **confirmed** compare mismatch. A retry budget is finite and exhaustion is distinct from predicate rejection. Do not replay a write on a timeout or cancellation if its outcome is unknown. Value-only CAS does not detect ABA; use another protocol if intermediate transitions matter. These examples use non-expiring state, do not distinguish missing from stored zero, and do not include buffered writes.
+
+The shared contract test runs against configured InMemory and real Redis. In a closed wave of 16 contenders for four slots both approaches admit exactly four and reach the same final value. The test gates the CAS workers **after** their initial reads so they all compete against the same zero. It bounds the CAS loop at five reads per contender: at most four successful transitions can invalidate an expected value before the final read. The separate exact-state example proves a single winner. The built-in ceiling calls the provider once per attempt; the forced CAS wave makes at least two calls per contender. On Redis these are separate GET/script operations; these counts are not network-packet, latency or allocation measurements. The five-read bound is specific to the closed monotonic test, not a general retry guarantee.
+
+Revisit a portable provider-side predicate only when a concrete consumer has a condition the existing operations cannot express adequately and evidence that bounded CAS fails its contention, expiry or correctness requirements. Do not add a general delegate API.

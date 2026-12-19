@@ -55,9 +55,9 @@ public sealed class ResilientRateLimiter : IRateLimitAlgorithm {
             cancellationToken.ThrowIfCancellationRequested();
             throw;
         }
-        catch(Exception ex) {
+        catch(Exception) {
             cancellationToken.ThrowIfCancellationRequested();
-            this._logger.LogStorageFailureFallback(key, this._algorithmName, ex);
+            this._logger.LogStorageFailureFallback(this._algorithmName);
             decision = RateLimitDecision.Allowed();
         }
 

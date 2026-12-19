@@ -52,13 +52,18 @@ public static class RateLimitPolicyBuilderExtensions {
     /// <summary>
     /// Enables in-memory L1 negative caching to short-circuit denied requests without querying remote storage.
     /// </summary>
-    public static IRateLimitPolicyBuilder WithNegativeCaching(this IRateLimitPolicyBuilder builder) {
+    public static IRateLimitPolicyBuilder WithNegativeCaching(this IRateLimitPolicyBuilder builder) =>
+        builder.WithNegativeCaching(NegativeCacheRateLimiter.DefaultMaxEntries);
+
+    /// <summary>Enables L1 denial caching with a fixed maximum number of entries per limiter.</summary>
+    public static IRateLimitPolicyBuilder WithNegativeCaching(this IRateLimitPolicyBuilder builder, int maxEntries) {
         Preca.ThrowIfNull(builder);
-        return builder.AddDecorator(static (sp, inner) => {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxEntries);
+        return builder.AddDecorator((sp, inner) => {
             TimeProvider timeProvider = sp.GetRequiredService<TimeProvider>();
             ILogger<NegativeCacheRateLimiter> logger = sp.GetService<ILogger<NegativeCacheRateLimiter>>()
                 ?? NullLogger<NegativeCacheRateLimiter>.Instance;
-            return new NegativeCacheRateLimiter(inner, timeProvider, logger);
+            return new NegativeCacheRateLimiter(inner, timeProvider, logger, maxEntries);
         });
     }
 
@@ -152,6 +157,23 @@ public static class RateLimitPolicyBuilderExtensions {
         });
     }
 
+    /// <summary>Configures an exact sliding-window log with a hard bound on retained keys.</summary>
+    /// <param name="builder">The policy builder.</param>
+    /// <param name="limit">The maximum cost within the rolling window.</param>
+    /// <param name="window">The duration of the rolling window.</param>
+    /// <param name="maxTrackedKeys">Positive maximum number of retained logs. New keys are rejected while full.</param>
+    /// <returns>The policy builder.</returns>
+    public static IRateLimitPolicyBuilder UseSlidingWindowLog(this IRateLimitPolicyBuilder builder, int limit,
+        TimeSpan window, int maxTrackedKeys) {
+        Preca.ThrowIfNull(builder);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxTrackedKeys);
+        return builder.UseAlgorithm(sp => {
+            var timeProvider = sp.GetRequiredService<TimeProvider>();
+            var logger = sp.GetService<ILogger<SlidingWindowLogRateLimiter>>() ?? NullLogger<SlidingWindowLogRateLimiter>.Instance;
+            return new SlidingWindowLogRateLimiter(limit, window, maxTrackedKeys, timeProvider, logger, builder.PolicyName);
+        });
+    }
+
     /// <summary>
     /// Configures an in-memory leaky-bucket queue traffic shaping algorithm.
     /// </summary>
@@ -166,6 +188,23 @@ public static class RateLimitPolicyBuilderExtensions {
             ILogger<LeakyBucketQueueRateLimiter> logger = sp.GetService<ILogger<LeakyBucketQueueRateLimiter>>()
                 ?? NullLogger<LeakyBucketQueueRateLimiter>.Instance;
             return new LeakyBucketQueueRateLimiter(capacity, period, timeProvider, logger);
+        });
+    }
+
+    /// <summary>Configures a leaky-bucket queue with an opt-in bound on retained queue states.</summary>
+    /// <param name="builder">The policy builder.</param>
+    /// <param name="capacity">The maximum backlog before requests are rejected.</param>
+    /// <param name="period">How long a full backlog takes to drain.</param>
+    /// <param name="maxTrackedKeys">Positive maximum tracked keys, including detached queues with pending waits.</param>
+    /// <returns>The policy builder.</returns>
+    public static IRateLimitPolicyBuilder UseLeakyBucketQueue(this IRateLimitPolicyBuilder builder, int capacity,
+        TimeSpan period, int maxTrackedKeys) {
+        Preca.ThrowIfNull(builder);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxTrackedKeys);
+        return builder.UseAlgorithm(sp => {
+            var timeProvider = sp.GetRequiredService<TimeProvider>();
+            var logger = sp.GetService<ILogger<LeakyBucketQueueRateLimiter>>() ?? NullLogger<LeakyBucketQueueRateLimiter>.Instance;
+            return new LeakyBucketQueueRateLimiter(capacity, period, maxTrackedKeys, timeProvider, logger, builder.PolicyName);
         });
     }
 

@@ -56,7 +56,7 @@ public sealed class LocalConcurrencyLimiterTests {
                 await start.Task;
                 bool granted = limiter.TryAcquire("a", out var lease, out var decision, CancellationToken.None);
                 Assert.Equal(granted, decision.IsAllowed);
-                Assert.Equal(granted ? RateLimitRejectionReason.None : RateLimitRejectionReason.ConcurrencyLimitReached,
+                Assert.Equal(granted ? RateLimitRejectionReason.Admitted : RateLimitRejectionReason.ConcurrencyLimitReached,
                     decision.RejectionReason);
                 return lease;
             }, TestContext.Current.CancellationToken)).ToArray();

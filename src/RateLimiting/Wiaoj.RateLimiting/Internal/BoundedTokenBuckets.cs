@@ -13,12 +13,14 @@ internal sealed class BoundedTokenBuckets(string policy, BucketSettings settings
     private readonly LinkedList<Entry> _expiry = [];
     private readonly double _refillPerSecond = settings.Capacity / settings.Window.TotalSeconds;
 
-    internal RateLimitDecision Charge(string key, int cost) {
+    internal RateLimitDecision Charge(string key, int cost, CancellationToken cancellationToken = default) {
         RateLimitDecision decision;
         bool saturated;
         int removed;
         lock(this._gate) {
+            cancellationToken.ThrowIfCancellationRequested();
             MonotonicTimestamp now = clock.GetMonotonicTimestamp();
+            cancellationToken.ThrowIfCancellationRequested();
             removed = Prune(now, 1);
             decision = ChargeUnderLock(key, cost, now, out saturated);
         }
@@ -29,15 +31,14 @@ internal sealed class BoundedTokenBuckets(string policy, BucketSettings settings
     private RateLimitDecision ChargeUnderLock(string key, int cost, MonotonicTimestamp now, out bool saturated) {
         saturated = false;
         this._buckets.TryGetValue(key, out LinkedListNode<Entry>? node);
-        var result = TokenBucketRateLimiter.Charge(node?.Value.State, cost, settings.Capacity, this._refillPerSecond, now);
+        var result = TokenBucketRateLimiter.Charge(node?.Value.State, cost, settings.Capacity, this._refillPerSecond, settings.Window, now);
         if(!result.Update) {
             return result.Decision;
         }
 
         if(node is null && this._buckets.Count >= settings.MaxKeys) {
             saturated = true;
-            TimeSpan idle = now - this._expiry.First!.Value.State.LastRefill;
-            return RateLimitDecision.Denied(RateLimitRejectionReason.PartitionLimitReached, settings.Window - idle);
+            return RateLimitDecision.Denied(RateLimitRejectionReason.PartitionLimitReached, NextSlotAfter(now));
         }
 
         if(node is null) {
@@ -49,6 +50,41 @@ internal sealed class BoundedTokenBuckets(string policy, BucketSettings settings
             this._expiry.AddLast(node);
         }
         return result.Decision;
+    }
+
+    internal RateLimitHeadroom Peek(string key, CancellationToken cancellationToken) {
+        lock(this._gate) {
+            cancellationToken.ThrowIfCancellationRequested();
+            MonotonicTimestamp now = clock.GetMonotonicTimestamp();
+            if(this._buckets.TryGetValue(key, out var node))
+                return Inspect(node.Value.State, settings.Capacity, this._refillPerSecond, settings.Window, now);
+
+            if(this._buckets.Count >= settings.MaxKeys) {
+                TimeSpan delay = NextSlotAfter(now);
+                if(delay > TimeSpan.Zero) return RateLimitHeadroom.Of(settings.Capacity, 0, delay);
+            }
+
+            return RateLimitHeadroom.Of(settings.Capacity, settings.Capacity, TimeSpan.Zero);
+        }
+    }
+
+    internal int Count {
+        get { lock(this._gate) return this._buckets.Count; }
+    }
+
+    internal void Reset() {
+        lock(this._gate) {
+            this._buckets.Clear();
+            this._expiry.Clear();
+        }
+    }
+
+    // Called only when tracking is full. Expiry order is the order of previous
+    // successful charges under the same gate; views never edit that order.
+    private TimeSpan NextSlotAfter(MonotonicTimestamp now) {
+        TimeSpan idle = now - this._expiry.First!.Value.State.LastRefill;
+        if(idle >= settings.Window) return TimeSpan.Zero;
+        return settings.Window - (idle < TimeSpan.Zero ? TimeSpan.Zero : idle);
     }
 
     internal int PruneIdle() {

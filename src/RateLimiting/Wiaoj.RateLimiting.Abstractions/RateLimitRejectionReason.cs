@@ -3,7 +3,7 @@ namespace Wiaoj.RateLimiting;
 /// <summary>Why admission was refused, independent of any retry estimate.</summary>
 public enum RateLimitRejectionReason : byte {
     /// <summary>The request was admitted.</summary>
-    None = 0,
+    Admitted = 0,
     /// <summary>The limiter supplied no specific cause.</summary>
     Unspecified = 1,
     /// <summary>The available quota cannot cover this request.</summary>

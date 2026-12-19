@@ -416,6 +416,28 @@ sliding window, sliding log and GCRA skip storage in this case and report an unk
 The local concurrency overload `TryAcquire(key, out lease, out decision, cancellationToken)`
 reports permit and active-key limits separately. Dispose every acquired lease.
 
+## Non-consuming headroom
+
+Check a named algorithm for `IRateLimitHeadroom` before calling `PeekAsync`.
+The answer is a snapshot, never a permit or a promise that a subsequent
+acquisition will succeed. Cancellation and provider read failures propagate.
+
+| Algorithm | Remaining | ResetAfter |
+| --- | --- | --- |
+| Named local token bucket | Whole tokens available at the current monotonic time | Time to a full refill assuming no further spend; zero if full |
+| Weighted sliding window | Whole units left under the current weighted estimate | Time until the next window boundary, when the estimate is reevaluated; not necessarily full quota |
+
+The token bucket reads one in-memory key in constant time. It does not create
+unknown keys, store refill updates, extend a lifetime or emit admission metrics.
+A sliding-window snapshot reads two counters without spending; the currently
+tracked counter factory may retain handles for those reads.
+
+Fixed window, GCRA, exact sliding log, leaky queue, composite and typed trees
+do not currently expose this capability. Fixed-window expiry is stored by the
+provider on the first confirmed charge; a useful snapshot would need its actual
+TTL and a read that does not create a counter handle. Decorators can choose
+whether to preserve the capability.
+
 ## Included Algorithms
 
 ### 1. `FixedWindowRateLimiter` (Distributed / Storage-Backed)
@@ -442,14 +464,48 @@ reports permit and active-key limits separately. Dispose every acquired lease.
 
 ### 6. `LeakyBucketQueueRateLimiter` (In-Memory / Traffic Shaping)
 - A traffic shaper that holds admitted requests inside `TryAcquireAsync` using `TimeProvider.Delay` until their scheduled turn arrives.
-- Rejects requests immediately only when the maximum queue backlog capacity is exceeded.
-- Automatically rolls back backlog reservations if the caller's `CancellationToken` is triggered during wait.
+- Rejects a request that exceeds available backlog. Cancellation can refund the current tail before its slot starts; other scheduled slots are not moved.
+- Opt in with `new LeakyBucketQueueRateLimiter(capacity, period, maxTrackedKeys)` or `policy.UseLeakyBucketQueue(capacity, period, maxTrackedKeys)`. A new key denied because the tracking cap is full returns `PartitionLimitReached` without a retry estimate. Live schedule debt or pending waits are never evicted.
+- Cold admission at capacity checks a bounded batch of identities. For cleanup without traffic, the owning application can call `PruneIdle()` periodically on the limiter (for named DI policies, resolve it through `IRateLimiter.GetPolicy`). Each pass examines at most 64 identities. No maintenance timer is started.
+- `Reset()` clears the current queues for new admissions. Detached queues with previously admitted waits still occupy tracking slots until those waits settle, including across repeated resets.
 
 ### 7. `CompositeRateLimiter`
 - Evaluates an ordered sequence of algorithm tiers.
 - A request is permitted only if all configured tiers allow it. Returns the minimum remaining capacity when all tiers admit. On the first denial, returns that tier's decision and `RetryAfter` unchanged; later tiers are not called, and the composite does not refund permits spent by earlier tiers.
 
 ---
+
+## Retained-state boundaries
+
+The limits below apply to one limiter or one compiled policy instance, not to
+all instances in a process. They bound logical entries, not process memory or
+the allocation cost of incoming requests.
+
+| Local mode | What is bounded | What releases retained state |
+| --- | --- | --- |
+| Standalone token bucket | Opt-in `maxTrackedKeys`; a full tracker rejects a new key without restoring a live balance. The legacy constructor has no key cap. | A successful charge maintains expiry order. Bounded cold admission may reclaim one fully refilled bucket; the owner can reclaim the idle prefix with `PruneIdle()`. The legacy form retains entries until reset. |
+| Leaky-bucket queue | Opt-in `maxTrackedKeys`. This includes detached holders with admitted waits, even after repeated reset. The legacy constructor has no key cap. | Bounded admission at capacity and explicit `PruneIdle()` each examine at most 64 active identities; only drained queues with no pending wait may be retired. Detached slots return at the last settlement. |
+| Exact sliding-window log | Opt-in `maxTrackedKeys` on standalone and named policies; legacy logs do not have a key cap. | Successful acquisition retains weighted receipts. A timer visits at most 256 identities per tick to retire empty logs; it does not retire keys with live receipts. |
+| Typed partitioned / mixed inline token quota | A key cap per configured rule, with one key for a root quota and a configurable child `maxKeys` (default 4,096). Rule caps are independent, not a single shared dictionary. | Inline buckets use the bounded token index; the policy owner's `PruneIdle()` visits each inline bucket rule. Already-consumed quota is not refunded on a later rule's denial. |
+| Standalone and typed local concurrency | `LocalConcurrencyLimiter` bounds active keys. Typed concurrency and mixed policies bound active keys per configured permit rule, with one key for a root rule. Both also bound permits per key. | The last lease for a key removes it; inactive keys are not retained and live permits are never evicted. A failed atomic permit reservation creates no partial path. |
+| Negative denial cache | Bounded FIFO entry count (default 4,096). Entries cache operation denials, not authoritative quota. | A read removes its expired denial; insertion at capacity displaces the oldest entry. There is no idle sweep; unrelated expired entries may stay until read, displaced or reset. Eviction cannot restore quota. |
+
+Typed rule trees allow at most 64 scopes including the root and eight partition
+or condition levels. For inline time-quota and permit state, the sum of their
+configured per-rule caps bounds their respective retained maps. It is not a
+bound on counters owned by an external provider. In particular, expiry of
+fixed/sliding-window provider entries does not by itself release handles
+cached by the counter factory. The provider-backed sliding-window integration
+is tracked in [#629](https://github.com/wiaoj/libraries/issues/629); local
+`PruneIdle()` does not change counter ownership or defaults.
+
+The deterministic retention fixture drives 2,048 fresh keys per burst across
+three controlled-clock waves for standalone token buckets and leaky queues.
+It checks logical occupancy, exact released entries and nonempty cleanup
+passes, and separately checks 96 detached queue holders under cancellation
+and completion. The existing sliding-log and concurrency fixtures cover their
+own state and controlled races. These are retention regressions, not a
+throughput benchmark, a high-fanout nested memory benchmark, or RSS evidence.
 
 ## Dependency Injection Setup
 
@@ -561,7 +617,23 @@ Decorators can be chained onto any policy in the builder:
 Catches exceptions from the underlying algorithm, not just storage or network exceptions, and allows the request through with `RateLimitDecision.Allowed()` while logging an error. `OperationCanceledException` propagates. Use this only if the policy explicitly allows traffic when admission is unknown. For a strict shared quota, see the [two-process Redis example](../../../tests/RateLimiting/Wiaoj.RateLimiting.Tests.RedisComposition/README.md): its host distinguishes a confirmed quota denial (429) from storage failure or uncertain spend (503, no `Retry-After`).
 
 ### `WithNegativeCaching()` (`NegativeCacheRateLimiter`)
-Remembers denied keys in an in-memory `ConcurrentDictionary` for the duration of their `RetryAfter` window. A cache hit requires the same key and cost. It preserves the original reason and balance snapshot and reduces the remaining delay. One cached decision is retained per key. Expiry uses elapsed time from the configured `TimeProvider` so even `TimeSpan.MaxValue` needs no calendar deadline.
+
+A local, per-limiter acceleration cache for confirmed quota denials with positive
+retry advice. It preserves the original reason, advice countdown, and cost match.
+It never caches store unavailability, success or cancellation.
+
+The default is 4,096 entries per limiter; use `WithNegativeCaching(maxEntries: 256)`
+to tune that bound. At capacity it drops the oldest cached denial in constant
+time. That eviction does **not** reset or credit a counter: the next request
+must ask the authoritative limiter. Expiry on access and FIFO eviction are
+timer-free, and neither holds the cache lock across a store call. Reset clears
+only the cache and prevents pre-reset requests from repopulating it. The
+`rate_limit.negative_cache.evictions` counter does not carry request keys.
+
+This bounds denial-cache entries, not backend keys or the state of the algorithm
+underneath. In particular, DistributedCounter's tracked handles are owned by the
+factory for `ResetAllAsync` and by the buffered flush lifecycle; this cache does
+not alter them (#629).
 
 ---
 
@@ -584,7 +656,7 @@ builder.Services.AddOpenTelemetry()
 
 ### Tracing (`Wiaoj.RateLimiting`)
 
-`IRateLimiter.TryAcquireAsync` emits a `rate_limit.acquire` span tagged with `rate_limit.policy`, `rate_limit.key`, `rate_limit.cost`, `rate_limit.decision`, `rate_limit.remaining`, and `rate_limit.retry_after_ms` when denied.
+`IRateLimiter.TryAcquireAsync` emits a `rate_limit.acquire` span tagged with `rate_limit.policy`, `rate_limit.cost`, `rate_limit.decision`, `rate_limit.remaining`, and `rate_limit.retry_after_ms` when denied.
 
 A denial is deliberately **not** an `Error` status: exceeding a quota is the limiter working as designed and is returned as a value rather than thrown, so the operation did not fail. `StartActivity` returns `null` when nothing is subscribed, so tracing costs nothing until a listener is attached.
 
@@ -652,3 +724,36 @@ if (!result.Decision.IsAllowed) {
 The first denial ends evaluation. Earlier successful tiers are not rolled
 back. The result identifies the denying policy, not the counter key, and
 contains the deciding tier's remaining quota rather than a combined quota.
+
+
+### Atomic fixed-window tiers (explicit opt-in)
+
+`TryAcquireAtomicFixedWindowTiersAsync` uses the already registered **named,
+unwrapped `UseFixedWindow`** policies and their existing counter identities.
+Every tier spends the same cost in one atomic provider operation, or none do.
+
+```csharp
+RateLimitTier[] tiers = [
+    new("global", "all"),
+    new("tenant", tenantId),
+    new("user", userId)
+];
+RateLimitTierDecision decision = await limiter.TryAcquireAtomicFixedWindowTiersAsync(tiers, 1, cancellationToken);
+```
+
+All legs must resolve to distinct physical keys on one immediate counter
+storage instance implementing `IAtomicCounterGroupLimitStorage`. The shipped
+InMemory provider supports this within one process. The shipped Redis string
+provider does not support it, including same-slot requests. Mixed routes,
+buffered counters, decorators, concurrency permits and other algorithms
+are not eligible. Invalid input or unsupported configuration throws
+before charging; no sequential fallback is attempted.
+
+The first oversized tier is returned after route validation. Otherwise a
+known quota denial identifies the first rejecting tier without a retry
+estimate, and an admission reports the last tier's remaining budget.
+A provider failure or uncertain acknowledgment throws and must not be
+retried automatically. The atomic path does not emit scalar per-tier
+acquire diagnostics. Ordinary single-policy and `TryAcquireTiersAsync`
+calls keep their existing semantics, including earlier debits if a
+later sequential tier is rejected.
