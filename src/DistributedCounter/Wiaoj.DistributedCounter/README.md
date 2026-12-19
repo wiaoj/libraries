@@ -318,3 +318,13 @@ The existing `GetManyAsync` operations remain ordinary batch reads. They fence
 atomic multi-key writes, but can still interleave with independent scalar writes
 and conflate a missing value with zero. The scalar Redis adapter does not
 advertise this snapshot capability.
+
+The internal Redis grouped lane can also snapshot a single already-owned packed
+group on its primary. It requires Redis 7 or later and ACL access covering that
+group key and the read command `EVAL_RO`; the script calls only `TIME`, `TYPE`,
+`STRLEN` and `GET`. It does not need `SET`, expiry changes or script-load
+permissions for this read. If read-only scripting is unavailable or denied, the
+read reports unavailable. It does not redirect, load/replay the script via a
+cache, use a replica, or fall back to mutating or per-key reads. Cancelling the
+wait does not undo an already-dispatched read and does not resend it.
+This private path does not register a public Redis snapshot capability.
