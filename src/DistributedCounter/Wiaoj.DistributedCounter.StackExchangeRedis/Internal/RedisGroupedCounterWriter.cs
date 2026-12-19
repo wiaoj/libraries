@@ -11,6 +11,8 @@ internal sealed class RedisGroupedCounterWriter(IDatabase database, string group
     public RedisKey PackedKey { get; } = BuildPackedKey(groupId);
 
     public const int MaxMembers = 64;
+    private const int ArgumentStride = 4;
+    private const int CeilingArgumentOffset = 3;
     private const long MaxTtlMilliseconds = 2_592_000_000; // 30 days.
     private const int MaxMemberLength = 64;
 
@@ -35,30 +37,41 @@ internal sealed class RedisGroupedCounterWriter(IDatabase database, string group
             // One submission only. Cancelling the wait cannot cancel an enqueued Redis command.
             RedisResult result = await database.ScriptEvaluateAsync(Apply, [this.PackedKey], args)
                 .WaitAsync(cancellationToken).ConfigureAwait(false);
-            string[]? reply = (string[]?)result;
-            if(reply is null || reply.Length == 0) return new(Status.Unknown);
-            if(reply.Length == 1 && reply[0] is "bounds" or "invalid") return new(Status.Rejected);
-            if(reply.Length == 2 && reply[0] is "ceiling" or "overflow") {
-                if(!int.TryParse(reply[1], NumberStyles.None, CultureInfo.InvariantCulture, out int ordinal)
-                    || ordinal < 1 || ordinal > entries.Length) return new(Status.Unknown);
-                CounterGroupLimitRejectionReason reason = reply[0] == "ceiling"
-                    ? CounterGroupLimitRejectionReason.CeilingExceeded
-                    : CounterGroupLimitRejectionReason.Int64Overflow;
-                return new(Status.Rejected) { Rejection = new(ordinal - 1, reason) };
-            }
-            if(reply[0] != "ok" || reply.Length != entries.Length + 1) return new(Status.Unknown);
-            long[] values = new long[entries.Length];
-            for(int i = 0; i < values.Length; i++) {
-                if(!TryParseCanonicalReplyValue(reply[i + 1], out values[i]))
-                    return new(Status.Unknown);
-            }
-            return new(Status.Committed, values);
+            return ParseReply((string[]?)result, args);
         }
         // StackExchange.Redis timeout derives from TimeoutException, not RedisException.
         catch(Exception error) when(error is RedisTimeoutException or RedisException or OperationCanceledException or InvalidCastException) {
             // No retry or inference from current values; only a receipt/typed rejection settles this submission.
             return new(Status.Unknown);
         }
+    }
+
+    internal static Outcome ParseReply(string[]? reply, ReadOnlySpan<RedisValue> submittedArguments) {
+        int count = submittedArguments.Length / ArgumentStride;
+        if(reply is null || reply.Length == 0 || submittedArguments.Length % ArgumentStride != 0)
+            return new(Status.Unknown);
+        if(reply.Length == 1 && reply[0] is "bounds" or "invalid") return new(Status.Rejected);
+        if(reply.Length == 2 && reply[0] is "ceiling" or "overflow") {
+            if(!int.TryParse(reply[1], NumberStyles.None, CultureInfo.InvariantCulture, out int ordinal)
+                || ordinal < 1 || ordinal > count
+                || !string.Equals(reply[1], ordinal.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal))
+                return new(Status.Unknown);
+            int index = ordinal - 1;
+            bool ceilingDenied = reply[0] == "ceiling";
+            if(ceilingDenied && submittedArguments[index * ArgumentStride + CeilingArgumentOffset].IsNullOrEmpty)
+                return new(Status.Unknown);
+            CounterGroupLimitRejectionReason reason = ceilingDenied
+                ? CounterGroupLimitRejectionReason.CeilingExceeded
+                : CounterGroupLimitRejectionReason.Int64Overflow;
+            return new(Status.Rejected) { Rejection = new(index, reason) };
+        }
+        if(reply[0] != "ok" || reply.Length != count + 1) return new(Status.Unknown);
+        long[] values = new long[count];
+        for(int i = 0; i < values.Length; i++) {
+            if(!TryParseCanonicalReplyValue(reply[i + 1], out values[i]))
+                return new(Status.Unknown);
+        }
+        return new(Status.Committed, values);
     }
 
     internal static bool TryParseCanonicalReplyValue(string value, out long parsed) =>
@@ -74,7 +87,7 @@ internal sealed class RedisGroupedCounterWriter(IDatabase database, string group
     private RedisValue[]? BuildArguments(ReadOnlySpan<Entry> entries) {
         if(entries.Length > MaxMembers) return null;
         HashSet<CounterKey> seen = new(CounterKey.OrdinalComparer);
-        RedisValue[] args = new RedisValue[entries.Length * 4];
+        RedisValue[] args = new RedisValue[entries.Length * ArgumentStride];
         for(int i = 0; i < entries.Length; i++) {
             Entry entry = entries[i];
             if(!ReferenceEquals(entry.Route, this) || !IsSupportedMember(entry.Member.Value)
@@ -82,10 +95,10 @@ internal sealed class RedisGroupedCounterWriter(IDatabase database, string group
             long ticks = entry.InitialExpiry.Value?.Ticks ?? 0;
             long ttl = ticks / TimeSpan.TicksPerMillisecond;
             if(ticks % TimeSpan.TicksPerMillisecond != 0 || ttl < 0 || ttl > MaxTtlMilliseconds) return null;
-            args[4 * i] = entry.Member.Value;
-            args[4 * i + 1] = entry.Delta;
-            args[4 * i + 2] = ttl;
-            args[4 * i + 3] = entry.Ceiling is long ceiling ? (RedisValue)ceiling : (RedisValue)"";
+            args[ArgumentStride * i] = entry.Member.Value;
+            args[ArgumentStride * i + 1] = entry.Delta;
+            args[ArgumentStride * i + 2] = ttl;
+            args[ArgumentStride * i + CeilingArgumentOffset] = entry.Ceiling is long ceiling ? (RedisValue)ceiling : (RedisValue)"";
         }
         return args;
     }
