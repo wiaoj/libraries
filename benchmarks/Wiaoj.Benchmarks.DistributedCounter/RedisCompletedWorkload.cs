@@ -100,7 +100,7 @@ internal static partial class RedisCompletedWorkload {
         IServiceCollection services = new ServiceCollection();
         services.AddSingleton(connection);
         services.AddDistributedCounter(builder => {
-            builder.UseRedis();
+            builder.UseRedisConnection();
             builder.AddImmediateCounter<ImmediateTag>();
             builder.AddBufferedCounter<BufferedTag>();
         });
