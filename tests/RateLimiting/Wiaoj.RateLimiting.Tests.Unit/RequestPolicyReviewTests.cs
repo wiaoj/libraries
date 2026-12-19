@@ -1,16 +1,24 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
+using System.Collections.Concurrent;
 using System.Diagnostics.Metrics;
 using System.Reflection;
 using System.Reflection.Emit;
 using Wiaoj.DistributedCounter;
 using Wiaoj.DistributedCounter.Testing;
+using Wiaoj.RateLimiting.Internal;
 
 namespace Wiaoj.RateLimiting.Tests.Unit;
 
 [Trait("Category", "Unit")]
 [Trait("Component", "RateLimiting")]
 public sealed class RequestPolicyReviewTests {
+    private sealed record InlineWindowRequest(string Key);
+    private sealed record GcraFailureRequest();
+    private static class UnrelatedPolicy {
+        internal sealed record GcraFailureRequest();
+    }
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
     private static readonly TimeSpan Minute = TimeSpan.FromMinutes(1);
 
@@ -23,19 +31,21 @@ public sealed class RequestPolicyReviewTests {
         return services.BuildServiceProvider(validateScopes: true);
     }
 
-    private static MeterListener Listen(string policy, List<string> events) {
+    private static MeterListener Listen<TRequest>(ConcurrentQueue<(string Event, string? Policy)> events) {
+        string expectedType = RequestType<TRequest>.MetricName;
         MeterListener listener = new();
         listener.InstrumentPublished = (instrument, source) => {
             if(instrument.Meter.Name == "Wiaoj.RateLimiting") source.EnableMeasurementEvents(instrument);
         };
         listener.SetMeasurementEventCallback<long>((instrument, _, tags, _) => {
-            string? name = null, algorithm = null, failure = null;
+            string? name = null, requestType = null, algorithm = null, failure = null;
             foreach(var tag in tags) {
                 if(tag.Key == "rate_limit.policy") name = tag.Value as string;
+                if(tag.Key == "rate_limit.request_type") requestType = tag.Value as string;
                 if(tag.Key == "rate_limit.algorithm") algorithm = tag.Value as string;
                 if(tag.Key == "rate_limit.failure") failure = tag.Value as string;
             }
-            if(name == policy) events.Add($"{instrument.Name}/{algorithm ?? failure}");
+            if(requestType == expectedType) events.Enqueue(($"{instrument.Name}/{algorithm ?? failure}", name));
         });
         listener.Start();
         return listener;
@@ -43,21 +53,22 @@ public sealed class RequestPolicyReviewTests {
 
     [Fact]
     public async Task InlineWindows_ReportRequestPolicyAndKeepCounterIdentityPrivate() {
-        const string name = nameof(String);
+        const string name = nameof(InlineWindowRequest);
         FakeCounterStorage storage = new(new FakeTimeProvider());
-        using var provider = Build(storage, rate => rate.AddPolicy<string>(root => {
+        using var provider = Build(storage, rate => rate.AddPolicy<InlineWindowRequest>(root => {
             root.UseFixedWindow(3, Minute);
-            root.PartitionBy(x => x).UseSlidingWindow(2, Minute).When(_ => true, p => p.UseTokenBucket(1, Minute));
+            root.PartitionBy(x => x.Key).UseSlidingWindow(2, Minute).When(_ => true, p => p.UseTokenBucket(1, Minute));
         }));
-        List<string> events = [];
-        using var listener = Listen(name, events);
-        var result = await provider.GetRequiredService<IRequestLimiter<string>>().TryAcquireAsync("A", 1, Ct);
+        ConcurrentQueue<(string Event, string? Policy)> events = new();
+        using var listener = Listen<InlineWindowRequest>(events);
+        var result = await provider.GetRequiredService<IRequestLimiter<InlineWindowRequest>>().TryAcquireAsync(new("A"), 1, Ct);
         Assert.True(result.TryGetValue(out IConcurrencyPermit? permit));
         permit.Dispose();
         foreach(string algorithm in new[] { "FixedWindow", "SlidingWindowWeighted", "TokenBucket" }) {
-            Assert.Contains($"rate_limit.decisions/{algorithm}", events);
-            Assert.Contains($"rate_limit.cost.consumed/{algorithm}", events);
+            Assert.Contains(($"rate_limit.decisions/{algorithm}", name), events);
+            Assert.Contains(($"rate_limit.cost.consumed/{algorithm}", name), events);
         }
+        Assert.All(events, metric => Assert.Equal(name, metric.Policy));
         Assert.All(storage.Snapshot.Keys, key => Assert.Contains("rq1_", key.ToString()));
     }
 
@@ -86,28 +97,36 @@ public sealed class RequestPolicyReviewTests {
     [InlineData(false, StoreFailureBehavior.FailClosed)]
     [InlineData(true, StoreFailureBehavior.FailClosed)]
     public async Task Gcra_ReadAndCompareExchangeFailures_AreClassifiedOnce(bool cas, StoreFailureBehavior behavior) {
-        const string name = nameof(String);
+        const string name = nameof(GcraFailureRequest);
         FaultStorage storage = new(cas ? "cas" : "read", new TimeoutException());
         using var provider = Build(storage, rate => {
             rate.AddPolicy("gcra", p => p.UseGcra(1, Minute));
-            rate.AddPolicy<string>(p => p.MaxConcurrency(1).UsePolicy("gcra")
+            rate.AddPolicy<GcraFailureRequest>(p => p.MaxConcurrency(1).UsePolicy("gcra")
                 .OnStoreFailure(behavior, ex => ex is TimeoutException));
+            rate.AddPolicy<UnrelatedPolicy.GcraFailureRequest>(p => p.UseTokenBucket(1, Minute));
         });
-        List<string> events = [];
-        using var listener = Listen(name, events);
-        var limiter = provider.GetRequiredService<IRequestLimiter<string>>();
-        var result = await limiter.TryAcquireAsync("A", 1, Ct);
+        ConcurrentQueue<(string Event, string? Policy)> events = new();
+        using var listener = Listen<GcraFailureRequest>(events);
+
+        // The global meter sees both policies. Their short labels match; request types do not.
+        var unrelated = provider.GetRequiredService<IRequestLimiter<UnrelatedPolicy.GcraFailureRequest>>();
+        Assert.True((await unrelated.TryAcquireAsync(new(), 1, Ct)).TryGetValue(out IConcurrencyPermit? unrelatedPermit));
+        unrelatedPermit.Dispose();
+        Assert.Empty(events);
+
+        var limiter = provider.GetRequiredService<IRequestLimiter<GcraFailureRequest>>();
+        var result = await limiter.TryAcquireAsync(new(), 1, Ct);
         if(behavior == StoreFailureBehavior.FailClosed) {
             Assert.True(result.TryGetValue(out RateLimitRejection refusal));
             Assert.Equal(RateLimitRejectionReason.StoreUnavailable, refusal.Reason);
             Assert.Equal(0, result.RejectedScope);
             Assert.Null(refusal.RetryAfter);
-            Assert.Equal("rate_limit.store.fail_closed/classified_failure", Assert.Single(events));
+            Assert.Equal(("rate_limit.store.fail_closed/classified_failure", name), Assert.Single(events));
         }
         else {
             Assert.True(result.TryGetValue(out IConcurrencyPermit? permit));
             permit.Dispose();
-            Assert.Equal("rate_limit.store.fail_open/classified_failure", Assert.Single(events));
+            Assert.Equal(("rate_limit.store.fail_open/classified_failure", name), Assert.Single(events));
         }
         Assert.Equal(1, storage.Reads);
         Assert.Equal(cas ? 1 : 0, storage.Writes);
