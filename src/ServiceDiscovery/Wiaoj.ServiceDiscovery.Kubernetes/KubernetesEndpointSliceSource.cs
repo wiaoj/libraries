@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System;
 using System.Buffers;
 using System.Collections.Generic;
@@ -66,7 +67,8 @@ public sealed class KubernetesEndpointSliceSource : IServiceEndpointSource {
 
             // A session owns its TLS handler. List into a staging map before publishing.
             var (slices, revision) = await ListAsync(SendAsync, started, ListDeadline, initialDeadline.Token).ConfigureAwait(false);
-            var initial = Snapshot(slices, revision, started);
+            var members = SortedMembership(slices);
+            var initial = Snapshot(members, revision, started);
             RequireTimely(started, ListDeadline, initialDeadline.Token);
             long lastAuthority = started;
             yield return initial;
@@ -91,7 +93,9 @@ public sealed class KubernetesEndpointSliceSource : IServiceEndpointSource {
                         var update = ParseFrame(frame, slices);
                         revision = update.Revision;
                         long leaseAnchor = update.KeepsPriorLease ? lastAuthority : watchStarted;
-                        var observation = Snapshot(slices, revision, leaseAnchor);
+                        if (update.MembershipChanged)
+                            members = SortedMembership(slices);
+                        var observation = Snapshot(members, revision, leaseAnchor);
                         RequireTimely(watchStarted, WatchDeadline, ct);
                         _ = RemainingLease(lastAuthority);
                         lastAuthority = leaseAnchor;
@@ -116,7 +120,8 @@ public sealed class KubernetesEndpointSliceSource : IServiceEndpointSource {
                     clientStarted = started;
                 }
                 (slices, revision) = await ListAsync(SendAsync, started, budget, listDeadline.Token).ConfigureAwait(false);
-                var replacement = Snapshot(slices, revision, started);
+                members = SortedMembership(slices);
+                var replacement = Snapshot(members, revision, started);
                 RequireTimely(started, budget, listDeadline.Token);
                 _ = RemainingLease(lastAuthority);
                 lastAuthority = started;
@@ -182,7 +187,7 @@ public sealed class KubernetesEndpointSliceSource : IServiceEndpointSource {
         throw new InvalidDataException("Kubernetes list pagination limit exceeded.");
     }
 
-    private (string Revision, bool KeepsPriorLease) ParseFrame(ReadOnlyMemory<byte> frame, Dictionary<string, ServiceEndpoint[]> slices) {
+    private (string Revision, bool KeepsPriorLease, bool MembershipChanged) ParseFrame(ReadOnlyMemory<byte> frame, Dictionary<string, ServiceEndpoint[]> slices) {
         try {
             using var document = JsonDocument.Parse(frame);
             JsonElement message = document.RootElement;
@@ -198,21 +203,28 @@ public sealed class KubernetesEndpointSliceSource : IServiceEndpointSource {
             bool keepsPriorLease = (hasEndpoints && (endpoints.ValueKind == JsonValueKind.Null ||
                     (endpoints.ValueKind == JsonValueKind.Array && endpoints.GetArrayLength() == 0))) ||
                 (kind == "DELETED" && !hasEndpoints);
+            bool membershipChanged = false;
             switch (kind) {
                 case "ADDED":
                 case "MODIFIED":
-                    slices[SliceProtocol.Uid(metadata)] = SliceProtocol.ReadSlice(item, _options);
+                    string uid = SliceProtocol.Uid(metadata);
+                    var updated = SliceProtocol.ReadSlice(item, _options);
+                    membershipChanged = slices.TryGetValue(uid, out var previous)
+                        ? !previous.AsSpan().SequenceEqual(updated)
+                        : updated.Length != 0;
+                    slices[uid] = updated;
+                    CheckBounds(slices);
                     break;
                 case "DELETED":
                     keepsPriorLease = keepsPriorLease || !SliceProtocol.ValidateDeletionScope(item, _options);
-                    slices.Remove(SliceProtocol.Uid(metadata));
+                    membershipChanged = slices.Remove(SliceProtocol.Uid(metadata), out var removed) && removed.Length != 0;
                     break;
                 case "BOOKMARK":
                     break;
                 default:
                     throw new InvalidDataException("Kubernetes API returned an unknown watch event.");
             }
-            return (revision, keepsPriorLease);
+            return (revision, keepsPriorLease, membershipChanged);
         }
         catch (Exception ex) when (IsShapeError(ex)) {
             throw new InvalidDataException("Malformed Kubernetes watch frame.", ex);
@@ -242,10 +254,11 @@ public sealed class KubernetesEndpointSliceSource : IServiceEndpointSource {
     private static bool IsShapeError(Exception ex) =>
         ex is JsonException or KeyNotFoundException or InvalidOperationException;
 
-    private EndpointSnapshot Snapshot(Dictionary<string, ServiceEndpoint[]> slices, string revision, long acquisitionStarted) {
-        CheckBounds(slices);
-        var members = slices.Values.SelectMany(x => x)
-            .Distinct().OrderBy(x => x.Host, StringComparer.Ordinal).ThenBy(x => x.Port).ToArray();
+    private static ImmutableArray<ServiceEndpoint> SortedMembership(Dictionary<string, ServiceEndpoint[]> slices) =>
+        slices.Values.SelectMany(x => x).Distinct()
+            .OrderBy(x => x.Host, StringComparer.Ordinal).ThenBy(x => x.Port).ToImmutableArray();
+
+    private EndpointSnapshot Snapshot(ImmutableArray<ServiceEndpoint> members, string revision, long acquisitionStarted) {
         var now = _clock.GetUtcNow();
         // Map the remaining monotonic budget to the neutral snapshot's wall-clock API.
         // The last LIST page or another buffered frame on the same WATCH earns no extra time.

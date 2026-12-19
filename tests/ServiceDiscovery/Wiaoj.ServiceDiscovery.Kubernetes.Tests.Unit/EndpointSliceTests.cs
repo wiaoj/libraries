@@ -308,6 +308,42 @@ public sealed class EndpointSliceTests {
     }
 
     [Fact]
+    public async Task BookmarksKeepCachedOrderAndARealMutationReplacesTheMembership() {
+        ManualClock clock = new();
+        int calls = 0;
+        string Bookmark(string rev) => JsonSerializer.Serialize(new {
+            type = "BOOKMARK", @object = new { metadata = new { resourceVersion = rev } }
+        }) + "\n";
+        string update = JsonSerializer.Serialize(new {
+            type = "MODIFIED", @object = Slice("b", "10.96.0.3", revision: "changed")
+        }) + "\n";
+        var source = new KubernetesEndpointSliceSource(Options, clock, (_, _) => Task.FromResult(++calls == 1
+            ? Reply(Page("list", "", Slice("b", "10.96.0.9"), Slice("a", "10.96.0.2")))
+            : new HttpResponseMessage(HttpStatusCode.OK) {
+                Content = new StringContent(Bookmark("first") + update + Bookmark("last"))
+            }));
+        await using var snapshots = source.WatchAsync(Stop).GetAsyncEnumerator();
+        Assert.True(await snapshots.MoveNextAsync());
+        var initial = snapshots.Current;
+        Assert.Equal(new[] { "10.96.0.2", "10.96.0.9" }, initial.Endpoints.Select(e => e.Host));
+        clock.Advance(TimeSpan.FromSeconds(2));
+        Assert.True(await snapshots.MoveNextAsync());
+        Assert.Equal("first", snapshots.Current.Revision);
+        Assert.Equal(initial.ValidUntil.AddSeconds(2), snapshots.Current.ValidUntil);
+        Assert.Equal(initial.Endpoints.AsEnumerable(), snapshots.Current.Endpoints.AsEnumerable());
+        var watchExpiry = snapshots.Current.ValidUntil;
+        Assert.True(await snapshots.MoveNextAsync());
+        Assert.Equal("changed", snapshots.Current.Revision);
+        Assert.Equal(new[] { "10.96.0.2", "10.96.0.3" }, snapshots.Current.Endpoints.Select(e => e.Host));
+        var changed = snapshots.Current;
+        clock.Advance(TimeSpan.FromSeconds(3));
+        Assert.True(await snapshots.MoveNextAsync());
+        Assert.Equal("last", snapshots.Current.Revision);
+        Assert.Equal(changed.Endpoints.AsEnumerable(), snapshots.Current.Endpoints.AsEnumerable());
+        Assert.Equal(watchExpiry, snapshots.Current.ValidUntil);
+    }
+
+    [Fact]
     public async Task DelayedPaginatedListCannotPublishAfterDeadline() {
         ManualClock clock = new();
         int calls = 0;

@@ -29,7 +29,7 @@ jobs:
       - name: Verify membership, deadlines and loopback TLS
         run: >-
           dotnet test --project tests/ServiceDiscovery/Wiaoj.ServiceDiscovery.Kubernetes.Tests.Unit/Wiaoj.ServiceDiscovery.Kubernetes.Tests.Unit.csproj
-          -c Release --minimum-expected-tests 77
+          -c Release --minimum-expected-tests 78
       - name: Install pinned kind and kubectl
         shell: bash
         run: |
@@ -38,10 +38,8 @@ jobs:
           curl -fsSLO https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64
           echo 'aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d  kind-linux-amd64' | sha256sum --check
           curl -fsSLO https://dl.k8s.io/release/v1.35.8/bin/linux/amd64/kubectl
-          curl -fsSLO https://dl.k8s.io/release/v1.35.8/bin/linux/amd64/kubectl.sha256
-          printf '%s  kubectl\n' "$(cat kubectl.sha256)" | sha256sum --check
-          install -m 0755 kind-linux-amd64 /usr/local/bin/kind
-          printf 'Verified upstream kubectl v1.35.8 linux/amd64 SHA256: %s\n' "$(cat kubectl.sha256)"
+          # Provenance: https://dl.k8s.io/release/v1.35.8/bin/linux/amd64/kubectl.sha256
+          echo '874d5e72dbb819f43cff16bcd1e4f8bac5b7f2361fe1e55049b0a6c676fb0cbf  kubectl' | sha256sum --check
           install -m 0755 kubectl /usr/local/bin/kubectl
       - name: Create disposable loopback kind cluster and restricted identity
         shell: bash
