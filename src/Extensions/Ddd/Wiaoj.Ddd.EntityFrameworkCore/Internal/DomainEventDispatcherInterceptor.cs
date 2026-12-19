@@ -9,7 +9,7 @@ using System.Text;
 using Wiaoj.Ddd.DomainEvents;
 using Wiaoj.Ddd.EntityFrameworkCore.Internal.Loggers;
 using Wiaoj.Ddd.EntityFrameworkCore.Outbox;
-using Wiaoj.Ddd.Extensions;
+using Wiaoj.Ddd;
 using Wiaoj.Serialization;
 
 namespace Wiaoj.Ddd.EntityFrameworkCore.Internal;

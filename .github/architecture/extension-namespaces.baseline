@@ -8,7 +8,6 @@ DistributedCounter/Wiaoj.DistributedCounter/Internal/Logging/LogExtensions.cs	IL
 Endpoints/Wiaoj.Endpoints/EndpointRouteBuilderExtensions.cs	IEndpointRouteBuilder	Microsoft.AspNetCore.Routing	Microsoft.Extensions.DependencyInjection
 Extensions/Ddd/Wiaoj.Ddd.EntityFrameworkCore/Internal/Loggers/DomainEventDispatcherLogs.cs	ILogger	Wiaoj.Ddd.EntityFrameworkCore.Internal.Loggers	Microsoft.Extensions.Logging
 Extensions/Ddd/Wiaoj.Ddd.EntityFrameworkCore/Internal/Loggers/OutboxProcessorLogs.cs	ILogger	Wiaoj.Ddd.EntityFrameworkCore.Internal.Loggers	Microsoft.Extensions.Logging
-Extensions/Ddd/Wiaoj.Ddd/Extensions/DomainEventDispatcherExtensions.cs	IDomainEventDispatcher	Wiaoj.Ddd.Extensions	Wiaoj.Ddd
 Extensions/DependencyInjection/Wiaoj.Extensions.DependencyInjection/Registration/AssemblyScanningExtensions.cs	IServiceCollection	Wiaoj.Extensions.DependencyInjection	Microsoft.Extensions.DependencyInjection
 Extensions/Primitives/Wiaoj.Primitives/Cryptography/Asymmetric/Ecdsa/EcdsaPemExtensions.cs	PemString	Wiaoj.Primitives.Cryptography.Asymmetric	Wiaoj.Primitives.Cryptography
 Extensions/Primitives/Wiaoj.Primitives/Cryptography/Asymmetric/Ed25519/Ed25519PemExtensions.cs	PemString	Wiaoj.Primitives.Cryptography.Asymmetric	Wiaoj.Primitives.Cryptography
