@@ -109,7 +109,7 @@ public sealed partial class LeakyBucketQueueRateLimiter : IRateLimitAlgorithm {
         if(cost > this._capacity) {
             RateLimitDecision denied = RateLimitDecision.Denied(
                 RateLimitRejectionReason.CostExceedsCapacity, remaining: this.ReadRemaining(key));
-            RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, denied, this._policyName);
+            RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, cost, denied, this._policyName);
             return ValueTask.FromResult(denied);
         }
 
@@ -128,7 +128,7 @@ public sealed partial class LeakyBucketQueueRateLimiter : IRateLimitAlgorithm {
                         RateLimitingMetrics.RecordDecision(this._policyName, AlgorithmName, coldDecision, cost);
                     }
                     else {
-                        RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, coldDecision, this._policyName);
+                        RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, cost, coldDecision, this._policyName);
                     }
                     return ValueTask.FromResult(coldDecision);
                 }
@@ -143,7 +143,7 @@ public sealed partial class LeakyBucketQueueRateLimiter : IRateLimitAlgorithm {
                 }
 
                 RateLimitDecision first = RateLimitDecision.Allowed(this.ComputeRemaining(tat, now));
-                RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, first, this._policyName);
+                RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, cost, first, this._policyName);
                 return ValueTask.FromResult(first);
             }
 
@@ -194,16 +194,16 @@ public sealed partial class LeakyBucketQueueRateLimiter : IRateLimitAlgorithm {
 
             if(reservation is not null) {
                 try {
-                    RateLimitingDiagnostics.RecordQueueSuspended(this._logger, AlgorithmName, key, cost, reservation.Wait, this._policyName);
+                    RateLimitingDiagnostics.RecordQueueSuspended(this._logger, AlgorithmName, cost, reservation.Wait, this._policyName);
                 }
                 catch {
                     this.AbandonReservation(reservation);
                     throw;
                 }
-                return new ValueTask<RateLimitDecision>(this.WaitForTurnAsync(key, cost, reservation, cancellationToken));
+                return new ValueTask<RateLimitDecision>(this.WaitForTurnAsync(cost, reservation, cancellationToken));
             }
 
-            RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, decision, this._policyName);
+            RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, cost, decision, this._policyName);
             return ValueTask.FromResult(decision);
         }
 
@@ -211,7 +211,6 @@ public sealed partial class LeakyBucketQueueRateLimiter : IRateLimitAlgorithm {
     }
 
     private async Task<RateLimitDecision> WaitForTurnAsync(
-        string key,
         int cost,
         Reservation reservation,
         CancellationToken cancellationToken) {
@@ -223,7 +222,7 @@ public sealed partial class LeakyBucketQueueRateLimiter : IRateLimitAlgorithm {
         }
         catch(OperationCanceledException) {
             this.SettleReservation(reservation, canceled: true);
-            RateLimitingDiagnostics.RecordQueueCancelled(this._logger, AlgorithmName, key, cost);
+            RateLimitingDiagnostics.RecordQueueCancelled(this._logger, AlgorithmName, cost);
             throw;
         }
         catch {
@@ -232,10 +231,10 @@ public sealed partial class LeakyBucketQueueRateLimiter : IRateLimitAlgorithm {
         }
 
         long remaining = this.SettleReservation(reservation, canceled: false);
-        RateLimitingDiagnostics.RecordQueueReleased(this._logger, AlgorithmName, key, actualElapsed);
+        RateLimitingDiagnostics.RecordQueueReleased(this._logger, AlgorithmName, actualElapsed);
 
         RateLimitDecision decision = RateLimitDecision.Allowed(remaining);
-        RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, decision, this._policyName);
+        RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, cost, decision, this._policyName);
         return decision;
     }
 

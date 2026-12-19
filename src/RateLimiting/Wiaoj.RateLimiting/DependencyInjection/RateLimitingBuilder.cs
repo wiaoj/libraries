@@ -1,4 +1,4 @@
-﻿using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection;
 using Wiaoj.Preconditions;
 
 namespace Wiaoj.RateLimiting.DependencyInjection;
@@ -15,12 +15,14 @@ internal sealed class RateLimitingBuilder : IRateLimitingBuilder {
         Preca.ThrowIfNullOrWhiteSpace(policyName);
         Preca.ThrowIfNull(configure);
 
-        RateLimitPolicyBuilder policyBuilder = new(this.Services, policyName);
+        RateLimitPolicyBuilder policyBuilder = new(this.Services, policyName, topLevelNamed: true);
         configure(policyBuilder);
 
         this.Services.Configure<RateLimitingOptions>(options => {
             Func<IServiceProvider, IRateLimitAlgorithm> factory = policyBuilder.Build();
             options.Policies[policyName] = factory;
+            if(policyBuilder.RequiresStandaloneNamedPolicy) options.StandalonePolicies.Add(policyName);
+            else options.StandalonePolicies.Remove(policyName);
             if(policyBuilder.RequiresCounterFactory) options.CounterPolicies[policyName] = factory;
             else options.CounterPolicies.Remove(policyName);
         });

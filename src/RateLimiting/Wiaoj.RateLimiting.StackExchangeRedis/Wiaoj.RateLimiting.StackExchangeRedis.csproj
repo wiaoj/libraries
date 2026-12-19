@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Wiaoj.RateLimiting.StackExchangeRedis</RootNamespace>
+    <AssemblyName>Wiaoj.RateLimiting.StackExchangeRedis</AssemblyName>
+    <PackageId>Wiaoj.RateLimiting.StackExchangeRedis</PackageId>
+    <Description>Explicit Redis token bucket admission for Wiaoj.RateLimiting.</Description>
+    <EnablePackageValidation>true</EnablePackageValidation>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="\" />
+    <InternalsVisibleTo Include="Wiaoj.RateLimiting.Tests.RedisComposition" />
+    <PackageReference Include="StackExchange.Redis" />
+    <ProjectReference Include="..\Wiaoj.RateLimiting\Wiaoj.RateLimiting.csproj" />
+  </ItemGroup>
+</Project>

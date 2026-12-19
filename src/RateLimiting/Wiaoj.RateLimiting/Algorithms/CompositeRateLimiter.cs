@@ -54,7 +54,7 @@ public sealed class CompositeRateLimiter : IRateLimitAlgorithm {
             RateLimitDecision decision = await algorithm.TryAcquireAsync(key, cost, cancellationToken).ConfigureAwait(false);
 
             if(!decision.IsAllowed) {
-                RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, decision);
+                RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, cost, decision);
                 return decision;
             }
 
@@ -68,7 +68,7 @@ public sealed class CompositeRateLimiter : IRateLimitAlgorithm {
             ? RateLimitDecision.Allowed(effectiveRemaining.Value)
             : RateLimitDecision.Allowed();
 
-        RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, key, cost, allowedDecision);
+        RateLimitingDiagnostics.RecordDecision(this._logger, AlgorithmName, cost, allowedDecision);
         return allowedDecision;
     }
 }

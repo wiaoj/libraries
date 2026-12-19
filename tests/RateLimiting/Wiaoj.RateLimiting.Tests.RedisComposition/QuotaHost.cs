@@ -58,9 +58,14 @@ public sealed class QuotaHost {
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Services.AddSingleton<TimeProvider, CounterParityScenario.Clock>();
+        builder.Services.AddSingleton<IConnectionMultiplexer>(connection);
         builder.Services.AddDistributedCounter(counter => counter.UseRedis(connection));
         builder.Services.AddWiaojRateLimiting(limiter => {
             CounterParityScenario.Register(limiter);
+            limiter.AddPolicy(CounterParityScenario.RedisBucket, policy =>
+                policy.UseStackExchangeRedisTokenBucket(controlKey, CounterParityScenario.Limit, CounterParityScenario.RedisBucketPeriod));
+            limiter.AddPolicy(CounterParityScenario.RedisGcraReference, policy =>
+                policy.UseGcra(CounterParityScenario.Limit, CounterParityScenario.RedisBucketPeriod));
             CounterParityScenario.RegisterTyped(limiter);
             limiter.AddPolicy(Local, policy => policy.UseTokenBucket(capacity: 2, window: Window));
             limiter.AddPolicy(Shared, policy => policy.UseFixedWindow(limit: 2, window: Window));
