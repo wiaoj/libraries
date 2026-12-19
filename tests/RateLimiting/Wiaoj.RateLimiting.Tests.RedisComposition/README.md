@@ -86,6 +86,25 @@ the one recovered unit: one wins, the other sees the full retry interval, and
 the shared record advances by precisely one interval. The per-request test
 clock advances the algorithm only; Redis expiry remains on the server clock.
 
+### Distributed burst and refill baseline (#585)
+
+The same two processes compare existing Redis-backed GCRA with independent
+process-local token buckets through the public limiter and an identical HTTP
+fixture. Capacity is four, one unit returns after 15 logical seconds, and
+three logical minutes of idle time recover the full burst. Over-capacity cost
+is rejected. At initial burst, one-unit refill and idle recovery, exactly one
+host can spend the available shared GCRA capacity; both local buckets can
+spend. The shared GCRA record is checked after idle recovery.
+
+The suite discards one workload per policy as warmup, alternates policy order,
+and prints p50/p95 for 96 concurrent-pair HTTP request samples per policy.
+These include loopback HTTP, host scheduling and serialization; they are
+diagnostics rather than limits, an SLA, or a benchmark of a distributed token
+bucket (there is no such implementation in this baseline). Both algorithm
+clocks are explicitly controlled; the Redis expiry clock is not advanced.
+This verifies idle refill, not Redis key expiration, clock skew, or a lost
+response during the burst workload.
+
 Redis is stopped deliberately to verify an explicit unavailable decision for
 all three named algorithms. The same container is restarted and the original
 two host clients must reconnect within a bounded readiness window. An existing
