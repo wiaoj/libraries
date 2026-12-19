@@ -125,3 +125,29 @@ The integration fixture uses two ASP.NET Core hosts, one disposable Redis, and a
 controlled lost acknowledgement after an actual Redis write. It verifies shared quota,
 tenant isolation, no Redis on local rejection, and the distinction between confirmed
 denial and an unknown outcome.
+
+
+## Bounded local sliding-window log
+
+Opt into a per-policy limit on retained identity logs:
+
+```csharp
+services.AddWiaojRateLimiting(rate => rate.AddPolicy("upload", policy =>
+    policy.UseSlidingWindowLog(limit: 10, window: TimeSpan.FromMinutes(1), maxTrackedKeys: 4096)));
+```
+
+Use an application-resolved identity, not a caller-selected cardinality
+source. The bound applies to tracked identities, not request cost. Existing
+identities keep their exact rolling quotas even when the policy is full. A
+fresh identity receives `PartitionLimitReached` (without a promised retry
+time); no live identity is evicted to let it in. The existing periodic
+sweeper makes slots available after every timestamp in an idle log falls
+strictly outside the rolling window. Pruning is batched, so a slot can
+remain unavailable briefly after expiry. No window lengths or quotas are
+shortened to reclaim capacity.
+
+`rate_limit.partition.events` reports `saturated` and `pruned` with the
+policy name and without per-identity tags. This opt-in does not change
+the existing generic acquire tracing contract. Existing two-argument
+`UseSlidingWindowLog` registrations remain unbounded by key count.
+No other algorithm, queue or distributed counter is changed.
