@@ -142,8 +142,8 @@ identities keep their exact rolling quotas even when the policy is full. A
 fresh identity receives `PartitionLimitReached` (without a promised retry
 time); no live identity is evicted to let it in. The existing periodic
 sweeper makes slots available after every timestamp in an idle log falls
-strictly outside the rolling window. Pruning is batched, so a slot can
-remain unavailable briefly after expiry. No window lengths or quotas are
+strictly outside the rolling window. Pruning is batched, so even after expiry a slot remains unavailable until a
+later sweep reaches that log. No window lengths or quotas are
 shortened to reclaim capacity.
 
 `rate_limit.partition.events` reports `saturated` and `pruned` with the
