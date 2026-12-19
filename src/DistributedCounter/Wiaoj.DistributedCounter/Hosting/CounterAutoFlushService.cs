@@ -1,11 +1,10 @@
-﻿using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using System.Buffers;
 using System.Diagnostics;
 using Wiaoj.DistributedCounter.Diagnostics;
 using Wiaoj.DistributedCounter.Internal;
-using Wiaoj.DistributedCounter.Internal.Logging;
 
 namespace Wiaoj.DistributedCounter.Hosting;
 

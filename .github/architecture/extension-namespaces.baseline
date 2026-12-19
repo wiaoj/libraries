@@ -1,7 +1,4 @@
 # Existing extension-namespace violations. path	receiver	declared	expected
-BloomFilter/Wiaoj.BloomFilter/Diagnostics/BloomFilterLoggerExtensions.cs	ILogger	Wiaoj.BloomFilter.Diagnostics	Microsoft.Extensions.Logging
-DistributedCounter/Wiaoj.DistributedCounter/Internal/Logging/LogExtensions.cs	ILogger	Wiaoj.DistributedCounter.Internal.Logging	Microsoft.Extensions.Logging
-Polling/Wiaoj.Polling/Internal/PollingLog.cs	ILogger	Wiaoj.Polling.Internal	Microsoft.Extensions.Logging
 Webhooks/Wiaoj.Webhooks.AspNetCore/Diagnostics/WebhookReceiverLoggerExtensions.cs	ILogger	Wiaoj.Webhooks.AspNetCore.Diagnostics	Microsoft.Extensions.Logging
 Webhooks/Wiaoj.Webhooks.AspNetCore/Routing/WebhookEndpointRouteBuilderExtensions.cs	IEndpointRouteBuilder	Microsoft.AspNetCore.Builder	Microsoft.AspNetCore.Routing
 Webhooks/Wiaoj.Webhooks.BloomFilter/Diagnostics/BloomFilterWebhookLoggerExtensions.cs	ILogger	Wiaoj.Webhooks.BloomFilter.Diagnostics	Microsoft.Extensions.Logging

@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using System.Diagnostics;
 using Wiaoj.BloomFilter.Diagnostics;
 using Wiaoj.Concurrency;
