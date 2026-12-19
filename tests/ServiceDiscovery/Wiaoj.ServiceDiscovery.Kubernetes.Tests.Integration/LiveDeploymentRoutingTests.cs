@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http;
+using Wiaoj.LoadBalancing;
+using Wiaoj.LoadBalancing.ServiceDiscovery;
 using Wiaoj.ServiceDiscovery.Kubernetes;
 
 namespace Wiaoj.ServiceDiscovery.Kubernetes.Tests;
@@ -90,6 +92,56 @@ public sealed class LiveDeploymentRoutingTests {
             response.EnsureSuccessStatusCode();
             return (await response.Content.ReadAsStringAsync(ct)).Trim();
         }
+    }
+
+    [Fact]
+    public async Task TheRealProviderFeedsTheBridgeIntoAnEndpointPool() {
+        string fixture = Environment.GetEnvironmentVariable("WIAOJ_KIND_ROLLOUT_FIXTURE") ??
+            throw new InvalidOperationException("Use the isolated Kind rollout workflow entry point.");
+        var upstream = new Uri((await File.ReadAllTextAsync(Path.Combine(fixture, "rollout-origin"),
+            TestContext.Current.CancellationToken)).Trim());
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(90));
+        CancellationToken ct = timeout.Token;
+        await using var relay = new StalledDiscoveryRelay(new IPEndPoint(IPAddress.Loopback, upstream.Port));
+        var source = new KubernetesEndpointSliceSource(new() {
+            ApiServer = relay.Origin,
+            Namespace = "discovery-rollout",
+            ServiceName = "ready-probe",
+            ServiceUid = (await File.ReadAllTextAsync(Path.Combine(fixture, "rollout-service-uid"), ct)).Trim(),
+            PortName = "http",
+            CertificateAuthorityFile = Path.Combine(fixture, "ca.pem"),
+            TokenFile = Path.Combine(fixture, "rollout-token")
+        });
+
+        BridgePool pool = new();
+        var bridge = new ServiceDiscoveryEndpointPoolBridge<string>(pool,
+            endpoint => $"{endpoint.Host}:{endpoint.Port}");
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        Task run = bridge.RunAsync(source, incarnation: 1, stop.Token).AsTask();
+        await pool.FirstUpdate.Task.WaitAsync(TimeSpan.FromSeconds(60), ct);
+        await stop.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
+
+        EndpointDefinition<string> endpoint = Assert.Single(pool.Last);
+        Assert.Equal(endpoint.Id.Value, endpoint.Endpoint);
+        Assert.Equal(1, pool.Updates);
+    }
+
+    private sealed class BridgePool : IEndpointPool<string> {
+        public int Updates { get; private set; }
+        public EndpointDefinition<string>[] Last { get; private set; } = [];
+        public TaskCompletionSource FirstUpdate { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public IReadOnlyList<IEndpointState<string>> Endpoints => [];
+        public void UpdateEndpoints(IEnumerable<EndpointDefinition<string>> definitions) {
+            this.Last = definitions.ToArray();
+            this.Updates++;
+            this.FirstUpdate.TrySetResult();
+        }
+        public bool SetEnabled(EndpointId endpointId, bool isEnabled) => false;
+        public ValueTask<bool> DrainAsync(EndpointId endpointId, CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult(false);
     }
 
     private static async Task<EndpointSnapshot?> WaitForAsync(ServiceMembershipView view,
