@@ -363,3 +363,33 @@ This project is licensed under the MIT License.
 See the [executable tenant quota sample](../../samples/Wiaoj.Samples.RateLimiting/README.md)
 for local-first admission, Redis-backed fixed-window tenant accounting,
 and distinct HTTP outcomes for quota denial and store unavailability.
+
+
+## Capping standalone token buckets
+
+The existing two-argument token bucket registration keeps its current
+unbounded identity behavior. To opt into a hard bound, keep a reference
+to the local algorithm at the application owner, then register that instance:
+
+```csharp
+var uploads = new TokenBucketRateLimiter(capacity: 20, window: TimeSpan.FromSeconds(10), maxTrackedKeys: 4096);
+services.AddWiaojRateLimiting(rate =>
+    rate.AddPolicy("uploads", policy => policy.UseAlgorithm(_ => uploads)));
+
+// From the owning application's maintenance loop, if idle cleanup is needed without traffic:
+int reclaimed = uploads.PruneIdle();
+```
+
+Existing keys retain their token accounting. A new key cannot evict a live
+identity: admission returns `PartitionLimitReached` while capacity is held.
+A bucket becomes reclaimable at one complete window since its last successful
+charge, when it is necessarily fully refilled. Admission can reclaim one
+eligible slot automatically; `PruneIdle` removes eligible slots under the same
+gate. The limiter owns no background timer; scheduling quiet-time cleanup remains
+with the application's owner.
+
+`PeekAsync` does not create entries, prune expired ones, or charge any tokens.
+A cold key projected to hit the tracking bound reports zero remaining and the
+time until the next projected slot; acquisition distinguishes that typed
+tracking refusal from `QuotaExceeded`. This bound is local to one algorithm
+instance, not a distributed quota.
