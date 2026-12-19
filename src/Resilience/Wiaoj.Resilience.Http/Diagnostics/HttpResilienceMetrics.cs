@@ -29,42 +29,39 @@ internal static class HttpResilienceMetrics {
         unit: "{failure}",
         description: "Total number of HTTP requests that exhausted all configured retry attempts.");
 
-    public static void RecordAttempt(string pipelineName, string key, int attemptNumber) {
+    public static void RecordAttempt(string pipelineName, int attemptNumber) {
         if(!RetryAttemptsCounter.Enabled) {
             return;
         }
 
         TagList tags = new() {
             { "resilience.pipeline", pipelineName },
-            { "resilience.key", key },
             { "resilience.attempt", attemptNumber }
         };
 
         RetryAttemptsCounter.Add(1, tags);
     }
 
-    public static void RecordRecovered(string pipelineName, string key, int attempts) {
+    public static void RecordRecovered(string pipelineName, int attempts) {
         if(!RetryRecoveriesCounter.Enabled) {
             return;
         }
 
         TagList tags = new() {
             { "resilience.pipeline", pipelineName },
-            { "resilience.key", key },
             { "resilience.retry_attempts", attempts }
         };
 
         RetryRecoveriesCounter.Add(1, tags);
     }
 
-    public static void RecordExhausted(string pipelineName, string key, int attempts) {
+    public static void RecordExhausted(string pipelineName, int attempts) {
         if(!RetryExhaustedCounter.Enabled) {
             return;
         }
 
         TagList tags = new() {
             { "resilience.pipeline", pipelineName },
-            { "resilience.key", key },
             { "resilience.retry_attempts", attempts }
         };
 

@@ -11,6 +11,7 @@ using Wiaoj.Resilience.Tests.Unit.Helpers;
 
 namespace Wiaoj.Resilience.Tests.Unit.Diagnostics;
 
+[Collection(RetryObservabilityCollection.Name)]
 public sealed class RetryObservabilityTests {
     [Fact]
     public async Task CoreRetry_ShouldEmitRetryMetricsAndTraceEvents() {
@@ -26,10 +27,6 @@ public sealed class RetryObservabilityTests {
             }
         };
         meterListener.SetMeasurementEventCallback<long>((instrument, measurement, tags, _) => {
-            if(!HasKeyTag(tags, key)) {
-                return;
-            }
-
             if(instrument.Name == "retry.attempts") {
                 Interlocked.Add(ref attempts, measurement);
             }
@@ -95,10 +92,6 @@ public sealed class RetryObservabilityTests {
             }
         };
         meterListener.SetMeasurementEventCallback<long>((instrument, measurement, tags, _) => {
-            if(!HasKeyTag(tags, key)) {
-                return;
-            }
-
             if(instrument.Name == "http.resilience.retry.attempts") {
                 Interlocked.Add(ref attempts, measurement);
             }
@@ -191,13 +184,4 @@ public sealed class RetryObservabilityTests {
         Assert.Empty(capturedActivities);
     }
 
-    private static bool HasKeyTag(ReadOnlySpan<KeyValuePair<string, object?>> tags, string expectedKey) {
-        foreach(KeyValuePair<string, object?> tag in tags) {
-            if(tag.Key == "resilience.key" && Equals(tag.Value, expectedKey)) {
-                return true;
-            }
-        }
-
-        return false;
-    }
 }
