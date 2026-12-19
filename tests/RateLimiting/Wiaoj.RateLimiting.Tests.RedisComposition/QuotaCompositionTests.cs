@@ -476,6 +476,9 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
         await CounterParityScenario.VerifyAsync(
             command => CounterParityScenario.ExecuteAsync(first, "fixture", command, ct),
             command => CounterParityScenario.ExecuteAsync(second, "fixture", command, ct));
+        await CounterParityScenario.VerifyGcraTimedRecoveryAsync(
+            command => CounterParityScenario.ExecuteAsync(first, "fixture", command, ct),
+            command => CounterParityScenario.ExecuteAsync(second, "fixture", command, ct));
         output.WriteLine("In-memory parity: 50 fixed-window and 50 GCRA races, with exact stored values and unchanged frozen-clock TTL.");
         using CounterParityScenario.PermitSlot firstSlot = new(), secondSlot = new();
         await CounterParityScenario.VerifyTypedAsync(
@@ -516,6 +519,8 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
         Assert.NotEqual(a.ProcessId, b.ProcessId);
 
         await CounterParityScenario.VerifyAsync(command => Send(left, command), command => Send(right, command), hasAbsoluteExpiry: true);
+        await CounterParityScenario.VerifyGcraTimedRecoveryAsync(command => Send(left, command), command => Send(right, command),
+            hasAbsoluteExpiry: true);
         output.WriteLine("Redis parity: 50 fixed-window and 50 GCRA races, with exact stored values and unchanged absolute expiry.");
         await CounterParityScenario.VerifyTypedAsync((tenant, command) => Send(left, command, tenant),
             (tenant, command) => Send(right, command, tenant));

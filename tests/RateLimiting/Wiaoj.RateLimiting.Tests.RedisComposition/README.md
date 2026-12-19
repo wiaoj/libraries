@@ -11,7 +11,7 @@ On Linux with the repository's .NET SDK and a local Docker daemon at `/var/run/d
 ```sh
 project=tests/RateLimiting/Wiaoj.RateLimiting.Tests.RedisComposition/Wiaoj.RateLimiting.Tests.RedisComposition.csproj
 dotnet build "$project" -c Release -p:GeneratePackageOnBuild=false
-dotnet test --project "$project" -c Release --no-build --no-restore --filter-class Wiaoj.RateLimiting.Tests.RedisComposition.QuotaCompositionTests --minimum-expected-tests 5 --output Detailed
+dotnet test --project "$project" -c Release --no-build --no-restore --filter-class Wiaoj.RateLimiting.Tests.RedisComposition.QuotaCompositionTests --minimum-expected-tests 7 --output Detailed
 ```
 
 This is an opt-in Docker suite, not part of the normal combined filter. Do not aim it at an existing
@@ -78,6 +78,13 @@ expiry with its configured clock; real Redis has its own clock and a
 millisecond TTL. The checks compare positive bounds, not identical durations between providers. Within Redis, a denial preserves the absolute expiration; within memory, the frozen-clock TTL remains unchanged. Fixed window and GCRA each run 50 gated pairs per provider. Losing requests do not overwrite the winning stored value.
 Independent process-local concurrency permits are exercised by the existing
 mixed-policy test and are not made distributed by Redis.
+
+A separate GCRA key proves time-based recovery without resetting or expiring the
+stored theoretical arrival time. Both providers deny one tick before capacity
+returns without renewing expiry. At the exact boundary two hosts compete for
+the one recovered unit: one wins, the other sees the full retry interval, and
+the shared record advances by precisely one interval. The per-request test
+clock advances the algorithm only; Redis expiry remains on the server clock.
 
 Redis is stopped deliberately to verify an explicit unavailable decision for
 all three named algorithms. The same container is restarted and the original

@@ -13,9 +13,10 @@ internal static class CounterParityScenario {
     internal enum Operation { Acquire, PreCancel, Read, Reset, Hold, Release }
     internal enum Shape { Named, Root, Nested }
     internal sealed record Command(Algorithm Algorithm, Operation Operation, string Key, int Cost,
-        Shape RuleShape = Shape.Named, int Region = 0);
+        Shape RuleShape = Shape.Named, int Region = 0, long ClockOffsetTicks = 0);
     internal sealed record Observation(bool? Allowed = null, RateLimitRejectionReason? Reason = null,
-        long? Value = null, TimeSpan? Ttl = null, bool Canceled = false, DateTime? ExpiresAt = null, int? RefusedScope = null);
+        long? Value = null, TimeSpan? Ttl = null, bool Canceled = false, DateTime? ExpiresAt = null, int? RefusedScope = null,
+        TimeSpan? RetryAfter = null);
 
     internal sealed class PermitSlot : IDisposable {
         private IConcurrencyPermit? _held;
@@ -33,7 +34,16 @@ internal static class CounterParityScenario {
     private sealed record NestedWork<TMode>(string Tenant, string User, int Region);
 
     internal sealed class Clock : TimeProvider {
-        public override DateTimeOffset GetUtcNow() => Now;
+        // Each fixture request advances only its own algorithm clock, never the shared store.
+        private readonly AsyncLocal<long> _offsetTicks = new();
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => 0;
+        public override DateTimeOffset GetUtcNow() => Now.AddTicks(this._offsetTicks.Value);
+
+        internal long OffsetTicks {
+            get => this._offsetTicks.Value;
+            set => this._offsetTicks.Value = value;
+        }
     }
 
     internal static void Register(IRateLimitingBuilder rate) {
@@ -175,12 +185,19 @@ internal static class CounterParityScenario {
         }
 
         var token = command.Operation == Operation.PreCancel ? new CancellationToken(canceled: true) : ct;
+        var clock = (Clock)services.GetRequiredService<TimeProvider>();
+        long previousOffsetTicks = clock.OffsetTicks;
+        clock.OffsetTicks = command.ClockOffsetTicks;
         try {
             var result = await services.GetRequiredService<IRateLimiter>().TryAcquireAsync(policy, key, command.Cost, token);
-            return new(Allowed: result.IsAllowed, Reason: result.IsAllowed ? null : result.RejectionReason);
+            return new(Allowed: result.IsAllowed, Reason: result.IsAllowed ? null : result.RejectionReason,
+                RetryAfter: result.RetryAfter);
         }
         catch(OperationCanceledException) when(command.Operation == Operation.PreCancel) {
             return new(Canceled: true);
+        }
+        finally {
+            clock.OffsetTicks = previousOffsetTicks;
         }
     }
 
@@ -234,6 +251,49 @@ internal static class CounterParityScenario {
             Assert.True((await second(fullCost)).Allowed == true);
             Assert.Equal(authoritativeValue, (await first(new(algorithm, Operation.Read, key, 0))).Value);
 
+        }
+    }
+
+    internal static async Task VerifyGcraTimedRecoveryAsync(Func<Command, Task<Observation>> first,
+        Func<Command, Task<Observation>> second, bool hasAbsoluteExpiry = false) {
+        const string key = "timed-recovery";
+        long interval = Window.Ticks / Limit;
+        long fullTat = Now.UtcTicks + Window.Ticks;
+        Command full = new(Algorithm.Gcra, Operation.Acquire, key, Limit);
+        Command read = full with { Operation = Operation.Read };
+        Assert.True((await first(full)).Allowed == true);
+        var before = await second(read);
+        Assert.Equal(fullTat, before.Value);
+        Assert.True(before.Ttl > TimeSpan.Zero);
+        if(hasAbsoluteExpiry) Assert.NotNull(before.ExpiresAt);
+
+        Command early = full with { Cost = 1, ClockOffsetTicks = interval - 1 };
+        var refused = await second(early);
+        Assert.True(refused.Allowed == false);
+        Assert.Equal(RateLimitRejectionReason.QuotaExceeded, refused.Reason);
+        Assert.Equal(TimeSpan.FromTicks(1), refused.RetryAfter);
+        var untouched = await first(read);
+        Assert.Equal(fullTat, untouched.Value);
+        Assert.True(untouched.Ttl > TimeSpan.Zero && untouched.Ttl <= before.Ttl);
+        if(hasAbsoluteExpiry) Assert.Equal(before.ExpiresAt, untouched.ExpiresAt);
+        else Assert.Equal(before.Ttl, untouched.Ttl);
+
+        Command exact = early with { ClockOffsetTicks = interval };
+        TaskCompletionSource start = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<Observation> left = Compete(first), right = Compete(second);
+        start.SetResult();
+        Observation[] outcomes = await Task.WhenAll(left, right);
+        Assert.Single(outcomes, outcome => outcome.Allowed == true);
+        var loser = Assert.Single(outcomes, outcome => outcome.Allowed == false);
+        Assert.Equal(RateLimitRejectionReason.QuotaExceeded, loser.Reason);
+        Assert.Equal(TimeSpan.FromTicks(interval), loser.RetryAfter);
+        var spent = await second(read);
+        Assert.Equal(fullTat + interval, spent.Value);
+        Assert.True(spent.Ttl > TimeSpan.Zero);
+
+        async Task<Observation> Compete(Func<Command, Task<Observation>> acquire) {
+            await start.Task;
+            return await acquire(exact);
         }
     }
 
