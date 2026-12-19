@@ -15,8 +15,14 @@ internal sealed class RedisGroupedCounterWriter(IDatabase database, string group
     private const int MaxMemberLength = 64;
 
     public enum Status { Committed, Rejected, NotDispatched, Unknown }
-    public readonly record struct Entry(RedisGroupedCounterWriter Route, CounterKey Member, long Delta, CounterExpiry InitialExpiry);
-    public readonly record struct Outcome(Status Status, IReadOnlyList<long>? Values = null);
+    public readonly record struct Entry(RedisGroupedCounterWriter Route, CounterKey Member, long Delta, CounterExpiry InitialExpiry) {
+        public long? Ceiling { get; init; }
+    }
+    // InputIndex is zero-based and corresponds to the captured request, even on contention.
+    public readonly record struct BoundRejection(int InputIndex, CounterGroupLimitRejectionReason Reason);
+    public readonly record struct Outcome(Status Status, IReadOnlyList<long>? Values = null) {
+        public BoundRejection? Rejection { get; init; }
+    }
 
     public async ValueTask<Outcome> IncrementAsync(ReadOnlyMemory<Entry> entries, CancellationToken cancellationToken = default) {
         if(cancellationToken.IsCancellationRequested) return new(Status.NotDispatched);
@@ -31,7 +37,15 @@ internal sealed class RedisGroupedCounterWriter(IDatabase database, string group
                 .WaitAsync(cancellationToken).ConfigureAwait(false);
             string[]? reply = (string[]?)result;
             if(reply is null || reply.Length == 0) return new(Status.Unknown);
-            if(reply.Length == 1 && reply[0] is "bounds" or "invalid" or "overflow") return new(Status.Rejected);
+            if(reply.Length == 1 && reply[0] is "bounds" or "invalid") return new(Status.Rejected);
+            if(reply.Length == 2 && reply[0] is "ceiling" or "overflow") {
+                if(!int.TryParse(reply[1], NumberStyles.None, CultureInfo.InvariantCulture, out int ordinal)
+                    || ordinal < 1 || ordinal > entries.Length) return new(Status.Unknown);
+                CounterGroupLimitRejectionReason reason = reply[0] == "ceiling"
+                    ? CounterGroupLimitRejectionReason.CeilingExceeded
+                    : CounterGroupLimitRejectionReason.Int64Overflow;
+                return new(Status.Rejected) { Rejection = new(ordinal - 1, reason) };
+            }
             if(reply[0] != "ok" || reply.Length != entries.Length + 1) return new(Status.Unknown);
             long[] values = new long[entries.Length];
             for(int i = 0; i < values.Length; i++) {
@@ -60,7 +74,7 @@ internal sealed class RedisGroupedCounterWriter(IDatabase database, string group
     private RedisValue[]? BuildArguments(ReadOnlySpan<Entry> entries) {
         if(entries.Length > MaxMembers) return null;
         HashSet<CounterKey> seen = new(CounterKey.OrdinalComparer);
-        RedisValue[] args = new RedisValue[entries.Length * 3];
+        RedisValue[] args = new RedisValue[entries.Length * 4];
         for(int i = 0; i < entries.Length; i++) {
             Entry entry = entries[i];
             if(!ReferenceEquals(entry.Route, this) || !IsSupportedMember(entry.Member.Value)
@@ -68,9 +82,10 @@ internal sealed class RedisGroupedCounterWriter(IDatabase database, string group
             long ticks = entry.InitialExpiry.Value?.Ticks ?? 0;
             long ttl = ticks / TimeSpan.TicksPerMillisecond;
             if(ticks % TimeSpan.TicksPerMillisecond != 0 || ttl < 0 || ttl > MaxTtlMilliseconds) return null;
-            args[3 * i] = entry.Member.Value;
-            args[3 * i + 1] = entry.Delta;
-            args[3 * i + 2] = ttl;
+            args[4 * i] = entry.Member.Value;
+            args[4 * i + 1] = entry.Delta;
+            args[4 * i + 2] = ttl;
+            args[4 * i + 3] = entry.Ceiling is long ceiling ? (RedisValue)ceiling : (RedisValue)"";
         }
         return args;
     }
@@ -171,11 +186,12 @@ internal sealed class RedisGroupedCounterWriter(IDatabase database, string group
             if field[2] ~= 0 and field[2] <= now then state[id], count = nil, count - 1 end
         end
 
-        if #ARGV == 0 or #ARGV % 3 ~= 0 or #ARGV / 3 > max_batch then return {'bounds'} end
+        if #ARGV == 0 or #ARGV % 4 ~= 0 or #ARGV / 4 > max_batch then return {'bounds'} end
         local seen, reply = {}, {'ok'}
-        for i = 1, #ARGV, 3 do
-            local id, delta, ttl = ARGV[i], ARGV[i + 1], ARGV[i + 2]
-            if #id == 0 or #id > 64 or seen[id] or not int64(delta) or not int64(ttl) or #ttl > 10 then
+        for i = 1, #ARGV, 4 do
+            local id, delta, ttl, ceiling = ARGV[i], ARGV[i + 1], ARGV[i + 2], ARGV[i + 3]
+            if #id == 0 or #id > 64 or seen[id] or not int64(delta) or not int64(ttl) or #ttl > 10 or
+               (ceiling ~= '' and not int64(ceiling)) then
                 return {'invalid'}
             end
             seen[id], ttl = true, tonumber(ttl)
@@ -184,7 +200,10 @@ internal sealed class RedisGroupedCounterWriter(IDatabase database, string group
             if not current then count = count + 1 end
             if count > max_fields then return {'bounds'} end
             local value = add(current and current[1] or '0', delta)
-            if not int64(value) then return {'overflow'} end
+            if not int64(value) then return {'overflow', tostring((i - 1) / 4 + 1)} end
+            if ceiling ~= '' and compare(value, ceiling) > 0 then
+                return {'ceiling', tostring((i - 1) / 4 + 1)}
+            end
             local expires = current and current[2] or (ttl > 0 and now + ttl or 0)
             state[id] = {value, expires}
             reply[#reply + 1] = value
