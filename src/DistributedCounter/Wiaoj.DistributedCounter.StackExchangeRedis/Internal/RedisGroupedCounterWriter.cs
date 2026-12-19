@@ -40,7 +40,8 @@ internal sealed class RedisGroupedCounterWriter(IDatabase database, string group
             }
             return new(Status.Committed, values);
         }
-        catch(Exception error) when(error is RedisException or OperationCanceledException or InvalidCastException) {
+        // StackExchange.Redis timeout derives from TimeoutException, not RedisException.
+        catch(Exception error) when(error is RedisTimeoutException or RedisException or OperationCanceledException or InvalidCastException) {
             // No retry or inference from current values; only a receipt/typed rejection settles this submission.
             return new(Status.Unknown);
         }
