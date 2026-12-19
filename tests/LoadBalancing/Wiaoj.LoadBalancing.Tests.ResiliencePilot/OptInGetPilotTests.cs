@@ -193,6 +193,23 @@ public sealed class OptInGetPilotTests {
         Assert.Equal(0, pilot.BudgetChecks);
     }
 
+    [Fact]
+    public async Task Quota_refusal_on_one_pool_does_not_block_another_pool_with_overlapping_endpoint_ids() {
+        using var safety = SafetyDeadline();
+        // Both pools use the same EndpointId values (A/B) but own different backends, clients and quotas.
+        await using var left = await Fixture.StartAsync(Ok, Ok, quotaCapacity: 1, clientName: "left-pool");
+        await using var right = await Fixture.StartAsync(Ok, Ok, quotaCapacity: 1, clientName: "right-pool");
+
+        Assert.Equal(HttpStatusCode.OK, (await left.GetAsync(Deadline, safety.Token)).Status);
+        var denied = await left.GetAsync(Deadline, safety.Token);
+        Assert.Equal(GetOutcome.LogicalQuotaDenied, denied.Outcome);
+        Assert.Null(denied.Endpoint);
+        Assert.Equal((1, 0), left.Hits); // A refusal selects nothing.
+
+        Assert.Equal(HttpStatusCode.OK, (await right.GetAsync(Deadline, safety.Token)).Status);
+        Assert.Equal((1, 0), right.Hits);
+    }
+
     private static async Task WaitForPhaseAsync(Task phase, Task<GetResult> operation, CancellationToken token) {
         await Task.WhenAny(phase, operation).WaitAsync(token);
         if(operation.IsCompleted) {
@@ -239,7 +256,8 @@ public sealed class OptInGetPilotTests {
             pilot.GetAsync(completeWithin, token).AsTask();
 
         internal static async Task<Fixture> StartAsync(RequestDelegate firstWork, RequestDelegate secondWork,
-            int quotaCapacity = 10, bool retryEnabled = true, HoldTransportAtHeaders? hold = null) {
+            int quotaCapacity = 10, bool retryEnabled = true, HoldTransportAtHeaders? hold = null,
+            string clientName = "owned-get-pilot") {
             var counters = new Counters();
             var first = await LoopbackBackend.StartAsync(context => {
                 Interlocked.Increment(ref counters.A);
@@ -256,7 +274,6 @@ public sealed class OptInGetPilotTests {
                 var clock = new PilotClock();
                 var pool = new EndpointPool<Uri>([new(A, first.Address), new(B, second.Address)]);
                 var services = new ServiceCollection();
-                const string clientName = "owned-get-pilot";
                 var registration = services.AddHttpClient(clientName, http => http.Timeout = Timeout.InfiniteTimeSpan)
                     .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler {
                         UseProxy = false, UseCookies = false, AllowAutoRedirect = false, MaxResponseDrainSize = 0
