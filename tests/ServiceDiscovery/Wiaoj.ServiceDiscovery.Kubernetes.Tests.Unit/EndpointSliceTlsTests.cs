@@ -19,7 +19,9 @@ public sealed class EndpointSliceTlsTests {
         using var client = await EndpointSliceClient.OpenAsync(server.Options, ct);
 
         Task<string?> first = server.ReceiveAsync(ct);
-        using (var response = await client.GetAsync("/apis/discovery.k8s.io/v1/namespaces/discovery/endpointslices", ct))
+        Task<HttpResponseMessage> firstResponse = client.GetAsync("/apis/discovery.k8s.io/v1/namespaces/discovery/endpointslices", ct);
+        await Task.WhenAll(first, firstResponse);
+        using (var response = await firstResponse)
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("Authorization: Bearer first.test.token", await first);
 
@@ -27,7 +29,9 @@ public sealed class EndpointSliceTlsTests {
         await File.WriteAllTextAsync(replacement, "rotated.test.token\n", ct);
         File.Move(replacement, server.TokenFile, overwrite: true);
         Task<string?> second = server.ReceiveAsync(ct);
-        using (var response = await client.GetAsync("/apis/discovery.k8s.io/v1/namespaces/discovery/endpointslices", ct))
+        Task<HttpResponseMessage> secondResponse = client.GetAsync("/apis/discovery.k8s.io/v1/namespaces/discovery/endpointslices", ct);
+        await Task.WhenAll(second, secondResponse);
+        using (var response = await secondResponse)
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("Authorization: Bearer rotated.test.token", await second);
 
@@ -50,7 +54,7 @@ public sealed class EndpointSliceTlsTests {
             await File.WriteAllTextAsync(server.CaFile, otherCa.ExportCertificatePem(), ct);
         }
         using var client = await EndpointSliceClient.OpenAsync(server.Options, ct);
-        Task<string?> seen = server.ReceiveAsync(ct);
+        Task<string?> seen = server.ReceiveAsync(ct, expectPeerRejection: true);
         await Assert.ThrowsAsync<HttpRequestException>(() => client.GetAsync("/apis/discovery.k8s.io/v1/namespaces/discovery/endpointslices", ct));
         Assert.Null(await seen);
     }
@@ -84,7 +88,7 @@ public sealed class EndpointSliceTlsTests {
 
         await File.WriteAllTextAsync(server.CaFile, authoritativePem, ct);
         Task<string?> seen = server.ReceiveAsync(ct);
-        Assert.True(await snapshots.MoveNextAsync());
+        Assert.True(await ReadObservationAsync(snapshots, seen));
         Assert.False(snapshots.Current.IsWithdrawn);
         Assert.Empty(snapshots.Current.Endpoints);
         Assert.Equal("Authorization: Bearer test.token", await seen);
@@ -100,7 +104,7 @@ public sealed class EndpointSliceTlsTests {
         var source = new KubernetesEndpointSliceSource(server.Options, clock);
         await using var snapshots = source.WatchAsync(ct).GetAsyncEnumerator();
         Task<string?> request = server.ReceiveAsync(ct);
-        Assert.True(await snapshots.MoveNextAsync());
+        Assert.True(await ReadObservationAsync(snapshots, request));
         Assert.False(snapshots.Current.IsWithdrawn);
         Assert.NotNull(await request);
 
@@ -109,13 +113,13 @@ public sealed class EndpointSliceTlsTests {
                 type = "BOOKMARK", @object = new { metadata = new { resourceVersion = $"watch-{i}" } }
             }) + "\n";
             request = server.ReceiveAsync(ct, frame, () => clock.Advance(TimeSpan.FromSeconds(20)));
-            Assert.True(await snapshots.MoveNextAsync());
+            Assert.True(await ReadObservationAsync(snapshots, request));
             Assert.Equal($"watch-{i}", snapshots.Current.Revision);
             Assert.NotNull(await request);
             if (i < 5) {
                 // A complete LIST renews remaining authority because the WATCH began 20s ago.
                 request = server.ReceiveAsync(ct);
-                Assert.True(await snapshots.MoveNextAsync());
+                Assert.True(await ReadObservationAsync(snapshots, request));
                 Assert.Equal("fixture", snapshots.Current.Revision);
                 Assert.NotNull(await request);
             }
@@ -124,6 +128,12 @@ public sealed class EndpointSliceTlsTests {
         await File.WriteAllTextAsync(server.CaFile, "not a PEM bundle", ct);
         Assert.True(await snapshots.MoveNextAsync());
         Assert.True(snapshots.Current.IsWithdrawn);
+    }
+
+    private static async Task<bool> ReadObservationAsync(IAsyncEnumerator<EndpointSnapshot> snapshots, Task<string?> server) {
+        Task<bool> observation = snapshots.MoveNextAsync().AsTask();
+        await Task.WhenAll(server, observation);
+        return await observation;
     }
 
     private sealed class MutableClock : TimeProvider {
@@ -157,7 +167,7 @@ public sealed class EndpointSliceTlsTests {
             request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(new OidCollection { new Oid("1.3.6.1.5.5.7.3.1") }, true));
             var now = DateTimeOffset.UtcNow;
             using var publicLeaf = request.Create(_root, now.AddMinutes(-1), now.AddMinutes(30), [0x01, 0x01]);
-            _leaf = publicLeaf.CopyWithPrivateKey(key);
+            _leaf = CreateServerCertificate(publicLeaf, key);
             File.WriteAllText(CaFile, _root.ExportCertificatePem());
             _listener.Start();
             var endpoint = (IPEndPoint)_listener.LocalEndpoint;
@@ -172,6 +182,26 @@ public sealed class EndpointSliceTlsTests {
         internal string CaFile => Path.Combine(_files.FullName, "ca.pem");
         internal string TokenFile => Path.Combine(_files.FullName, "token");
 
+        private static X509Certificate2 CreateServerCertificate(X509Certificate2 certificate, RSA key) {
+            var withKey = certificate.CopyWithPrivateKey(key);
+            if (!OperatingSystem.IsWindows())
+                return withKey;
+
+            // Windows Schannel needs an OS-backed private key, not the ephemeral
+            // key from CopyWithPrivateKey. Import into the current user's key
+            // storage without PersistKeySet so disposal cleans up the test key.
+            // https://github.com/dotnet/runtime/issues/103101
+            using (withKey) {
+                byte[] pkcs12 = withKey.Export(X509ContentType.Pkcs12);
+                try {
+                    return X509CertificateLoader.LoadPkcs12(pkcs12, (string?)null, X509KeyStorageFlags.UserKeySet);
+                }
+                finally {
+                    CryptographicOperations.ZeroMemory(pkcs12);
+                }
+            }
+        }
+
         internal static X509Certificate2 CreateRoot() {
             using RSA key = RSA.Create(2048);
             CertificateRequest request = new("CN=endpoint-slice-test-ca", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
@@ -181,7 +211,8 @@ public sealed class EndpointSliceTlsTests {
             return request.CreateSelfSigned(now.AddMinutes(-2), now.AddHours(1));
         }
 
-        internal async Task<string?> ReceiveAsync(CancellationToken ct, string? responseBody = null, Action? beforeReply = null) {
+        internal async Task<string?> ReceiveAsync(CancellationToken ct, string? responseBody = null,
+            Action? beforeReply = null, bool expectPeerRejection = false) {
             using var connection = await _listener.AcceptTcpClientAsync(ct);
             await using var tls = new SslStream(connection.GetStream());
             string? authorization = null;
@@ -200,7 +231,7 @@ public sealed class EndpointSliceTlsTests {
                     await tls.FlushAsync(ct);
                 }
             }
-            catch (Exception ex) when (ex is AuthenticationException or IOException) {
+            catch (Exception ex) when (expectPeerRejection && (ex is AuthenticationException or IOException)) {
                 // TLS alert/EOF is expected when the client rejects the certificate.
                 // Return any credential that did cross TLS, so the rejection test detects a leak.
             }
