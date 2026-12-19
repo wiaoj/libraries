@@ -9,6 +9,7 @@ namespace Wiaoj.Resilience.Http.Internal;
 
 internal sealed class HttpResiliencePipelineBuilder : IHttpResiliencePipelineBuilder {
     private readonly List<Func<HttpPipelineDelegate, HttpPipelineDelegate>> _middlewares = [];
+    private int _retryOwnerCount;
 
     public string PipelineName { get; }
     public string Key { get; }
@@ -72,6 +73,9 @@ internal sealed class HttpResiliencePipelineBuilder : IHttpResiliencePipelineBui
         options.Validate();
 
         HttpRetryOptions clonedOptions = options.DeepClone();
+        if(clonedOptions.MaxRetryAttempts > 0) {
+            this._retryOwnerCount++;
+        }
         TimeProvider timeProvider = this.ServiceProvider.GetService<TimeProvider>() ?? TimeProvider.System;
         ILogger logger = this.ServiceProvider.GetService<ILoggerFactory>()?.CreateLogger("Wiaoj.Resilience.HttpRetry")
             ?? NullLogger.Instance;
@@ -164,7 +168,7 @@ internal sealed class HttpResiliencePipelineBuilder : IHttpResiliencePipelineBui
     }
 
     internal DelegatingHandler BuildHandler() {
-        return new HttpResilienceDelegatingHandler(this._middlewares);
+        return new HttpResilienceDelegatingHandler(this._middlewares, this._retryOwnerCount);
     }
 
     private HttpResiliencePipelineBuilder AddCircuitBreakerCore(ICircuitBreaker breaker, HttpCircuitBreakerOptions options) {
