@@ -1,11 +1,13 @@
-﻿using System.Collections.Concurrent;
+using System.Collections.Concurrent;
 using System.Linq.Expressions;
 using System.Reflection;
 using Wiaoj.Ddd;
 using Wiaoj.Ddd.DomainEvents;
 using Wiaoj.Preconditions;
 
-namespace Wiaoj.Ddd.Extensions;
+#pragma warning disable IDE0130 // Namespace does not match folder structure
+namespace Wiaoj.Ddd;
+#pragma warning restore IDE0130
 /// <summary>Dispatches an event using its runtime type, with cached delegates for pre- and post-commit phases.</summary>
 public static class DomainEventDispatcherExtensions {
     // Delegate Tanımı: Dispatcher, Event ve Token alır -> ValueTask döner
