@@ -14,6 +14,7 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
     private readonly ReaderWriterLockSlim _transactionGate = new();
     private const int MaxSnapshotAttempts = 8;
     private long _publicationVersion;
+    private bool _snapshotTracking;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="InMemoryCounterStorage"/> class using the system clock.
@@ -147,7 +148,7 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
             }
         }
         finally {
-            Interlocked.Increment(ref this._publicationVersion);
+            this.CompleteMutation();
             this._transactionGate.ExitWriteLock();
         }
         return ValueTask.CompletedTask;
@@ -218,7 +219,7 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
             return ValueTask.FromResult(new CounterGroupLimitResult(null));
         }
         finally {
-            Interlocked.Increment(ref this._publicationVersion);
+            this.CompleteMutation();
             this._transactionGate.ExitWriteLock();
         }
     }
@@ -263,6 +264,7 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
         }
 
         Span<CounterValue?> output = destination.Span;
+        this.EnableSnapshotTracking(cancellationToken);
         for(int attempt = 0; attempt < MaxSnapshotAttempts; attempt++) {
             cancellationToken.ThrowIfCancellationRequested();
             long version = Volatile.Read(ref this._publicationVersion);
@@ -289,13 +291,34 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
         return ValueTask.FromResult(CounterSnapshotStatus.Contended);
     }
 
+    private void EnableSnapshotTracking(CancellationToken cancellationToken) {
+        if(Volatile.Read(ref this._snapshotTracking)) return;
+        cancellationToken.ThrowIfCancellationRequested();
+        this._transactionGate.EnterWriteLock();
+        try {
+            cancellationToken.ThrowIfCancellationRequested();
+            // Every earlier mutation has released its lease; every later mutation will
+            // see the sticky flag while still holding the shared or exclusive gate.
+            if(!this._snapshotTracking) Volatile.Write(ref this._snapshotTracking, true);
+        }
+        finally {
+            this._transactionGate.ExitWriteLock();
+        }
+    }
+
+    private void CompleteMutation() {
+        // Never dirty a shared version counter on a storage instance that has not
+        // opted into snapshots. Call while still holding the mutation gate.
+        if(Volatile.Read(ref this._snapshotTracking)) Interlocked.Increment(ref this._publicationVersion);
+    }
+
     private MutationLease EnterMutation(CancellationToken cancellationToken) =>
         new(this, this.EnterShared(cancellationToken));
 
     private readonly struct MutationLease(InMemoryCounterStorage owner, SharedStateLease lease) : IDisposable {
         public void Dispose() {
             // A faulting batch can still have written earlier items, so stamp on every exit.
-            Interlocked.Increment(ref owner._publicationVersion);
+            owner.CompleteMutation();
             lease.Dispose();
         }
     }

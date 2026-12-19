@@ -74,6 +74,57 @@ public sealed class InMemoryCounterSnapshotTests {
     }
 
     [Fact]
+    public async Task OverlappingLegacyPerItemBatchRestartsTheClockAndValueObservationTogether() {
+        CallbackClock clock = new();
+        using var storage = new InMemoryCounterStorage(clock);
+        await storage.SetAsync(Available, 2, CounterExpiry.Infinite, Ct);
+        await storage.SetAsync(Reserved, 3, CounterExpiry.Infinite, Ct);
+        await storage.SetAsync(Expired, 9, CounterExpiry.FromSeconds(1), Ct);
+        var sampling = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        clock.OnNextSample(() => {
+            sampling.TrySetResult();
+            release.Task.WaitAsync(TimeSpan.FromSeconds(15)).GetAwaiter().GetResult();
+        });
+
+        CounterKey[] keys = [Available, Reserved, Expired];
+        CounterValue?[] output = new CounterValue?[3];
+        Task<CounterSnapshotStatus> pending = Task.Run(
+            async () => await storage.TryReadSnapshotAsync(keys, output, Ct), Ct);
+        try {
+            await sampling.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+            CounterUpdate[] updates = [
+                new(Available, 1, CounterExpiry.Infinite), new(Reserved, 2, CounterExpiry.Infinite)
+            ];
+            CounterBatchOutcome[] outcomes = new CounterBatchOutcome[2];
+            await storage.BatchIncrementWithOutcomesAsync(updates, outcomes, Ct);
+            Assert.All(outcomes, item => Assert.Equal(CounterBatchOutcomeStatus.Applied, item.Status));
+            clock.Advance(TimeSpan.FromSeconds(2));
+        }
+        finally {
+            release.TrySetResult();
+        }
+
+        Assert.Equal(CounterSnapshotStatus.Captured, await pending);
+        Assert.Equal(new CounterValue?[] { new CounterValue(3), new CounterValue(5), null }, output);
+    }
+
+    [Fact]
+    public async Task CancellationDuringClockObservationLeavesEntireDestinationUntouched() {
+        CallbackClock clock = new();
+        using var storage = new InMemoryCounterStorage(clock);
+        await storage.SetAsync(Available, 2, CounterExpiry.Infinite, Ct);
+        using CancellationTokenSource local = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        clock.OnNextSample(local.Cancel);
+
+        CounterKey[] keys = [Available, Reserved];
+        CounterValue?[] output = [new CounterValue(101), new CounterValue(102), new CounterValue(103)];
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            storage.TryReadSnapshotAsync(keys, output, local.Token).AsTask());
+        Assert.Equal(new CounterValue?[] { new CounterValue(101), new CounterValue(102), new CounterValue(103) }, output);
+    }
+
+    [Fact]
     public async Task RepeatedCompetingPublicationsReturnContendedWithoutPartialOutput() {
         CallbackClock clock = new();
         using var storage = new InMemoryCounterStorage(clock);

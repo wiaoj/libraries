@@ -306,6 +306,8 @@ when an atomic view is required. The result contains up to 64 distinct keys
 in input order. A null slot is missing or expired; a stored zero is present.
 Pending local buffered writes are not included and are not flushed.
 
+A first nonempty snapshot enables write version tracking for that storage
+instance. Instances that do not request snapshots do not update a version.
 The in-memory provider obtains one clock sample outside its exclusive
 publication gate. An unchanged write version under the gate proves that the
 entire stored view corresponds to the sample; a racing write invalidates the
