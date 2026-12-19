@@ -515,7 +515,12 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
         IDatabase state = writerConnection.GetDatabase();
         RateLimitHeadroom full = RateLimitHeadroom.Of(4, 4, TimeSpan.Zero);
 
+        var beforeColdRead = await ScriptCallsAsync();
         Assert.Equal(full, await headroom.PeekAsync(partition, ct));
+        var afterColdRead = await ScriptCallsAsync();
+        Assert.Equal(beforeColdRead.EvalRo + 1, afterColdRead.EvalRo);
+        Assert.Equal(beforeColdRead.Eval, afterColdRead.Eval);
+        Assert.Equal(beforeColdRead.EvalSha, afterColdRead.EvalSha);
         Assert.True((await state.StringGetAsync(key).WaitAsync(ct)).IsNull);
         Assert.True((await writer.TryAcquireAsync(policy, partition, 3, ct)).IsAllowed);
         RedisValue spent = await state.StringGetAsync(key).WaitAsync(ct);
@@ -557,6 +562,23 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
         await Assert.ThrowsAsync<InvalidOperationException>(() => headroom.PeekAsync(partition, ct).AsTask());
         Assert.Equal((RedisValue)incompatible, await state.StringGetAsync(key).WaitAsync(ct));
         Assert.Equal(incompatibleExpiry, await state.KeyExpireTimeAsync(key).WaitAsync(ct));
+
+        async Task<(long EvalRo, long Eval, long EvalSha)> ScriptCallsAsync() {
+            string stats = (string?)await state.ExecuteAsync("INFO", "commandstats").WaitAsync(ct)
+                ?? throw new InvalidOperationException("Redis did not return command statistics.");
+            return (Calls("eval_ro"), Calls("eval"), Calls("evalsha"));
+
+            long Calls(string command) {
+                string prefix = $"cmdstat_{command}:calls=";
+                foreach(string line in stats.Split('\n')) {
+                    if(line.StartsWith(prefix, StringComparison.Ordinal)) {
+                        int end = line.IndexOf(',', prefix.Length);
+                        return long.Parse(line.AsSpan(prefix.Length, end - prefix.Length), CultureInfo.InvariantCulture);
+                    }
+                }
+                return 0; // Redis omits commands that have not run in this disposable instance.
+            }
+        }
     }
 
 
