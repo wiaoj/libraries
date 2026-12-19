@@ -61,7 +61,10 @@ cookies, plain HTTP and automatic credential discovery are not supported.
   opaque resourceVersion. An empty final inventory is authoritative. A present
   zero-backend `endpoints: []` or `endpoints: null` contributes no members; a
   missing field or other type in a matched slice invalidates the observation.
-  A watch update on a zero-backend slice does not extend the prior lease. From
+  A watch update on a zero-backend slice alone preserves the prior lease, even
+  when it arrives on a new timely WATCH. Ordinary observations on a new WATCH
+  may use that stream's request-start anchor; buffered frames on the same
+  stream share its anchor and do not extend its original expiry. From
   there, watch changes are applied by EndpointSlice UID and republished as
   whole snapshots. Duplicates across overlapping slices do not add weight.
 - Only explicit ready, non-terminating addresses on the chosen named TCP port

@@ -302,20 +302,25 @@ public sealed class EndpointSliceTests {
         ManualClock clock = new();
         int calls = 0;
         object cleared = Slice("cleared", "10.96.0.3", zeroBackends: true, revision: "watch");
+        Assert.Equal(JsonValueKind.Null, JsonSerializer.SerializeToElement(cleared).GetProperty("endpoints").ValueKind);
         var source = new KubernetesEndpointSliceSource(Options, clock, (_, _) => {
             if (++calls == 1)
                 return Task.FromResult(Reply(Page("list", "", Slice("ready", "10.96.0.2"), Slice("cleared", "10.96.0.3"))));
+            // Advance after the request-start anchor was captured, before the frame is read.
+            clock.Advance(TimeSpan.FromSeconds(1));
             return Task.FromResult(Watch(new { type = eventType, @object = cleared }));
         });
         await using var snapshots = source.WatchAsync(Stop).GetAsyncEnumerator();
         Assert.True(await snapshots.MoveNextAsync());
         Assert.Equal(2, snapshots.Current.Endpoints.Length);
-        var expiry = snapshots.Current.ValidUntil;
-        clock.Advance(TimeSpan.FromSeconds(2));
+        var original = snapshots.Current;
+        // Distinguish prior LIST authority from the new timely WATCH's own anchor.
+        clock.Advance(TimeSpan.FromSeconds(1));
         Assert.True(await snapshots.MoveNextAsync());
         Assert.False(snapshots.Current.IsWithdrawn);
         Assert.Equal("10.96.0.2", Assert.Single(snapshots.Current.Endpoints).Host);
-        Assert.Equal(expiry, snapshots.Current.ValidUntil);
+        Assert.Equal(TimeSpan.FromSeconds(2), snapshots.Current.ObservedAt - original.ObservedAt);
+        Assert.Equal(original.ValidUntil, snapshots.Current.ValidUntil);
     }
 
     [Theory]
@@ -337,7 +342,7 @@ public sealed class EndpointSliceTests {
             metadata = new { uid = "a", @namespace = "discovery", labels = new Dictionary<string, string> { ["kubernetes.io/service-name"] = "preview" },
                 ownerReferences = new[] { new { apiVersion = "v1", kind = "Service", name = "preview", uid = "owner" } } },
             addressType = "IPv4", ports = new[] { new { name = "http", protocol = "TCP", port = 8080 } },
-            endpoints = zeroBackends ? null : new[] { new { addresses = new[] { "10.96.0.2" }, conditions = new { ready = true, terminating = "not-a-boolean" } } }
+            endpoints = new[] { new { addresses = new[] { "10.96.0.2" }, conditions = new { ready = true, terminating = "not-a-boolean" } } }
         };
         var source = new KubernetesEndpointSliceSource(Options, null,
             (_, _) => Task.FromResult(Reply(Page("bad", "", malformed))));
@@ -438,6 +443,6 @@ public sealed class EndpointSliceTests {
             ownerReferences = new[] { new { apiVersion = "v1", kind = "Service", name = service, uid = owner } }
         },
         addressType = family, ports = new[] { new { name = portName, port = 8080, protocol } },
-        endpoints = new[] { new { addresses = new[] { address }, conditions = new { ready, terminating } } }
+        endpoints = zeroBackends ? null : new[] { new { addresses = new[] { address }, conditions = new { ready, terminating } } }
     };
 }
