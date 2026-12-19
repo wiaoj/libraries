@@ -118,8 +118,11 @@ Call `ExecuteWithLogicalQuotaAsync` on the same executor with a distinct
 logical policy and a trusted logical key. The order is logical quota,
 authoritative capacity, leased endpoint quota, then actual work. Both policy
 checks, selection and work share one deadline. Logical refusal never
-selects; endpoint refusal never dispatches and returns capacity before
-reporting the refusal. Each refusal retains its full RateLimiting decision.
+selects; endpoint refusal never dispatches and attempts lease release before
+reporting the refusal. A release error is recorded separately; it does not
+confirm external capacity was returned. Each refusal retains its full
+RateLimiting decision. Use distinct, dedicated policy names; custom limiter
+registrations that alias those names to the same quota owner are not isolated.
 The logical debit remains spent if endpoint capacity or quota later refuses.
 Logical cost is explicit; endpoint cost stays one unit. No retry, reselect,
 workload permit, circuit or HTTP transport is enabled by this call.
