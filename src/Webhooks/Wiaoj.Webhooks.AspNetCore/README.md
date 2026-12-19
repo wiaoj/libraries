@@ -122,9 +122,13 @@ builder.Services.AddInboundReceiver()
 
 The fluent overload returns `IWebhookInboundBuilder`. The callback overload returns its parent
 (`IServiceCollection` for standalone registration or `IWebhookBuilder` for nested registration).
-Existing `AddInbound(...)` and `AddInboundWebhooks(...)` callbacks remain compatible and configure
-the same named policies. `AddInboundReceiver` is intentionally a different name so existing
-untyped lambdas do not face ambiguous overloads.
+For a host that also configures the webhook engine, prefer the nested form shown above.
+The standalone form does not configure outbound dispatch or require a transport. Configure the
+serializer used by your inbound endpoints separately in that mode.
+
+Migrating existing code: replace the old nested and standalone inbound registration methods
+with `AddInboundReceiver`. Remove explicit uses of the previous concrete builder and use
+`IWebhookInboundBuilder` for typed callbacks.
 
 ### 2. Map Inbound Webhook Endpoint
 
@@ -228,7 +232,7 @@ app.MapWebhook<OrderCompletedEvent>("/api/webhooks/orders")
 Configure multiple upstream webhook providers in the same application, each with isolated security headers, clock tolerances, and secret keys:
 
 ```csharp
-builder.Services.AddInboundWebhooks(inbound =>
+builder.Services.AddInboundReceiver(inbound =>
 {
     // Stripe Configuration
     inbound.AddPolicy("Stripe", p => p

@@ -234,7 +234,7 @@ public sealed class OwnedInboundIdempotencyTests {
         builder.Services.AddWiaojWebhooks(webhooks => {
             webhooks.UseInMemoryTransport().AllowPrivateNetworks();
             webhooks.RegisterEvent<FixtureEvent>("fixture.event");
-            webhooks.AddInbound(inbound => inbound.AddPolicy("fixture", policy => policy.WithEventFromHeader("X-Fixture-Event")));
+            webhooks.AddInboundReceiver(inbound => inbound.AddPolicy("fixture", policy => policy.WithEventFromHeader("X-Fixture-Event")));
         });
         if(store is not null) {
             builder.Services.AddSingleton<IIdempotencyStore>(store);

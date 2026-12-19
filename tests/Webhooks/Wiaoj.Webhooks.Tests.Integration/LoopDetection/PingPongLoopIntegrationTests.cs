@@ -129,7 +129,7 @@ public sealed class PingPongLoopIntegrationTests {
                         configureLoopDetection(options);
                     });
 
-            webhooks.AddInbound();
+            webhooks.AddInboundReceiver();
         });
 
         // Outbound deliveries are routed to the peer's in-process test server by port.

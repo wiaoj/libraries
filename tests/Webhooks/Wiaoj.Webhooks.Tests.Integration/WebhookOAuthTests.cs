@@ -84,7 +84,7 @@ public sealed class WebhookOAuthTests : IAsyncLifetime {
         receiver.Services.AddSingleton<ISecretProtector<WebhookSigningContext>>(this._protector);
         receiver.Services.AddWiaojWebhooks(w => {
             w.UseInMemoryTransport();
-            w.AddInbound(i => i.AddPolicy("signed", policy =>
+            w.AddInboundReceiver(i => i.AddPolicy("signed", policy =>
                 policy.WithEventFromHeader("X-Event").UseSecret(Secret.From(SigningSecret))));
         });
         this._receiver = receiver.Build();

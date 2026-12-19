@@ -34,7 +34,7 @@
 //    webhooks.UseInMemoryTransport()
 //            .UseEndpointResolver((id, ct) => ValueTask.FromResult<WebhookEndpoint?>(null));
 //});
-//builder.Services.AddInboundWebhooks();
+//builder.Services.AddInboundReceiver();
 
 //var app = builder.Build();
 
