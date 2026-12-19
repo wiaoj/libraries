@@ -410,6 +410,73 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
         public override DateTimeOffset GetUtcNow() => this.UtcNow;
     }
 
+    [Fact]
+    public async Task CounterProviderMatrixUsesIndependentInMemoryFactoriesOverOneShippedBackend() {
+        ServiceCollection services = new();
+        services.AddSingleton<TimeProvider, CounterParityScenario.Clock>();
+        services.AddDistributedCounter(c => c.UseInMemory());
+        using var owner = services.BuildServiceProvider();
+        ICounterStorage storage = owner.GetRequiredService<ICounterStorage>();
+        using var first = Provider(storage);
+        using var second = Provider(storage);
+        Assert.NotSame(first.GetRequiredService<IDistributedCounterFactory>(), second.GetRequiredService<IDistributedCounterFactory>());
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        await CounterParityScenario.VerifyAsync(
+            command => CounterParityScenario.ExecuteAsync(first, "fixture", command, ct),
+            command => CounterParityScenario.ExecuteAsync(second, "fixture", command, ct));
+        output.WriteLine("In-memory parity: 50 fixed-window and 50 GCRA races, with exact stored values and unchanged frozen-clock TTL.");
+
+        static ServiceProvider Provider(ICounterStorage storage) {
+            ServiceCollection services = new();
+            services.AddSingleton<TimeProvider, CounterParityScenario.Clock>();
+            services.AddDistributedCounter(c => c.Services.AddSingleton(storage));
+            services.AddWiaojRateLimiting(CounterParityScenario.Register);
+            return services.BuildServiceProvider();
+        }
+    }
+
+    [Fact]
+    public async Task CounterProviderMatrixUsesIndependentProcessesOverRealRedis() {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromMinutes(2));
+        CancellationToken ct = deadline.Token;
+        string[] sessions = [NewFixtureKey(), NewFixtureKey(), NewFixtureKey()];
+        string control = NewFixtureKey();
+        await using var redis = CreateRedis();
+        await redis.StartAsync(ct);
+        var serverVersion = await redis.ExecAsync(["redis-server", "--version"], ct);
+        Assert.Equal(0, serverVersion.ExitCode);
+        output.WriteLine($"Parity backend: {serverVersion.Stdout.Trim()}");
+        int port = redis.GetMappedPublicPort(6379);
+        await using Child a = Child.Start(output);
+        await using Child b = Child.Start(output);
+        using HttpClient left = await a.ConnectAsync(port, control, sessions, ct);
+        using HttpClient right = await b.ConnectAsync(port, control, sessions, ct);
+        Assert.NotEqual(a.ProcessId, b.ProcessId);
+
+        await CounterParityScenario.VerifyAsync(command => Send(left, command), command => Send(right, command), hasAbsoluteExpiry: true);
+        output.WriteLine("Redis parity: 50 fixed-window and 50 GCRA races, with exact stored values and unchanged absolute expiry.");
+
+        await redis.StopAsync(ct);
+        foreach(var algorithm in Enum.GetValues<CounterParityScenario.Algorithm>()) {
+            var failure = await Send(right, new(algorithm, CounterParityScenario.Operation.Acquire, "outage", 1));
+            Assert.Equal(RateLimitRejectionReason.StoreUnavailable, failure.Reason);
+        }
+
+        await a.StopAsync(ct);
+        await b.StopAsync(ct);
+
+        async Task<CounterParityScenario.Observation> Send(HttpClient client, CounterParityScenario.Command command) {
+            using HttpRequestMessage request = new(HttpMethod.Post, "/fixture/provider-parity") { Content = JsonContent.Create(command) };
+            request.Headers.Add("X-Fixture-Control", control);
+            request.Headers.TryAddWithoutValidation("Authorization", sessions[0]);
+            using var response = await client.SendAsync(request, ct);
+            response.EnsureSuccessStatusCode();
+            return Assert.IsType<CounterParityScenario.Observation>(
+                await response.Content.ReadFromJsonAsync<CounterParityScenario.Observation>(cancellationToken: ct));
+        }
+    }
+
     private static async Task ExpectWorkAsync(HttpClient client, string session, HttpStatusCode expected, string? type, CancellationToken ct) {
         using var request = new HttpRequestMessage(HttpMethod.Get, "/work");
         request.Headers.TryAddWithoutValidation("Authorization", session);
