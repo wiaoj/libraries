@@ -64,6 +64,7 @@ public sealed class RedisRetryBudgetProcessTests(RedisTestFixture fixture) {
         string prefix = $"retry-budget-lost-reply:{Guid.NewGuid():N}:";
         const string scope = "ambiguous";
         const string controlScope = "unrelated";
+        const string warmupScope = "script-warmup";
         RedisKey physicalKey = prefix + scope;
         RedisKey controlKey = prefix + controlScope;
         IDatabase observer = fixture.Connection.GetDatabase();
@@ -77,6 +78,9 @@ public sealed class RedisRetryBudgetProcessTests(RedisTestFixture fixture) {
             Assert.NotEqual(faulted.Id, peer.Id);
             Assert.NotEqual(Environment.ProcessId, faulted.Id);
             Assert.NotEqual(Environment.ProcessId, peer.Id);
+            // Complete a real admission on this connection to prime Redis script state
+            // before hiding replies. The warmup never spends from the candidate scope.
+            Assert.Equal("2:200", await faulted.ExchangeAsync($"run {warmupScope}", ct));
             Assert.False(await observer.KeyExistsAsync(physicalKey));
 
             relay.SuppressReplies();
@@ -122,6 +126,7 @@ public sealed class RedisRetryBudgetProcessTests(RedisTestFixture fixture) {
         } finally {
             await observer.KeyDeleteAsync(physicalKey);
             await observer.KeyDeleteAsync(controlKey);
+            await observer.KeyDeleteAsync(prefix + warmupScope);
         }
     }
 }
