@@ -4,7 +4,11 @@ using StackExchange.Redis;
 using Wiaoj.DistributedCounter.StackExchangeRedis.Internal;
 using Wiaoj.Preconditions;
 
-namespace Wiaoj.DistributedCounter.StackExchangeRedis;
+using Wiaoj.DistributedCounter.StackExchangeRedis;
+
+#pragma warning disable IDE0130 // Namespace does not match folder structure
+namespace Wiaoj.DistributedCounter;
+#pragma warning restore IDE0130
 
 /// <summary>
 /// Extension methods for configuring Redis-backed storage on <see cref="IDistributedCounterBuilder"/> and <see cref="CounterConfiguration"/>.
