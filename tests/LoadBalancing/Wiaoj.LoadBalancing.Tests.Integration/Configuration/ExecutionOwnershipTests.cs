@@ -38,12 +38,12 @@ public sealed class ExecutionOwnershipTests {
     }
 
     [Theory]
-    [InlineData(LoadBalancingAdmissionRejectionReason.Busy)]
-    [InlineData(LoadBalancingAdmissionRejectionReason.NoEligibleEndpoint)]
-    [InlineData(LoadBalancingAdmissionRejectionReason.Unavailable)]
-    public async Task AdmissionDenialDoesNotDispatchOrRetry(LoadBalancingAdmissionRejectionReason reason) {
-        var selector = new Selector((_, _, _) => ValueTask.FromResult<LoadBalancingAdmissionResult<string>>(
-            new LoadBalancingAdmissionRejected(reason)));
+    [InlineData(EndpointLeaseRejectionReason.Busy)]
+    [InlineData(EndpointLeaseRejectionReason.NoEligibleEndpoint)]
+    [InlineData(EndpointLeaseRejectionReason.Unavailable)]
+    public async Task AdmissionDenialDoesNotDispatchOrRetry(EndpointLeaseRejectionReason reason) {
+        var selector = new Selector((_, _, _) => ValueTask.FromResult<EndpointLeaseResult<string>>(
+            new EndpointLeaseRejected(reason)));
         var executor = new LoadBalancingExecutor<string>(selector, new ControlledClock());
         var result = await executor.ExecuteOnceAsync<int>(default, Attempt, Deadline,
             static (_, _) => throw new InvalidOperationException("Denied admission must not run work."), Cancellation);
@@ -57,8 +57,8 @@ public sealed class ExecutionOwnershipTests {
     [InlineData(false)]
     [InlineData(true)]
     public async Task EmptyAdmissionIsASelectorErrorAndNeverDispatches(bool nullCase) {
-        LoadBalancingAdmissionResult<string> malformed = nullCase
-            ? new LoadBalancingAdmissionResult<string>((LoadBalancingAdmissionGranted<string>)null!)
+        EndpointLeaseResult<string> malformed = nullCase
+            ? new EndpointLeaseResult<string>((EndpointLeaseGranted<string>)null!)
             : default;
         var selector = new Selector((_, _, _) => ValueTask.FromResult(malformed));
         var executor = new LoadBalancingExecutor<string>(selector, new ControlledClock());
@@ -73,7 +73,7 @@ public sealed class ExecutionOwnershipTests {
     [Fact]
     public async Task DeadlineWhileNoncooperativeAdmissionIsPendingRejectsAndReleasesItsLateGrant() {
         var clock = new ControlledClock();
-        var pending = new TaskCompletionSource<LoadBalancingAdmissionResult<string>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pending = new TaskCompletionSource<EndpointLeaseResult<string>>(TaskCreationOptions.RunContinuationsAsynchronously);
         var selector = new Selector((_, _, _) => new(pending.Task));
         var executor = new LoadBalancingExecutor<string>(selector, clock);
         var lease = new Lease(new());
@@ -89,7 +89,7 @@ public sealed class ExecutionOwnershipTests {
             Assert.Equal(LoadBalancingExecutionStatus.DeadlineExceeded, stopped.Status);
             Assert.False(lease.Released.Task.IsCompleted);
         } finally {
-            pending.TrySetResult(new LoadBalancingAdmissionGranted<string>(lease));
+            pending.TrySetResult(new EndpointLeaseGranted<string>(lease));
         }
         await lease.Released.Task.WaitAsync(TestGuard, Cancellation);
         Assert.Equal(0, workCalls);
@@ -327,13 +327,13 @@ public sealed class ExecutionOwnershipTests {
         Assert.Equal(1, anotherLease.Releases);
     }
 
-    private static ValueTask<LoadBalancingAdmissionResult<string>> Grant(IAsyncLoadBalancerLease<string> lease) =>
-        ValueTask.FromResult<LoadBalancingAdmissionResult<string>>(new LoadBalancingAdmissionGranted<string>(lease));
+    private static ValueTask<EndpointLeaseResult<string>> Grant(IAsyncLoadBalancerLease<string> lease) =>
+        ValueTask.FromResult<EndpointLeaseResult<string>>(new EndpointLeaseGranted<string>(lease));
 
     private sealed class Selector(Func<LoadBalancingContext, LoadBalancingAttemptId, CancellationToken,
-        ValueTask<LoadBalancingAdmissionResult<string>>> acquire) : IAsyncLoadBalancer<string> {
+        ValueTask<EndpointLeaseResult<string>>> acquire) : IAsyncLoadBalancer<string> {
         public int Calls { get; private set; }
-        public ValueTask<LoadBalancingAdmissionResult<string>> AcquireAsync(
+        public ValueTask<EndpointLeaseResult<string>> AcquireAsync(
             LoadBalancingContext context, LoadBalancingAttemptId attemptId, CancellationToken cancellationToken = default) {
             Calls++;
             return acquire(context, attemptId, cancellationToken);

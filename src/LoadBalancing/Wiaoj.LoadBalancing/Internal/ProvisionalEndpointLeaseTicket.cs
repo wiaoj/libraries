@@ -2,7 +2,7 @@ namespace Wiaoj.LoadBalancing.Internal;
 
 // A provisional local lease has not yet been transferred to a caller. This ticket
 // carries the exact eligibility state observed when that lease was reserved.
-internal sealed class PendingCapacityAdmission<T> {
+internal sealed class ProvisionalEndpointLeaseTicket<T> {
     public EndpointRuntime<T>? Runtime { get; private set; }
     public long AdministrativeGeneration { get; private set; }
     public EndpointObservationToken Observation { get; private set; }

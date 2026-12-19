@@ -13,14 +13,14 @@ public readonly struct LoadBalancingExecutionResult<TResult> {
     private readonly TResult _value;
 
     private LoadBalancingExecutionResult(LoadBalancingExecutionStatus status, TResult value,
-        LoadBalancingAdmissionRejectionReason? admissionDenial = null) {
+        EndpointLeaseRejectionReason? admissionDenial = null) {
         Status = status;
         _value = value;
         AdmissionDenial = admissionDenial;
     }
 
     public LoadBalancingExecutionStatus Status { get; }
-    public LoadBalancingAdmissionRejectionReason? AdmissionDenial { get; }
+    public EndpointLeaseRejectionReason? AdmissionDenial { get; }
     public TResult Value => Status == LoadBalancingExecutionStatus.Completed ? _value :
         throw new InvalidOperationException("Only a completed execution has a result value.");
 
@@ -28,8 +28,8 @@ public readonly struct LoadBalancingExecutionResult<TResult> {
     public static LoadBalancingExecutionResult<TResult> Completed(TResult value) =>
         new(LoadBalancingExecutionStatus.Completed, value);
 
-    public static LoadBalancingExecutionResult<TResult> Denied(LoadBalancingAdmissionRejectionReason denial) =>
-        denial is LoadBalancingAdmissionRejectionReason.Busy or LoadBalancingAdmissionRejectionReason.Unavailable or LoadBalancingAdmissionRejectionReason.NoEligibleEndpoint
+    public static LoadBalancingExecutionResult<TResult> Denied(EndpointLeaseRejectionReason denial) =>
+        denial is EndpointLeaseRejectionReason.Busy or EndpointLeaseRejectionReason.Unavailable or EndpointLeaseRejectionReason.NoEligibleEndpoint
             ? new(LoadBalancingExecutionStatus.AdmissionDenied, default!, denial)
             : throw new ArgumentOutOfRangeException(nameof(denial));
 

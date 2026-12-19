@@ -187,17 +187,17 @@ public sealed partial class EndpointPool<T> : IEndpointPool<T> {
         [NotNullWhen(true)] out ILoadBalancerLease<T>? lease,
         out LoadBalancingDecision decision,
         IReadOnlyList<IEndpointState<T>>? expectedSnapshot = null, IReadOnlySet<EndpointId>? excluded = null,
-        PendingCapacityAdmission<T>? pendingAdmission = null) {
+        ProvisionalEndpointLeaseTicket<T>? provisionalLeaseTicket = null) {
         ThrowIfReentrant();
         string phase = "selection";
         if(preview)
             return DecideCore(policy, options, in context, preview, out lease, out decision, expectedSnapshot, excluded,
-                pendingAdmission, ref phase);
+                provisionalLeaseTicket, ref phase);
 
         var activity = LoadBalancingInstrumentation.StartSelection();
         try {
             bool selected = DecideCore(policy, options, in context, preview, out lease, out decision, expectedSnapshot, excluded,
-                pendingAdmission, ref phase);
+                provisionalLeaseTicket, ref phase);
             if(selected)
                 LoadBalancingInstrumentation.LeaseReserved();
             bool internalInvariantFailure = decision.Reason == LoadBalancingDecisionReason.InvalidPolicySelection &&
@@ -220,10 +220,10 @@ public sealed partial class EndpointPool<T> : IEndpointPool<T> {
         [NotNullWhen(true)] out ILoadBalancerLease<T>? lease,
         out LoadBalancingDecision decision,
         IReadOnlyList<IEndpointState<T>>? expectedSnapshot, IReadOnlySet<EndpointId>? excluded,
-        PendingCapacityAdmission<T>? pendingAdmission, ref string phase) {
+        ProvisionalEndpointLeaseTicket<T>? provisionalLeaseTicket, ref string phase) {
         lease = null;
         decision = default;
-        if(_options.RequireExternalCapacity && pendingAdmission is null) {
+        if(_options.RequireExternalCapacity && provisionalLeaseTicket is null) {
             decision = decision with { Reason = LoadBalancingDecisionReason.ExternalCapacityRequired };
             return false;
         }
@@ -360,7 +360,7 @@ public sealed partial class EndpointPool<T> : IEndpointPool<T> {
                 var reservation = new LoadBalancerLease<T>(selected, options.TimeProvider, observation, _logger);
                 selected.Accounting.Reserve();
                 LoadBalancingInstrumentation.IncrementActive();
-                pendingAdmission?.Capture(selected, observation, readinessRevision);
+                provisionalLeaseTicket?.Capture(selected, observation, readinessRevision);
                 lease = reservation;
                 decision = decision with { Reason = LoadBalancingDecisionReason.Selected, SelectedEndpointId = selected.Id };
                 return true;
@@ -370,7 +370,7 @@ public sealed partial class EndpointPool<T> : IEndpointPool<T> {
         }
     }
 
-    internal bool IsPendingAdmissionCurrent(PendingCapacityAdmission<T> ticket) {
+    internal bool IsProvisionalLeaseCurrent(ProvisionalEndpointLeaseTicket<T> ticket) {
         ThrowIfReentrant();
         using(_gate.EnterScope()) {
             return ticket.Runtime is { } runtime && _entriesById.TryGetValue(runtime.Id, out var current) &&
