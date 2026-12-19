@@ -5,7 +5,11 @@ using System.Diagnostics.Contracts;
 using System.Runtime.CompilerServices;
 using Wiaoj.Results.AspNetCore.Internal;
 
-namespace Wiaoj.Results.AspNetCore;
+using Wiaoj.Results.AspNetCore;
+
+#pragma warning disable IDE0130 // Namespace does not match folder structure
+namespace Wiaoj.Results;
+#pragma warning restore IDE0130
 
 /// <summary>
 /// Extension methods for converting <see cref="Result{TValue}"/> into standard ASP.NET Core <see cref="Microsoft.AspNetCore.Http.IResult"/> responses.
