@@ -21,9 +21,9 @@ services.AddLoadBalancing(builder => {
         TimeSpan.FromHours(1), TimeSpan.FromSeconds(1));
     builder.AddEndpointRateLimiting<string>(1, TimeSpan.FromHours(1));
 });
-services.AddLoadBalancing(builder =>
-    builder.AddKeyedPool<Uri>(poolKey, [new(id, new Uri("http://127.0.0.1/owned/"))],
-        _ => new RoundRobinPolicy<Uri>()));
+services.AddLoadBalancing().AddKeyedPool<Uri>(poolKey)
+    .AddEndpoint(id, new Uri("http://127.0.0.1/owned/"), _ => { })
+    .UseRoundRobin();
 services.AddHttpClient(clientName)
     .ConfigurePrimaryHttpMessageHandler(() => new InProcessTransport())
     .AddLoadBalancedHandler(poolKey);

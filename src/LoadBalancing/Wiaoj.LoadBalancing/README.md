@@ -31,6 +31,19 @@ the operation, including on cancellation when the underlying work has not yet
 settled. Configure readiness, warm-up, and passive health explicitly. Core
 does not start timers, contact backends, or retry operations itself.
 
+For explicit DI registration, the fluent root returns an `ILoadBalancingBuilder`;
+the callback root returns the original `IServiceCollection`.
+
+```csharp
+services.AddLoadBalancing()
+    .AddKeyedPool<string>("catalog")
+    .AddEndpoint("first", "worker-a", _ => { })
+    .UseRoundRobin();
+```
+
+Calling either root without configuring a pool does not register a default
+selector. Pool and endpoint registration retain the existing key and lifetime rules.
+
 An optional `EndpointPoolOptions.MaxInFlight` caps simultaneous leases across
 all selectors on one pool. `DefaultEndpointMaxInFlight` supplies a local
 endpoint default; an explicit `EndpointDefinition<T>.MaxInFlight` takes
