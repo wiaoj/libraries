@@ -11,7 +11,7 @@ On Linux with the repository's .NET SDK and a local Docker daemon at `/var/run/d
 ```sh
 project=tests/RateLimiting/Wiaoj.RateLimiting.Tests.RedisComposition/Wiaoj.RateLimiting.Tests.RedisComposition.csproj
 dotnet build "$project" -c Release -p:GeneratePackageOnBuild=false
-dotnet test --project "$project" -c Release --no-build --no-restore --filter-class Wiaoj.RateLimiting.Tests.RedisComposition.QuotaCompositionTests --minimum-expected-tests 7 --output Detailed
+dotnet test --project "$project" -c Release --no-build --no-restore --filter-class Wiaoj.RateLimiting.Tests.RedisComposition.QuotaCompositionTests --minimum-expected-tests 8 --output Detailed
 ```
 
 This is an opt-in Docker suite, not part of the normal combined filter. Do not aim it at an existing
@@ -104,6 +104,8 @@ bucket (there is no such implementation in this baseline). Both algorithm
 clocks are explicitly controlled; the Redis expiry clock is not advanced.
 This verifies idle refill, not Redis key expiration, clock skew, or a lost
 response during the burst workload.
+
+See [the fixture-only refill/spend proof and provider design](REDIS-BUCKET-PROVIDER-PROOF.md).
 
 Redis is stopped deliberately to verify an explicit unavailable decision for
 all three named algorithms. The same container is restarted and the original

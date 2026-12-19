@@ -337,6 +337,17 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
         Assert.Equal(3, (await remoteCounter.GetValueAsync(ct)).Value);
     }
 
+    [Fact]
+    public async Task RedisBucketProviderProofVerifiesAtomicRefillAndSpend() {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromMinutes(1));
+        CancellationToken ct = deadline.Token;
+        await using var redis = CreateRedis();
+        await redis.StartAsync(ct);
+        await using var first = await ConnectionMultiplexer.ConnectAsync(redis.GetConnectionString()).WaitAsync(ct);
+        await using var second = await ConnectionMultiplexer.ConnectAsync(redis.GetConnectionString()).WaitAsync(ct);
+        await RedisBucketProviderProof.VerifyAsync(first.GetDatabase(), second.GetDatabase(), NewFixtureKey(), ct);
+    }
     private static RedisContainer CreateRedis() => new RedisBuilder("redis:7.4-alpine")
             .WithDockerEndpoint(new Uri("unix:///var/run/docker.sock"))
             .WithCreateParameterModifier(settings => {
