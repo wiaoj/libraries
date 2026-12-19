@@ -1,7 +1,6 @@
 # Existing extension-namespace violations. path	receiver	declared	expected
 BloomFilter/Wiaoj.BloomFilter/Diagnostics/BloomFilterLoggerExtensions.cs	ILogger	Wiaoj.BloomFilter.Diagnostics	Microsoft.Extensions.Logging
 DistributedCounter/Wiaoj.DistributedCounter/Internal/Logging/LogExtensions.cs	ILogger	Wiaoj.DistributedCounter.Internal.Logging	Microsoft.Extensions.Logging
-Endpoints/Wiaoj.Endpoints/EndpointRouteBuilderExtensions.cs	IEndpointRouteBuilder	Microsoft.AspNetCore.Routing	Microsoft.Extensions.DependencyInjection
 Extensions/Ddd/Wiaoj.Ddd.EntityFrameworkCore/Internal/Loggers/DomainEventDispatcherLogs.cs	ILogger	Wiaoj.Ddd.EntityFrameworkCore.Internal.Loggers	Microsoft.Extensions.Logging
 Extensions/Ddd/Wiaoj.Ddd.EntityFrameworkCore/Internal/Loggers/OutboxProcessorLogs.cs	ILogger	Wiaoj.Ddd.EntityFrameworkCore.Internal.Loggers	Microsoft.Extensions.Logging
 Extensions/Primitives/Wiaoj.Primitives/Cryptography/Asymmetric/Ecdsa/EcdsaPemExtensions.cs	PemString	Wiaoj.Primitives.Cryptography.Asymmetric	Wiaoj.Primitives.Cryptography
@@ -11,11 +10,10 @@ Extensions/Results/Wiaoj.Results.AspNetCore/ResultHttpExtensions.cs	Result	Wiaoj
 Polling/Wiaoj.Polling/Internal/PollingLog.cs	ILogger	Wiaoj.Polling.Internal	Microsoft.Extensions.Logging
 Resilience/Wiaoj.Resilience/Diagnostics/ResilienceLogsExtensions.cs	ILogger	Wiaoj.Resilience.Diagnostics	Microsoft.Extensions.Logging
 Webhooks/Wiaoj.Webhooks.AspNetCore/Diagnostics/WebhookReceiverLoggerExtensions.cs	ILogger	Wiaoj.Webhooks.AspNetCore.Diagnostics	Microsoft.Extensions.Logging
-Webhooks/Wiaoj.Webhooks.AspNetCore/Routing/WebhookEndpointRouteBuilderExtensions.cs	IEndpointRouteBuilder	Microsoft.AspNetCore.Builder	Microsoft.Extensions.DependencyInjection
+Webhooks/Wiaoj.Webhooks.AspNetCore/Routing/WebhookEndpointRouteBuilderExtensions.cs	IEndpointRouteBuilder	Microsoft.AspNetCore.Builder	Microsoft.AspNetCore.Routing
 Webhooks/Wiaoj.Webhooks.BloomFilter/Diagnostics/BloomFilterWebhookLoggerExtensions.cs	ILogger	Wiaoj.Webhooks.BloomFilter.Diagnostics	Microsoft.Extensions.Logging
 Webhooks/Wiaoj.Webhooks.RateLimiting/Diagnostics/WebhookRateLimitingLoggerExtensions.cs	ILogger	Wiaoj.Webhooks.RateLimiting.Diagnostics	Microsoft.Extensions.Logging
 Webhooks/Wiaoj.Webhooks.Resilience/Diagnostics/WebhookResilienceLoggerExtensions.cs	ILogger	Wiaoj.Webhooks.Resilience.Diagnostics	Microsoft.Extensions.Logging
 Webhooks/Wiaoj.Webhooks.Transports.InMemory/Diagnostics/InMemoryTransportLoggerExtensions.cs	ILogger	Wiaoj.Webhooks.Transports.InMemory.Diagnostics	Microsoft.Extensions.Logging
 Webhooks/Wiaoj.Webhooks/Diagnostics/WebhookLoggerExtensions.cs	ILogger	Wiaoj.Webhooks.Diagnostics	Microsoft.Extensions.Logging
-WellKnown/Wiaoj.WellKnown.AspNetCore/WellKnownEndpointExtensions.cs	IEndpointRouteBuilder	Microsoft.AspNetCore.Routing	Microsoft.Extensions.DependencyInjection
 WellKnown/Wiaoj.WellKnown.Discovery/OAuthDiscoveryServiceExtensions.cs	IWellKnownBuilder	Microsoft.Extensions.DependencyInjection	Wiaoj.WellKnown
