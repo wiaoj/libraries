@@ -1,7 +1,11 @@
 using Wiaoj.Preconditions;
 using Wiaoj.RateLimiting;
 
-namespace Wiaoj.LoadBalancing.RateLimiting;
+using Wiaoj.LoadBalancing.RateLimiting;
+
+#pragma warning disable IDE0130 // Namespace does not match folder structure
+namespace Wiaoj.LoadBalancing;
+#pragma warning restore IDE0130
 
 /// <summary>Opt-in logical quota applied once before endpoint selection.</summary>
 public static class LogicalRateLimitExecutionExtensions {
