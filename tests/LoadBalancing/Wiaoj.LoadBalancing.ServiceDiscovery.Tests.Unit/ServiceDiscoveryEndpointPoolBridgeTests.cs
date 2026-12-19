@@ -133,6 +133,34 @@ public sealed class ServiceDiscoveryEndpointPoolBridgeTests {
         Assert.Single(pool.Updates);
     }
 
+    [Fact]
+    public void UnavailableClearsMembershipAndTheSameIncarnationRecovers() {
+        var (bridge, pool, _) = Create();
+        bridge.Apply(1, Complete("r1", new ServiceEndpoint("worker", 80)));
+
+        ServiceDiscoveryBridgeResult unavailable = bridge.MarkUnavailable(1);
+        ServiceDiscoveryBridgeResult recovered = bridge.Apply(1, Complete("r2", new ServiceEndpoint("worker", 80)));
+
+        Assert.Equal(ServiceDiscoveryBridgeOutcome.Unavailable, unavailable.Outcome);
+        Assert.Equal(ServiceDiscoveryBridgeOutcome.Applied, recovered.Outcome);
+        Assert.Equal(3, pool.Updates.Count);
+        Assert.Empty(pool.Updates[1]);
+    }
+
+    [Fact]
+    public void WithdrawalIsFinalForItsIncarnation() {
+        var (bridge, pool, _) = Create();
+        bridge.Apply(1, Complete("r1", new ServiceEndpoint("worker", 80)));
+        bridge.Apply(1, EndpointSnapshot.Withdrawn(Now));
+
+        ServiceDiscoveryBridgeResult replay = bridge.Apply(1, Complete("r2", new ServiceEndpoint("worker", 80)));
+        ServiceDiscoveryBridgeResult reconnect = bridge.Apply(2, Complete("r3", new ServiceEndpoint("worker", 80)));
+
+        Assert.Equal(ServiceDiscoveryBridgeOutcome.Withdrawn, replay.Outcome);
+        Assert.Equal(ServiceDiscoveryBridgeOutcome.Applied, reconnect.Outcome);
+        Assert.Equal(3, pool.Updates.Count);
+    }
+
     private sealed class FakeSource(params EndpointSnapshot[] snapshots) : IServiceEndpointSource {
         public async IAsyncEnumerable<EndpointSnapshot> WatchAsync(
             [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default) {

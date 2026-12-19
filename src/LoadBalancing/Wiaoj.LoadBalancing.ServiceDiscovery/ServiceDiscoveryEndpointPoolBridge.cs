@@ -13,6 +13,8 @@ public enum ServiceDiscoveryBridgeOutcome {
     StaleIncarnation,
     /// <summary>The observation is no longer fresh and was not applied.</summary>
     Expired,
+    /// <summary>The source is temporarily unavailable; membership was cleared but the incarnation can recover.</summary>
+    Unavailable,
     /// <summary>The source withdrew authority and the pool was cleared.</summary>
     Withdrawn
 }
@@ -22,7 +24,8 @@ public enum ServiceDiscoveryBridgeOutcome {
 /// <param name="AppliedEndpoints">Members submitted to the pool; zero unless <see cref="Outcome"/> is Applied.</param>
 public readonly record struct ServiceDiscoveryBridgeResult(ServiceDiscoveryBridgeOutcome Outcome, int AppliedEndpoints) {
     /// <summary>Whether the pool was changed by this attempt.</summary>
-    public bool Changed => Outcome is ServiceDiscoveryBridgeOutcome.Applied or ServiceDiscoveryBridgeOutcome.Withdrawn;
+    public bool Changed => Outcome is ServiceDiscoveryBridgeOutcome.Applied or ServiceDiscoveryBridgeOutcome.Withdrawn
+        or ServiceDiscoveryBridgeOutcome.Unavailable;
 }
 
 /// <summary>Applies complete discovery observations to one existing load-balancing pool.</summary>
@@ -76,6 +79,9 @@ public sealed class ServiceDiscoveryEndpointPoolBridge<TEndpoint> {
             this._withdrawn = false;
         }
 
+        if(this._withdrawn)
+            return new(ServiceDiscoveryBridgeOutcome.Withdrawn, 0);
+
         if(snapshot.IsWithdrawn) {
             if(this._withdrawn)
                 return new(ServiceDiscoveryBridgeOutcome.Withdrawn, 0);
@@ -101,6 +107,30 @@ public sealed class ServiceDiscoveryEndpointPoolBridge<TEndpoint> {
         this._revision = snapshot.Revision;
         this._withdrawn = false;
         return new(ServiceDiscoveryBridgeOutcome.Applied, definitions.Length);
+    }
+
+    /// <summary>
+    /// Records a temporary source loss: membership is cleared, but the same incarnation may recover
+    /// with a later complete observation. An authoritative withdrawal is stronger and is not downgraded.
+    /// </summary>
+    /// <param name="incarnation">The source incarnation that became unavailable.</param>
+    /// <param name="cancellationToken">Cancels before the pool is updated.</param>
+    /// <returns>What happened to the pool.</returns>
+    public ServiceDiscoveryBridgeResult MarkUnavailable(long incarnation, CancellationToken cancellationToken = default) {
+        cancellationToken.ThrowIfCancellationRequested();
+        if(incarnation < this._incarnation)
+            return new(ServiceDiscoveryBridgeOutcome.StaleIncarnation, 0);
+        if(incarnation > this._incarnation) {
+            this._incarnation = incarnation;
+            this._revision = null;
+            this._withdrawn = false;
+        }
+        if(this._withdrawn)
+            return new(ServiceDiscoveryBridgeOutcome.Withdrawn, 0);
+
+        this._pool.UpdateEndpoints([]);
+        this._revision = null;
+        return new(ServiceDiscoveryBridgeOutcome.Unavailable, 0);
     }
 
     /// <summary>Applies every observation from one subscription until it ends or is cancelled.</summary>

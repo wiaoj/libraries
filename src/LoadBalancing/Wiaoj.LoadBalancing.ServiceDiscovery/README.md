@@ -5,8 +5,9 @@ existing `Wiaoj.LoadBalancing` endpoint pool.
 
 - A complete observation replaces the pool's membership as a unit. An empty complete
   observation is authoritative and clears it.
-- A withdrawal clears the pool. A source that cannot vouch for membership never leaves
-  the previous members selectable.
+- A withdrawal clears the pool and ends authority for that incarnation: a later complete
+  observation is ignored until a new incarnation arrives. A temporary unavailability
+  (`MarkUnavailable`) also clears the pool, but the same incarnation may recover.
 - Deliveries are fenced by source incarnation: a late callback from a replaced
   subscription is rejected, and a reconnect cannot resurrect withdrawn members.
 - Revisions are opaque. A repeated revision within one incarnation is a no-op; revisions
