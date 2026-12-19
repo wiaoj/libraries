@@ -18,7 +18,7 @@ public sealed class ResiliencePipelineBoundaryTracingTests {
                 return ValueTask.FromResult(42);
             });
         Task<int> pending = pipeline.ExecuteWithinAsync("not-a-trace-dimension", async token => {
-            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            await Task.Delay(System.Threading.Timeout.InfiniteTimeSpan, token);
             return 0;
         }, TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(1), fallback, time,
             TestContext.Current.CancellationToken).AsTask();
@@ -50,7 +50,7 @@ public sealed class ResiliencePipelineBoundaryTracingTests {
                 TimeSpan.FromSeconds(2), time, ct).AsTask()));
 
         Task<int> pending = pipeline.ExecuteWithinAsync("private-key", async token => {
-            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            await Task.Delay(System.Threading.Timeout.InfiniteTimeSpan, token);
             return 0;
         }, TimeSpan.FromSeconds(2), time, ct).AsTask();
         time.Advance(TimeSpan.FromSeconds(2));
