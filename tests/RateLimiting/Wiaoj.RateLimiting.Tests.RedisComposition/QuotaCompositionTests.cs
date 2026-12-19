@@ -286,6 +286,57 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
         }
     }
 
+    [Fact]
+    public async Task AtomicFixedWindowRejectsRedisAndMixedRoutesWithoutChangingLiveValuesOrDeadlines() {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromMinutes(2));
+        CancellationToken ct = deadline.Token;
+        await using var redis = CreateRedis();
+        await redis.StartAsync(ct);
+        ConfigurationOptions settings = new() { ConnectRetry = 0, BacklogPolicy = BacklogPolicy.FailFast };
+        settings.EndPoints.Add(new IPEndPoint(IPAddress.Loopback, redis.GetMappedPublicPort(6379)));
+        await using var connection = await ConnectionMultiplexer.ConnectAsync(settings).WaitAsync(ct);
+
+        ServiceCollection redisServices = new();
+        redisServices.AddDistributedCounter(counters => counters.UseRedis(connection));
+        using var redisProvider = redisServices.BuildServiceProvider();
+        var redisStore = redisProvider.GetRequiredService<ICounterStorage>();
+
+        const string local = "atomic-local";
+        const string remote = "atomic-redis";
+        TimeSpan ttl = TimeSpan.FromMinutes(2);
+        ServiceCollection services = new();
+        services.AddDistributedCounter(counters => counters.UseInMemory());
+        services.AddWiaojRateLimiting(rate => {
+            rate.AddPolicy(local, p => p.UseFixedWindow(5, ttl));
+            rate.AddPolicy(remote, p => p.UseFixedWindow(5, ttl));
+        });
+        services.Configure<DistributedCounterOptions>(options => options.Registrations[remote].StorageFactory = _ => redisStore);
+        using var provider = services.BuildServiceProvider();
+        var limiter = provider.GetRequiredService<IRateLimiter>();
+        var factory = provider.GetRequiredService<IDistributedCounterFactory>();
+        var localCounter = factory.Create(local, "a");
+        var remoteCounter = factory.Create(remote, "b");
+        var untouched = factory.Create(remote, "c");
+        var db = connection.GetDatabase();
+        await remoteCounter.SetAsync(2, CounterExpiry.From(ttl), ct);
+        DateTime? originalDeadline = await db.KeyExpireTimeAsync(remoteCounter.Key.Value).WaitAsync(ct);
+        Assert.NotNull(originalDeadline);
+
+        await Assert.ThrowsAsync<NotSupportedException>(() => limiter.TryAcquireAtomicFixedWindowTiersAsync(
+            [new(local, "a"), new(remote, "b")], 1, ct).AsTask());
+        await Assert.ThrowsAsync<NotSupportedException>(() => limiter.TryAcquireAtomicFixedWindowTiersAsync(
+            [new(remote, "b"), new(remote, "c")], 1, ct).AsTask());
+
+        Assert.Equal(0, (await localCounter.GetValueAsync(ct)).Value);
+        Assert.Null(await provider.GetRequiredService<ICounterStorage>().GetTtlAsync(localCounter.Key, ct));
+        Assert.Equal(2, (await remoteCounter.GetValueAsync(ct)).Value);
+        Assert.Equal(originalDeadline, await db.KeyExpireTimeAsync(remoteCounter.Key.Value).WaitAsync(ct));
+        Assert.False(await db.KeyExistsAsync(untouched.Key.Value).WaitAsync(ct));
+        Assert.True((await limiter.TryAcquireAsync(remote, "b", 1, ct)).IsAllowed);
+        Assert.Equal(3, (await remoteCounter.GetValueAsync(ct)).Value);
+    }
+
     private static RedisContainer CreateRedis() => new RedisBuilder("redis:7.4-alpine")
             .WithDockerEndpoint(new Uri("unix:///var/run/docker.sock"))
             .WithCreateParameterModifier(settings => {
