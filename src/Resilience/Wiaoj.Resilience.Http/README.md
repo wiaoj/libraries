@@ -190,3 +190,16 @@ inside a primary transport, or multiple independent clients called by the
 application. It assumes the standard factory builds and owns its handler list. Pick one owner across such
 compositions yourself and share an overall deadline. This guard does not
 coordinate hedges or establish a shared cross-layer admission budget.
+
+### Observe suppressed HTTP retries
+
+The existing `Wiaoj.Resilience.Http` activity source emits
+`http.retry.suppressed` if a configured budget prevents a candidate retry.
+Its only event dimension, `resilience.suppression_reason`, has two fixed
+values: `budget_not_admitted` for a false budget result (which may already
+include a provider uncertainty) and `budget_admission_error` when a custom
+budget throws and the caller has not cancelled. A suppressed retry is not an
+`http.retry.attempt`; the original failure or response is preserved. The
+suppression event is emitted only for activities requesting data, and does not
+include the URI, key, headers, payload, or budget error message. This event does
+not change the data included by pre-existing trace events.
