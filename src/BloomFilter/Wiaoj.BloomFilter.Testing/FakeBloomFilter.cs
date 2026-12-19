@@ -128,8 +128,7 @@ public class FakeBloomFilter : IPersistentBloomFilter {
     private static string ConvertToKey(ReadOnlySpan<byte> bytes) {
         try {
             return StrictUtf8.GetString(bytes);
-        }
-        catch {
+        } catch {
             return Convert.ToHexStringLower(bytes);
         }
     }

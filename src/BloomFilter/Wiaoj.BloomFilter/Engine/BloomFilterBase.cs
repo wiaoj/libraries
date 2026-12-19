@@ -86,8 +86,7 @@ internal abstract class BloomFilterBase : IPersistentBloomFilter, IDisposable {
         if(this.DisposeState.TryBeginDispose()) {
             try {
                 DisposeCore();
-            }
-            finally {
+            } finally {
                 this.DisposeState.SetDisposed();
             }
 

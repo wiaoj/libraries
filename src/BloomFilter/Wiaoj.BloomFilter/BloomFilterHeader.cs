@@ -2,7 +2,9 @@ using System.Buffers.Binary;
 using Wiaoj.Primitives;
 using Wiaoj.Primitives.Hashing;
 
+#pragma warning disable IDE0130 // Namespace does not match folder structure
 namespace Wiaoj.BloomFilter;
+#pragma warning restore IDE0130 // Namespace does not match folder structure
 
 /// <summary>
 /// Manages the binary header protocol for Bloom Filter storage files.

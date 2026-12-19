@@ -24,12 +24,10 @@ internal sealed class BloomFilterWarmUpService(
                 IPersistentBloomFilter filter = serviceProvider.GetRequiredKeyedService<IPersistentBloomFilter>(key);
                 if(filter is LazyBloomFilterProxy proxy) {
                     await proxy.EnsureInitializedAsync(stoppingToken);
-                }
-                else {
+                } else {
                     await filter.ReloadAsync(stoppingToken);
                 }
-            }
-            catch(Exception ex) {
+            } catch(Exception ex) {
                 logger.LogWarmUpFilterFailed(ex, key);
             }
         });

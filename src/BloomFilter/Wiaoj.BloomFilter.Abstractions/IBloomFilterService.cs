@@ -63,7 +63,7 @@ public sealed record BloomFilterStats(
     long SetBitsCount,
     double FillRatio,
     bool IsHealthy
-); 
+);
 
 /// <summary>
 /// Represents detailed architectural and runtime metrics for a Bloom Filter.

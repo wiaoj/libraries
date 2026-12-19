@@ -4,7 +4,7 @@ using NSubstitute;
 using StackExchange.Redis;
 using Wiaoj.BloomFilter.Engine;
 using Wiaoj.BloomFilter.StackExchangeRedis.Engine;
-using Wiaoj.BloomFilter.StackExchangeRedis.Options;
+using Wiaoj.BloomFilter.StackExchangeRedis;
 using Wiaoj.BloomFilter.StackExchangeRedis.Storage;
 
 namespace Wiaoj.BloomFilter.StackExchangeRedis.Tests.Unit.DependencyInjection;
@@ -142,14 +142,14 @@ public class RedisBloomFilterRegistrationTests {
     }
 
     [Fact]
-    public void UseRedis_WithMultiplexer_Should_RegisterMultiplexer() {
+    public void UseRedisConnection_WithMultiplexer_Should_RegisterMultiplexer() {
         // Arrange
         ServiceCollection services = new();
         services.AddLogging();
 
         // Act
         services.AddBloomFilter(bf => {
-            bf.UseRedis(this._multiplexer);
+            bf.UseRedisConnection(this._multiplexer);
         });
 
         ServiceProvider sp = services.BuildServiceProvider();
@@ -383,14 +383,14 @@ public class RedisBloomFilterRegistrationTests {
     }
 
     [Fact]
-    public void UseRedis_WithConnectionString_Should_RegisterMultiplexerDescriptor() {
+    public void UseRedisConnection_WithConnectionString_Should_RegisterMultiplexerDescriptor() {
         // Arrange
         ServiceCollection services = new();
         services.AddLogging();
 
         // Act
         services.AddBloomFilter(bf => {
-            bf.UseRedis("localhost:6379");
+            bf.UseRedisConnection("localhost:6379");
         });
 
         // Assert - Service descriptor for IConnectionMultiplexer is registered as Singleton
@@ -400,7 +400,7 @@ public class RedisBloomFilterRegistrationTests {
     }
 
     [Fact]
-    public void UseRedis_WithConfigurationOptions_Should_RegisterMultiplexerDescriptor() {
+    public void UseRedisConnection_WithConfigurationOptions_Should_RegisterMultiplexerDescriptor() {
         // Arrange
         ServiceCollection services = new();
         services.AddLogging();
@@ -408,7 +408,7 @@ public class RedisBloomFilterRegistrationTests {
 
         // Act
         services.AddBloomFilter(bf => {
-            bf.UseRedis(redisOptions);
+            bf.UseRedisConnection(redisOptions);
         });
 
         // Assert
@@ -436,13 +436,13 @@ public class RedisBloomFilterRegistrationTests {
     }
 
     [Fact]
-    public void UseRedis_Should_ThrowOnNullOrInvalidArguments() {
+    public void UseRedisConnection_Should_ThrowOnNullOrInvalidArguments() {
         ServiceCollection services = new();
         services.AddBloomFilter(bf => {
-            Assert.ThrowsAny<ArgumentNullException>(() => bf.UseRedis((string)null!));
-            Assert.ThrowsAny<ArgumentException>(() => bf.UseRedis("   "));
-            Assert.ThrowsAny<ArgumentNullException>(() => bf.UseRedis((ConfigurationOptions)null!));
-            Assert.ThrowsAny<ArgumentNullException>(() => bf.UseRedis((IConnectionMultiplexer)null!));
+            Assert.ThrowsAny<ArgumentNullException>(() => bf.UseRedisConnection((string)null!));
+            Assert.ThrowsAny<ArgumentException>(() => bf.UseRedisConnection("   "));
+            Assert.ThrowsAny<ArgumentNullException>(() => bf.UseRedisConnection((ConfigurationOptions)null!));
+            Assert.ThrowsAny<ArgumentNullException>(() => bf.UseRedisConnection((IConnectionMultiplexer)null!));
             Assert.ThrowsAny<ArgumentNullException>(() => bf.UseRedisStorage((string)null!));
             Assert.ThrowsAny<ArgumentException>(() => bf.UseRedisStorage("   "));
             Assert.ThrowsAny<ArgumentNullException>(() => bf.UseRedisStorage((IConnectionMultiplexer)null!));

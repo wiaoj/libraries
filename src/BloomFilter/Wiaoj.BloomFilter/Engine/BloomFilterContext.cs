@@ -1,5 +1,5 @@
 using Microsoft.Extensions.Logging;
-using Microsoft.IO; 
+using Microsoft.IO;
 
 namespace Wiaoj.BloomFilter.Engine;
 

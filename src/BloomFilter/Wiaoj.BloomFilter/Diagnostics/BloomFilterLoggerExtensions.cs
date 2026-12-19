@@ -1,8 +1,6 @@
-using Wiaoj.BloomFilter;
+using Microsoft.Extensions.Logging;
 
-#pragma warning disable IDE0130 // Namespace does not match folder structure
-namespace Microsoft.Extensions.Logging;
-#pragma warning restore IDE0130
+namespace Wiaoj.BloomFilter.Diagnostics;
 
 /// <summary>
 /// High-performance, zero-allocation structured logging for Bloom Filter operations.
@@ -242,6 +240,19 @@ internal static partial class BloomFilterLoggerExtensions {
         Level = LogLevel.Critical,
         Message = "Configuration missing for BloomFilter '{FilterName}'. Filter instance cannot be created.")]
     public static partial void LogMissingConfiguration(this ILogger logger, Exception ex, FilterName filterName);
+
+    #endregion
+
+    #region 6000 - 6999: Seeding Lifecycle
+
+    [LoggerMessage(EventId = 6001, Level = LogLevel.Information, Message = "Auto-seeding filter: {Name}.")]
+    public static partial void LogAutoSeeding(this ILogger logger, FilterName name);
+
+    [LoggerMessage(EventId = 6002, Level = LogLevel.Error, Message = "Seeding failed for {Name}.")]
+    public static partial void LogSeedingFailed(this ILogger logger, Exception ex, FilterName name);
+
+    [LoggerMessage(EventId = 6003, Level = LogLevel.Error, Message = "Post-seeding save failed for {Name}.")]
+    public static partial void LogPostSeedingSaveFailed(this ILogger logger, Exception ex, FilterName name);
 
     #endregion
 }

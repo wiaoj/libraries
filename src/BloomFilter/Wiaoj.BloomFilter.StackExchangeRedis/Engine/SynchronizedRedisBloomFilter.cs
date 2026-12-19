@@ -1,3 +1,4 @@
+using Wiaoj.BloomFilter.StackExchangeRedis.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -6,7 +7,6 @@ using System.Buffers;
 using System.Text;
 using Wiaoj.BloomFilter.Engine;
 using Wiaoj.BloomFilter.StackExchangeRedis.Messaging;
-using Wiaoj.BloomFilter.StackExchangeRedis.Options;
 using Wiaoj.Preconditions;
 
 namespace Wiaoj.BloomFilter.StackExchangeRedis.Engine;
@@ -15,7 +15,7 @@ namespace Wiaoj.BloomFilter.StackExchangeRedis.Engine;
 /// Hybrid Bloom Filter combining local L1 SIMD memory queries (10–50ns reads)
 /// with real-time Redis Pub/Sub delta replication (32-byte wire messages) to synchronize peer nodes.
 /// </summary>
-public class SynchronizedRedisBloomFilter : IBloomFilter, IAsyncBloomFilter, IPersistentBloomFilter, IDisposable {
+internal class SynchronizedRedisBloomFilter : IBloomFilter, IAsyncBloomFilter, IPersistentBloomFilter, IDisposable {
     private readonly IConnectionMultiplexer _redis;
     private readonly InMemoryBloomFilter _innerFilter;
     private readonly SynchronizedBloomFilterOptions _options;
@@ -82,20 +82,19 @@ public class SynchronizedRedisBloomFilter : IBloomFilter, IAsyncBloomFilter, IPe
     private RedisChannel Channel => RedisChannel.Literal($"{this._options.SyncChannelPrefix}{this.Name.Value}");
 
     private void OnMessageReceived(RedisChannel channel, RedisValue value) {
-        if (this._disposed || value.IsNullOrEmpty) {
+        if(this._disposed || value.IsNullOrEmpty) {
             return;
         }
 
         try {
             ReadOnlyMemory<byte> memory = value;
-            if (BloomFilterSyncMessage.TryParse(memory.Span, out BloomFilterSyncMessage syncMsg)) {
-                if (syncMsg.OriginNodeId != this.NodeId) {
+            if(BloomFilterSyncMessage.TryParse(memory.Span, out BloomFilterSyncMessage syncMsg)) {
+                if(syncMsg.OriginNodeId != this.NodeId) {
                     this._innerFilter.AddWithHashes(syncMsg.Hash1, syncMsg.Hash2);
                 }
             }
-        }
-        catch (Exception ex) {
-            this._logger.LogWarning(ex, "Failed to process incoming Bloom Filter sync message on channel '{Channel}'.", channel);
+        } catch(Exception ex) {
+            this._logger.LogSyncMessageFailed(ex, channel);
         }
     }
 
@@ -106,14 +105,13 @@ public class SynchronizedRedisBloomFilter : IBloomFilter, IAsyncBloomFilter, IPe
         BloomHasher.ComputeBaseHashes(item, this.Configuration.HashSeed, out ulong h1, out ulong h2);
         bool added = this._innerFilter.AddWithHashes(h1, h2);
 
-        if (added) {
+        if(added) {
             try {
                 BloomFilterSyncMessage message = new(this.NodeId, h1, h2);
                 byte[] payload = message.ToByteArray();
                 this._subscriber.PublishAsync(this.Channel, payload, CommandFlags.FireAndForget);
-            }
-            catch (Exception ex) {
-                this._logger.LogWarning(ex, "Failed to publish sync delta for Bloom Filter '{FilterName}' to channel '{Channel}'.", this.Name.Value, this.Channel);
+            } catch(Exception ex) {
+                this._logger.LogSyncPublishFailed(ex, this.Name.Value, this.Channel);
             }
         }
 
@@ -142,12 +140,12 @@ public class SynchronizedRedisBloomFilter : IBloomFilter, IAsyncBloomFilter, IPe
     public bool Add(ReadOnlySpan<char> item) {
         ThrowIfDisposed();
 
-        if (item.IsEmpty) {
+        if(item.IsEmpty) {
             return Add(ReadOnlySpan<byte>.Empty);
         }
 
         int maxBytes = Encoding.UTF8.GetMaxByteCount(item.Length);
-        if (maxBytes <= 256) {
+        if(maxBytes <= 256) {
             Span<byte> stackBuffer = stackalloc byte[maxBytes];
             int bytesWritten = Encoding.UTF8.GetBytes(item, stackBuffer);
             return Add(stackBuffer[..bytesWritten]);
@@ -157,8 +155,7 @@ public class SynchronizedRedisBloomFilter : IBloomFilter, IAsyncBloomFilter, IPe
         try {
             int bytesWritten = Encoding.UTF8.GetBytes(item, array);
             return Add(array.AsSpan(0, bytesWritten));
-        }
-        finally {
+        } finally {
             ArrayPool<byte>.Shared.Return(array);
         }
     }
@@ -200,7 +197,7 @@ public class SynchronizedRedisBloomFilter : IBloomFilter, IAsyncBloomFilter, IPe
     /// <inheritdoc/>
     public ValueTask SaveAsync(CancellationToken cancellationToken = default) {
         ThrowIfDisposed();
-        if (!this._options.EnableSnapshotPersistence) {
+        if(!this._options.EnableSnapshotPersistence) {
             return ValueTask.CompletedTask;
         }
 
@@ -210,7 +207,7 @@ public class SynchronizedRedisBloomFilter : IBloomFilter, IAsyncBloomFilter, IPe
     /// <inheritdoc/>
     public ValueTask ReloadAsync(CancellationToken cancellationToken = default) {
         ThrowIfDisposed();
-        if (!this._options.EnableSnapshotPersistence) {
+        if(!this._options.EnableSnapshotPersistence) {
             return ValueTask.CompletedTask;
         }
 
@@ -223,15 +220,14 @@ public class SynchronizedRedisBloomFilter : IBloomFilter, IAsyncBloomFilter, IPe
 
     /// <inheritdoc/>
     public void Dispose() {
-        if (this._disposed) {
+        if(this._disposed) {
             return;
         }
 
         this._disposed = true;
         try {
             this._subscriber.Unsubscribe(this.Channel, this._messageHandler);
-        }
-        catch {
+        } catch {
             // Best-effort cleanup on shutdown
         }
 

@@ -2,7 +2,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.IO;
 using Wiaoj.BloomFilter.Engine;
 using Wiaoj.BloomFilter.Hosting;
-using Wiaoj.BloomFilter.Seeder;
+using Wiaoj.BloomFilter.Seeding;
 using Wiaoj.BloomFilter.Testing;
 
 namespace Wiaoj.BloomFilter.Tests.Unit.Hosting;

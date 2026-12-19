@@ -1,8 +1,9 @@
-using System.Collections.Concurrent;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using System.Collections.Concurrent;
+using Wiaoj.BloomFilter.Diagnostics;
 using Wiaoj.BloomFilter.Engine;
-using Wiaoj.BloomFilter.Seeder;
+using Wiaoj.BloomFilter.Seeding;
 
 namespace Wiaoj.BloomFilter.Hosting;
 
@@ -14,7 +15,9 @@ internal sealed class BloomFilterSeedingService(
 
     private static readonly ConcurrentDictionary<FilterName, bool> s_seededFilters = new();
 
-    internal static void ResetSeededState() => s_seededFilters.Clear();
+    internal static void ResetSeededState() {
+        s_seededFilters.Clear();
+    }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken) {
         foreach(IPersistentBloomFilter filter in registry.GetAll()) {
@@ -36,12 +39,11 @@ internal sealed class BloomFilterSeedingService(
                 bool anySeeded = false;
                 foreach(IAutoBloomFilterSeeder? seeder in filterSeeders) {
                     try {
-                        logger.LogInformation("Auto-seeding filter: {Name}", filter.Name);
+                        logger.LogAutoSeeding(filter.Name);
                         await seeder.SeedAsync(filter, stoppingToken).ConfigureAwait(false);
                         anySeeded = true;
-                    }
-                    catch(Exception ex) {
-                        logger.LogError(ex, "Seeding failed for {Name}", filter.Name);
+                    } catch(Exception ex) {
+                        logger.LogSeedingFailed(ex, filter.Name);
                     }
                 }
 
@@ -54,19 +56,16 @@ internal sealed class BloomFilterSeedingService(
                             emptyBits.WriteToStream(ms);
                             ms.Position = 0;
                             await storage.SaveAsync(filter.Name, filter.Configuration, ms, stoppingToken).ConfigureAwait(false);
-                        }
-                        else {
+                        } else {
                             await filter.SaveAsync(stoppingToken).ConfigureAwait(false);
                         }
-                    }
-                    catch(Exception ex) {
-                        logger.LogError(ex, "Post-seeding save failed for {Name}", filter.Name);
+                    } catch(Exception ex) {
+                        logger.LogPostSeedingSaveFailed(ex, filter.Name);
                     }
                 }
 
                 s_seededFilters.TryAdd(filter.Name, true);
-            }
-            else {
+            } else {
                 s_seededFilters.TryAdd(filter.Name, true);
             }
         }

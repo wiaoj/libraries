@@ -6,18 +6,14 @@ using Microsoft.Extensions.Options;
 using Microsoft.IO;
 using StackExchange.Redis;
 using Wiaoj.BloomFilter.Engine;
+using Wiaoj.BloomFilter.StackExchangeRedis;
 using Wiaoj.BloomFilter.StackExchangeRedis.Engine;
-using Wiaoj.BloomFilter.StackExchangeRedis.Options;
 using Wiaoj.BloomFilter.StackExchangeRedis.Storage;
 using Wiaoj.Preconditions;
 
-#pragma warning disable IDE0130
-using Wiaoj.BloomFilter.StackExchangeRedis;
-
 #pragma warning disable IDE0130 // Namespace does not match folder structure
 namespace Wiaoj.BloomFilter;
-#pragma warning restore IDE0130
-#pragma warning restore IDE0130
+#pragma warning restore IDE0130 // Namespace does not match folder structure
 
 /// <summary>
 /// Extension methods for configuring Redis-backed storage, distributed filters, and synchronized filters.
@@ -32,7 +28,7 @@ public static class RedisBloomFilterBuilderExtensions {
     /// <param name="builder">The Bloom Filter builder.</param>
     /// <param name="multiplexer">The connection multiplexer instance.</param>
     /// <returns>The builder instance for fluent chaining.</returns>
-    public static IBloomFilterBuilder UseRedis(
+    public static IBloomFilterBuilder UseRedisConnection(
         this IBloomFilterBuilder builder,
         IConnectionMultiplexer multiplexer) {
         Preca.ThrowIfNull(builder);
@@ -48,7 +44,7 @@ public static class RedisBloomFilterBuilderExtensions {
     /// <param name="builder">The Bloom Filter builder.</param>
     /// <param name="connectionString">The Redis connection string.</param>
     /// <returns>The builder instance for fluent chaining.</returns>
-    public static IBloomFilterBuilder UseRedis(
+    public static IBloomFilterBuilder UseRedisConnection(
         this IBloomFilterBuilder builder,
         string connectionString) {
         Preca.ThrowIfNull(builder);
@@ -64,7 +60,7 @@ public static class RedisBloomFilterBuilderExtensions {
     /// <param name="builder">The Bloom Filter builder.</param>
     /// <param name="options">The Redis configuration options.</param>
     /// <returns>The builder instance for fluent chaining.</returns>
-    public static IBloomFilterBuilder UseRedis(
+    public static IBloomFilterBuilder UseRedisConnection(
         this IBloomFilterBuilder builder,
         ConfigurationOptions options) {
         Preca.ThrowIfNull(builder);
@@ -132,7 +128,7 @@ public static class RedisBloomFilterBuilderExtensions {
         Preca.ThrowIfNullOrWhiteSpace(connectionString);
         Preca.ThrowIfNull(configure);
 
-        builder.UseRedis(connectionString);
+        builder.UseRedisConnection(connectionString);
         return builder.UseRedisStorage(configure);
     }
 
@@ -163,7 +159,7 @@ public static class RedisBloomFilterBuilderExtensions {
         Preca.ThrowIfNull(multiplexer);
         Preca.ThrowIfNull(configure);
 
-        builder.UseRedis(multiplexer);
+        builder.UseRedisConnection(multiplexer);
         return builder.UseRedisStorage(configure);
     }
 

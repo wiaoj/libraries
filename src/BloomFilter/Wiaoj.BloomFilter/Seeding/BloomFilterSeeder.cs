@@ -3,13 +3,13 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using System.Diagnostics;
 using Wiaoj.BloomFilter.Diagnostics;
-using Wiaoj.BloomFilter.Seeder;
+using Wiaoj.BloomFilter.Seeding;
 
 namespace Wiaoj.BloomFilter.Seeding;
 /// <summary>
 /// Default implementation of <see cref="IBloomFilterSeeder"/> for populating Bloom Filters from data sources.
 /// </summary>
-public class BloomFilterSeeder(IServiceProvider serviceProvider, ILogger<BloomFilterSeeder> logger) : IBloomFilterSeeder {
+internal sealed class BloomFilterSeeder(IServiceProvider serviceProvider, ILogger<BloomFilterSeeder> logger) : IBloomFilterSeeder {
 
     /// <inheritdoc/>
     public async Task SeedAsync<T>(
@@ -46,8 +46,7 @@ public class BloomFilterSeeder(IServiceProvider serviceProvider, ILogger<BloomFi
 
             activity?.SetTag("bloomfilter.items_seeded", count);
             logger.LogSeedingCompleted(filterName, count);
-        }
-        catch(Exception ex) {
+        } catch(Exception ex) {
             activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
             activity?.AddException(ex);
             throw;
@@ -86,8 +85,7 @@ public class BloomFilterSeeder(IServiceProvider serviceProvider, ILogger<BloomFi
 
             activity?.SetTag("bloomfilter.items_seeded", count);
             logger.LogSeedingCompleted(filterName, count);
-        }
-        catch(Exception ex) {
+        } catch(Exception ex) {
             activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
             activity?.AddException(ex);
             throw;

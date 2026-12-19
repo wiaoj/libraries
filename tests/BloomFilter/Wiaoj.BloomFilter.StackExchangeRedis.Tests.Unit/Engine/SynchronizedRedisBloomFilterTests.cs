@@ -6,7 +6,7 @@ using System.Text;
 using Wiaoj.BloomFilter.Engine;
 using Wiaoj.BloomFilter.StackExchangeRedis.Engine;
 using Wiaoj.BloomFilter.StackExchangeRedis.Messaging;
-using Wiaoj.BloomFilter.StackExchangeRedis.Options;
+using Wiaoj.BloomFilter.StackExchangeRedis;
 using Wiaoj.BloomFilter.Testing;
 
 namespace Wiaoj.BloomFilter.StackExchangeRedis.Tests.Unit.Engine;

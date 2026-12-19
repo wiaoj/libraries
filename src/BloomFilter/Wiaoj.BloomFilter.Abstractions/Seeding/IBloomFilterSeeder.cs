@@ -1,4 +1,4 @@
-﻿namespace Wiaoj.BloomFilter.Seeder;
+namespace Wiaoj.BloomFilter.Seeding;
 /// <summary>
 /// Defines a contract for seeding (populating) a Bloom Filter from an external data source.
 /// Useful for initial hydration or warming up the filter from a database or API stream.

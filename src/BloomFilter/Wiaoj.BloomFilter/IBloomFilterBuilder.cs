@@ -1,6 +1,8 @@
 using Microsoft.Extensions.DependencyInjection;
 
+#pragma warning disable IDE0130 // Namespace does not match folder structure
 namespace Wiaoj.BloomFilter;
+#pragma warning restore IDE0130 // Namespace does not match folder structure
 
 /// <summary>
 /// Builder interface for configuring Bloom Filter infrastructure and registering typed filters.
