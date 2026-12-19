@@ -8,7 +8,7 @@ This branch integrates multi-key counter work without changing existing scalar c
 | #572 | Transfer only after atomic preconditions are available; check conservation and rejection under contention. |
 | #573 | Define bounded operation-ID retention and retry behavior, including replay after ambiguous completion. |
 | #574 and #575 | Establish consistent explicit-key snapshots before adding aggregate reads; document bounds and unsupported routes. |
-| #576 | Evaluate whether another conditional API is warranted before implementing one. |
+| #576 | No new API: [compare shipped bounds and bounded CAS on both providers](576-conditional-increment.md). |
 
 #629 tracks process-local handle lifetime separately from backend expiry. Validate reuse, reset ownership and bounded retention without evicting pending buffered work.
 
