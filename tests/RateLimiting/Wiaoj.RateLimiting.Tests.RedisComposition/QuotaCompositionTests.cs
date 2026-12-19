@@ -494,6 +494,72 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
         return services.BuildServiceProvider();
     }
 
+    [Fact]
+    public async Task RedisBucketHeadroomDoesNotCreateSpendOrRenewServerState() {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromMinutes(1));
+        CancellationToken ct = deadline.Token;
+        await using var redis = CreateRedis();
+        await redis.StartAsync(ct);
+        await using var writerConnection = await ConnectionMultiplexer.ConnectAsync(redis.GetConnectionString()).WaitAsync(ct);
+        await using var readerConnection = await ConnectionMultiplexer.ConnectAsync(redis.GetConnectionString()).WaitAsync(ct);
+
+        const string policy = "headroom-observation";
+        const string partition = "fixture-resource";
+        string scope = NewFixtureKey();
+        using ServiceProvider writerHost = RedisBucketHost(writerConnection, scope, policy);
+        using ServiceProvider readerHost = RedisBucketHost(readerConnection, scope, policy);
+        IRateLimiter writer = writerHost.GetRequiredService<IRateLimiter>();
+        var headroom = Assert.IsAssignableFrom<IRateLimitHeadroom>(readerHost.GetRequiredService<IRateLimiter>().GetPolicy(policy));
+        RedisKey key = RedisTokenBucketKey.Create(scope, policy, partition);
+        IDatabase state = writerConnection.GetDatabase();
+        RateLimitHeadroom full = RateLimitHeadroom.Of(4, 4, TimeSpan.Zero);
+
+        Assert.Equal(full, await headroom.PeekAsync(partition, ct));
+        Assert.True((await state.StringGetAsync(key).WaitAsync(ct)).IsNull);
+        Assert.True((await writer.TryAcquireAsync(policy, partition, 3, ct)).IsAllowed);
+        RedisValue spent = await state.StringGetAsync(key).WaitAsync(ct);
+        DateTime? expiry = await state.KeyExpireTimeAsync(key).WaitAsync(ct);
+        Assert.StartsWith("v1:4:86400000:86400000:", spent.ToString());
+        Assert.NotNull(expiry);
+
+        const int samples = 16;
+        double[] sampleMillis = new double[samples];
+        for(int i = 0; i < samples; i++) {
+            long start = Stopwatch.GetTimestamp();
+            var observed = await headroom.PeekAsync(partition, ct);
+            sampleMillis[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            Assert.Equal(4, observed.Limit);
+            Assert.Equal(1, observed.Remaining);
+            Assert.True(observed.ResetAfter > TimeSpan.Zero);
+            Assert.True(observed.ResetAfter <= CounterParityScenario.RedisBucketPeriod * 3 / 4);
+        }
+        Array.Sort(sampleMillis);
+        output.WriteLine($"Redis read-only headroom: {samples} client round trips, median={(sampleMillis[7] + sampleMillis[8]) / 2:F3} ms. Diagnostic only.");
+        Assert.Equal(spent, await state.StringGetAsync(key).WaitAsync(ct));
+        Assert.Equal(expiry, await state.KeyExpireTimeAsync(key).WaitAsync(ct));
+
+        // Remaining is a shared observation, not an extra debit or reservation.
+        Assert.True((await writer.TryAcquireAsync(policy, partition, 1, ct)).IsAllowed);
+        Assert.Equal(0, (await headroom.PeekAsync(partition, ct)).Remaining);
+        Assert.Equal(RateLimitRejectionReason.QuotaExceeded,
+            (await writer.TryAcquireAsync(policy, partition, 1, ct)).RejectionReason);
+
+        // Deterministic server expiry: force the fixture deadline into the past; don't sleep for the TTL.
+        Assert.True(await state.KeyExpireAsync(key, DateTime.UnixEpoch).WaitAsync(ct));
+        Assert.Equal(full, await headroom.PeekAsync(partition, ct));
+        Assert.True((await state.StringGetAsync(key).WaitAsync(ct)).IsNull);
+        Assert.Null(await state.KeyExpireTimeAsync(key).WaitAsync(ct));
+
+        string incompatible = "v1:3:86400000:0:0";
+        Assert.True(await state.StringSetAsync(key, incompatible, CounterParityScenario.RedisBucketPeriod).WaitAsync(ct));
+        DateTime? incompatibleExpiry = await state.KeyExpireTimeAsync(key).WaitAsync(ct);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => headroom.PeekAsync(partition, ct).AsTask());
+        Assert.Equal((RedisValue)incompatible, await state.StringGetAsync(key).WaitAsync(ct));
+        Assert.Equal(incompatibleExpiry, await state.KeyExpireTimeAsync(key).WaitAsync(ct));
+    }
+
+
     private static RedisContainer CreateRedis() => new RedisBuilder("redis:7.4-alpine")
             .WithDockerEndpoint(new Uri("unix:///var/run/docker.sock"))
             .WithCreateParameterModifier(settings => {
