@@ -1,8 +1,11 @@
 namespace Wiaoj.Resilience.Internal;
 
 internal sealed class TypedResiliencePipelineWrapper<TPolicy>(IResiliencePipelineFactory factory)
-    : IResiliencePipeline<TPolicy> where TPolicy : notnull {
+    : IResiliencePipeline<TPolicy>, IInspectableResiliencePipeline where TPolicy : notnull {
     private readonly IResiliencePipeline _inner = factory.Create<TPolicy>();
+
+    bool IInspectableResiliencePipeline.TryDescribeSteps(out IReadOnlyList<ResiliencePipelineStepDescription> steps) =>
+        this._inner.TryDescribeSteps(out steps);
 
     public ValueTask<TResult> ExecuteAsync<TResult>(
         string key,

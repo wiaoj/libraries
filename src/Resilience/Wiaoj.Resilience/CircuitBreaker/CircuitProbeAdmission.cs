@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Wiaoj.DistributedCounter;
 using Wiaoj.Resilience.Internal;
 
@@ -11,7 +12,12 @@ internal interface IRevertibleCircuitAdmission {
     ValueTask<CircuitProbeAdmission> AcquireForCompositionAsync(string key, CancellationToken cancellationToken);
 }
 
-internal readonly record struct CircuitProbeAdmission(CircuitExecutionDecision Decision, IProbeReservation? Reservation) {
+internal readonly record struct CircuitProbeAdmission(
+    CircuitExecutionDecision Decision, IProbeReservation? Reservation, ILogger? ReleaseLogger = null) {
+    public ValueTask ReleaseUnusedAsync(string key) => this.Reservation is { } reservation
+        ? CircuitProbeReservations.ReleaseAsync(reservation, this.ReleaseLogger ?? NullLogger.Instance, key)
+        : ValueTask.CompletedTask;
+
     public static async ValueTask<CircuitProbeAdmission> AcquireAsync(ICircuitBreaker breaker, string key,
         CancellationToken cancellationToken) {
         if(breaker is IRevertibleCircuitAdmission revertible) {

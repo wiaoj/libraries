@@ -99,7 +99,7 @@ public sealed class SamplingWindowCircuitBreaker : ICircuitBreaker, IRevertibleC
                     CircuitExecutionDecision probe = CircuitExecutionDecision.HalfOpenProbe();
                     ResilienceDiagnostics.RecordDecision(this._logger, StrategyName, key, probe);
                     keep = true;
-                    return new(probe, reservation);
+                    return new(probe, reservation, this._logger);
                 }
             } finally {
                 if(!keep) {

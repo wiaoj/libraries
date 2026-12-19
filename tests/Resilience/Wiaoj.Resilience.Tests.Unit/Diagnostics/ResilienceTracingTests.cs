@@ -15,11 +15,11 @@ public sealed class ResilienceTracingTests {
     private const string TimeoutSpanName = "timeout.execute";
 
     /// <summary>
-    /// Collects the activities the library emits for one key. The listener is process-wide and test classes run in
-    /// parallel, so filtering on the caller's own key keeps a collector from picking up another test's spans.
+    /// Collects activities by parent context, independently of the instrumented caller's key.
     /// </summary>
     private sealed class SpanCollector : IDisposable {
         private readonly ActivityListener _listener;
+        private readonly Activity _parent = new Activity("test-parent").SetIdFormat(ActivityIdFormat.W3C).Start();
         private readonly List<Activity> _activities = [];
         private readonly Lock _gate = new();
 
@@ -29,7 +29,7 @@ public sealed class ResilienceTracingTests {
                 ShouldListenTo = source => source.Name == SourceName,
                 Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
                 ActivityStopped = activity => {
-                    if(activity.GetTagItem("resilience.key") as string != key) {
+                    if(activity.TraceId != this._parent.TraceId || activity.ParentSpanId != this._parent.SpanId) {
                         return;
                     }
 
@@ -54,7 +54,10 @@ public sealed class ResilienceTracingTests {
 
         public Activity Single(string name) => Assert.Single(this.Activities, a => a.OperationName == name);
 
-        public void Dispose() => this._listener.Dispose();
+        public void Dispose() {
+            this._listener.Dispose();
+            this._parent.Dispose();
+        }
     }
 
     private static string? Tag(Activity activity, string key) {
@@ -90,7 +93,7 @@ public sealed class ResilienceTracingTests {
             Assert.Equal(42, result);
 
             Activity span = collector.Single(ExecuteSpanName);
-            Assert.Equal(collector.Key, Tag(span, "resilience.key"));
+            Assert.Null(Tag(span, "resilience.key"));
             Assert.Equal(nameof(CircuitState.Closed), Tag(span, "resilience.circuit_state"));
             Assert.Equal("success", Tag(span, "resilience.outcome"));
             Assert.Equal(ActivityStatusCode.Ok, span.Status);
@@ -153,7 +156,7 @@ public sealed class ResilienceTracingTests {
 
             Activity span = collector.Single(ExecuteSpanName);
             Assert.Equal("success", Tag(span, "resilience.outcome"));
-            Assert.Equal(collector.Key, Tag(span, "resilience.key"));
+            Assert.Null(Tag(span, "resilience.key"));
         }
 
         [Fact]

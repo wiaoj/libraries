@@ -8,6 +8,7 @@ internal static class HttpResilienceTracing {
     public const string SourceName = "Wiaoj.Resilience.Http";
     public const string ExecuteActivityName = "http.retry.execute";
     public const string AttemptEventName = "http.retry.attempt";
+    public const string SuppressedEventName = "http.retry.suppressed";
 
     private static readonly string SourceVersion =
         typeof(HttpResilienceTracing).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
@@ -23,6 +24,7 @@ internal static class HttpResilienceTracing {
         public const string MaxAttempts = "resilience.max_retry_attempts";
         public const string Attempts = "resilience.retry_attempts";
         public const string DelayMs = "resilience.retry_delay_ms";
+        public const string SuppressionReason = "resilience.suppression_reason";
     }
 
     public static class Outcomes {
@@ -62,6 +64,17 @@ internal static class HttpResilienceTracing {
         }
 
         activity.AddEvent(new ActivityEvent(AttemptEventName, tags: tags));
+    }
+
+    public static void RecordBudgetSuppressed(Activity? activity, bool admissionError) {
+        if(activity?.IsAllDataRequested is not true) {
+            return;
+        }
+
+        // False means only that admission was not confirmed, not necessarily exhaustion.
+        activity.AddEvent(new ActivityEvent(SuppressedEventName, tags: new ActivityTagsCollection {
+            [Tags.SuppressionReason] = admissionError ? "budget_admission_error" : "budget_not_admitted"
+        }));
     }
 
     public static void MarkSuccess(Activity? activity, int retryCount) {
