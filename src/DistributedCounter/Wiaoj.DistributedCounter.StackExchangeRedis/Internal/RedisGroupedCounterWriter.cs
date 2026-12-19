@@ -79,15 +79,17 @@ internal sealed class RedisGroupedCounterWriter(IDatabase database, string group
         CancellationToken cancellationToken = default) {
         if(cancellationToken.IsCancellationRequested) return new(SnapshotStatus.Cancelled);
         if(keys.IsEmpty) return new(SnapshotStatus.Captured, []);
-        RedisValue[]? arguments = BuildSnapshotArguments(keys.Span);
-        if(arguments is null) return new(SnapshotStatus.Rejected);
+        object[]? command = BuildSnapshotCommand(keys.Span);
+        if(command is null) return new(SnapshotStatus.Rejected);
         if(cancellationToken.IsCancellationRequested) return new(SnapshotStatus.Cancelled);
         Task<RedisResult>? dispatched = null;
         try {
-            const CommandFlags flags = CommandFlags.DemandMaster | CommandFlags.NoRedirect | CommandFlags.NoScriptCache;
-            dispatched = database.ScriptEvaluateReadOnlyAsync(Read, [this.PackedKey], arguments, flags);
+            const CommandFlags flags = CommandFlags.DemandMaster | CommandFlags.NoRedirect;
+            // StackExchange.Redis 2.10.14's script overload serializes EVAL/EVALSHA even for
+            // its read-only variants. An explicit command preserves EVAL_RO on the wire.
+            dispatched = database.ExecuteAsync(ReadOnlyScriptCommand, command, flags);
             RedisResult result = await dispatched.WaitAsync(cancellationToken).ConfigureAwait(false);
-            return ParseSnapshotReply((string[]?)result, arguments.Length);
+            return ParseSnapshotReply((string[]?)result, command.Length - SnapshotCommandPrefixLength);
         }
         catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested) {
             if(dispatched is not null) {
@@ -103,17 +105,24 @@ internal sealed class RedisGroupedCounterWriter(IDatabase database, string group
         }
     }
 
-    private RedisValue[]? BuildSnapshotArguments(ReadOnlySpan<SnapshotKey> keys) {
+    private const string ReadOnlyScriptCommand = "EVAL_RO";
+    private const int SnapshotCommandPrefixLength = 3;
+
+    private object[]? BuildSnapshotCommand(ReadOnlySpan<SnapshotKey> keys) {
         if(keys.Length > MaxMembers) return null;
         HashSet<CounterKey> seen = new(keys.Length, CounterKey.OrdinalComparer);
-        var arguments = new RedisValue[keys.Length];
+        var command = new object[keys.Length + SnapshotCommandPrefixLength];
+        command[0] = Read;
+        command[1] = 1;
+        // ExecuteAsync chooses the cluster slot from arguments typed as RedisKey.
+        command[2] = this.PackedKey;
         for(int i = 0; i < keys.Length; i++) {
             SnapshotKey key = keys[i];
             if(!ReferenceEquals(key.Route, this) || !IsSupportedMember(key.Member.Value) || !seen.Add(key.Member))
                 return null;
-            arguments[i] = key.Member.Value;
+            command[i + SnapshotCommandPrefixLength] = key.Member.Value;
         }
-        return arguments;
+        return command;
     }
 
     internal static SnapshotOutcome ParseSnapshotReply(string[]? reply, int expectedCount) {
