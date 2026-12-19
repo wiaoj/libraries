@@ -41,6 +41,26 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
         Assert.Equal(before, await left.StringGetAsync(overflowKey).WaitAsync(ct));
         Assert.Equal(expiryBefore, (long)await left.ExecuteAsync("PEXPIRETIME", overflowKey.ToString()).WaitAsync(ct));
 
+        RedisKey malformedKey = NewFixtureKey();
+        Assert.True(await left.StringSetAsync(malformedKey, "false", TimeSpan.FromSeconds(30)).WaitAsync(ct));
+        long malformedExpiry = (long)await left.ExecuteAsync("PEXPIRETIME", malformedKey.ToString()).WaitAsync(ct);
+        Assert.True(malformedExpiry > 0);
+        Assert.Equal(["invalid"], await RunAsync(right, malformedKey, ["valid", "1", "60000"], ct));
+        Assert.Equal((RedisValue)"false", await left.StringGetAsync(malformedKey).WaitAsync(ct));
+        Assert.Equal(malformedExpiry, (long)await left.ExecuteAsync("PEXPIRETIME", malformedKey.ToString()).WaitAsync(ct));
+
+        RedisKey underflowKey = NewFixtureKey();
+        Assert.Equal(["ok", "-9007199254740993", "-9223372036854775808"],
+            await RunAsync(left, underflowKey, ["first", "-9007199254740993", "30000", "last", "-9223372036854775808", "30000"], ct));
+        RedisValue underflowBefore = await left.StringGetAsync(underflowKey).WaitAsync(ct);
+        long underflowExpiry = (long)await left.ExecuteAsync("PEXPIRETIME", underflowKey.ToString()).WaitAsync(ct);
+        Assert.True(underflowExpiry > 0);
+        Assert.Equal(["overflow"], await RunAsync(right, underflowKey, ["first", "1", "60000", "last", "-1", "60000"], ct));
+        Assert.Equal(underflowBefore, await left.StringGetAsync(underflowKey).WaitAsync(ct));
+        Assert.Equal(underflowExpiry, (long)await left.ExecuteAsync("PEXPIRETIME", underflowKey.ToString()).WaitAsync(ct));
+        Assert.Equal(["ok", "-9007199254740992", "-9223372036854775807"],
+            await RunAsync(right, underflowKey, ["first", "1", "-1", "last", "1", "-1"], ct));
+
         Assert.Equal(["ok", "1", "1"], await RunAsync(left, key, ["left", "1", "0", "right", "1", "0"], ct));
         async Task WriteAsync(IDatabase db) {
             for(int i = 0; i < 24; i++) {
@@ -141,8 +161,13 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
         local now = tonumber(server_time[1]) * 1000 + math.floor(tonumber(server_time[2]) / 1000)
         if redis.call('STRLEN', KEYS[1]) > max_bytes then return {'bounds'} end
         local raw = redis.call('GET', KEYS[1])
-        local state = raw and cjson.decode(raw) or {}
-        if type(state) ~= 'table' then return {'invalid'} end
+        local state = {}
+        if raw then
+            if raw:match('^%s*{') == nil then return {'invalid'} end
+            local decoded, value = pcall(cjson.decode, raw)
+            if not decoded or type(value) ~= 'table' then return {'invalid'} end
+            state = value
+        end
         local count = 0
         for id, field in pairs(state) do
             count = count + 1
