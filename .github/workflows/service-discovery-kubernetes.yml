@@ -72,6 +72,39 @@ jobs:
         run: >-
           dotnet test --project tests/ServiceDiscovery/Wiaoj.ServiceDiscovery.Kubernetes.Tests.Integration/Wiaoj.ServiceDiscovery.Kubernetes.Tests.Integration.csproj
           -c Release --minimum-expected-tests 1
+          --filter-class Wiaoj.ServiceDiscovery.Kubernetes.Tests.LiveEndpointSliceTests
+      - name: Witness direct Pod routing across rollout and isolated discovery loss
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          fixture="$WIAOJ_KIND_FIXTURE"
+          kubectl_path="$RUNNER_TEMP/discovery-verified-tools/kubectl"
+          host_kube=("$kubectl_path" --kubeconfig "$fixture/kubeconfig" --context kind-service-discovery)
+          "${host_kube[@]}" create namespace discovery-rollout
+          sed 's/namespace: discovery$/namespace: discovery-rollout/' \
+            src/ServiceDiscovery/Wiaoj.ServiceDiscovery.Kubernetes/examples/rbac.yaml | "${host_kube[@]}" apply -f -
+          "${host_kube[@]}" apply -f tests/ServiceDiscovery/Wiaoj.ServiceDiscovery.Kubernetes.Tests.Integration/rollout.yaml
+          "${host_kube[@]}" -n discovery-rollout create token endpoint-slice-reader --duration=10m > "$fixture/rollout-token"
+          "${host_kube[@]}" -n discovery-rollout get service ready-probe -o jsonpath='{.metadata.uid}' > "$fixture/rollout-service-uid"
+
+          # Only the test process joins this disposable node's network. Do not add host routes,
+          # share the Docker socket with a Pod, or send application traffic through a Service port.
+          cp "$fixture/kubeconfig" "$fixture/rollout-kubeconfig"
+          printf 'https://127.0.0.1:6443\n' > "$fixture/rollout-origin"
+          "$kubectl_path" --kubeconfig "$fixture/rollout-kubeconfig" config set clusters.kind-service-discovery.server \
+            https://127.0.0.1:6443 >/dev/null
+          "${host_kube[@]}" -n discovery-rollout rollout status deployment/ready-probe --timeout=100s
+
+          node_pid="$(docker inspect --format '{{.State.Pid}}' service-discovery-control-plane)"
+          [[ "$node_pid" =~ ^[1-9][0-9]*$ ]]
+          dotnet_path="$(command -v dotnet)"
+          sudo -- nsenter --target "$node_pid" --net --setgid "$(id -g)" --setuid "$(id -u)" -- \
+            env HOME="$HOME" PATH="$(dirname "$kubectl_path"):$PATH" DOTNET_ROOT="$(dirname "$(readlink -f "$dotnet_path")")" \
+            WIAOJ_KIND_ROLLOUT_FIXTURE="$fixture" \
+            "$dotnet_path" test --project tests/ServiceDiscovery/Wiaoj.ServiceDiscovery.Kubernetes.Tests.Integration/Wiaoj.ServiceDiscovery.Kubernetes.Tests.Integration.csproj \
+            -c Release --no-build --minimum-expected-tests 1 \
+            --filter-class Wiaoj.ServiceDiscovery.Kubernetes.Tests.LiveDeploymentRoutingTests
       - name: Record the real zero-endpoint wire representation
         shell: bash
         run: |

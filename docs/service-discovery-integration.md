@@ -32,3 +32,12 @@ subscription cannot leave stale routes active, and a scoped service account cann
 after the fixture's RoleBinding is revoked. Report what was exercised in that fixture
 separately from production and dual-stack reachability. Package publication is a separate
 decision; none of these packages should enter the release train through this integration.
+
+The additional Kind acceptance uses a separate namespaced Deployment and Service
+with a pinned, disposable HTTP responder. The .NET probe dials physical Pod IPs
+from the isolated node network. It verifies identity before and after a rolling
+update; then it stalls only its Kubernetes connection and verifies that
+membership no longer admits new requests after its lease. Direct control
+traffic proves that the new Pod is still available while discovery stops
+admitting it. This is a consumer contract check, not the production
+LoadBalancing adapter, a continuous availability benchmark, or a live cluster.
