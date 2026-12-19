@@ -526,7 +526,7 @@ public sealed class ExecutionOwnershipTests {
             throw;
         } finally {
             decision.TrySetResult(RateLimitDecision.Allowed());
-            await DrainEndpointGateAsync(clock, failed);
+            await DrainEndpointLeaseAsync(pool, failed);
         }
         Assert.Equal(0, dispatched);
         Assert.Equal(1, Assert.Single(authority.Permits).Releases);
@@ -564,7 +564,7 @@ public sealed class ExecutionOwnershipTests {
             throw;
         } finally {
             physicalWork.TrySetResult(new(1));
-            await DrainEndpointGateAsync(clock, failed);
+            await DrainEndpointLeaseAsync(pool, failed);
         }
         Assert.Equal(0, Assert.Single(pool.Endpoints).InFlight);
         Assert.Equal(1, Assert.Single(authority.Permits).Releases);
@@ -627,11 +627,14 @@ public sealed class ExecutionOwnershipTests {
         Assert.Equal(0, Assert.Single(pool.Endpoints).InFlight);
     }
 
-    private static async Task DrainEndpointGateAsync(ControlledClock clock, bool preservePrimaryFailure) {
+    private static async Task DrainEndpointLeaseAsync(EndpointPool<string> pool, bool preservePrimaryFailure) {
+        // CTS may dispose its scheduled timer while firing, before the detached owner releases anything.
+        // The pool drain completes only after the joint lease attempts external release and returns local capacity.
+        using var timeout = new CancellationTokenSource(TestGuard);
         try {
-            await clock.Disposed.Task.WaitAsync(TestGuard, CancellationToken.None);
-        } catch(TimeoutException) when(preservePrimaryFailure) {
-            // The gate has been opened; a drain timeout must not replace the original test failure.
+            Assert.True(await pool.DrainAsync(Assert.Single(pool.Endpoints).Id, timeout.Token));
+        } catch(OperationCanceledException) when(preservePrimaryFailure && timeout.IsCancellationRequested) {
+            // The gate was opened; drain timeout must not replace the original test failure.
         }
     }
 
