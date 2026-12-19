@@ -30,16 +30,23 @@ public sealed class ExternalCapacityTests {
         Assert.Equal(LoadBalancingDecisionReason.ExternalCapacityRequired, refusal.Reason);
         Assert.False(new LoadBalancer<Uri>(guarded, new RoundRobinPolicy<Uri>()).TryAcquire(default, out _));
         Assert.Equal(0, Assert.Single(guarded.Endpoints).InFlight);
-        var capacity = new CapacityAuthority((_, _) => ValueTask.FromResult(LoadBalancingCapacityResult.Granted(new Permit())));
+        int providerCalls = 0;
+        var capacity = new CapacityAuthority((_, _) => {
+            Interlocked.Increment(ref providerCalls);
+            return ValueTask.FromResult(LoadBalancingCapacityResult.Granted(new Permit()));
+        });
         Assert.Throws<ArgumentException>(() => Create(ordinary, capacity));
 
         var result = await Create(guarded, capacity).AcquireAsync(default, new("registered"), Cancellation);
         await using var lease = GetLease(result);
         Assert.Equal("primary.example", lease.Endpoint.Host);
+        Assert.Equal(1, providerCalls);
         var independent = provider.GetRequiredKeyedService<ILoadBalancer<Uri>>("ordinary");
         Assert.True(independent.TryAcquire(default, out var ordinaryLease));
         using(ordinaryLease)
             Assert.Equal("ordinary.example", ordinaryLease!.Endpoint.Host);
+        Assert.Equal(1, providerCalls);
+        Assert.Equal(0, Assert.Single(ordinary.Endpoints).InFlight);
     }
 
     [Fact]
