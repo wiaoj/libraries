@@ -11,19 +11,42 @@ internal sealed class RedisGroupedCounterWriter(IDatabase database, string group
     public RedisKey PackedKey { get; } = BuildPackedKey(groupId);
 
     public const int MaxMembers = 64;
-    private const int ArgumentStride = 4;
+    private const int ArgumentStride = 5;
     private const int CeilingArgumentOffset = 3;
+    private const int TransferMinimumArgumentOffset = 4;
     private const long MaxTtlMilliseconds = 2_592_000_000; // 30 days.
     private const int MaxMemberLength = 64;
 
     public enum Status { Committed, Rejected, NotDispatched, Unknown }
     public readonly record struct Entry(RedisGroupedCounterWriter Route, CounterKey Member, long Delta, CounterExpiry InitialExpiry) {
         public long? Ceiling { get; init; }
+        // A transfer debit must be live and satisfy this inclusive resulting floor.
+        internal long? TransferSourceMinimum { get; init; }
     }
     // InputIndex is zero-based and corresponds to the captured request, even on contention.
     public readonly record struct BoundRejection(int InputIndex, CounterGroupLimitRejectionReason Reason);
     public readonly record struct Outcome(Status Status, IReadOnlyList<long>? Values = null) {
         public BoundRejection? Rejection { get; init; }
+    }
+
+    // The caller already owns this route. This does not activate a public Redis transfer capability.
+    // Both member IDs and the destination's initial TTL use the existing grouped lane limits.
+    internal ValueTask<Outcome> TryTransferAsync(CounterTransfer transfer, CancellationToken cancellationToken = default) {
+        if(cancellationToken.IsCancellationRequested) return ValueTask.FromResult(new Outcome(Status.NotDispatched));
+        if(transfer.Amount <= 0)
+            throw new ArgumentOutOfRangeException(nameof(transfer), "The transfer amount must be positive.");
+        if(transfer.Source.IsEmpty || transfer.Destination.IsEmpty || transfer.Source == transfer.Destination)
+            throw new ArgumentException("A transfer requires distinct initialized group members.", nameof(transfer));
+
+        Entry[] plan = [
+            new(this, transfer.Source, -transfer.Amount, CounterExpiry.Infinite) {
+                TransferSourceMinimum = transfer.SourceMinimum
+            },
+            new(this, transfer.Destination, transfer.Amount, transfer.DestinationInitialExpiry) {
+                Ceiling = transfer.DestinationCeiling
+            }
+        ];
+        return this.IncrementAsync(plan, cancellationToken);
     }
 
     public async ValueTask<Outcome> IncrementAsync(ReadOnlyMemory<Entry> entries, CancellationToken cancellationToken = default) {
@@ -51,19 +74,25 @@ internal sealed class RedisGroupedCounterWriter(IDatabase database, string group
         if(reply is null || reply.Length == 0 || submittedArguments.Length % ArgumentStride != 0)
             return new(Status.Unknown);
         if(reply.Length == 1 && reply[0] is "bounds" or "invalid") return new(Status.Rejected);
-        if(reply.Length == 2 && reply[0] is "ceiling" or "overflow") {
+        if(reply.Length == 2 && reply[0] is "ceiling" or "overflow" or "source" or "floor") {
             if(!int.TryParse(reply[1], NumberStyles.None, CultureInfo.InvariantCulture, out int ordinal)
                 || ordinal < 1 || ordinal > count
                 || !string.Equals(reply[1], ordinal.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal))
                 return new(Status.Unknown);
             int index = ordinal - 1;
-            bool ceilingDenied = reply[0] == "ceiling";
-            if(ceilingDenied && submittedArguments[index * ArgumentStride + CeilingArgumentOffset].IsNullOrEmpty)
-                return new(Status.Unknown);
-            CounterGroupLimitRejectionReason reason = ceilingDenied
-                ? CounterGroupLimitRejectionReason.CeilingExceeded
-                : CounterGroupLimitRejectionReason.Int64Overflow;
-            return new(Status.Rejected) { Rejection = new(index, reason) };
+            int offset = index * ArgumentStride;
+            CounterGroupLimitRejectionReason? reason = reply[0] switch {
+                "ceiling" when !submittedArguments[offset + CeilingArgumentOffset].IsNullOrEmpty
+                    => CounterGroupLimitRejectionReason.CeilingExceeded,
+                "overflow" => CounterGroupLimitRejectionReason.Int64Overflow,
+                "source" when !submittedArguments[offset + TransferMinimumArgumentOffset].IsNullOrEmpty
+                    => CounterGroupLimitRejectionReason.SourceMissing,
+                "floor" when !submittedArguments[offset + TransferMinimumArgumentOffset].IsNullOrEmpty
+                    => CounterGroupLimitRejectionReason.FloorNotMet,
+                _ => null
+            };
+            if(reason is not { } known) return new(Status.Unknown);
+            return new(Status.Rejected) { Rejection = new(index, known) };
         }
         if(reply[0] != "ok" || reply.Length != count + 1) return new(Status.Unknown);
         long[] values = new long[count];
@@ -99,6 +128,8 @@ internal sealed class RedisGroupedCounterWriter(IDatabase database, string group
             args[ArgumentStride * i + 1] = entry.Delta;
             args[ArgumentStride * i + 2] = ttl;
             args[ArgumentStride * i + CeilingArgumentOffset] = entry.Ceiling is long ceiling ? (RedisValue)ceiling : (RedisValue)"";
+            args[ArgumentStride * i + TransferMinimumArgumentOffset] = entry.TransferSourceMinimum is long minimum
+                ? (RedisValue)minimum : (RedisValue)"";
         }
         return args;
     }
@@ -199,23 +230,27 @@ internal sealed class RedisGroupedCounterWriter(IDatabase database, string group
             if field[2] ~= 0 and field[2] <= now then state[id], count = nil, count - 1 end
         end
 
-        if #ARGV == 0 or #ARGV % 4 ~= 0 or #ARGV / 4 > max_batch then return {'bounds'} end
+        if #ARGV == 0 or #ARGV % 5 ~= 0 or #ARGV / 5 > max_batch then return {'bounds'} end
         local seen, reply = {}, {'ok'}
-        for i = 1, #ARGV, 4 do
-            local id, delta, ttl, ceiling = ARGV[i], ARGV[i + 1], ARGV[i + 2], ARGV[i + 3]
+        for i = 1, #ARGV, 5 do
+            local id, delta, ttl, ceiling, minimum = ARGV[i], ARGV[i + 1], ARGV[i + 2], ARGV[i + 3], ARGV[i + 4]
             if #id == 0 or #id > 64 or seen[id] or not int64(delta) or not int64(ttl) or #ttl > 10 or
-               (ceiling ~= '' and not int64(ceiling)) then
+               (ceiling ~= '' and not int64(ceiling)) or (minimum ~= '' and not int64(minimum)) then
                 return {'invalid'}
             end
             seen[id], ttl = true, tonumber(ttl)
             if ttl < 0 or ttl > 2592000000 then return {'invalid'} end
             local current = state[id]
+            if minimum ~= '' and not current then return {'source', tostring((i - 1) / 5 + 1)} end
             if not current then count = count + 1 end
             if count > max_fields then return {'bounds'} end
             local value = add(current and current[1] or '0', delta)
-            if not int64(value) then return {'overflow', tostring((i - 1) / 4 + 1)} end
+            if not int64(value) then return {'overflow', tostring((i - 1) / 5 + 1)} end
+            if minimum ~= '' and compare(value, minimum) < 0 then
+                return {'floor', tostring((i - 1) / 5 + 1)}
+            end
             if ceiling ~= '' and compare(value, ceiling) > 0 then
-                return {'ceiling', tostring((i - 1) / 4 + 1)}
+                return {'ceiling', tostring((i - 1) / 5 + 1)}
             end
             local expires = current and current[2] or (ttl > 0 and now + ttl or 0)
             state[id] = {value, expires}
