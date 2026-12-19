@@ -1,35 +1,28 @@
-﻿using Wiaoj.Preconditions;
 using Wiaoj.Webhooks.AspNetCore;
+using Wiaoj.Webhooks.AspNetCore.DependencyInjection;
 
 namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
-/// Fluent builder for registering named inbound webhook policies.
+/// Compatibility builder for registering named inbound webhook policies.
 /// </summary>
 public sealed class WebhookInboundBuilder {
+    private readonly IWebhookInboundBuilder _inner;
+
     /// <summary>Gets the underlying service collection.</summary>
-    public IServiceCollection Services { get; }
+    public IServiceCollection Services => this._inner.Services;
 
     /// <summary>Initializes a new builder instance.</summary>
-    public WebhookInboundBuilder(IServiceCollection services) {
-        this.Services = services;
+    public WebhookInboundBuilder(IServiceCollection services)
+        : this(new WebhookInboundRegistrationBuilder(services)) { }
+
+    internal WebhookInboundBuilder(IWebhookInboundBuilder inner) {
+        this._inner = inner;
     }
 
-    /// <summary>
-    /// Adds or configures a named inbound webhook policy (e.g. <c>"Stripe"</c>, <c>"Apple"</c>).
-    /// </summary>
+    /// <summary>Adds or configures a named inbound webhook policy.</summary>
     public WebhookInboundBuilder AddPolicy(string name, Action<WebhookReceiverPolicy> configure) {
-        Preca.ThrowIfNullOrWhiteSpace(name);
-        Preca.ThrowIfNull(configure);
-
-        this.Services.Configure<WebhookInboundOptions>(options => {
-            if(!options.Policies.TryGetValue(name, out WebhookReceiverPolicy? policy)) {
-                policy = new WebhookReceiverPolicy { Name = name };
-                options.Policies[name] = policy;
-            }
-            configure(policy);
-        });
-
+        this._inner.AddPolicy(name, configure);
         return this;
     }
 }

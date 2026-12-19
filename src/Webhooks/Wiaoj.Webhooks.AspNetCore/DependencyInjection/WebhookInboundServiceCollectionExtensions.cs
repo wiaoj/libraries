@@ -1,6 +1,7 @@
-﻿using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Wiaoj.Webhooks;
 using Wiaoj.Webhooks.AspNetCore;
+using Wiaoj.Webhooks.AspNetCore.DependencyInjection;
 
 #pragma warning disable IDE0130
 namespace Microsoft.Extensions.DependencyInjection;
@@ -10,17 +11,21 @@ namespace Microsoft.Extensions.DependencyInjection;
 /// Extension methods for registering inbound webhook receiver policies and services in DI.
 /// </summary>
 public static class WebhookInboundServiceCollectionExtensions {
-    /// <summary>
-    /// Registers inbound webhook receiver services and named policies.
-    /// </summary>
+    /// <summary>Registers inbound receiver policies and returns the child builder.</summary>
+    public static IWebhookInboundBuilder AddInboundReceiver(this IServiceCollection services) =>
+        WebhookInboundRegistrationBuilder.Register(services);
+
+    /// <summary>Configures the inbound receiver and returns the service collection.</summary>
+    public static IServiceCollection AddInboundReceiver(this IServiceCollection services, Action<IWebhookInboundBuilder> configure) {
+        Preca.ThrowIfNull(configure);
+        configure(services.AddInboundReceiver());
+        return services;
+    }
+
+    /// <summary>Registers inbound receiver policies through the compatibility callback.</summary>
     public static IServiceCollection AddInboundWebhooks(this IServiceCollection services, Action<WebhookInboundBuilder>? configure = null) {
-        Preca.ThrowIfNull(services);
-
-        services.AddOptions<WebhookInboundOptions>();
-
-        WebhookInboundBuilder builder = new(services);
-        configure?.Invoke(builder);
-
+        IWebhookInboundBuilder builder = services.AddInboundReceiver();
+        configure?.Invoke(new WebhookInboundBuilder(builder));
         return services;
     }
 

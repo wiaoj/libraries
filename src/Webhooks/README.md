@@ -131,7 +131,7 @@ builder.Services.AddWiaojWebhooks(webhooks =>
             .UseExponentialBackoffRetry();
 
     // ── Inbound Receiving Policies ──
-    webhooks.AddInbound(inbound =>
+    webhooks.AddInboundReceiver(inbound =>
     {
         inbound.AddPolicy("GitHub", policy => policy
             .WithSigner<GitHubWebhookSigner>()
