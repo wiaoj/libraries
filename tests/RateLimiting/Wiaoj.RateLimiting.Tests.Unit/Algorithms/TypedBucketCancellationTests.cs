@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using Wiaoj.Primitives;
 
 namespace Wiaoj.RateLimiting.Tests.Unit.Algorithms;
 
@@ -97,6 +98,9 @@ public sealed class TypedBucketCancellationTests {
 
     // Clock callbacks run synchronously inside the actual bucket gate, without timing-based races.
     private sealed class CancelOnSample : TimeProvider {
+        // Warm the per-provider timestamp origin without allocating or charging any bucket.
+        internal CancelOnSample() => _ = MonotonicTimestamp.From(this);
+
         private CancellationTokenSource? _cancel;
         private int _untilCancellation;
         internal void Arm(CancellationTokenSource source, int sample = 1) {
