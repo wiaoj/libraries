@@ -63,7 +63,7 @@ internal static class ResilienceTracing {
         return activity;
     }
 
-    public static Activity? StartPipelineBoundary() => Source.StartActivity(PipelineBoundaryActivityName, ActivityKind.Internal);
+    public static PipelineBoundaryActivity StartPipelineBoundary() => PipelineBoundaryActivity.Start(Source, PipelineBoundaryActivityName);
 
     public static void MarkPipelineDeadline(Activity? activity, bool primaryCutoff) {
         if(activity?.IsAllDataRequested is true) {

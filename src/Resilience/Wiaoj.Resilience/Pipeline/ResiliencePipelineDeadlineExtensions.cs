@@ -82,7 +82,8 @@ public static class ResiliencePipelineDeadlineExtensions {
         Func<CancellationToken, ValueTask<TResult>> primary, ResilienceFallback<TResult>? fallback,
         Deadline? deadline, CancellationToken cancellationToken) {
         cancellationToken.ThrowIfCancellationRequested();
-        using Activity? activity = ResilienceTracing.StartPipelineBoundary();
+        using PipelineBoundaryActivity trace = ResilienceTracing.StartPipelineBoundary();
+        Activity? activity = trace.Span;
         TResult result = default!;
         Exception? failure = null;
         try {

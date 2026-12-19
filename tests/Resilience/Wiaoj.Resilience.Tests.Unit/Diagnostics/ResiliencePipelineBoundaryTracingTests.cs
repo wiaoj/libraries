@@ -117,6 +117,106 @@ public sealed class ResiliencePipelineBoundaryTracingTests {
         }
     }
 
+    [Theory]
+    [InlineData("sample")]
+    [InlineData("start")]
+    [InlineData("stop")]
+    public async Task Faulty_trace_listener_cannot_replace_success_or_leak_the_boundary_context(string faultAt) {
+        using Activity root = new Activity("boundary-fault-root").SetIdFormat(ActivityIdFormat.W3C).Start();
+        using var throws = new FaultyObserver(root.TraceId, faultAt);
+        Activity? seenByOperation = null;
+        var unused = ResilienceFallback<int>.WhenResult(static _ => false, static (_, _) => ValueTask.FromResult(0));
+
+        int actual = await ResiliencePipeline.Empty.ExecuteWithFallbackAsync("operation-key", _ => {
+            seenByOperation = Activity.Current;
+            return ValueTask.FromResult(42);
+        }, unused, TestContext.Current.CancellationToken);
+
+        Assert.Equal(42, actual);
+        Assert.Equal(1, throws.Samples);
+        if(faultAt == "sample") {
+            Assert.Null(throws.StartedSpan);
+            Assert.Equal(0, throws.Stops);
+        } else {
+            Assert.NotNull(throws.StartedSpan);
+            Assert.Equal(1, throws.Stops);
+        }
+        Assert.Same(faultAt == "stop" ? throws.StartedSpan : root, seenByOperation);
+        Assert.Same(root, Activity.Current);
+    }
+
+    [Fact]
+    public async Task Faulty_stop_listener_keeps_original_error_cancellation_and_same_context_disposal() {
+        using Activity root = new Activity("boundary-fault-root").SetIdFormat(ActivityIdFormat.W3C).Start();
+        using var throws = new FaultyObserver(root.TraceId, "stop");
+        using(var scope = ResilienceTracing.StartPipelineBoundary()) {
+            Assert.NotNull(scope.Span);
+            Assert.Same(scope.Span, Activity.Current);
+        }
+        // This assertion is deliberately synchronous, independent of async
+        // context restoration at the pipeline method boundary.
+        Assert.Same(root, Activity.Current);
+
+        var failure = new InvalidOperationException("Original operation failure.");
+        var unused = ResilienceFallback<int>.WhenResult(static _ => false, static (_, _) => ValueTask.FromResult(0));
+        Assert.Same(failure, await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            ResiliencePipeline.Empty.ExecuteWithFallbackAsync("operation-key", _ => ValueTask.FromException<int>(failure),
+                unused, TestContext.Current.CancellationToken).AsTask()));
+
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            ResiliencePipeline.Empty.ExecuteWithFallbackAsync("operation-key", _ => {
+                caller.Cancel();
+                return ValueTask.FromCanceled<int>(caller.Token);
+            }, unused, caller.Token).AsTask());
+
+        Assert.Same(root, Activity.Current);
+        Assert.Equal(3, throws.Stops);
+    }
+
+    private sealed class FaultyObserver : IDisposable {
+        private readonly ActivityListener _listener;
+        public Activity? StartedSpan { get; private set; }
+        public int Samples { get; private set; }
+        public int Stops { get; private set; }
+
+        public FaultyObserver(ActivityTraceId traceId, string faultAt) {
+            this._listener = new ActivityListener {
+                ShouldListenTo = static source => source.Name == ResilienceTracing.SourceName,
+                Sample = (ref ActivityCreationOptions<ActivityContext> options) => {
+                    if(options.Name != ResilienceTracing.PipelineBoundaryActivityName || options.Parent.TraceId != traceId) {
+                        return ActivitySamplingResult.None;
+                    }
+
+                    this.Samples++;
+                    if(faultAt == "sample") {
+                        throw new InvalidOperationException("Sampling callback failed.");
+                    }
+                    return ActivitySamplingResult.AllDataAndRecorded;
+                },
+                ActivityStarted = activity => {
+                    if(activity.OperationName == ResilienceTracing.PipelineBoundaryActivityName && activity.TraceId == traceId) {
+                        this.StartedSpan = activity;
+                        if(faultAt == "start") {
+                            throw new InvalidOperationException("Started callback failed.");
+                        }
+                    }
+                },
+                ActivityStopped = activity => {
+                    if(activity.OperationName == ResilienceTracing.PipelineBoundaryActivityName && activity.TraceId == traceId) {
+                        this.Stops++;
+                        if(faultAt == "stop") {
+                            throw new InvalidOperationException("Stopped callback failed.");
+                        }
+                    }
+                }
+            };
+            ActivitySource.AddActivityListener(this._listener);
+        }
+
+        public void Dispose() => this._listener.Dispose();
+    }
+
     private sealed class BoundaryCapture : IDisposable {
         private readonly ActivityListener _listener;
         public Activity Root { get; } = new Activity("boundary-test-root").SetIdFormat(ActivityIdFormat.W3C).Start();
