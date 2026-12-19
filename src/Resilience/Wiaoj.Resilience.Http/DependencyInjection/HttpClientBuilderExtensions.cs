@@ -14,7 +14,7 @@ namespace Microsoft.Extensions.DependencyInjection;
 public static class HttpClientBuilderExtensions {
     /// <summary>
     /// Validates that this named client has at most one active Wiaoj HTTP retry layer.
-    /// Validation runs when the HTTP handler pipeline is created.
+    /// Validation runs before the first request reaches the transport.
     /// </summary>
     /// <remarks>Application loops, other packages' retry handlers, and retries in the primary transport are not inspected.</remarks>
     public static IHttpClientBuilder RequireSingleWiaojRetryOwner(this IHttpClientBuilder builder) {

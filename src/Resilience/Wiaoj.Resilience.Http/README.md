@@ -174,15 +174,19 @@ services.AddHttpClient("catalog-read")
     .RequireSingleWiaojRetryOwner();
 ```
 
-When the client handler pipeline is built, the validator rejects two active
-Wiaoj retry layers regardless of whether they come from a single pipeline or
-multiple Wiaoj handlers. A layer with zero allowed retries is not an owner.
+Before the first request reaches the transport, the validator checks the
+assembled factory handler list. It rejects two active Wiaoj retry layers
+regardless of whether they come from a single pipeline or multiple listed
+Wiaoj handlers, including handlers added by standard factory filters. Client
+creation itself is not rejected so the factory can own and dispose the full
+chain. A layer with zero allowed retries is not an owner.
 With one owner and no other retry mechanism, a single call can send one initial
 request plus at most `MaxRetryAttempts` extra requests through its transport.
 Two unguarded owners configured for one retry each can make four sends.
 
 The opt-in validator does not observe application retry loops, another package's
-handlers, redirects or retries inside a primary transport, or multiple
-independent clients called by the application. Pick one owner across such
+handlers, retry layers hidden inside opaque wrappers, redirects or retries
+inside a primary transport, or multiple independent clients called by the
+application. It assumes the standard factory builds and owns its handler list. Pick one owner across such
 compositions yourself and share an overall deadline. This guard does not
 coordinate hedges or establish a shared cross-layer admission budget.

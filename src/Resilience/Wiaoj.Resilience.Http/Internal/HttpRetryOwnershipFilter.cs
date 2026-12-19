@@ -6,19 +6,10 @@ namespace Wiaoj.Resilience.Http.Internal;
 internal sealed class HttpRetryOwnershipFilter(IOptionsMonitor<HttpRetryOwnershipOptions> options) : IHttpMessageHandlerBuilderFilter {
     public Action<HttpMessageHandlerBuilder> Configure(Action<HttpMessageHandlerBuilder> next) => builder => {
         next(builder);
-        if(!options.Get(builder.Name).Required) {
-            return;
-        }
-
-        int retryOwners = 0;
-        foreach(DelegatingHandler handler in builder.AdditionalHandlers) {
-            if(handler is HttpResilienceDelegatingHandler wiaojHandler) {
-                retryOwners += wiaojHandler.RetryOwnerCount;
-                if(retryOwners > 1) {
-                    throw new InvalidOperationException(
-                        $"HTTP client '{builder.Name}' registers more than one active Wiaoj retry layer. Choose a single retry owner.");
-                }
-            }
+        if(options.Get(builder.Name).Required) {
+            // Do not reject inside Configure: the factory does not yet own the assembled
+            // handler chain. An outer filter may also add layers after its call to next.
+            builder.AdditionalHandlers.Insert(0, new HttpRetryOwnershipGuard(builder.Name, builder.AdditionalHandlers));
         }
     };
 }

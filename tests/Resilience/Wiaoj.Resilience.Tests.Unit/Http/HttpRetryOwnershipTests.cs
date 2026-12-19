@@ -1,7 +1,9 @@
 using System.Net;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Http;
 using Wiaoj.Primitives;
 using Wiaoj.Resilience.Http;
+using Wiaoj.Resilience.Http.Internal;
 using Wiaoj.Resilience.Tests.Unit.Helpers;
 
 namespace Wiaoj.Resilience.Tests.Unit.Http;
@@ -25,7 +27,9 @@ public sealed class HttpRetryOwnershipTests {
         Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
         Assert.Equal(4, unguarded.CallCount);
 
-        var error = Assert.Throws<InvalidOperationException>(() => factory.CreateClient("guarded"));
+        using HttpClient rejected = factory.CreateClient("guarded");
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            rejected.GetAsync("/status", TestContext.Current.CancellationToken));
         Assert.Contains("guarded", error.Message, StringComparison.Ordinal);
         Assert.Contains("more than one active Wiaoj retry layer", error.Message, StringComparison.Ordinal);
         Assert.Equal(0, guarded.CallCount);
@@ -59,6 +63,75 @@ public sealed class HttpRetryOwnershipTests {
         using HttpResponseMessage response = await client.GetAsync("/status", TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
         Assert.Equal(1, transport.CallCount);
+    }
+
+    [Fact]
+    public async Task Owner_added_by_an_outer_filter_after_next_is_seen_before_transport() {
+        var transport = UnavailableTransport();
+        var services = new ServiceCollection();
+        services.AddSingleton<IHttpMessageHandlerBuilderFilter, LateRetryFilter>();
+        AddClient(services, "late-owner", transport)
+            .AddWiaojRetryHandler(ConfigureOneRetry)
+            .RequireSingleWiaojRetryOwner();
+        using ServiceProvider provider = services.BuildServiceProvider();
+        IHttpClientFactory factory = provider.GetRequiredService<IHttpClientFactory>();
+        using HttpClient first = factory.CreateClient("late-owner");
+        using HttpClient second = factory.CreateClient("late-owner");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            first.GetAsync("/first", TestContext.Current.CancellationToken));
+        using var syncRequest = new HttpRequestMessage(HttpMethod.Get, "/second");
+        Assert.Throws<InvalidOperationException>(() =>
+            second.Send(syncRequest, TestContext.Current.CancellationToken));
+        Assert.Equal(0, transport.CallCount);
+    }
+
+    [Fact]
+    public async Task Rejection_keeps_inner_lifetime_owned_by_the_handler_chain() {
+        using var first = new HttpResilienceDelegatingHandler([], retryOwnerCount: 1);
+        using var second = new HttpResilienceDelegatingHandler([], retryOwnerCount: 1);
+        var transport = new DisposalProbeTransport();
+        var guard = new HttpRetryOwnershipGuard("lifetime", new List<DelegatingHandler> { first, second }) {
+            InnerHandler = transport
+        };
+        using(var invoker = new HttpMessageInvoker(guard)) {
+            using var request = new HttpRequestMessage(HttpMethod.Get, "http://127.0.0.1/");
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                invoker.SendAsync(request, TestContext.Current.CancellationToken));
+            Assert.False(transport.WasDisposed);
+            Assert.Equal(0, transport.Sends);
+        }
+
+        Assert.True(transport.WasDisposed);
+    }
+
+    private sealed class LateRetryFilter : IHttpMessageHandlerBuilderFilter {
+        public Action<HttpMessageHandlerBuilder> Configure(Action<HttpMessageHandlerBuilder> next) => builder => {
+            next(builder);
+            if(builder.Name == "late-owner") {
+                var retry = new HttpResiliencePipelineBuilder("late-owner", "late-owner", builder.Services);
+                retry.AddRetry(ConfigureOneRetry);
+                builder.AdditionalHandlers.Add(retry.BuildHandler());
+            }
+        };
+    }
+
+    private sealed class DisposalProbeTransport : HttpMessageHandler {
+        public int Sends { get; private set; }
+        public bool WasDisposed { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) {
+            this.Sends++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+        }
+
+        protected override void Dispose(bool disposing) {
+            if(disposing) {
+                this.WasDisposed = true;
+            }
+
+            base.Dispose(disposing);
+        }
     }
 
     private static void AddTwoOwners(IHttpClientBuilder client, bool separateHandlers) {
