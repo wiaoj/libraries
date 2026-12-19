@@ -56,7 +56,7 @@ internal sealed class DefaultRateLimiter : IRateLimiter {
         int cost,
         CancellationToken cancellationToken) {
 
-        using Activity? activity = RateLimitingTracing.StartAcquire(policyName, key, cost);
+        using Activity? activity = RateLimitingTracing.StartAcquire(policyName, cost);
 
         RateLimitDecision decision = await algorithm.TryAcquireAsync(key, cost, cancellationToken).ConfigureAwait(false);
         RateLimitingTracing.RecordDecision(activity, decision);
