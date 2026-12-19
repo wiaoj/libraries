@@ -297,3 +297,23 @@ available units, a full destination, or an unrepresentable value.
 This does not flush buffers, cross storage instances, or deduplicate retries.
 Do not automatically replay an indeterminate submitted mutation. The scalar
 Redis adapter does not offer this capability.
+
+## Opt-in consistent snapshots: in-memory provider
+
+After resolving physical keys to one storage instance, query for
+`IConsistentCounterReadStorage`. Never substitute independent `GetAsync` calls
+when an atomic view is required. The result contains up to 64 distinct keys
+in input order. A null slot is missing or expired; a stored zero is present.
+Pending local buffered writes are not included and are not flushed.
+
+A first nonempty snapshot enables write version tracking for that storage
+instance. Instances that do not request snapshots do not update a version.
+The in-memory provider obtains one clock sample outside its exclusive
+publication gate. An unchanged write version under the gate proves that the
+entire stored view corresponds to the sample; a racing write invalidates the
+attempt. After eight attempts the provider returns `Contended` without writing
+the result. This can occur even when a competing mutation ultimately rejected.
+The existing `GetManyAsync` operations remain ordinary batch reads. They fence
+atomic multi-key writes, but can still interleave with independent scalar writes
+and conflate a missing value with zero. The scalar Redis adapter does not
+advertise this snapshot capability.

@@ -6,12 +6,15 @@ namespace Wiaoj.DistributedCounter.Internal.Memory;
 /// <summary>
 /// Thread-safe in-memory storage for testing and single-instance applications with sliding window expiration.
 /// </summary>
-internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAtomicCounterIncrementStorage, IAtomicCounterLimitStorage, IAtomicCounterTransferStorage, IDisposable {
+internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAtomicCounterIncrementStorage, IAtomicCounterLimitStorage, IAtomicCounterTransferStorage, IConsistentCounterReadStorage, IDisposable {
     private readonly ConcurrentDictionary<string, CounterEntry> _counters = new(StringComparer.Ordinal);
     private readonly TimeProvider _timeProvider;
     // Scalar operations can still run concurrently. Atomic multi-key transactions exclude them
     // and batch readers over a single publication so no reader observes a half-applied transaction.
     private readonly ReaderWriterLockSlim _transactionGate = new();
+    private const int MaxSnapshotAttempts = 8;
+    private long _publicationVersion;
+    private bool _snapshotTracking;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="InMemoryCounterStorage"/> class using the system clock.
@@ -41,7 +44,7 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
         cancellationToken.ThrowIfCancellationRequested();
 
         DateTimeOffset now = this._timeProvider.GetUtcNow();
-        using var lease = this.EnterShared(cancellationToken);
+        using var lease = this.EnterMutation(cancellationToken);
         DateTimeOffset? expiresAt = Deadline(expiry, now);
 
         CounterEntry entry = this._counters.AddOrUpdate(
@@ -92,7 +95,7 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
 
     /// <inheritdoc/>
     public ValueTask DeleteAsync(CounterKey key, CancellationToken cancellationToken) {
-        using var lease = this.EnterShared(cancellationToken);
+        using var lease = this.EnterMutation(cancellationToken);
 
         this._counters.TryRemove(key.Value, out _);
         return ValueTask.CompletedTask;
@@ -103,7 +106,7 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
         cancellationToken.ThrowIfCancellationRequested();
 
         DateTimeOffset now = this._timeProvider.GetUtcNow();
-        using var lease = this.EnterShared(cancellationToken);
+        using var lease = this.EnterMutation(cancellationToken);
         DateTimeOffset? expiresAt = Deadline(expiry, now);
         this._counters[key.Value] = new CounterEntry(value.Value, expiresAt);
         return ValueTask.CompletedTask;
@@ -145,6 +148,7 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
             }
         }
         finally {
+            this.CompleteMutation();
             this._transactionGate.ExitWriteLock();
         }
         return ValueTask.CompletedTask;
@@ -215,6 +219,7 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
             return ValueTask.FromResult(new CounterGroupLimitResult(null));
         }
         finally {
+            this.CompleteMutation();
             this._transactionGate.ExitWriteLock();
         }
     }
@@ -241,6 +246,83 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
         return plan;
     }
 
+    /// <inheritdoc/>
+    public ValueTask<CounterSnapshotStatus> TryReadSnapshotAsync(ReadOnlyMemory<CounterKey> keys,
+        Memory<CounterValue?> destination, CancellationToken cancellationToken = default) {
+        cancellationToken.ThrowIfCancellationRequested();
+        if(keys.Length > IConsistentCounterReadStorage.MaxKeys)
+            throw new ArgumentOutOfRangeException(nameof(keys), "Too many keys for a snapshot.");
+        if(destination.Length < keys.Length)
+            throw new ArgumentException("One output slot is required per key.", nameof(destination));
+        if(keys.IsEmpty) return ValueTask.FromResult(CounterSnapshotStatus.Captured);
+
+        CounterKey[] requested = keys.ToArray();
+        HashSet<CounterKey> unique = new(requested.Length, CounterKey.OrdinalComparer);
+        foreach(CounterKey key in requested) {
+            if(key.IsEmpty || !unique.Add(key))
+                throw new ArgumentException("Snapshot keys must be initialized and distinct.", nameof(keys));
+        }
+
+        Span<CounterValue?> output = destination.Span;
+        this.EnableSnapshotTracking(cancellationToken);
+        for(int attempt = 0; attempt < MaxSnapshotAttempts; attempt++) {
+            cancellationToken.ThrowIfCancellationRequested();
+            long version = Volatile.Read(ref this._publicationVersion);
+            // A custom clock can re-enter storage. Do not call it under the gate. All mutation
+            // paths stamp before releasing their lock, so an unchanged stamp at exclusive
+            // acquisition means the complete state is the one from the clock sample.
+            DateTimeOffset sampled = this._timeProvider.GetUtcNow();
+            cancellationToken.ThrowIfCancellationRequested();
+            this._transactionGate.EnterWriteLock();
+            try {
+                cancellationToken.ThrowIfCancellationRequested();
+                if(version != Volatile.Read(ref this._publicationVersion)) continue;
+
+                for(int i = 0; i < requested.Length; i++) {
+                    output[i] = this._counters.TryGetValue(requested[i].Value, out CounterEntry entry) && entry.IsLiveAt(sampled)
+                        ? new CounterValue(entry.Value) : null;
+                }
+                return ValueTask.FromResult(CounterSnapshotStatus.Captured);
+            }
+            finally {
+                this._transactionGate.ExitWriteLock();
+            }
+        }
+        return ValueTask.FromResult(CounterSnapshotStatus.Contended);
+    }
+
+    private void EnableSnapshotTracking(CancellationToken cancellationToken) {
+        if(Volatile.Read(ref this._snapshotTracking)) return;
+        cancellationToken.ThrowIfCancellationRequested();
+        this._transactionGate.EnterWriteLock();
+        try {
+            cancellationToken.ThrowIfCancellationRequested();
+            // Every earlier mutation has released its lease; every later mutation will
+            // see the sticky flag while still holding the shared or exclusive gate.
+            if(!this._snapshotTracking) Volatile.Write(ref this._snapshotTracking, true);
+        }
+        finally {
+            this._transactionGate.ExitWriteLock();
+        }
+    }
+
+    private void CompleteMutation() {
+        // Never dirty a shared version counter on a storage instance that has not
+        // opted into snapshots. Call while still holding the mutation gate.
+        if(Volatile.Read(ref this._snapshotTracking)) Interlocked.Increment(ref this._publicationVersion);
+    }
+
+    private MutationLease EnterMutation(CancellationToken cancellationToken) =>
+        new(this, this.EnterShared(cancellationToken));
+
+    private readonly struct MutationLease(InMemoryCounterStorage owner, SharedStateLease lease) : IDisposable {
+        public void Dispose() {
+            // A faulting batch can still have written earlier items, so stamp on every exit.
+            owner.CompleteMutation();
+            lease.Dispose();
+        }
+    }
+
     private SharedStateLease EnterShared(CancellationToken cancellationToken) {
         cancellationToken.ThrowIfCancellationRequested();
         this._transactionGate.EnterReadLock();
@@ -265,7 +347,7 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
         ReadOnlySpan<CounterUpdate> span = updates.Span;
         Span<long> dest = resultDestination.Span;
         DateTimeOffset now = this._timeProvider.GetUtcNow();
-        using var lease = this.EnterShared(cancellationToken);
+        using var lease = this.EnterMutation(cancellationToken);
 
         for(int i = 0; i < span.Length; i++) {
             // Checked per-iteration too: a batch can be large enough that a mid-batch
@@ -358,7 +440,7 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
         cancellationToken.ThrowIfCancellationRequested();
 
         DateTimeOffset now = this._timeProvider.GetUtcNow();
-        using var lease = this.EnterShared(cancellationToken);
+        using var lease = this.EnterMutation(cancellationToken);
         DateTimeOffset? expiresAt = Deadline(expiry, now);
 
         while(!cancellationToken.IsCancellationRequested) {
@@ -405,7 +487,7 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
         cancellationToken.ThrowIfCancellationRequested();
 
         DateTimeOffset now = this._timeProvider.GetUtcNow();
-        using var lease = this.EnterShared(cancellationToken);
+        using var lease = this.EnterMutation(cancellationToken);
         DateTimeOffset? expiresAt = Deadline(expiry, now);
 
         while(!cancellationToken.IsCancellationRequested) {
@@ -457,7 +539,7 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
         cancellationToken.ThrowIfCancellationRequested();
 
         DateTimeOffset now = this._timeProvider.GetUtcNow();
-        using var lease = this.EnterShared(cancellationToken);
+        using var lease = this.EnterMutation(cancellationToken);
         DateTimeOffset? expiresAt = Deadline(expiry, now);
 
         while(!cancellationToken.IsCancellationRequested) {
