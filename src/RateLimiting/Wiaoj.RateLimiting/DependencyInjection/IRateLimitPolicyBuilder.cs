@@ -1,4 +1,4 @@
-﻿using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Wiaoj.RateLimiting;
 
@@ -22,6 +22,16 @@ public interface IRateLimitPolicyBuilder {
     /// <param name="factory">The algorithm factory delegate.</param>
     /// <returns>The policy builder instance for chaining.</returns>
     IRateLimitPolicyBuilder UseAlgorithm(Func<IServiceProvider, IRateLimitAlgorithm> factory);
+
+    /// <summary>
+    /// Registers a top-level named policy without decorators or reuse in built-in policy composition.
+    /// </summary>
+    /// <param name="factory">The algorithm factory delegate.</param>
+    /// <returns>The policy builder instance for chaining.</returns>
+    /// <remarks>Used when an in-flight debit may commit without a reply. A decorator cannot
+    /// synthesize an admission for that operation. Builders that do not support this invariant reject it.</remarks>
+    IRateLimitPolicyBuilder UseStandaloneNamedAlgorithm(Func<IServiceProvider, IRateLimitAlgorithm> factory) =>
+        throw new NotSupportedException("This builder cannot protect an algorithm from policy decorators.");
 
     /// <summary>
     /// Appends a decorator wrapper delegate to this policy's execution pipeline (e.g. Fail-Open, Negative Caching).
