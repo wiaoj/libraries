@@ -205,3 +205,65 @@ if (counterFactory is IUntrackedImmediateCounterFactory untracked)
 ```
 
 The caller owns TTL and explicit per-key reset. A fresh handle is allocated per call, with no entry added to the factory cache. Handles sharing a physical key on the factory's default storage share its balance. Named keyed, type or custom-factory storage overrides are rejected rather than bypassed or resolved on each acquisition. Keep tracked and untracked ownership in distinct key namespaces. `ResetAllAsync` and background flushing only cover tracked handles; retain ordinary factory creates where that contract is needed. Backend expiration is unchanged, and logical expiry does not imply physical memory reclamation. The default SlidingWindow caller is unchanged.
+
+
+## Opt-in atomic multi-key increment: in-memory provider
+
+The shipped in-memory provider exposes `IAtomicCounterIncrementStorage` as an
+optional low-level capability on its `ICounterStorage`. Discover it by type
+before dispatch; unsupported providers, including StackExchangeRedis, do not
+run a sequential fallback. This is deliberately separate from the buffered
+per-item `BatchIncrementAsync` and its partial outcome contract.
+
+Callers supply up to 64 resolved physical keys in the **same storage instance**.
+Duplicates and uninitialized keys are rejected. Signed deltas, including zero,
+are accepted. Empty input is a no-op. Exact Int64 sums and new expirations are
+validated before publication using one provider clock sample taken before
+acquiring the storage gate. Persistent keys have no deadline; a finite TTL may end at `DateTimeOffset.MaxValue`. Existing live keys
+retain their absolute expiration; new or expired keys get the supplied TTL.
+A successful response writes committed values in input order. An ordinary
+preflight failure or cancellation before publication changes neither values,
+TTLs nor the result buffer. Cancellation is checked around acquisition of the
+synchronous gate and before publishing, but it does not interrupt a blocked wait.
+
+Scalar reads/writes and both `GetManyAsync` overloads share the in-memory
+publication gate. A single `GetManyAsync` cannot see part of an atomic group,
+but it can interleave with independent scalar writes. Separate calls also
+do not form a multi-key snapshot. Buffered flushes still
+publish per-item outcomes. This is process-local, not a persistence,
+distributed transaction, cross-store routing, or bounded ceiling API.
+Process termination and fatal runtime failures are outside this guarantee.
+
+
+## Opt-in atomic counter ceilings: in-memory provider
+
+Use `IAtomicCounterLimitStorage` when related counters must all admit one
+logical request. It applies the same resolved-key, expiry, limit of 64 keys
+and publication rules as the unbounded capability. The ceiling is inclusive
+and is checked against the resulting signed Int64 value. An existing value
+already over a ceiling only admits an update whose result is within the
+ceiling. The first rejection in input order reports whether arithmetic
+overflowed or the ceiling would be exceeded. A rejection changes no value,
+deadline or output slot. Provider faults are not quota rejections.
+
+```csharp
+// Resolve all three physical keys to the same provider before selecting the capability.
+if (resolvedStorage is not IAtomicCounterLimitStorage limits)
+    throw new NotSupportedException("Atomic quota groups are not supported by this provider.");
+
+CounterLimitUpdate[] charges = [
+    new(rootKey, 1, 500, CounterExpiry.FromMinutes(1)),
+    new(tenantKey, 1, 80, CounterExpiry.FromMinutes(1)),
+    new(userKey, 1, 10, CounterExpiry.FromMinutes(1))
+];
+CounterValue[] values = new CounterValue[charges.Length];
+CounterGroupLimitResult result = await limits.TryIncrementAtomicallyAsync(charges, values, cancellationToken);
+// result.IsAllowed means all three charges applied. Rejection identifies the first denying key.
+```
+
+The current Redis string provider exposes neither atomic group capability.
+Do not infer group support from single-key limits, batch outcomes, Lua
+execution isolation or the Redis server version. The in-memory method does
+not flush pending buffered deltas or route across factory scopes; use the
+resolved authoritative storage only. Existing per-item/buffered behavior
+remains unchanged.
