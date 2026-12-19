@@ -392,6 +392,11 @@ builder.Services.AddWiaojResilience(resilience => {
 
 Resolve a named policy through `ICircuitBreakerFactory`, or inject `ICircuitBreaker<TPolicy>` for a typed one.
 
+Within the default factory, concurrent first use of the same named registration shares one construction per
+service provider. A failed named construction can be retried by a later resolution, including through the
+same typed wrapper. Factory dependencies must be acyclic. Successful construction is cached; this does not
+reload or replace a policy while operations are in progress.
+
 ```csharp
 public sealed class PaymentClient(ICircuitBreakerFactory factory, HttpClient http) {
     private readonly ICircuitBreaker _breaker = factory.Create("payments");

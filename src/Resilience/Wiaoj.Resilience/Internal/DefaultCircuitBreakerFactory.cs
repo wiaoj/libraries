@@ -10,7 +10,7 @@ namespace Wiaoj.Resilience.Internal;
 internal sealed class DefaultCircuitBreakerFactory : ICircuitBreakerFactory {
     private readonly IServiceProvider _serviceProvider;
     private readonly ResilienceOptions _options;
-    private readonly ConcurrentDictionary<string, ICircuitBreaker> _resolvedBreakers = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, Lazy<ICircuitBreaker>> _resolvedBreakers = new(StringComparer.Ordinal);
     private readonly Lazy<ICircuitBreaker?> _defaultBreaker;
 
     public DefaultCircuitBreakerFactory(
@@ -29,13 +29,31 @@ internal sealed class DefaultCircuitBreakerFactory : ICircuitBreakerFactory {
     public ICircuitBreaker Create(string policyName) {
         Preca.ThrowIfNullOrWhiteSpace(policyName);
 
-        return this._resolvedBreakers.GetOrAdd(policyName, name => {
-            if(this._options.Policies.TryGetValue(name, out Func<IServiceProvider, ICircuitBreaker>? factory)) {
+        if(this._resolvedBreakers.TryGetValue(policyName, out Lazy<ICircuitBreaker>? published)) {
+            return published.Value;
+        }
+
+        if(!this._options.Policies.TryGetValue(policyName, out Func<IServiceProvider, ICircuitBreaker>? factory)) {
+            throw new KeyNotFoundException($"Circuit breaker policy '{policyName}' was not found. Ensure it is registered via AddWiaojResilience.");
+        }
+
+        return this._resolvedBreakers.GetOrAdd(policyName, static (name, state) =>
+            state.Owner.PrepareEntry(name, state.Factory), (Owner: this, Factory: factory)).Value;
+    }
+
+    private Lazy<ICircuitBreaker> PrepareEntry(string name, Func<IServiceProvider, ICircuitBreaker> factory) {
+        // Only the published Lazy can run construction; eviction is owned by that executing callback.
+        Lazy<ICircuitBreaker>? entry = null;
+        entry = new Lazy<ICircuitBreaker>(() => {
+            try {
                 return this.Guard(factory(this._serviceProvider));
             }
-
-            throw new KeyNotFoundException($"Circuit breaker policy '{name}' was not found. Ensure it is registered via AddWiaojResilience.");
+            catch {
+                this._resolvedBreakers.TryRemove(new KeyValuePair<string, Lazy<ICircuitBreaker>>(name, entry!));
+                throw;
+            }
         });
+        return entry;
     }
 
     public ICircuitBreaker Create() {
@@ -62,24 +80,52 @@ internal sealed class DefaultCircuitBreakerFactory : ICircuitBreakerFactory {
 internal sealed class TypedCircuitBreakerWrapper<TPolicy>(ICircuitBreakerFactory factory)
     : ICircuitBreaker<TPolicy>, IRevertibleCircuitAdmission where TPolicy : notnull {
 
-    private readonly Lazy<ICircuitBreaker> _inner = new(() => factory.Create(typeof(TPolicy).Name));
+    private static readonly string PolicyName = typeof(TPolicy).Name;
+    private Lazy<ICircuitBreaker>? _inner;
+
+    private ICircuitBreaker Inner {
+        get {
+            Lazy<ICircuitBreaker>? published = Volatile.Read(ref this._inner);
+            if(published is null) {
+                Lazy<ICircuitBreaker> prepared = this.PrepareEntry();
+                published = Interlocked.CompareExchange(ref this._inner, prepared, null) ?? prepared;
+            }
+
+            return published.Value;
+        }
+    }
+
+    private Lazy<ICircuitBreaker> PrepareEntry() {
+        Lazy<ICircuitBreaker>? entry = null;
+        entry = new Lazy<ICircuitBreaker>(() => {
+            try {
+                return factory.Create(PolicyName);
+            }
+            catch(Exception error) when(error is not (OutOfMemoryException or AccessViolationException)) {
+                // Clear only this failed construction, not an unrelated or recursively resolved one.
+                _ = Interlocked.CompareExchange(ref this._inner, null, entry!);
+                throw;
+            }
+        });
+        return entry;
+    }
 
     public ValueTask<CircuitExecutionDecision> TryAcquireAsync(string key, CancellationToken cancellationToken = default) {
-        return this._inner.Value.TryAcquireAsync(key, cancellationToken);
+        return this.Inner.TryAcquireAsync(key, cancellationToken);
     }
 
     ValueTask<CircuitProbeAdmission> IRevertibleCircuitAdmission.AcquireForCompositionAsync(string key, CancellationToken cancellationToken) =>
-        CircuitProbeAdmission.AcquireAsync(this._inner.Value, key, cancellationToken);
+        CircuitProbeAdmission.AcquireAsync(this.Inner, key, cancellationToken);
 
     public ValueTask<CircuitState> GetStateAsync(string key, CancellationToken cancellationToken = default) {
-        return this._inner.Value.GetStateAsync(key, cancellationToken);
+        return this.Inner.GetStateAsync(key, cancellationToken);
     }
 
     public ValueTask OnSuccessAsync(string key, CancellationToken cancellationToken = default) {
-        return this._inner.Value.OnSuccessAsync(key, cancellationToken);
+        return this.Inner.OnSuccessAsync(key, cancellationToken);
     }
 
     public ValueTask OnFailureAsync(string key, CancellationToken cancellationToken = default) {
-        return this._inner.Value.OnFailureAsync(key, cancellationToken);
+        return this.Inner.OnFailureAsync(key, cancellationToken);
     }
 }

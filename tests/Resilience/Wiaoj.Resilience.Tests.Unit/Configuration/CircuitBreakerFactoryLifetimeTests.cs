@@ -95,6 +95,49 @@ public sealed class CircuitBreakerFactoryLifetimeTests {
         Assert.Equal(2, attempts);
     }
 
+    [Fact]
+    public void Reentrant_named_lookup_does_not_remove_a_successful_outer_factory() {
+        int builds = 0;
+        ServiceCollection services = new();
+        services.AddWiaojResilience(resilience => resilience.AddPolicy("recursive", sp => {
+            builds++;
+            ICircuitBreakerFactory factory = sp.GetRequiredService<ICircuitBreakerFactory>();
+            Assert.Throws<InvalidOperationException>(() => factory.Create("recursive"));
+            return new TestBreaker();
+        }));
+        using ServiceProvider provider = services.BuildServiceProvider();
+        ICircuitBreakerFactory factory = provider.GetRequiredService<ICircuitBreakerFactory>();
+
+        Assert.Same(factory.Create("recursive"), factory.Create("recursive"));
+        Assert.Equal(1, builds);
+    }
+
+    [Fact]
+    public async Task Typed_wrapper_can_initiate_recovery_with_a_custom_factory() {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        var factory = new CustomFactory(new InvalidOperationException("Fixture's transient custom construction failed."));
+        ServiceCollection services = new();
+        services.AddSingleton<ICircuitBreakerFactory>(factory);
+        services.AddWiaojResilience();
+        using ServiceProvider provider = services.BuildServiceProvider();
+        ICircuitBreaker<Policy> typed = provider.GetRequiredService<ICircuitBreaker<Policy>>();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => typed.GetStateAsync("fixture", ct).AsTask());
+        Assert.Equal(CircuitState.Closed, await typed.GetStateAsync("fixture", ct));
+        Assert.Equal(CircuitState.Closed, await typed.GetStateAsync("fixture", ct));
+        Assert.Equal(2, factory.Calls);
+        Assert.Equal(2, factory.Breaker.StateReads);
+    }
+
+    private sealed class CustomFactory(Exception firstFailure) : ICircuitBreakerFactory {
+        public int Calls { get; private set; }
+        public TestBreaker Breaker { get; } = new();
+
+        public ICircuitBreaker Create(string policyName) => ++this.Calls == 1 ? throw firstFailure : this.Breaker;
+
+        public ICircuitBreaker Create() => throw new NotSupportedException();
+    }
+
     private sealed class TestBreaker : ICircuitBreaker {
         public int StateReads { get; private set; }
 
