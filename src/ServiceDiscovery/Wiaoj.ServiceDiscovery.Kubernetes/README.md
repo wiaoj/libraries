@@ -23,7 +23,7 @@ await foreach (EndpointSnapshot snapshot in source.WatchAsync(stoppingToken)) {
 ```
 
 Register one source per configured scope in the host. Each enumerator opens its
-own LIST/watch session; share the core membership consumer for a scope rather
+own LIST/watch session; share a core `ServiceMembershipView` for a scope rather
 than opening a watch for each request. EndpointSlice addresses and ports are
 connections to the endpoint, not the Service's virtual IP or public port.
 
@@ -88,9 +88,8 @@ cookies, plain HTTP and automatic credential discovery are not supported.
   authority. Buffered frames and a periodic relist must complete before the
   previous observation's monotonic 45-second lease and their request deadlines;
   the consumer must also enforce the published expiry. For strict elapsed expiry,
-  capture and fence a local monotonic deadline on delivery; the snapshot's
-  wall-clock interval alone must not re-admit a stale subscription after a
-  backward clock change. The budget for a fresh
+  use the core `ServiceMembershipView`, which fences each delivery with a
+  local monotonic deadline as well as its UTC validity interval. The budget for a fresh
   LIST starts before its first request, and frames on one WATCH all share its
   original stream-open budget; publication exposes only the remaining lifetime.
   No API round trip is added to each consumer request.
