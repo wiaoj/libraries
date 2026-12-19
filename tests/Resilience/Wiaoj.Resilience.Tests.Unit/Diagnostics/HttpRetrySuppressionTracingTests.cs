@@ -17,7 +17,8 @@ public sealed class HttpRetrySuppressionTracingTests {
             (Name: "response-budget-error", ThrowsFromTransport: false, Admission: Admission.Error),
             (Name: "exception-denied", ThrowsFromTransport: true, Admission: Admission.NotAdmitted),
             (Name: "exception-budget-error", ThrowsFromTransport: true, Admission: Admission.Error),
-            (Name: "admitted", ThrowsFromTransport: false, Admission: Admission.Allowed)
+            (Name: "admitted", ThrowsFromTransport: false, Admission: Admission.Allowed),
+            (Name: "cancelled-during-admission", ThrowsFromTransport: false, Admission: Admission.Cancelled)
         };
         string prefix = "budget-observation-" + Guid.NewGuid().ToString("N");
         var stopped = new ConcurrentDictionary<string, Activity>(StringComparer.Ordinal);
@@ -39,7 +40,8 @@ public sealed class HttpRetrySuppressionTracingTests {
         int initialSends = 0;
         Task[] calls = cases.Select(async scenario => {
             var transportFailure = new HttpRequestException("original transport failure");
-            var budget = new SampleBudget(scenario.Admission);
+            using var caller = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var budget = new SampleBudget(scenario.Admission, caller.Cancel);
             var transport = new StubHttpMessageHandler(async (_, attempt, token) => {
                 if(attempt == 1) {
                     if(Interlocked.Increment(ref initialSends) == cases.Length) {
@@ -67,11 +69,14 @@ public sealed class HttpRetrySuppressionTracingTests {
             using ServiceProvider provider = services.BuildServiceProvider();
             using HttpClient client = provider.GetRequiredService<IHttpClientFactory>().CreateClient(scenario.Name);
 
-            if(scenario.ThrowsFromTransport) {
+            const string target = "/raw-target-not-in-suppression-dimensions";
+            if(scenario.Admission == Admission.Cancelled) {
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client.GetAsync(target, caller.Token));
+            } else if(scenario.ThrowsFromTransport) {
                 Assert.Same(transportFailure, await Assert.ThrowsAsync<HttpRequestException>(() =>
-                    client.GetAsync("/raw-target-not-in-suppression-dimensions", ct)));
+                    client.GetAsync(target, caller.Token)));
             } else {
-                using HttpResponseMessage response = await client.GetAsync("/raw-target-not-in-suppression-dimensions", ct);
+                using HttpResponseMessage response = await client.GetAsync(target, caller.Token);
                 Assert.Equal(scenario.Admission == Admission.Allowed ? HttpStatusCode.OK : HttpStatusCode.ServiceUnavailable, response.StatusCode);
             }
 
@@ -82,6 +87,9 @@ public sealed class HttpRetrySuppressionTracingTests {
             if(scenario.Admission == Admission.Allowed) {
                 Assert.Single(activity.Events, item => item.Name == "http.retry.attempt");
                 Assert.DoesNotContain(activity.Events, item => item.Name == suppressed);
+            } else if(scenario.Admission == Admission.Cancelled) {
+                Assert.Equal("cancelled", activity.GetTagItem(HttpResilienceTracing.Tags.Outcome));
+                Assert.DoesNotContain(activity.Events, item => item.Name == "http.retry.attempt" || item.Name == suppressed);
             } else {
                 Assert.DoesNotContain(activity.Events, item => item.Name == "http.retry.attempt");
                 ActivityEvent observed = Assert.Single(activity.Events, item => item.Name == suppressed);
@@ -91,24 +99,38 @@ public sealed class HttpRetrySuppressionTracingTests {
             }
         }).ToArray();
 
+        Exception? observationFailure = null;
         try {
             await enterTransport.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        } catch(Exception error) {
+            observationFailure = error;
+            throw;
         } finally {
             releaseTransport.TrySetResult();
-            await Task.WhenAll(calls).WaitAsync(TimeSpan.FromSeconds(5));
+            try {
+                // Fresh deadline for cleanup, even if the test token was cancelled.
+                await Task.WhenAll(calls).WaitAsync(TimeSpan.FromSeconds(5));
+            } catch(Exception cleanupFailure) when(observationFailure is not null) {
+                observationFailure.Data["HttpRetrySuppressionTraceCleanupFailure"] = cleanupFailure;
+            }
         }
 
         Assert.Equal(cases.Length, stopped.Count);
     }
 
-    private enum Admission { Allowed, NotAdmitted, Error }
+    private enum Admission { Allowed, NotAdmitted, Error, Cancelled }
 
-    private sealed class SampleBudget(Admission outcome) : IRetryBudget {
+    private sealed class SampleBudget(Admission outcome, Action cancelCaller) : IRetryBudget {
         public int Calls { get; private set; }
 
         public ValueTask<bool> TrySpendAsync(CancellationToken cancellationToken) {
             cancellationToken.ThrowIfCancellationRequested();
             this.Calls++;
+            if(outcome == Admission.Cancelled) {
+                cancelCaller();
+                return ValueTask.FromCanceled<bool>(cancellationToken);
+            }
+
             return outcome == Admission.Error
                 ? ValueTask.FromException<bool>(new TimeoutException("budget provider detail not safe to emit"))
                 : ValueTask.FromResult(outcome == Admission.Allowed);
