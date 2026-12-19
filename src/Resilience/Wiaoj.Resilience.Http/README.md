@@ -203,3 +203,20 @@ budget throws and the caller has not cancelled. A suppressed retry is not an
 suppression event is emitted only for activities requesting data, and does not
 include the URI, key, headers, payload, or budget error message. This event does
 not change the data included by pre-existing trace events.
+
+### Share an allowance when explicitly composing hedging with HTTP retry
+
+For replay-safe reads, run one outer `Hedging.Start` operation with one overall
+deadline. Hand the same explicitly scoped `IRetryBudget` instance to its
+`HedgeOptions` and the HTTP retry handler, and do not add an independent retry
+outside that operation. The primary request is free, every HTTP retry requires
+admission, and a hedge's initial send requires one hedge admission (not another
+HTTP retry debit). One available allowance therefore bounds this composition
+to two physical sends when no other layer replays requests. A grant after the
+outer deadline is not permission to dispatch. The core hedge can surface a
+throwing custom admission callback; no secondary is sent on that outcome.
+
+The tested composition disables automatic redirects and uses two owned
+loopback origins. External retry loops, third-party handlers, redirects,
+transport reconnect behavior, or a LoadBalancing adapter can add physical work
+outside this bound and must be evaluated separately.
