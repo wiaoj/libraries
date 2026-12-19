@@ -40,7 +40,8 @@ sealed class MembershipView(TimeProvider clock) {
         var slot = Volatile.Read(ref current);
         if (slot is null) return null;
         var observation = Volatile.Read(ref slot.Latest);
-        return observation?.IsFreshAt(clock.GetUtcNow()) == true ? observation : null;
+        if (observation?.IsFreshAt(clock.GetUtcNow()) != true) return null;
+        return ReferenceEquals(slot, Volatile.Read(ref current)) ? observation : null;
     }
 }
 ```
