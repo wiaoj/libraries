@@ -3,6 +3,7 @@ using Wiaoj.LoadBalancing.Internal;
 using Wiaoj.LoadBalancing.Policies;
 using Wiaoj.Preconditions;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Wiaoj.LoadBalancing;
 

@@ -133,7 +133,7 @@ public sealed class ModularPoolRegistrationTests {
         }));
         Assert.Throws<InvalidOperationException>(() => builder.AddPool<string>(pool =>
             pool.AddEndpoint("backend", "endpoint", _ => throw new InvalidOperationException("Invalid configuration."))));
-        Assert.Throws<ArgumentNullException>(() => builder.AddPool<string>(null!));
+        Assert.Equal("configure", Assert.ThrowsAny<ArgumentNullException>(() => builder.AddPool<string>(null!)).ParamName);
         Assert.Throws<ArgumentException>(() => builder.AddKeyedPool<string>(KeyedService.AnyKey, pool => pool.UseRoundRobin()));
         Assert.Equal<ServiceDescriptor>(before, services);
 

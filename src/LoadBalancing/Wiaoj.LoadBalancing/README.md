@@ -64,6 +64,10 @@ activation. A retained builder cannot mutate a frozen registration, and a
 second fluent registration returns a detached builder rather than overriding the
 first. Configure before building and resolving the provider.
 
+The root builder owns the service collection. Pool and endpoint builders expose
+registration-local configuration and identity, not the service collection; an
+endpoint callback cannot use its receiver to publish unrelated DI registrations.
+
 Custom policy factories receive the root provider at selector activation, not
 callback time. A DI key selects a registration, not an authorization boundary.
 
