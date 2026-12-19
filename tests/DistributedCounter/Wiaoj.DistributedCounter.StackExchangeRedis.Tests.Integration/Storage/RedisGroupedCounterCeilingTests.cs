@@ -92,7 +92,7 @@ public sealed class RedisGroupedCounterCeilingTests {
     [InlineData("overflow", "01")]
     [InlineData("overflow", "2147483648")]
     public void MalformedOrImpossibleRejectionIsUnknown(string reason, string ordinal) {
-        RedisValue[] submitted = ["unbounded", 1, 0, "", "limited", 1, 0, 0];
+        RedisValue[] submitted = ["unbounded", 1, 0, "", "", "limited", 1, 0, 0, ""];
         var outcome = RedisGroupedCounterWriter.ParseReply([reason, ordinal], submitted);
         Assert.Equal(RedisGroupedCounterWriter.Status.Unknown, outcome.Status);
         Assert.Null(outcome.Rejection);
@@ -101,7 +101,7 @@ public sealed class RedisGroupedCounterCeilingTests {
 
     [Fact]
     public void CanonicalRejectionMatchesTheCapturedArguments() {
-        RedisValue[] submitted = ["unbounded", 1, 0, "", "limited", 1, 0, 0];
+        RedisValue[] submitted = ["unbounded", 1, 0, "", "", "limited", 1, 0, 0, ""];
         AssertRejected(RedisGroupedCounterWriter.ParseReply(["ceiling", "2"], submitted), 1,
             CounterGroupLimitRejectionReason.CeilingExceeded);
         AssertRejected(RedisGroupedCounterWriter.ParseReply(["overflow", "1"], submitted), 0,
