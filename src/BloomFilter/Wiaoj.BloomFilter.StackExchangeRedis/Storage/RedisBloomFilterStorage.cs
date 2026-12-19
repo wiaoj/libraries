@@ -1,3 +1,4 @@
+using Wiaoj.BloomFilter.StackExchangeRedis.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -81,7 +82,7 @@ internal sealed class RedisBloomFilterStorage : IBloomFilterStorage {
         } catch(OperationCanceledException) {
             throw;
         } catch(Exception ex) when(this._options.IgnoreErrors) {
-            this._logger.LogWarning(ex, "Failed to save Bloom Filter snapshot '{FilterName}' to Redis.", filterName.Value);
+            this._logger.LogSnapshotSaveFailed(ex, filterName.Value);
             return false;
         }
     }
@@ -112,7 +113,7 @@ internal sealed class RedisBloomFilterStorage : IBloomFilterStorage {
         } catch(OperationCanceledException) {
             throw;
         } catch(Exception ex) when(this._options.IgnoreErrors) {
-            this._logger.LogWarning(ex, "Failed to load Bloom Filter snapshot '{FilterName}' from Redis.", filterName.Value);
+            this._logger.LogSnapshotLoadFailed(ex, filterName.Value);
             return null;
         }
     }
@@ -142,7 +143,7 @@ internal sealed class RedisBloomFilterStorage : IBloomFilterStorage {
         } catch(OperationCanceledException) {
             throw;
         } catch(Exception ex) when(this._options.IgnoreErrors) {
-            this._logger.LogWarning(ex, "Failed to delete Bloom Filter snapshot '{FilterName}' from Redis.", filterName.Value);
+            this._logger.LogSnapshotDeleteFailed(ex, filterName.Value);
         }
     }
 }

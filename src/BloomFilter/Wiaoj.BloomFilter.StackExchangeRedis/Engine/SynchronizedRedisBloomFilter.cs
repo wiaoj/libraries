@@ -1,3 +1,4 @@
+using Wiaoj.BloomFilter.StackExchangeRedis.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -93,7 +94,7 @@ internal class SynchronizedRedisBloomFilter : IBloomFilter, IAsyncBloomFilter, I
                 }
             }
         } catch(Exception ex) {
-            this._logger.LogWarning(ex, "Failed to process incoming Bloom Filter sync message on channel '{Channel}'.", channel);
+            this._logger.LogSyncMessageFailed(ex, channel);
         }
     }
 
@@ -110,7 +111,7 @@ internal class SynchronizedRedisBloomFilter : IBloomFilter, IAsyncBloomFilter, I
                 byte[] payload = message.ToByteArray();
                 this._subscriber.PublishAsync(this.Channel, payload, CommandFlags.FireAndForget);
             } catch(Exception ex) {
-                this._logger.LogWarning(ex, "Failed to publish sync delta for Bloom Filter '{FilterName}' to channel '{Channel}'.", this.Name.Value, this.Channel);
+                this._logger.LogSyncPublishFailed(ex, this.Name.Value, this.Channel);
             }
         }
 
