@@ -1,12 +1,13 @@
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Wiaoj.Pagination;
 using Wiaoj.Pagination.Signing;
 using Wiaoj.Preconditions;
 using Wiaoj.Security;
 
-#pragma warning disable IDE0130 // DI registration extensions live in the standard DI namespace.
-namespace Microsoft.Extensions.DependencyInjection;
+#pragma warning disable IDE0130 // Namespace does not match folder structure
+namespace Wiaoj.Pagination;
 #pragma warning restore IDE0130
 
 /// <summary>Registers optional cursor signing policies without an EF or Querying dependency.</summary>
