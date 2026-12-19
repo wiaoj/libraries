@@ -56,8 +56,11 @@ internal sealed class RedisTokenBucketRateLimiter(IDatabase database, string sco
         cancellationToken.ThrowIfCancellationRequested();
         RedisKey stateKey = RedisTokenBucketKey.Create(scope, policy, key);
         cancellationToken.ThrowIfCancellationRequested();
-        Task<RedisResult> read = database.ScriptEvaluateReadOnlyAsync(RedisTokenBucketScript.Headroom,
-            [stateKey], [capacity, periodMs], flags: DispatchFlags);
+        // StackExchange.Redis 2.10.14's typed script writer emits EVAL/EVALSHA even for a read-only message.
+        // Send EVAL_RO explicitly. Keeping the boxed RedisKey gives the client its real slot for routing.
+        Task<RedisResult> read = database.ExecuteAsync("EVAL_RO",
+            [RedisTokenBucketScript.Headroom, 1, (object)stateKey, capacity, periodMs],
+            CommandFlags.DemandMaster | CommandFlags.NoRedirect);
         try {
             var reply = (RedisResult[]?)await read.WaitAsync(cancellationToken).ConfigureAwait(false);
             if(reply is { Length: 3 } && (string?)reply[0] == "headroom") {
