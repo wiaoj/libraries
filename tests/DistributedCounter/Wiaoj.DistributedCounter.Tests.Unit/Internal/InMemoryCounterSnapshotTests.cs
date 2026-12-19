@@ -91,6 +91,7 @@ public sealed class InMemoryCounterSnapshotTests {
         CounterValue?[] output = new CounterValue?[3];
         Task<CounterSnapshotStatus> pending = Task.Run(
             async () => await storage.TryReadSnapshotAsync(keys, output, Ct), Ct);
+        Exception? primaryFailure = null;
         try {
             await sampling.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
             CounterUpdate[] updates = [
@@ -101,11 +102,23 @@ public sealed class InMemoryCounterSnapshotTests {
             Assert.All(outcomes, item => Assert.Equal(CounterBatchOutcomeStatus.Applied, item.Status));
             clock.Advance(TimeSpan.FromSeconds(2));
         }
+        catch(Exception error) {
+            primaryFailure = error;
+            throw;
+        }
         finally {
             release.TrySetResult();
+            if(primaryFailure is not null) {
+                try {
+                    await pending.WaitAsync(TimeSpan.FromSeconds(10));
+                }
+                catch(Exception joinError) {
+                    primaryFailure.Data["Joining released snapshot"] = joinError;
+                }
+            }
         }
 
-        Assert.Equal(CounterSnapshotStatus.Captured, await pending);
+        Assert.Equal(CounterSnapshotStatus.Captured, await pending.WaitAsync(TimeSpan.FromSeconds(10), Ct));
         Assert.Equal(new CounterValue?[] { new CounterValue(3), new CounterValue(5), null }, output);
     }
 
