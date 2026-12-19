@@ -16,12 +16,12 @@ public sealed class RateLimitDecisionJsonConverter : JsonConverter<RateLimitDeci
         var data = JsonSerializer.Deserialize(ref reader, Context(options).DecisionJson);
         try {
             if(data.IsAllowed) {
-                if(data.RetryAfter.HasValue || data.RejectionReason != RateLimitRejectionReason.None) {
+                if(data.RetryAfter.HasValue || data.RejectionReason != RateLimitRejectionReason.Admitted) {
                     throw new JsonException("An admission cannot include rejection metadata.");
                 }
                 return new RateLimitAdmission(data.Remaining);
             }
-            var reason = data.RejectionReason == RateLimitRejectionReason.None
+            var reason = data.RejectionReason == RateLimitRejectionReason.Admitted
                 ? RateLimitRejectionReason.Unspecified : data.RejectionReason;
             return new RateLimitRejection(reason, data.RetryAfter, data.Remaining);
         }
