@@ -8,7 +8,9 @@ public enum LoadBalancingDecisionReason {
     InvalidPolicySelection,
     PreviewUnsupported,
     /// <summary>The selected backend became unavailable while policy selection was in progress.</summary>
-    SelectionBecameUnavailable
+    SelectionBecameUnavailable,
+    /// <summary>An endpoint was eligible, but aggregate local pool capacity is full.</summary>
+    PoolSaturated
 }
 
 /// <summary>A bounded decision summary. Does not contain request context or backend addresses.</summary>

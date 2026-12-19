@@ -49,7 +49,7 @@ internal sealed class LoadBalancerLease<T>(
         if(Interlocked.Exchange(ref _released, 1) != 0)
             return false;
 
-        runtime.Accounting.Decrement();
+        runtime.Accounting.Release();
         LoadBalancingInstrumentation.DecrementActive();
         return true;
     }

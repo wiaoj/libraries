@@ -1,12 +1,12 @@
 namespace Wiaoj.LoadBalancing.Internal;
 
-internal sealed class EndpointRuntime<T>(EndpointDefinition<T> definition, EndpointAccounting accounting)
+internal sealed class EndpointRuntime<T>(EndpointDefinition<T> definition, EndpointAccounting accounting, EndpointPoolOptions options)
     : IEndpointState<T>, IEndpointLatencyState {
     private int _weight = definition.Weight;
     private volatile bool _isEnabled = definition.IsEnabled;
 
-    public EndpointRuntime(EndpointDefinition<T> definition, EndpointPoolOptions options)
-        : this(definition, new EndpointAccounting(options, definition.IsEnabled)) {
+    public EndpointRuntime(EndpointDefinition<T> definition, EndpointPoolOptions options, LocalPoolCapacity? poolCapacity)
+        : this(definition, new EndpointAccounting(options, definition.IsEnabled, poolCapacity), options) {
     }
 
     public EndpointId Id { get; } = definition.Id;
@@ -20,7 +20,10 @@ internal sealed class EndpointRuntime<T>(EndpointDefinition<T> definition, Endpo
 
     public EndpointAccounting Accounting { get; } = accounting;
     public int InFlight => Accounting.InFlight;
-    public int MaxInFlight { get; private set; } = definition.MaxInFlight ?? int.MaxValue;
+    public int MaxInFlight { get; private set; } = ResolveLimit(definition, options);
+
+    internal static int ResolveLimit(EndpointDefinition<T> definition, EndpointPoolOptions options) =>
+        definition.MaxInFlight ?? options.DefaultEndpointMaxInFlight ?? int.MaxValue;
 
     public bool TryGetLatency(out TimeSpan latency) {
         latency = default;
@@ -30,6 +33,6 @@ internal sealed class EndpointRuntime<T>(EndpointDefinition<T> definition, Endpo
     public void UpdateConfiguration(EndpointDefinition<T> configuration) {
         Volatile.Write(ref _weight, configuration.Weight);
         _isEnabled = configuration.IsEnabled;
-        MaxInFlight = configuration.MaxInFlight ?? int.MaxValue;
+        MaxInFlight = ResolveLimit(configuration, options);
     }
 }

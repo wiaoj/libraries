@@ -11,6 +11,7 @@ public sealed partial class EndpointPool<T> : IEndpointPool<T> {
     private readonly Lock _gate = new();
     private readonly EndpointPoolOptions _options;
     private readonly ILogger _logger;
+    private readonly LocalPoolCapacity? _localCapacity;
     private volatile IReadOnlyList<EndpointRuntime<T>> _entries;
     // Internal identity lookup, read and replaced only under _gate after construction.
     private Dictionary<EndpointId, EndpointRuntime<T>> _entriesById;
@@ -27,11 +28,12 @@ public sealed partial class EndpointPool<T> : IEndpointPool<T> {
         Preca.ThrowIfNull(options);
         _options = options;
         _logger = logger;
+        _localCapacity = options.MaxInFlight is int limit ? new(limit) : null;
         EndpointDefinition<T>[] validated = ValidateDefinitions(definitions);
         var entries = new EndpointRuntime<T>[validated.Length];
         _entriesById = new(entries.Length);
         for(int i = 0; i < entries.Length; i++) {
-            entries[i] = new EndpointRuntime<T>(validated[i], _options);
+            entries[i] = new EndpointRuntime<T>(validated[i], _options, _localCapacity);
             _entriesById.Add(entries[i].Id, entries[i]);
         }
 
@@ -62,10 +64,10 @@ public sealed partial class EndpointPool<T> : IEndpointPool<T> {
                     EqualityComparer<T>.Default.Equals(existing.Endpoint, definition.Endpoint);
                 configurationChanged |= !matches || i >= previousOrder.Count || previousOrder[i].Id != definition.Id ||
                     existing!.Weight != definition.Weight || existing.IsEnabled != definition.IsEnabled ||
-                    existing.MaxInFlight != (definition.MaxInFlight ?? int.MaxValue);
+                    existing.MaxInFlight != EndpointRuntime<T>.ResolveLimit(definition, _options);
                 next[i] = matches
                     ? RefreshMatching(existing!, definition)
-                    : new EndpointRuntime<T>(definition, _options);
+                    : new EndpointRuntime<T>(definition, _options, _localCapacity);
                 nextById.Add(definition.Id, next[i]);
             }
 
@@ -267,6 +269,10 @@ public sealed partial class EndpointPool<T> : IEndpointPool<T> {
                     disabled, draining, saturated, cooling, filtered) { Unready = unready, Excluded = callerExcluded };
                 if(eligibleCount == 0)
                     return false;
+                if(_localCapacity?.IsFull is true) {
+                    decision = decision with { Reason = LoadBalancingDecisionReason.PoolSaturated };
+                    return false;
+                }
 
                 ReadOnlySpan<IEndpointState<T>> eligible = buffer.AsSpan(0, eligibleCount);
                 int selectedIndex;
@@ -332,7 +338,7 @@ public sealed partial class EndpointPool<T> : IEndpointPool<T> {
                 }
 
                 var reservation = new LoadBalancerLease<T>(selected, options.TimeProvider, observation, _logger);
-                selected.Accounting.Increment();
+                selected.Accounting.Reserve();
                 LoadBalancingInstrumentation.IncrementActive();
                 lease = reservation;
                 decision = decision with { Reason = LoadBalancingDecisionReason.Selected, SelectedEndpointId = selected.Id };
@@ -351,13 +357,13 @@ public sealed partial class EndpointPool<T> : IEndpointPool<T> {
         return -1;
     }
 
-    private static EndpointRuntime<T> RefreshMatching(EndpointRuntime<T> current, EndpointDefinition<T> definition) {
+    private EndpointRuntime<T> RefreshMatching(EndpointRuntime<T> current, EndpointDefinition<T> definition) {
         // Reuse the policy's candidate object when it still describes the same endpoint instance.
         // Equality can ignore members, so a newly supplied object/value must be visible to new leases.
         if(!typeof(T).IsValueType && ReferenceEquals(current.Endpoint, definition.Endpoint))
             return current;
 
-        return new EndpointRuntime<T>(definition, current.Accounting);
+        return new EndpointRuntime<T>(definition, current.Accounting, _options);
     }
 
     private void ThrowIfReentrant() {
