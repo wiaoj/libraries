@@ -1,6 +1,8 @@
-using Microsoft.Extensions.Logging;
+using Wiaoj.BloomFilter;
 
-namespace Wiaoj.BloomFilter.Diagnostics;
+#pragma warning disable IDE0130 // Namespace does not match folder structure
+namespace Microsoft.Extensions.Logging;
+#pragma warning restore IDE0130
 
 /// <summary>
 /// High-performance, zero-allocation structured logging for Bloom Filter operations.
