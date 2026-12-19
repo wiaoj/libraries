@@ -51,6 +51,8 @@
       "tests/Security/Wiaoj.Security.Tests.Unit/Wiaoj.Security.Tests.Unit.csproj",
       "tests/Serialization/Wiaoj.Serialization.DependencyInjection.Tests.Unit/Wiaoj.Serialization.DependencyInjection.Tests.Unit.csproj",
       "tests/Serialization/Wiaoj.Serialization.Tests.Unit/Wiaoj.Serialization.Tests.Unit.csproj",
+      "tests/ServiceDiscovery/Wiaoj.ServiceDiscovery.Configuration.Tests.Integration/Wiaoj.ServiceDiscovery.Configuration.Tests.Integration.csproj",
+      "tests/ServiceDiscovery/Wiaoj.ServiceDiscovery.Configuration.Tests.Unit/Wiaoj.ServiceDiscovery.Configuration.Tests.Unit.csproj",
       "tests/ServiceDiscovery/Wiaoj.ServiceDiscovery.Kubernetes.Tests.Unit/Wiaoj.ServiceDiscovery.Kubernetes.Tests.Unit.csproj",
       "tests/ServiceDiscovery/Wiaoj.ServiceDiscovery.Tests.Unit/Wiaoj.ServiceDiscovery.Tests.Unit.csproj",
       "tests/Webhooks/Wiaoj.Webhooks.EntityFrameworkCore.Tests.Integration/Wiaoj.Webhooks.EntityFrameworkCore.Tests.Integration.csproj",
