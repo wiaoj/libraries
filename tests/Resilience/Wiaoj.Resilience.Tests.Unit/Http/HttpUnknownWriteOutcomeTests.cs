@@ -23,8 +23,7 @@ public sealed class HttpUnknownWriteOutcomeTests {
             var time = new FakeTimeProvider();
             var operationId = Guid.NewGuid().ToString("N");
             var committed = new ConcurrentDictionary<string, HttpStatusCode>(StringComparer.Ordinal);
-            var recorded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            var releaseResponse = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var responsePause = new TestPauseGate(TestWait);
             var operationFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             using var body = new TrackingHttpContent("committed"u8.ToArray());
             int writes = 0, lookups = 0;
@@ -33,9 +32,8 @@ public sealed class HttpUnknownWriteOutcomeTests {
                 if(request.Method == HttpMethod.Post) {
                     Interlocked.Increment(ref writes);
                     Assert.True(committed.TryAdd(key, HttpStatusCode.Created), "Unexpected automatic replay of a committed write.");
-                    recorded.TrySetResult();
                     // Model a server/transport still completing after caller cancellation.
-                    await releaseResponse.Task.WaitAsync(ct);
+                    await responsePause.PauseAsync(ct);
                     return new HttpResponseMessage(HttpStatusCode.Created) { Content = body };
                 }
 
@@ -62,9 +60,10 @@ public sealed class HttpUnknownWriteOutcomeTests {
                     operationFinished.TrySetResult();
                 }
             }, Deadline, time, caller.Token).AsTask();
+            Exception? testFailure = null;
 
             try {
-                await recorded.Task.WaitAsync(TestWait, ct);
+                await responsePause.WaitUntilPausedAsync(ct);
                 if(cancelCaller) {
                     await caller.CancelAsync();
                     await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending.WaitAsync(TestWait, ct));
@@ -86,9 +85,11 @@ public sealed class HttpUnknownWriteOutcomeTests {
                 Assert.Equal(HttpStatusCode.Created, reconciled.StatusCode);
                 Assert.Equal(1, Volatile.Read(ref lookups));
                 Assert.Equal(1, Volatile.Read(ref writes));
+            } catch(Exception error) {
+                testFailure = error;
+                throw;
             } finally {
-                releaseResponse.TrySetResult();
-                await operationFinished.Task.WaitAsync(TestWait, ct);
+                await responsePause.ResumeAndDrainAsync(operationFinished.Task, testFailure);
             }
 
             Assert.True(body.IsDisposed);
