@@ -13,6 +13,7 @@ internal sealed class JsonFrames(Stream stream, int maxBytes) : IDisposable {
     private int _length;
 
     internal async ValueTask<ReadOnlyMemory<byte>?> ReadAsync(CancellationToken ct) {
+        ct.ThrowIfCancellationRequested();
         _frame.Clear();
         while (true) {
             if (_offset == _length) {

@@ -171,6 +171,22 @@ public sealed class EndpointSliceTests {
     }
 
     [Fact]
+    public async Task CancellationDoesNotPublishAnotherAlreadyBufferedWatchFrame() {
+        using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(Stop);
+        int calls = 0;
+        var source = new KubernetesEndpointSliceSource(Options, null, (_, _) =>
+            Task.FromResult(++calls == 1 ? Reply(Page("list", "")) :
+                new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(
+                    "{\"type\":\"BOOKMARK\",\"object\":{\"metadata\":{\"resourceVersion\":\"one\"}}}\n{\"type\":\"BOOKMARK\",\"object\":{\"metadata\":{\"resourceVersion\":\"two\"}}}\n") }));
+        await using var snapshots = source.WatchAsync(stop.Token).GetAsyncEnumerator();
+        Assert.True(await snapshots.MoveNextAsync());
+        Assert.True(await snapshots.MoveNextAsync());
+        Assert.Equal("one", snapshots.Current.Revision);
+        stop.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => { await snapshots.MoveNextAsync(); });
+    }
+
+    [Fact]
     public async Task CancellationInterruptsAnOutstandingKubernetesRequest() {
         using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(Stop);
         TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);

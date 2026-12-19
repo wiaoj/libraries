@@ -59,6 +59,7 @@ public sealed class KubernetesEndpointSliceSource : IServiceEndpointSource {
 
         // List into a private staging map; only the last page can make it observable.
         var (slices, revision) = await ListAsync(send, initialDeadline.Token).ConfigureAwait(false);
+        initialDeadline.Token.ThrowIfCancellationRequested();
         long lastObservation = _clock.GetTimestamp();
         yield return Snapshot(slices, revision);
 
@@ -73,27 +74,8 @@ public sealed class KubernetesEndpointSliceSource : IServiceEndpointSource {
             while (await frames.ReadAsync(ct).ConfigureAwait(false) is { } frame) {
                 if (++events > SliceProtocol.MaxWatchEvents)
                     throw new InvalidDataException("Kubernetes watch event limit exceeded.");
-                using var document = JsonDocument.Parse(frame);
-                JsonElement message = document.RootElement;
-                string kind = SliceProtocol.RequireText(message, "type", 16);
-                if (kind == "ERROR")
-                    throw new InvalidDataException("Kubernetes API ended the watch with an error.");
-                JsonElement item = message.GetProperty("object");
-                JsonElement metadata = item.GetProperty("metadata");
-                revision = SliceProtocol.Revision(metadata);
-                switch (kind) {
-                    case "ADDED":
-                    case "MODIFIED":
-                        slices[SliceProtocol.Uid(metadata)] = SliceProtocol.ReadSlice(item, _options);
-                        break;
-                    case "DELETED":
-                        slices.Remove(SliceProtocol.Uid(metadata));
-                        break;
-                    case "BOOKMARK":
-                        break;
-                    default:
-                        throw new InvalidDataException("Kubernetes API returned an unknown watch event.");
-                }
+                revision = ParseFrame(frame, slices);
+                ct.ThrowIfCancellationRequested();
                 lastObservation = _clock.GetTimestamp();
                 yield return Snapshot(slices, revision);
             }
@@ -107,6 +89,7 @@ public sealed class KubernetesEndpointSliceSource : IServiceEndpointSource {
             // Periodic complete list assures quiet servers without bookmark support can renew the lease.
             using var listDeadline = NewDeadline(ListDeadline, stop);
             (slices, revision) = await ListAsync(send, listDeadline.Token).ConfigureAwait(false);
+            listDeadline.Token.ThrowIfCancellationRequested();
             lastObservation = _clock.GetTimestamp();
             yield return Snapshot(slices, revision);
         }
@@ -128,18 +111,7 @@ public sealed class KubernetesEndpointSliceSource : IServiceEndpointSource {
                     SliceProtocol.MaxPageBytes + 1, false, ct).ConfigureAwait(false);
                 if (count > SliceProtocol.MaxPageBytes)
                     throw new InvalidDataException("Kubernetes list page exceeds its size limit.");
-                using var doc = JsonDocument.Parse(buffer.AsMemory(0, count));
-                JsonElement metadata = doc.RootElement.GetProperty("metadata");
-                string pageRevision = SliceProtocol.Revision(metadata);
-                if (revision is not null && revision != pageRevision)
-                    throw new InvalidDataException("Kubernetes pagination did not preserve the snapshot revision.");
-                revision = pageRevision;
-                foreach (JsonElement slice in doc.RootElement.GetProperty("items").EnumerateArray()) {
-                    if (!slices.TryAdd(SliceProtocol.Uid(slice.GetProperty("metadata")), SliceProtocol.ReadSlice(slice, _options)))
-                        throw new InvalidDataException("Duplicate EndpointSlice in Kubernetes list.");
-                    CheckBounds(slices);
-                }
-                continuation = SliceProtocol.OptionalText(metadata, "continue", 8192);
+                (revision, continuation) = ParsePage(buffer.AsMemory(0, count), slices, revision);
                 if (string.IsNullOrEmpty(continuation))
                     return (slices, revision);
                 if (!visited.Add(continuation))
@@ -151,6 +123,59 @@ public sealed class KubernetesEndpointSliceSource : IServiceEndpointSource {
         }
         throw new InvalidDataException("Kubernetes list pagination limit exceeded.");
     }
+
+    private string ParseFrame(ReadOnlyMemory<byte> frame, Dictionary<string, ServiceEndpoint[]> slices) {
+        try {
+            using var document = JsonDocument.Parse(frame);
+            JsonElement message = document.RootElement;
+            string kind = SliceProtocol.RequireText(message, "type", 16);
+            if (kind == "ERROR")
+                throw new InvalidDataException("Kubernetes API ended the watch with an error.");
+            JsonElement item = message.GetProperty("object");
+            JsonElement metadata = item.GetProperty("metadata");
+            string revision = SliceProtocol.Revision(metadata);
+            switch (kind) {
+                case "ADDED":
+                case "MODIFIED":
+                    slices[SliceProtocol.Uid(metadata)] = SliceProtocol.ReadSlice(item, _options);
+                    break;
+                case "DELETED":
+                    slices.Remove(SliceProtocol.Uid(metadata));
+                    break;
+                case "BOOKMARK":
+                    break;
+                default:
+                    throw new InvalidDataException("Kubernetes API returned an unknown watch event.");
+            }
+            return revision;
+        }
+        catch (Exception ex) when (IsShapeError(ex)) {
+            throw new InvalidDataException("Malformed Kubernetes watch frame.", ex);
+        }
+    }
+
+    private (string Revision, string? Continuation) ParsePage(ReadOnlyMemory<byte> page,
+        Dictionary<string, ServiceEndpoint[]> slices, string? revision) {
+        try {
+            using var doc = JsonDocument.Parse(page);
+            JsonElement metadata = doc.RootElement.GetProperty("metadata");
+            string pageRevision = SliceProtocol.Revision(metadata);
+            if (revision is not null && revision != pageRevision)
+                throw new InvalidDataException("Kubernetes pagination did not preserve the snapshot revision.");
+            foreach (JsonElement slice in doc.RootElement.GetProperty("items").EnumerateArray()) {
+                if (!slices.TryAdd(SliceProtocol.Uid(slice.GetProperty("metadata")), SliceProtocol.ReadSlice(slice, _options)))
+                    throw new InvalidDataException("Duplicate EndpointSlice in Kubernetes list.");
+                CheckBounds(slices);
+            }
+            return (pageRevision, SliceProtocol.OptionalText(metadata, "continue", 8192));
+        }
+        catch (Exception ex) when (IsShapeError(ex)) {
+            throw new InvalidDataException("Malformed Kubernetes list page.", ex);
+        }
+    }
+
+    private static bool IsShapeError(Exception ex) =>
+        ex is JsonException or KeyNotFoundException or InvalidOperationException;
 
     private EndpointSnapshot Snapshot(Dictionary<string, ServiceEndpoint[]> slices, string revision) {
         CheckBounds(slices);
@@ -178,7 +203,7 @@ public sealed class KubernetesEndpointSliceSource : IServiceEndpointSource {
         }
         catch (Exception ex) when (!stop.IsCancellationRequested &&
             ex is HttpRequestException or InvalidDataException or IOException or UnauthorizedAccessException or OperationCanceledException
-            or CryptographicException or JsonException or KeyNotFoundException or InvalidOperationException) {
+            or CryptographicException) {
             return Observation.Lost;
         }
     }
