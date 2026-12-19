@@ -50,6 +50,8 @@ public sealed class HttpRetryOptions : IDeepCloneable<HttpRetryOptions>, IMergea
     private bool _hasShouldRetryException;
     private bool _hasShouldRetryResponse;
     private bool _hasOnRetry;
+    private IRetryBudget? _budget;
+    private bool _hasBudget;
 
     /// <summary>Gets or sets the maximum number of retry attempts after the initial request fails. Default is 3.</summary>
     public int MaxRetryAttempts {
@@ -141,7 +143,7 @@ public sealed class HttpRetryOptions : IDeepCloneable<HttpRetryOptions>, IMergea
         set { this._shouldRetryResponse = value; this._hasShouldRetryResponse = true; }
     }
 
-    /// <summary>Gets or sets an optional asynchronous hook invoked before awaiting the delay for each retry attempt.</summary>
+    /// <summary>Gets or sets an optional asynchronous hook invoked before awaiting the delay for each candidate retry. A configured budget may subsequently deny it.</summary>
     public Func<HttpRetryAttemptContext, ValueTask>? OnRetry {
         get => this._onRetry;
         set { this._onRetry = value; this._hasOnRetry = true; }
@@ -157,6 +159,24 @@ public sealed class HttpRetryOptions : IDeepCloneable<HttpRetryOptions>, IMergea
             ? IsDefaultRetryMethod
             : request => existing(request) && IsDefaultRetryMethod(request);
         return this;
+    }
+
+    internal IRetryBudget? EffectiveBudget => this._budget;
+
+    /// <summary>
+    /// Uses a reusable, caller-scoped budget for extra attempts, replacing any inherited budget.
+    /// The HTTP client name and request URI do not implicitly select a budget.
+    /// </summary>
+    public void UseRetryBudget(IRetryBudget budget) {
+        Preca.ThrowIfNull(budget);
+        this._budget = budget;
+        this._hasBudget = true;
+    }
+
+    /// <summary>Runs extra attempts without a budget, overriding an inherited budget.</summary>
+    public void DisableRetryBudget() {
+        this._budget = null;
+        this._hasBudget = true;
     }
 
     internal static bool IsDefaultRetryMethod(HttpRequestMessage request) {
@@ -231,7 +251,9 @@ public sealed class HttpRetryOptions : IDeepCloneable<HttpRetryOptions>, IMergea
             _hasShouldRetryRequest = this._hasShouldRetryRequest,
             _hasShouldRetryException = this._hasShouldRetryException,
             _hasShouldRetryResponse = this._hasShouldRetryResponse,
-            _hasOnRetry = this._hasOnRetry
+            _hasOnRetry = this._hasOnRetry,
+            _budget = this._budget,
+            _hasBudget = this._hasBudget
         };
     }
 
@@ -255,6 +277,10 @@ public sealed class HttpRetryOptions : IDeepCloneable<HttpRetryOptions>, IMergea
         if(other._hasShouldRetryException) clone.ShouldRetryException = other._shouldRetryException;
         if(other._hasShouldRetryResponse) clone.ShouldRetryResponse = other._shouldRetryResponse;
         if(other._hasOnRetry) clone.OnRetry = other._onRetry;
+        if(other._hasBudget) {
+            clone._budget = other._budget;
+            clone._hasBudget = true;
+        }
 
         clone.Validate();
         return clone;

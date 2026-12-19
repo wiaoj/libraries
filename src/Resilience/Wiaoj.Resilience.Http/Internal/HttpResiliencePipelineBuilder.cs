@@ -267,6 +267,7 @@ internal sealed class HttpResiliencePipelineBuilder : IHttpResiliencePipelineBui
         string target = FormatTarget(request);
         using Activity? activity = HttpResilienceTracing.StartExecution(pipelineName, key, options.MaxRetryAttempts);
         int retryCount = 0;
+        IRetryBudget? budget = options.EffectiveBudget;
 
         while(true) {
             HttpResponseMessage? response = null;
@@ -309,13 +310,27 @@ internal sealed class HttpResiliencePipelineBuilder : IHttpResiliencePipelineBui
                             return current;
                         }
 
-                        retryCount++;
-                        HttpRetryAttemptContext context = new(key, retryCount, options.MaxRetryAttempts, delay, request, current, null);
-                        HttpResilienceDiagnostics.RecordResponseAttempt(logger, pipelineName, target, context, (int)current.StatusCode);
-                        HttpResilienceTracing.RecordAttempt(activity, context);
+                        HttpRetryAttemptContext context = new(key, retryCount + 1, options.MaxRetryAttempts, delay, request, current, null);
+                        if(budget is null) {
+                            retryCount++;
+                            HttpResilienceDiagnostics.RecordResponseAttempt(logger, pipelineName, target, context, (int)current.StatusCode);
+                            HttpResilienceTracing.RecordAttempt(activity, context);
+                        }
 
                         if(options.OnRetry is not null) {
                             await options.OnRetry(context).ConfigureAwait(false);
+                        }
+
+                        if(budget is not null) {
+                            if(!await WaitAndAuthorizeRetryAsync(budget, delay, timeProvider, cancellationToken).ConfigureAwait(false)) {
+                                HttpResilienceTracing.MarkHttpFailure(activity, current.StatusCode, retryCount);
+                                returnToCaller = true;
+                                return current;
+                            }
+
+                            retryCount++;
+                            HttpResilienceDiagnostics.RecordResponseAttempt(logger, pipelineName, target, context, (int)current.StatusCode);
+                            HttpResilienceTracing.RecordAttempt(activity, context);
                         }
                     } finally {
                         if(!returnToCaller) {
@@ -323,9 +338,8 @@ internal sealed class HttpResiliencePipelineBuilder : IHttpResiliencePipelineBui
                         }
                     }
 
-                    cancellationToken.ThrowIfCancellationRequested();
-                    if(delay > TimeSpan.Zero) {
-                        await Task.Delay(delay, timeProvider, cancellationToken).ConfigureAwait(false);
+                    if(budget is null) {
+                        await WaitForRetryAsync(delay, timeProvider, cancellationToken).ConfigureAwait(false);
                     }
                 } catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested) {
                     HttpResilienceTracing.MarkCancelled(activity, retryCount);
@@ -344,21 +358,30 @@ internal sealed class HttpResiliencePipelineBuilder : IHttpResiliencePipelineBui
                     ExceptionDispatchInfo.Throw(caughtException);
                 }
 
-                retryCount++;
-                TimeSpan delay = HttpRetryDelayCalculator.CalculateBackoff(options, retryCount);
+                TimeSpan delay = HttpRetryDelayCalculator.CalculateBackoff(options, retryCount + 1);
 
                 try {
-                    HttpRetryAttemptContext context = new(key, retryCount, options.MaxRetryAttempts, delay, request, null, caughtException);
-                    HttpResilienceDiagnostics.RecordExceptionAttempt(logger, pipelineName, target, context, caughtException);
-                    HttpResilienceTracing.RecordAttempt(activity, context);
+                    HttpRetryAttemptContext context = new(key, retryCount + 1, options.MaxRetryAttempts, delay, request, null, caughtException);
+                    if(budget is null) {
+                        retryCount++;
+                        HttpResilienceDiagnostics.RecordExceptionAttempt(logger, pipelineName, target, context, caughtException);
+                        HttpResilienceTracing.RecordAttempt(activity, context);
+                    }
 
                     if(options.OnRetry is not null) {
                         await options.OnRetry(context).ConfigureAwait(false);
                     }
 
-                    cancellationToken.ThrowIfCancellationRequested();
-                    if(delay > TimeSpan.Zero) {
-                        await Task.Delay(delay, timeProvider, cancellationToken).ConfigureAwait(false);
+                    if(budget is null) {
+                        await WaitForRetryAsync(delay, timeProvider, cancellationToken).ConfigureAwait(false);
+                    } else {
+                        if(!await WaitAndAuthorizeRetryAsync(budget, delay, timeProvider, cancellationToken).ConfigureAwait(false)) {
+                            ExceptionDispatchInfo.Throw(caughtException);
+                        }
+
+                        retryCount++;
+                        HttpResilienceDiagnostics.RecordExceptionAttempt(logger, pipelineName, target, context, caughtException);
+                        HttpResilienceTracing.RecordAttempt(activity, context);
                     }
                 } catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested) {
                     HttpResilienceTracing.MarkCancelled(activity, retryCount);
@@ -369,6 +392,30 @@ internal sealed class HttpResiliencePipelineBuilder : IHttpResiliencePipelineBui
                 }
             }
         }
+    }
+
+    private static async ValueTask WaitForRetryAsync(TimeSpan delay, TimeProvider timeProvider, CancellationToken cancellationToken) {
+        cancellationToken.ThrowIfCancellationRequested();
+        if(delay > TimeSpan.Zero) {
+            await Task.Delay(delay, timeProvider, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private static async ValueTask<bool> WaitAndAuthorizeRetryAsync(
+        IRetryBudget budget, TimeSpan delay, TimeProvider timeProvider, CancellationToken cancellationToken) {
+        await WaitForRetryAsync(delay, timeProvider, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        bool admitted;
+        try {
+            admitted = await budget.TrySpendAsync(cancellationToken).ConfigureAwait(false);
+        } catch(Exception error) when(error is not (OutOfMemoryException or AccessViolationException)) {
+            // A write whose outcome is not confirmed cannot authorize an extra request.
+            cancellationToken.ThrowIfCancellationRequested();
+            return false;
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        return admitted;
     }
 
     private static bool RequiresBuffering(HttpContent? content) {
