@@ -1,4 +1,4 @@
-﻿using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Wiaoj.Preconditions;
 using Wiaoj.RateLimiting.Diagnostics;
@@ -94,9 +94,9 @@ public sealed class NegativeCacheRateLimiter : IRateLimitAlgorithm {
 
         RateLimitDecision decision = await this._inner.TryAcquireAsync(key, cost, cancellationToken).ConfigureAwait(false);
 
-        if(decision is RateLimitRejection { Reason: RateLimitRejectionReason.QuotaExceeded, RetryAfter: { } estimate } rejection
-            && estimate > TimeSpan.Zero && !cancellationToken.IsCancellationRequested
-            && this._timeProvider.GetElapsedTime(now) < estimate
+        if(decision is RateLimitRejection { Reason: RateLimitRejectionReason.QuotaExceeded, RetryAdvice: { } advice } rejection
+            && advice.Delay > TimeSpan.Zero && !cancellationToken.IsCancellationRequested
+            && this._timeProvider.GetElapsedTime(now) < advice.Delay
             && this.Remember(new(key, now, cost, rejection), generation)) {
             RateLimitingMetrics.RecordNegativeCacheEviction();
         }
@@ -110,11 +110,11 @@ public sealed class NegativeCacheRateLimiter : IRateLimitAlgorithm {
             if(this._denialCache.TryGetValue(key, out var node)) {
                 CachedDenial cached = node.Value;
                 TimeSpan elapsed = this._timeProvider.GetElapsedTime(cached.StartedAt, now);
-                TimeSpan delay = cached.Rejection.RetryAfter!.Value;
+                TimeSpan delay = cached.Rejection.RetryAdvice!.Value.Delay;
                 if(elapsed >= delay) this.Remove(node);
                 else if(cost == cached.Cost) {
                     TimeSpan retryAfter = elapsed > TimeSpan.Zero ? delay - elapsed : delay;
-                    decision = RateLimitDecision.Denied(cached.Rejection.Reason, retryAfter, cached.Rejection.Remaining);
+                    decision = RateLimitDecision.Denied(cached.Rejection.Reason, retryAfter, cached.Rejection.RemainingQuota?.Value);
                     return true;
                 }
             }

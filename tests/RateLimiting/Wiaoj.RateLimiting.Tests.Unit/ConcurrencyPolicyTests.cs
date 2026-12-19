@@ -26,7 +26,7 @@ public sealed class ConcurrencyPolicyTests {
         Assert.False(result.TryGetValue(out IConcurrencyPermit? _));
         Assert.True(result.TryGetValue(out RateLimitRejection rejection));
         Assert.Equal(expected, rejection.Reason);
-        Assert.Null(rejection.RetryAfter);
+        Assert.Null(rejection.RetryAdvice?.Delay);
     }
 
     [Fact]

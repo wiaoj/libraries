@@ -24,7 +24,7 @@ public sealed class ConditionalPolicyTests {
         result is IConcurrencyPermit permit ? permit : throw new InvalidOperationException("Expected a permit.");
 
     private static void Refused(ConcurrencyAcquisition result) =>
-        Assert.True(result is RateLimitRejection { Reason: RateLimitRejectionReason.ConcurrencyLimitReached, RetryAfter: null });
+        Assert.True(result is RateLimitRejection { Reason: RateLimitRejectionReason.ConcurrencyLimitReached, RetryAdvice: null });
 
     [Fact]
     public void BootstrapDenialLeavesAllOtherSlotsAvailable() {

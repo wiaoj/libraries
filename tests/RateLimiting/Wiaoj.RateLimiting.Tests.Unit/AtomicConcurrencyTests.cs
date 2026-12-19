@@ -21,7 +21,7 @@ public sealed class AtomicConcurrencyTests {
 
     private static void Refused(ConcurrencyAcquisition result,
         RateLimitRejectionReason reason = RateLimitRejectionReason.ConcurrencyLimitReached) {
-        Assert.True(result is RateLimitRejection { RetryAfter: null });
+        Assert.True(result is RateLimitRejection { RetryAdvice: null });
         Assert.True(result.TryGetValue(out RateLimitRejection rejection));
         Assert.Equal(reason, rejection.Reason);
     }

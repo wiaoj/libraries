@@ -15,11 +15,6 @@
 
 	<ItemGroup>
 		<None Include="README.md" Pack="true" PackagePath="\" />
-	</ItemGroup> 
-	
-	<!-- The direct union replaces seven positional or delay-only API members from this release. -->
-	<ItemGroup Condition="'$(PackageValidationBaselineVersion)' == '0.5.10-alpha'">
-		<ApiCompatSuppressionFile Include="CompatibilitySuppressions.0.5.10-alpha.xml" />
 	</ItemGroup>
 
 	<ItemGroup>

@@ -24,10 +24,10 @@ public readonly record struct RateLimitDecision : IUnion {
     public bool IsAllowed => this._admitted;
 
     /// <summary>Optional retry estimate from the rejecting rule.</summary>
-    public TimeSpan? RetryAfter => this._admitted ? null : this._rejection.RetryAfter;
+    public TimeSpan? RetryAfter => this._admitted ? null : this._rejection.RetryAdvice?.Delay;
 
     /// <summary>The remaining balance when known.</summary>
-    public long? Remaining => this._admitted ? this._admission.Remaining : this._rejection.Remaining;
+    public long? Remaining => this._admitted ? this._admission.RemainingQuota?.Value : this._rejection.RemainingQuota?.Value;
 
     /// <summary>None on admission, otherwise the rejection cause.</summary>
     public RateLimitRejectionReason RejectionReason => this._admitted

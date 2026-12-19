@@ -370,8 +370,8 @@ public sealed class ExecutionOwnershipTests {
         var direct = await limiter.TryAcquireAsync(policy, "tenant", 1, Cancellation);
         Assert.True(direct.TryGetValue(out RateLimitRejection expected));
         Assert.Equal(RateLimitRejectionReason.QuotaExceeded, denied.Reason);
-        Assert.Equal(0L, denied.Remaining);
-        Assert.True(denied.RetryAfter > TimeSpan.Zero);
+        Assert.Equal(0L, denied.RemainingQuota?.Value);
+        Assert.True(denied.RetryAdvice?.Delay > TimeSpan.Zero);
         Assert.Equal(expected, denied);
         Assert.Equal(2, workCalls);
         Assert.Equal(2, selector.Calls);
@@ -398,7 +398,7 @@ public sealed class ExecutionOwnershipTests {
             static (_, _) => throw new InvalidOperationException("Quota refused before dispatch."), Cancellation);
         var denial = Assert.IsType<LogicalAdmissionRejected<RateLimitRejection>>(result.Value).Reason;
         Assert.Equal(RateLimitRejectionReason.StoreUnavailable, denial.Reason);
-        Assert.Null(denial.RetryAfter);
+        Assert.Null(denial.RetryAdvice?.Delay);
         Assert.Equal(0, selector.Calls);
     }
 
@@ -467,8 +467,8 @@ public sealed class ExecutionOwnershipTests {
         var refusal = Assert.IsType<EndpointRateLimitRejected>(denied.Value);
         Assert.Equal(endpoint, refusal.EndpointId);
         Assert.Equal(RateLimitRejectionReason.QuotaExceeded, refusal.Rejection.Reason);
-        Assert.Equal(0L, refusal.Rejection.Remaining);
-        Assert.True(refusal.Rejection.RetryAfter > TimeSpan.Zero);
+        Assert.Equal(0L, refusal.Rejection.RemainingQuota?.Value);
+        Assert.True(refusal.Rejection.RetryAdvice?.Delay > TimeSpan.Zero);
         Assert.Equal(2, dispatched);
         Assert.Equal(["coord:a", "coord:a", "coord:b"], authority.Requests.Select(request => request.PoolId.Value).ToArray());
         Assert.All(authority.Requests, request => Assert.Equal(endpoint, request.EndpointId));

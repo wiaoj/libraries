@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 namespace Wiaoj.RateLimiting;
 
 /// <summary>Refusal with an explicit cause. Default represents an unspecified refusal.</summary>
+[JsonConverter(typeof(RateLimitRejectionJsonConverter))]
 public readonly record struct RateLimitRejection {
     private readonly RateLimitRejectionReason _reason;
 
@@ -27,13 +28,7 @@ public readonly record struct RateLimitRejection {
     [JsonIgnore]
     public RetryAdvice? RetryAdvice { get; }
 
-    /// <summary>Optional retry estimate.</summary>
-    public TimeSpan? RetryAfter => this.RetryAdvice?.Delay;
-
     /// <summary>The remaining balance when known, as a non-negative value object.</summary>
     [JsonIgnore]
     public RemainingQuota? RemainingQuota { get; }
-
-    /// <summary>The remaining balance when known.</summary>
-    public long? Remaining => this.RemainingQuota?.Value;
 }
