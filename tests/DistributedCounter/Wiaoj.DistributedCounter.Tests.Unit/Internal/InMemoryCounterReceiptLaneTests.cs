@@ -112,6 +112,54 @@ public sealed class InMemoryCounterReceiptLaneTests {
         Assert.Equal(TimeSpan.FromMinutes(2), await storage.GetTtlAsync(First, Ct));
     }
 
+    [Fact]
+    public async Task LateClockCancellationDoesNotPublishEitherBalanceOrReceipt() {
+        CancellingClock clock = new();
+        using var storage = new InMemoryCounterStorage(clock);
+        var lane = storage.OpenReceiptLane(TimeSpan.FromMinutes(1), 1);
+        CounterExpiry expiry = CounterExpiry.FromMinutes(2);
+        await storage.SetAsync(First, 10, expiry, Ct);
+        using CancellationTokenSource caller = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        clock.OnNextSample(caller.Cancel);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            lane.IncrementAsync(First, "late-cancel", 2, CounterExpiry.Infinite, caller.Token).AsTask());
+
+        Assert.Equal(10L, (await storage.GetAsync(First, Ct)).Value);
+        Assert.Equal(TimeSpan.FromMinutes(2), await storage.GetTtlAsync(First, Ct));
+        Expect(await lane.IncrementAsync(First, "late-cancel", 2, CounterExpiry.Infinite, Ct), ReceiptStatus.Committed, 12);
+        Assert.Equal(TimeSpan.FromMinutes(2), await storage.GetTtlAsync(First, Ct));
+    }
+
+    [Fact]
+    public async Task SignedUnderflowLeavesBalanceAndDeadlineAndDoesNotRecordAReceipt() {
+        using var storage = new InMemoryCounterStorage(new FakeTimeProvider());
+        var lane = storage.OpenReceiptLane(TimeSpan.FromMinutes(1), 1);
+        CounterExpiry expiry = CounterExpiry.FromMinutes(2);
+        await storage.SetAsync(First, long.MinValue, expiry, Ct);
+
+        Expect(await lane.IncrementAsync(First, "underflow", -1, CounterExpiry.Infinite, Ct), ReceiptStatus.Overflow);
+        Assert.Equal(long.MinValue, (await storage.GetAsync(First, Ct)).Value);
+        Assert.Equal(TimeSpan.FromMinutes(2), await storage.GetTtlAsync(First, Ct));
+
+        await storage.AtomicIncrementAsync(First, 1, CounterExpiry.Infinite, Ct);
+        Expect(await lane.IncrementAsync(First, "underflow", -1, CounterExpiry.Infinite, Ct), ReceiptStatus.Committed, long.MinValue);
+        Assert.Equal(TimeSpan.FromMinutes(2), await storage.GetTtlAsync(First, Ct));
+    }
+
+    private sealed class CancellingClock : TimeProvider {
+        private readonly FakeTimeProvider _clock = new();
+        private Action? _nextSample;
+
+        public void OnNextSample(Action callback) => Interlocked.Exchange(ref this._nextSample, callback);
+
+        public override DateTimeOffset GetUtcNow() {
+            DateTimeOffset sample = this._clock.GetUtcNow();
+            Interlocked.Exchange(ref this._nextSample, null)?.Invoke();
+            return sample;
+        }
+    }
+
     private static void Expect(InMemoryCounterStorage.ReceiptResult result, ReceiptStatus status, long? value = null) {
         Assert.Equal(status, result.Status);
         Assert.Equal(value is long actual ? new CounterValue(actual) : (CounterValue?)null, result.Value);

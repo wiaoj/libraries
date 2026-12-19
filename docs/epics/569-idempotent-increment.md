@@ -47,6 +47,10 @@ within that limit until a later admission. No measured bytes-per-receipt,
 latency, or durable delivery guarantee is claimed. Process termination,
 disposal, eviction outside the lane, and Redis failover are outside the
 InMemory guarantee. Retrying after the deadline may apply the amount again.
+It uses the configured provider wall clock, not a monotonic elapsed-time
+retention guarantee. A forward jump can shorten the effective window; a
+backward jump can make an expired but unpruned receipt appear live again.
+Pruned receipts cannot be recovered by clock changes.
 The caller can discard a successfully committed response and retry the same
 payload while its original receipt is live, but this is not an exactly-once
 contract.

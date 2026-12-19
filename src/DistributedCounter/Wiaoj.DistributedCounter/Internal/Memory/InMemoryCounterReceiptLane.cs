@@ -9,43 +9,54 @@ internal sealed partial class InMemoryCounterStorage {
     /// Activates exactly one receipt policy for this process-local storage instance, without changing
     /// ordinary counters or introducing a separate data/receipt service.
     /// </summary>
-    internal ReceiptLane OpenReceiptLane(TimeSpan retention, int capacity) {
-        if(retention <= TimeSpan.Zero || retention > ReceiptLane.MaximumRetention)
-            throw new ArgumentOutOfRangeException(nameof(retention), "Receipt retention must be positive and at most one day.");
-        if(capacity is < 1 or > ReceiptLane.MaximumCapacity)
-            throw new ArgumentOutOfRangeException(nameof(capacity), "Receipt capacity must be between one and 256.");
+    internal ReceiptLane OpenReceiptLane(TimeSpan retention, int capacity) =>
+        ReceiptLane.Open(this, retention, capacity);
 
-        this._transactionGate.EnterWriteLock();
-        try {
-            if(this._receiptLane is { } existing) {
-                if(existing.Retention != retention || existing.Capacity != capacity)
-                    throw new InvalidOperationException("This storage already has a different receipt retention policy.");
-                return existing;
-            }
-
-            var lane = new ReceiptLane(this, retention, capacity);
-            // The receipt and snapshot both sample caller-provided time outside this gate.
-            // Enable the same opt-in write stamp before the receipt lane can be used.
-            Volatile.Write(ref this._publicationTracking, true);
-            this._receiptLane = lane;
-            return lane;
-        }
-        finally {
-            this._transactionGate.ExitWriteLock();
-        }
-    }
-
-    internal sealed class ReceiptLane(InMemoryCounterStorage owner, TimeSpan retention, int capacity) {
+    internal sealed class ReceiptLane {
         internal const int MaximumCapacity = 256;
         internal static readonly TimeSpan MaximumRetention = TimeSpan.FromDays(1);
         private const int MaxKeyCharacters = 256;
         private const int MaxOperationIdCharacters = 64;
 
+        private readonly InMemoryCounterStorage _owner;
+
         private ImmutableDictionary<ReceiptIdentity, Receipt> _receipts =
             ImmutableDictionary<ReceiptIdentity, Receipt>.Empty;
 
-        internal TimeSpan Retention { get; } = retention;
-        internal int Capacity { get; } = capacity;
+        private ReceiptLane(InMemoryCounterStorage owner, TimeSpan retention, int capacity) {
+            this._owner = owner;
+            this.Retention = retention;
+            this.Capacity = capacity;
+        }
+
+        internal TimeSpan Retention { get; }
+        internal int Capacity { get; }
+
+        internal static ReceiptLane Open(InMemoryCounterStorage owner, TimeSpan retention, int capacity) {
+            if(retention <= TimeSpan.Zero || retention > MaximumRetention)
+                throw new ArgumentOutOfRangeException(nameof(retention), "Receipt retention must be positive and at most one day.");
+            if(capacity is < 1 or > MaximumCapacity)
+                throw new ArgumentOutOfRangeException(nameof(capacity), "Receipt capacity must be between one and 256.");
+
+            owner._transactionGate.EnterWriteLock();
+            try {
+                if(owner._receiptLane is { } existing) {
+                    if(existing.Retention != retention || existing.Capacity != capacity)
+                        throw new InvalidOperationException("This storage already has a different receipt retention policy.");
+                    return existing;
+                }
+
+                var lane = new ReceiptLane(owner, retention, capacity);
+                // The receipt and snapshot both sample caller-provided time outside this gate.
+                // Enable the same opt-in write stamp before the receipt lane can be used.
+                Volatile.Write(ref owner._publicationTracking, true);
+                owner._receiptLane = lane;
+                return lane;
+            }
+            finally {
+                owner._transactionGate.ExitWriteLock();
+            }
+        }
 
         internal ValueTask<ReceiptResult> IncrementAsync(CounterKey key, string operationId, long amount,
             CounterExpiry initialExpiry, CancellationToken cancellationToken = default) {
@@ -58,17 +69,17 @@ internal sealed partial class InMemoryCounterStorage {
 
             for(int attempt = 0; attempt < MaxObservationAttempts; attempt++) {
                 cancellationToken.ThrowIfCancellationRequested();
-                long version = Volatile.Read(ref owner._publicationVersion);
-                DateTimeOffset now = owner._timeProvider.GetUtcNow();
+                long version = Volatile.Read(ref this._owner._publicationVersion);
+                DateTimeOffset now = this._owner._timeProvider.GetUtcNow();
                 cancellationToken.ThrowIfCancellationRequested();
-                owner._transactionGate.EnterWriteLock();
+                this._owner._transactionGate.EnterWriteLock();
                 try {
                     cancellationToken.ThrowIfCancellationRequested();
-                    if(version != Volatile.Read(ref owner._publicationVersion)) continue;
+                    if(version != Volatile.Read(ref this._owner._publicationVersion)) continue;
                     return ValueTask.FromResult(this.Apply(identity, amount, initialExpiry, now, cancellationToken));
                 }
                 finally {
-                    owner._transactionGate.ExitWriteLock();
+                    this._owner._transactionGate.ExitWriteLock();
                 }
             }
             return ValueTask.FromResult(new ReceiptResult(ReceiptStatus.Contended));
@@ -83,7 +94,7 @@ internal sealed partial class InMemoryCounterStorage {
             }
 
             CounterKey key = identity.Key;
-            bool live = owner._counters.TryGetValue(key.Value, out CounterEntry current) && current.IsLiveAt(now);
+            bool live = this._owner._counters.TryGetValue(key.Value, out CounterEntry current) && current.IsLiveAt(now);
             Int128 candidate = (Int128)(live ? current.Value : 0) + amount;
             if(candidate < long.MinValue || candidate > long.MaxValue) return new(ReceiptStatus.Overflow);
 
@@ -103,9 +114,9 @@ internal sealed partial class InMemoryCounterStorage {
             cancellationToken.ThrowIfCancellationRequested();
             // The exclusive gate also covers all normal mutators and reads. No provider call,
             // allocation in the ledger, callback or cancellation occurs between publications.
-            owner._counters[key.Value] = updated;
+            this._owner._counters[key.Value] = updated;
             this._receipts = next;
-            owner.CompleteMutation();
+            this._owner.CompleteMutation();
             return new(ReceiptStatus.Committed, committed);
         }
 
