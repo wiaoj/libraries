@@ -2,6 +2,7 @@
   <ItemGroup>
     <PackageReference Include="xunit.v3" />
     <ProjectReference Include="../../../src/ServiceDiscovery/Wiaoj.ServiceDiscovery.Kubernetes/Wiaoj.ServiceDiscovery.Kubernetes.csproj" />
+    <ProjectReference Include="../../../src/LoadBalancing/Wiaoj.LoadBalancing.ServiceDiscovery/Wiaoj.LoadBalancing.ServiceDiscovery.csproj" />
     <Using Include="Xunit" />
   </ItemGroup>
 </Project>
