@@ -54,7 +54,7 @@ internal sealed class RedisGroupedCounterWriter(IDatabase database, string group
     private static RedisKey BuildPackedKey(string groupId) {
         if(string.IsNullOrEmpty(groupId) || !IsSupportedMember(groupId))
             throw new ArgumentException("Expected a bounded ASCII group ID.", nameof(groupId));
-        return (RedisKey)("wiaoj:dc:grouped:v1:" + groupId);
+        return RedisCounterKeyspace.GroupKey(groupId);
     }
 
     private RedisValue[]? BuildArguments(ReadOnlySpan<Entry> entries) {
