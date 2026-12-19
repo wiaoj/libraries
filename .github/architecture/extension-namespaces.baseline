@@ -1,6 +1,5 @@
 # Existing extension-namespace violations. path	receiver	declared	expected
 BloomFilter/Wiaoj.BloomFilter/Diagnostics/BloomFilterLoggerExtensions.cs	ILogger	Wiaoj.BloomFilter.Diagnostics	Microsoft.Extensions.Logging
-DistributedCounter/Wiaoj.DistributedCounter.StackExchangeRedis/Internal/RedisExtensions.cs	CounterKey	Wiaoj.DistributedCounter.StackExchangeRedis.Internal	Wiaoj.DistributedCounter
 DistributedCounter/Wiaoj.DistributedCounter/Internal/Logging/LogExtensions.cs	ILogger	Wiaoj.DistributedCounter.Internal.Logging	Microsoft.Extensions.Logging
 Endpoints/Wiaoj.Endpoints/EndpointRouteBuilderExtensions.cs	IEndpointRouteBuilder	Microsoft.AspNetCore.Routing	Microsoft.Extensions.DependencyInjection
 Extensions/Ddd/Wiaoj.Ddd.EntityFrameworkCore/Internal/Loggers/DomainEventDispatcherLogs.cs	ILogger	Wiaoj.Ddd.EntityFrameworkCore.Internal.Loggers	Microsoft.Extensions.Logging
