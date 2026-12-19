@@ -54,7 +54,7 @@ public abstract class StoreTestBase : IAsyncLifetime {
 
         IWebhookBuilder webhooks = services.AddWebhooks();
         this.Backend.ConfigureWebhooks(webhooks);
-        webhooks.AddPublishing(this.Backend.ConfigurePublishing);
+        this.Backend.ConfigurePublishing(webhooks.AddPublishing());
 
         ConfigureServices(services);
         return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = false });

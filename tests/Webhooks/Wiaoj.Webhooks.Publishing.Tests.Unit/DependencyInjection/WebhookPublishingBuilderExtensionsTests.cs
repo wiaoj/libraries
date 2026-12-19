@@ -1,4 +1,4 @@
-﻿using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection;
 using Wiaoj.Webhooks.Publishing.Internal;
 
 namespace Wiaoj.Webhooks.Publishing.Tests.Unit.DependencyInjection;
@@ -49,6 +49,30 @@ public sealed class WebhookPublishingBuilderExtensionsTests {
 
         Assert.Same(customStore, sp.GetRequiredService<IWebhookSubscriptionStore>());
         Assert.IsType<CustomSubscriptionMatcher>(sp.GetRequiredService<IWebhookSubscriptionMatcher>());
+    }
+
+    [Fact]
+    public void FluentAndCallbackRegisterOnePublisherAndPreserveSelectedStore() {
+        ServiceCollection services = new();
+        services.AddLogging();
+        IWebhookBuilder root = services.AddWiaojWebhooks().UseInMemoryTransport();
+        CustomSubscriptionStore custom = new();
+        IWebhookPublishingBuilder child = root.AddPublishing();
+
+        Assert.Same(services, child.Services);
+        child.UseStore(custom);
+
+        Assert.Same(root, root.AddPublishing(configured => {
+            Assert.Same(services, configured.Services);
+            configured.UseMatcher<CustomSubscriptionMatcher>();
+        }));
+        Assert.Single(services, descriptor => descriptor.ServiceType == typeof(IWebhookPublisher));
+        Assert.Single(services, descriptor => descriptor.ServiceType == typeof(IWebhookSubscriptionStore));
+
+        using ServiceProvider provider = services.BuildServiceProvider();
+        Assert.Same(custom, provider.GetRequiredService<IWebhookSubscriptionStore>());
+        Assert.IsType<CustomSubscriptionMatcher>(provider.GetRequiredService<IWebhookSubscriptionMatcher>());
+        Assert.IsType<WebhookPublisher>(provider.GetRequiredService<IWebhookPublisher>());
     }
 
     private sealed class CustomSubscriptionStore : IWebhookSubscriptionStore {
