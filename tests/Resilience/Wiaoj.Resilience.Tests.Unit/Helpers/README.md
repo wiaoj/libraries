@@ -3,9 +3,12 @@
 Use the assembly-local `TestPauseGate` when a fixture needs to stop at an
 observable boundary, let the test act, and then resume once. The operation calls
 `PauseAsync`; the test calls `WaitUntilPausedAsync` before any clock/state
-change. Resume in `finally` and await the actual operation or producer cleanup.
-The real-time timeout is a safety deadline, never evidence that the expected
-state was reached. Only the test advances its own `FakeTimeProvider`.
+change. Call `ResumeAndDrainAsync` in `finally` with the actual operation or
+producer cleanup task. The producer pauses until the test resumes it (or its
+own cancellation), never until the observer's wall-clock timeout. Observation
+and cleanup have independent watchdogs. Cleanup propagates its own failure
+unless the test already failed, in which case it annotates the original error.
+Only the test advances its own `FakeTimeProvider`.
 
 The composite circuit fixture pauses the later tier while the old reservation
 is displaced; the HTTP deadline fixture pauses delivery after recording a

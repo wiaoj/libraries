@@ -60,6 +60,7 @@ public sealed class HttpUnknownWriteOutcomeTests {
                     operationFinished.TrySetResult();
                 }
             }, Deadline, time, caller.Token).AsTask();
+            Exception? testFailure = null;
 
             try {
                 await responsePause.WaitUntilPausedAsync(ct);
@@ -84,9 +85,11 @@ public sealed class HttpUnknownWriteOutcomeTests {
                 Assert.Equal(HttpStatusCode.Created, reconciled.StatusCode);
                 Assert.Equal(1, Volatile.Read(ref lookups));
                 Assert.Equal(1, Volatile.Read(ref writes));
+            } catch(Exception error) {
+                testFailure = error;
+                throw;
             } finally {
-                responsePause.Resume();
-                await operationFinished.Task.WaitAsync(TestWait, ct);
+                await responsePause.ResumeAndDrainAsync(operationFinished.Task, testFailure);
             }
 
             Assert.True(body.IsDisposed);

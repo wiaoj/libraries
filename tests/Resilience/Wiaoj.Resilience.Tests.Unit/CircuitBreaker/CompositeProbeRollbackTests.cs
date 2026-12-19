@@ -75,6 +75,7 @@ public sealed class CompositeProbeRollbackTests {
         });
         var composite = new CompositeCircuitBreaker(new CompositeCircuitBreaker(early), delayed);
         Task<CircuitExecutionDecision> first = composite.TryAcquireAsync(key, ct).AsTask();
+        Exception? testFailure = null;
 
         try {
             await pause.WaitUntilPausedAsync(ct);
@@ -82,9 +83,11 @@ public sealed class CompositeProbeRollbackTests {
             await early.OnFailureAsync(key, ct);
             clock.Advance(BreakDuration + TimeSpan.FromMilliseconds(1));
             Assert.Equal(CircuitState.HalfOpen, (await early.TryAcquireAsync(key, ct)).State);
+        } catch(Exception error) {
+            testFailure = error;
+            throw;
         } finally {
-            pause.Resume();
-            await first.WaitAsync(safetyTimeout, ct);
+            await pause.ResumeAndDrainAsync(first, testFailure);
         }
 
         Assert.False((await first).IsAllowed);
