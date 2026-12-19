@@ -147,10 +147,14 @@ public sealed class AtomicConcurrencyTests {
         for(int round = 0; round < 50; round++) {
             entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
             resume.Reset();
-            var pending = Task.Run(() => limiter.TryAcquire(new("B", 1, Pause: true), Ct), Ct);
+            CancellationToken ct = Ct;
+            // The synchronous selector parks here while the controller tries the competing reservation.
+            var pending = Task.Factory.StartNew(() => limiter.TryAcquire(new("B", 1, Pause: true), ct),
+                ct, TaskCreationOptions.LongRunning, TaskScheduler.Default);
             try {
-                await entered.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
-                using var competitor = Grant(limiter.TryAcquire(new("B", 2), Ct));
+                await entered.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+                Assert.False(pending.IsCompleted);
+                using var competitor = Grant(limiter.TryAcquire(new("B", 2), ct));
             }
             finally {
                 resume.Set();

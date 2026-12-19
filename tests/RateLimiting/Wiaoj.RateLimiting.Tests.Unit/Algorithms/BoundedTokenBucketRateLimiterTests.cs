@@ -71,23 +71,26 @@ public sealed class BoundedTokenBucketRateLimiterTests {
             TokenBucketRateLimiter limiter = new(7, Window, 1, clock);
             Assert.True((await limiter.TryAcquireAsync("old", 7, Ct)).IsAllowed);
             clock.Advance(Window);
-            Task<int> prune = Task.Run(() => {
+            CancellationToken ct = Ct;
+            // Do not block a pool worker at the deliberately held pruner gate.
+            Task<int> prune = Task.Factory.StartNew(() => {
                 clock.PauseNextSample();
                 return limiter.PruneIdle();
-            }, Ct);
+            }, ct, TaskCreationOptions.LongRunning, TaskScheduler.Default);
             Task<RateLimitDecision>[] attempts;
             try {
                 // The pruner holds the bounded gate after it samples time but before it removes the prior entry.
                 await clock.Paused.WaitAsync(TimeSpan.FromSeconds(10), Ct);
-                TaskCompletionSource enqueued = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                TaskCompletionSource bothStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 int started = 0;
                 attempts = [Acquire("old"), Acquire("other")];
-                await enqueued.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+                await bothStarted.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+                Assert.All(attempts, attempt => Assert.False(attempt.IsCompleted));
 
-                Task<RateLimitDecision> Acquire(string key) => Task.Run(async () => {
-                    if(Interlocked.Increment(ref started) == 2) enqueued.TrySetResult();
-                    return await limiter.TryAcquireAsync(key, 7, Ct);
-                }, Ct);
+                Task<RateLimitDecision> Acquire(string key) => Task.Factory.StartNew(() => {
+                    if(Interlocked.Increment(ref started) == 2) bothStarted.TrySetResult();
+                    return limiter.TryAcquireAsync(key, 7, ct).AsTask();
+                }, ct, TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap();
             }
             finally {
                 clock.Resume();
