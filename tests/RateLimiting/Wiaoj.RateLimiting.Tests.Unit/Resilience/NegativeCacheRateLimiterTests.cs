@@ -1,3 +1,4 @@
+using System.Diagnostics.Metrics;
 using Microsoft.Extensions.Time.Testing;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -256,6 +257,38 @@ public sealed class NegativeCacheRateLimiterTests {
             inner.SetOutcome(RateLimitDecision.Allowed());
             Assert.True((await cache.TryAcquireAsync("client", 1, Ct)).IsAllowed);
             Assert.Equal(2, inner.CallCount);
+        }
+
+        [Fact]
+        public async Task EvictionMetricsCountEntriesWithoutTaggingTheKey() {
+            FakeTimeProvider clock = new();
+            MockRateLimitAlgorithm inner = new();
+            inner.SetOutcome(RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, Window));
+            NegativeCacheRateLimiter cache = new(inner, clock, NullLogger<NegativeCacheRateLimiter>.Instance, 1);
+            AsyncLocal<bool> inFixture = new();
+            List<(long Count, int TagCount)> measurements = [];
+            using MeterListener listener = new() {
+                InstrumentPublished = (instrument, source) => {
+                    if(instrument.Meter.Name == "Wiaoj.RateLimiting"
+                        && instrument.Name == "rate_limit.negative_cache.evictions")
+                        source.EnableMeasurementEvents(instrument);
+                }
+            };
+            listener.SetMeasurementEventCallback<long>((_, count, tags, _) => {
+                if(inFixture.Value) measurements.Add((count, tags.Length));
+            });
+            listener.Start();
+
+            inFixture.Value = true;
+            try {
+                await cache.TryAcquireAsync("private-tenant-a", 1, Ct);
+                await cache.TryAcquireAsync("private-tenant-b", 1, Ct);
+            }
+            finally {
+                inFixture.Value = false;
+            }
+
+            Assert.Equal((1L, 0), Assert.Single(measurements));
         }
 
         [Fact]
