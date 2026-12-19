@@ -20,6 +20,8 @@ internal static partial class LoadBalancingInstrumentation {
     private static readonly Counter<long> Coalescing = Meter.CreateCounter<long>("wiaoj.load_balancing.coalescing.events", "{event}");
     private static readonly Counter<long> CapacityCleanupFailures = Meter.CreateCounter<long>(
         "wiaoj.load_balancing.capacity.cleanup_failures", "{failure}");
+    private static readonly Counter<long> ExecutionFaults = Meter.CreateCounter<long>(
+        "wiaoj.load_balancing.execution.faults", "{failure}");
 
     internal static ILogger Logger(ILoggerFactory? factory) {
         if(factory is null)
@@ -161,6 +163,11 @@ internal static partial class LoadBalancingInstrumentation {
 
     internal static bool MeasuresLeaseDuration => LeaseDuration.Enabled;
 
+    internal static void ExecutionFault(ExecutionFaultPhase phase) {
+        if(ExecutionFaults.Enabled)
+            Count(ExecutionFaults, 1, "phase", phase.ToString());
+    }
+
     internal static void UntransferredCapacityReleaseFailed(ILogger logger) {
         Count(CapacityCleanupFailures, 1, "phase", "untransferred");
         try {
@@ -253,4 +260,8 @@ internal enum EndpointTransition {
 
 internal enum CoalescingTelemetryEvent {
     OwnerStarted, Joined, CapacityReached, CallerCanceled, Succeeded, NoEligibleEndpoint, TimedOut, Stopped, Failed, OperationCanceled
+}
+
+internal enum ExecutionFaultPhase {
+    Observation, RejectedOrFailedRelease, DetachedOwner, CancellationCallbacks
 }

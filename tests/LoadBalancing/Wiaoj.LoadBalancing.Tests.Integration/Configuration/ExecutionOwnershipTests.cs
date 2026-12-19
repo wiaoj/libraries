@@ -1,0 +1,258 @@
+using System.Collections.Concurrent;
+using System.Diagnostics.Metrics;
+using Xunit;
+
+namespace Wiaoj.LoadBalancing.Tests.Integration.Configuration;
+
+[Trait("Category", "Configuration")]
+public sealed class ExecutionOwnershipTests {
+    private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan TestGuard = TimeSpan.FromSeconds(5);
+    private static readonly LoadBalancingAttemptId Attempt = new("operation");
+    private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task OneAdmissionOneWorkOneRealObservationAndOneReleaseInOrder() {
+        ConcurrentQueue<string> events = new();
+        var clock = new ControlledClock();
+        var lease = new Lease(events);
+        var selector = new Selector((context, attempt, _) => {
+            events.Enqueue("admission");
+            Assert.Equal("affinity", context.SessionKey);
+            Assert.Equal(Attempt, attempt);
+            Assert.Equal(Deadline, clock.Due);
+            return ValueTask.FromResult(LoadBalancingAdmissionResult<string>.Granted(lease));
+        });
+        var executor = new LoadBalancingExecutor<string>(selector, clock);
+        var result = await executor.ExecuteOnceAsync(new() { SessionKey = "affinity" }, Attempt, Deadline, (endpoint, _) => {
+            events.Enqueue("work");
+            Assert.Equal("worker", endpoint);
+            return ValueTask.FromResult(new LoadBalancingWorkResult<int>(503, EndpointObservation.BackendFailure));
+        }, Cancellation);
+
+        Assert.Equal(LoadBalancingExecutionStatus.Completed, result.Status);
+        Assert.Equal(503, result.Value);
+        Assert.Equal(1, selector.Calls);
+        Assert.Equal(1, clock.Created);
+        Assert.Equal(["admission", "work", "BackendFailure", "release"], events.ToArray());
+    }
+
+    [Fact]
+    public async Task AdmissionDenialDoesNotDispatchOrRetry() {
+        var selector = new Selector((_, _, _) => ValueTask.FromResult(LoadBalancingAdmissionResult<string>.Busy));
+        var executor = new LoadBalancingExecutor<string>(selector, new ControlledClock());
+        var result = await executor.ExecuteOnceAsync<int>(default, Attempt, Deadline,
+            static (_, _) => throw new InvalidOperationException("Denied admission must not run work."), Cancellation);
+        Assert.Equal(LoadBalancingExecutionStatus.AdmissionDenied, result.Status);
+        Assert.Equal(LoadBalancingAdmissionStatus.Busy, result.AdmissionDenial);
+        Assert.Throws<InvalidOperationException>(() => result.Value);
+        Assert.Equal(1, selector.Calls);
+    }
+
+    [Fact]
+    public async Task DeadlineWhileNoncooperativeAdmissionIsPendingRejectsAndReleasesItsLateGrant() {
+        var clock = new ControlledClock();
+        var pending = new TaskCompletionSource<LoadBalancingAdmissionResult<string>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var selector = new Selector((_, _, _) => new(pending.Task));
+        var executor = new LoadBalancingExecutor<string>(selector, clock);
+        var lease = new Lease(new());
+        int workCalls = 0;
+        var waiting = executor.ExecuteOnceAsync<int>(default, Attempt, Deadline, (_, _) => {
+            Interlocked.Increment(ref workCalls);
+            return ValueTask.FromResult(new LoadBalancingWorkResult<int>(7));
+        }, Cancellation).AsTask();
+        Assert.Equal(1, selector.Calls);
+        clock.Expire();
+        try {
+            var stopped = await waiting.WaitAsync(TestGuard, Cancellation);
+            Assert.Equal(LoadBalancingExecutionStatus.DeadlineExceeded, stopped.Status);
+            Assert.False(lease.Released.Task.IsCompleted);
+        } finally {
+            pending.TrySetResult(LoadBalancingAdmissionResult<string>.Granted(lease));
+        }
+        await lease.Released.Task.WaitAsync(TestGuard, Cancellation);
+        Assert.Equal(0, workCalls);
+        Assert.Equal(1, lease.Releases);
+        Assert.Equal(1, clock.Created);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CallerStopsWaitingWhileWorkKeepsItsLeaseAndReportsItsActualOutcome(bool callerCanceled) {
+        var clock = new ControlledClock();
+        ConcurrentQueue<string> events = new();
+        var lease = new Lease(events);
+        var completion = new TaskCompletionSource<LoadBalancingWorkResult<int>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var granted = new Selector((_, _, _) => ValueTask.FromResult(LoadBalancingAdmissionResult<string>.Granted(lease)));
+        var executor = new LoadBalancingExecutor<string>(granted, clock);
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(Cancellation);
+        CancellationToken operationToken = default;
+        var waiting = executor.ExecuteOnceAsync<int>(default, Attempt, Deadline, (_, token) => {
+            events.Enqueue("work");
+            operationToken = token;
+            return new(completion.Task);
+        }, caller.Token).AsTask();
+
+        try {
+            Assert.Equal(["work"], events.ToArray());
+            if(callerCanceled) {
+                await caller.CancelAsync();
+                var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting.WaitAsync(TestGuard, Cancellation));
+                Assert.Equal(caller.Token, error.CancellationToken);
+            } else {
+                clock.Expire();
+                Assert.Equal(LoadBalancingExecutionStatus.DeadlineExceeded, (await waiting.WaitAsync(TestGuard, Cancellation)).Status);
+            }
+            Assert.True(operationToken.IsCancellationRequested);
+            Assert.False(lease.Released.Task.IsCompleted);
+            Assert.Equal(["work"], events.ToArray());
+        } finally {
+            completion.TrySetResult(new LoadBalancingWorkResult<int>(7, EndpointObservation.Responded));
+        }
+
+        await lease.Released.Task.WaitAsync(TestGuard, Cancellation);
+        Assert.Equal(["work", "Responded", "release"], events.ToArray());
+        Assert.Equal(1, lease.Releases);
+        Assert.Equal(1, granted.Calls);
+        Assert.Equal(1, clock.Created);
+    }
+
+    [Fact]
+    public async Task ABlockedOperationCancellationCallbackCannotHoldTheDeadlineWaiter() {
+        var clock = new ControlledClock();
+        var lease = new Lease(new());
+        var granted = new Selector((_, _, _) => ValueTask.FromResult(LoadBalancingAdmissionResult<string>.Granted(lease)));
+        var executor = new LoadBalancingExecutor<string>(granted, clock);
+        using ManualResetEventSlim unblock = new(initialState: false);
+        var callbackEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var callbackFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var physicalWork = new TaskCompletionSource<LoadBalancingWorkResult<int>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        CancellationTokenRegistration registration = default;
+        var waiting = executor.ExecuteOnceAsync<int>(default, Attempt, Deadline, (_, token) => {
+            registration = token.Register(() => {
+                callbackEntered.TrySetResult();
+                try {
+                    unblock.Wait(Cancellation);
+                } finally {
+                    callbackFinished.TrySetResult();
+                }
+            });
+            return new(physicalWork.Task);
+        }, Cancellation).AsTask();
+        clock.Expire();
+        try {
+            await callbackEntered.Task.WaitAsync(TestGuard, Cancellation);
+            Assert.Equal(LoadBalancingExecutionStatus.DeadlineExceeded, (await waiting.WaitAsync(TestGuard, Cancellation)).Status);
+            Assert.False(callbackFinished.Task.IsCompleted);
+            Assert.False(lease.Released.Task.IsCompleted);
+        } finally {
+            unblock.Set();
+            physicalWork.TrySetResult(new LoadBalancingWorkResult<int>(1));
+            await registration.DisposeAsync();
+        }
+        await callbackFinished.Task.WaitAsync(TestGuard, Cancellation);
+        await lease.Released.Task.WaitAsync(TestGuard, Cancellation);
+        Assert.Equal(1, lease.Releases);
+    }
+
+    [Fact]
+    public async Task DetachedDisposalFaultIsObservedAndWorkFaultWinsACleanupFault() {
+        using var meter = new MeterListener();
+        var fault = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        AsyncLocal<bool> observe = new() { Value = true };
+        meter.InstrumentPublished = (instrument, listener) => {
+            if(instrument.Meter.Name == "Wiaoj.LoadBalancing" && instrument.Name == "wiaoj.load_balancing.execution.faults")
+                listener.EnableMeasurementEvents(instrument);
+        };
+        meter.SetMeasurementEventCallback<long>((_, _, tags, _) => {
+            if(!observe.Value)
+                return;
+            foreach(var tag in tags)
+                if(tag.Key == "phase" && Equals(tag.Value, "DetachedOwner"))
+                    fault.TrySetResult();
+        });
+        meter.Start();
+
+        var clock = new ControlledClock();
+        var releaseError = new InvalidOperationException("release");
+        var lease = new Lease(new(), releaseError);
+        var granted = new Selector((_, _, _) => ValueTask.FromResult(LoadBalancingAdmissionResult<string>.Granted(lease)));
+        var executor = new LoadBalancingExecutor<string>(granted, clock);
+        var work = new TaskCompletionSource<LoadBalancingWorkResult<int>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var waiting = executor.ExecuteOnceAsync<int>(default, Attempt, Deadline, (_, _) => new(work.Task), Cancellation).AsTask();
+        clock.Expire();
+        try {
+            Assert.Equal(LoadBalancingExecutionStatus.DeadlineExceeded, (await waiting.WaitAsync(TestGuard, Cancellation)).Status);
+            Assert.False(lease.Released.Task.IsCompleted);
+        } finally {
+            work.TrySetResult(new LoadBalancingWorkResult<int>(3));
+        }
+        await fault.Task.WaitAsync(TestGuard, Cancellation);
+        Assert.Equal(1, lease.Releases);
+
+        var workError = new InvalidOperationException("work");
+        var anotherLease = new Lease(new(), releaseError);
+        var another = new LoadBalancingExecutor<string>(
+            new Selector((_, _, _) => ValueTask.FromResult(LoadBalancingAdmissionResult<string>.Granted(anotherLease))),
+            new ControlledClock());
+        var actual = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            another.ExecuteOnceAsync<int>(default, Attempt, Deadline, (_, _) => throw workError, Cancellation).AsTask());
+        Assert.Same(workError, actual);
+        Assert.Equal(1, anotherLease.Releases);
+    }
+
+    private sealed class Selector(Func<LoadBalancingContext, LoadBalancingAttemptId, CancellationToken,
+        ValueTask<LoadBalancingAdmissionResult<string>>> acquire) : IAsyncLoadBalancer<string> {
+        public int Calls { get; private set; }
+        public ValueTask<LoadBalancingAdmissionResult<string>> AcquireAsync(
+            LoadBalancingContext context, LoadBalancingAttemptId attemptId, CancellationToken cancellationToken = default) {
+            Calls++;
+            return acquire(context, attemptId, cancellationToken);
+        }
+    }
+
+    private sealed class Lease(ConcurrentQueue<string> events, Exception? releaseError = null)
+        : IAsyncLoadBalancerLease<string>, IEndpointObservation {
+        public TaskCompletionSource Released { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int Releases { get; private set; }
+        public EndpointId EndpointId { get; } = EndpointId.From("selected");
+        public string Endpoint => "worker";
+        public bool TryRecord(EndpointObservation outcome) {
+            events.Enqueue(outcome.ToString());
+            return true;
+        }
+        public ValueTask DisposeAsync() {
+            Releases++;
+            events.Enqueue("release");
+            Released.TrySetResult();
+            return releaseError is null ? ValueTask.CompletedTask : ValueTask.FromException(releaseError);
+        }
+    }
+
+    private sealed class ControlledClock : TimeProvider {
+        private ControlledTimer? _timer;
+        public TimeSpan Due { get; private set; }
+        public int Created { get; private set; }
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) {
+            Due = dueTime;
+            Created++;
+            return _timer = new ControlledTimer(callback, state);
+        }
+        public void Expire() => (_timer ?? throw new InvalidOperationException("No deadline scheduled.")).Expire();
+
+        private sealed class ControlledTimer(TimerCallback callback, object? state) : ITimer {
+            private int _invoked;
+            public void Expire() {
+                if(Interlocked.Exchange(ref _invoked, 1) == 0)
+                    callback(state);
+            }
+            public bool Change(TimeSpan dueTime, TimeSpan period) => throw new NotSupportedException("One fixed deadline.");
+            public void Dispose() => Interlocked.Exchange(ref _invoked, 1);
+            public ValueTask DisposeAsync() {
+                Dispose();
+                return ValueTask.CompletedTask;
+            }
+        }
+    }
+}

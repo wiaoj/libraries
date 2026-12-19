@@ -93,6 +93,27 @@ is reported separately through the warning and
 `untransferred`. Provider reservation disposal must not wait for the same
 admission or joint lease whose release is in progress.
 
+### Single-operation execution
+
+`LoadBalancingExecutor<T>.ExecuteOnceAsync` is an opt-in orchestration seam
+above `IAsyncLoadBalancer<T>`. It tries one admission and invokes at most one
+work delegate within the same deadline. No work is scheduled on denial or
+after an admission that returns past the deadline.
+
+The delegate returns `LoadBalancingWorkResult<TResult>` and can explicitly
+classify a real backend response or failure. An exception alone does not mark
+a backend unhealthy. If the caller stops waiting, the physical operation's
+owner still observes the eventual result and disposes its lease. The caller's
+cancellation reports its original token; an expired deadline returns
+`DeadlineExceeded`. If work and then cleanup fail, the work exception wins.
+A late detached failure is observed and counted in
+`wiaoj.load_balancing.execution.faults` without logging request identifiers.
+
+Callbacks must return their awaitable promptly and complete it only after
+the physical operation settles. The caller must keep dependencies alive until
+that point, even if their wait has ended. This is not a host shutdown/drain
+service and does not add retries, quotas, circuits, HTTP or provider wiring.
+
 For DI, the modular overloads configure each pool without repeating its key
 inside endpoint callbacks:
 
