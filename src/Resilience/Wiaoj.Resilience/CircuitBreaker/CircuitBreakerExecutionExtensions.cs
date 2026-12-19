@@ -86,24 +86,41 @@ public static class CircuitBreakerExecutionExtensions {
 
         cancellationToken.ThrowIfCancellationRequested();
 
-        using Activity? activity = ResilienceTracing.StartExecution();
-        await AcquireAsync(circuitBreaker, key, activity, cancellationToken).ConfigureAwait(false);
-
-        TResult result;
+        Activity? parent = Activity.Current;
+        Activity? activity = ResilienceTracing.StartExecution();
+        bool cancelledBeforeDispatch = false;
         try {
-            result = await operation(state, cancellationToken).ConfigureAwait(false);
-        }
-        catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested) {
-            ResilienceTracing.MarkCancelled(activity);
-            throw;
-        }
-        catch(Exception exception) {
-            await RecordFailureAsync(circuitBreaker, key, activity, exception, cancellationToken).ConfigureAwait(false);
-            throw;
-        }
+            CircuitProbeAdmission admission = await AcquireAsync(circuitBreaker, key, activity, cancellationToken).ConfigureAwait(false);
 
-        await RecordSuccessAsync(circuitBreaker, key, activity, cancellationToken).ConfigureAwait(false);
-        return result;
+            if(cancellationToken.IsCancellationRequested) {
+                cancelledBeforeDispatch = true;
+                await CancelBeforeDispatchAsync(admission, key, activity, cancellationToken).ConfigureAwait(false);
+            }
+
+            EnsureAllowed(admission.Decision, activity, key);
+            TResult result;
+            try {
+                result = await operation(state, cancellationToken).ConfigureAwait(false);
+            }
+            catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested) {
+                ResilienceTracing.MarkCancelled(activity);
+                throw;
+            }
+            catch(Exception exception) {
+                await RecordFailureAsync(circuitBreaker, key, activity, exception, cancellationToken).ConfigureAwait(false);
+                throw;
+            }
+
+            await RecordSuccessAsync(circuitBreaker, key, activity, cancellationToken).ConfigureAwait(false);
+            return result;
+        } finally {
+            if(cancelledBeforeDispatch && activity is not null) {
+                PipelineBoundaryActivity.StopAndRestore(activity, parent);
+            }
+            else {
+                activity?.Dispose();
+            }
+        }
     }
 
     /// <summary>
@@ -164,22 +181,39 @@ public static class CircuitBreakerExecutionExtensions {
 
         cancellationToken.ThrowIfCancellationRequested();
 
-        using Activity? activity = ResilienceTracing.StartExecution();
-        await AcquireAsync(circuitBreaker, key, activity, cancellationToken).ConfigureAwait(false);
-
+        Activity? parent = Activity.Current;
+        Activity? activity = ResilienceTracing.StartExecution();
+        bool cancelledBeforeDispatch = false;
         try {
-            await operation(state, cancellationToken).ConfigureAwait(false);
-        }
-        catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested) {
-            ResilienceTracing.MarkCancelled(activity);
-            throw;
-        }
-        catch(Exception exception) {
-            await RecordFailureAsync(circuitBreaker, key, activity, exception, cancellationToken).ConfigureAwait(false);
-            throw;
-        }
+            CircuitProbeAdmission admission = await AcquireAsync(circuitBreaker, key, activity, cancellationToken).ConfigureAwait(false);
 
-        await RecordSuccessAsync(circuitBreaker, key, activity, cancellationToken).ConfigureAwait(false);
+            if(cancellationToken.IsCancellationRequested) {
+                cancelledBeforeDispatch = true;
+                await CancelBeforeDispatchAsync(admission, key, activity, cancellationToken).ConfigureAwait(false);
+            }
+
+            EnsureAllowed(admission.Decision, activity, key);
+            try {
+                await operation(state, cancellationToken).ConfigureAwait(false);
+            }
+            catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested) {
+                ResilienceTracing.MarkCancelled(activity);
+                throw;
+            }
+            catch(Exception exception) {
+                await RecordFailureAsync(circuitBreaker, key, activity, exception, cancellationToken).ConfigureAwait(false);
+                throw;
+            }
+
+            await RecordSuccessAsync(circuitBreaker, key, activity, cancellationToken).ConfigureAwait(false);
+        } finally {
+            if(cancelledBeforeDispatch && activity is not null) {
+                PipelineBoundaryActivity.StopAndRestore(activity, parent);
+            }
+            else {
+                activity?.Dispose();
+            }
+        }
     }
 
     /// <summary>
@@ -326,14 +360,37 @@ public static class CircuitBreakerExecutionExtensions {
         }
     }
 
-    private static async ValueTask AcquireAsync(ICircuitBreaker circuitBreaker, string key, Activity? activity, CancellationToken cancellationToken) {
-        CircuitExecutionDecision decision = await circuitBreaker.TryAcquireAsync(key, cancellationToken).ConfigureAwait(false);
-        ResilienceTracing.RecordDecision(activity, decision);
+    private static async ValueTask<CircuitProbeAdmission> AcquireAsync(
+        ICircuitBreaker circuitBreaker, string key, Activity? activity, CancellationToken cancellationToken) {
+        CircuitProbeAdmission admission = await CircuitProbeAdmission.AcquireAsync(circuitBreaker, key, cancellationToken)
+            .ConfigureAwait(false);
+        ResilienceTracing.RecordDecision(activity, admission.Decision);
+        return admission;
+    }
 
+    private static void EnsureAllowed(CircuitExecutionDecision decision, Activity? activity, string key) {
         if(!decision.IsAllowed) {
             ResilienceTracing.MarkDenied(activity, decision.RetryAfter);
             throw new CircuitBreakerOpenException(key, decision.RetryAfter);
         }
+    }
+
+    private static async ValueTask CancelBeforeDispatchAsync(
+        CircuitProbeAdmission admission, string key, Activity? activity, CancellationToken cancellationToken) {
+        // The delegate has not started. Return only this exact unused probe, even if the caller has cancelled.
+        // A dispatched operation follows the existing completion path and never uses this rollback branch.
+        try {
+            await admission.ReleaseUnusedAsync(key).ConfigureAwait(false);
+        } catch(Exception error) when(error is not (OutOfMemoryException or AccessViolationException)) {
+            // Provider rollback diagnostics may call application logging. Neither can replace caller cancellation.
+        }
+
+        try {
+            ResilienceTracing.MarkCancelled(activity);
+        } catch(Exception error) when(error is not (OutOfMemoryException or AccessViolationException)) {
+            // Cancellation telemetry is best-effort.
+        }
+        cancellationToken.ThrowIfCancellationRequested();
     }
 
     /// <summary>Records a success; the operation already completed, so a failure to record is traced and not thrown.</summary>

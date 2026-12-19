@@ -32,7 +32,7 @@ internal readonly struct PipelineBoundaryActivity(Activity? span, Activity? prev
         }
     }
 
-    private static void StopAndRestore(Activity? candidate, Activity? previous) {
+    internal static void StopAndRestore(Activity? candidate, Activity? previous) {
         try {
             candidate?.Dispose();
         }
