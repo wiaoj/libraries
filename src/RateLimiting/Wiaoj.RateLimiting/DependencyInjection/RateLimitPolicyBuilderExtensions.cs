@@ -152,6 +152,23 @@ public static class RateLimitPolicyBuilderExtensions {
         });
     }
 
+    /// <summary>Configures an exact sliding-window log with a hard bound on retained keys.</summary>
+    /// <param name="builder">The policy builder.</param>
+    /// <param name="limit">The maximum cost within the rolling window.</param>
+    /// <param name="window">The duration of the rolling window.</param>
+    /// <param name="maxTrackedKeys">Positive maximum number of retained logs. New keys are rejected while full.</param>
+    /// <returns>The policy builder.</returns>
+    public static IRateLimitPolicyBuilder UseSlidingWindowLog(this IRateLimitPolicyBuilder builder, int limit,
+        TimeSpan window, int maxTrackedKeys) {
+        Preca.ThrowIfNull(builder);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxTrackedKeys);
+        return builder.UseAlgorithm(sp => {
+            var timeProvider = sp.GetRequiredService<TimeProvider>();
+            var logger = sp.GetService<ILogger<SlidingWindowLogRateLimiter>>() ?? NullLogger<SlidingWindowLogRateLimiter>.Instance;
+            return new SlidingWindowLogRateLimiter(limit, window, maxTrackedKeys, timeProvider, logger, builder.PolicyName);
+        });
+    }
+
     /// <summary>
     /// Configures an in-memory leaky-bucket queue traffic shaping algorithm.
     /// </summary>
