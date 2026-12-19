@@ -16,16 +16,24 @@ public readonly record struct RateLimitRejection {
             throw new ArgumentException("Waiting cannot make this cost fit.", nameof(retryAfter));
         }
         this._reason = reason == RateLimitRejectionReason.Unspecified ? default : reason;
-        RetryAfter = retryAfter;
-        Remaining = remaining;
+        this.RetryAdvice = retryAfter is { } delay ? new RetryAdvice(delay) : null;
+        this.RemainingQuota = remaining is { } value ? new RemainingQuota(value) : null;
     }
 
     /// <summary>Why the request was refused.</summary>
     public RateLimitRejectionReason Reason => this._reason == default ? RateLimitRejectionReason.Unspecified : this._reason;
 
+    /// <summary>Optional retry estimate as a finite, non-negative value object.</summary>
+    [JsonIgnore]
+    public RetryAdvice? RetryAdvice { get; }
+
     /// <summary>Optional retry estimate.</summary>
-    public TimeSpan? RetryAfter { get; }
+    public TimeSpan? RetryAfter => this.RetryAdvice?.Delay;
+
+    /// <summary>The remaining balance when known, as a non-negative value object.</summary>
+    [JsonIgnore]
+    public RemainingQuota? RemainingQuota { get; }
 
     /// <summary>The remaining balance when known.</summary>
-    public long? Remaining { get; }
+    public long? Remaining => this.RemainingQuota?.Value;
 }

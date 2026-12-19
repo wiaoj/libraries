@@ -8,9 +8,13 @@ public readonly record struct RateLimitAdmission {
     [JsonConstructor]
     public RateLimitAdmission(long? remaining) {
         if(remaining < 0) throw new ArgumentOutOfRangeException(nameof(remaining));
-        Remaining = remaining;
+        this.RemainingQuota = remaining is { } value ? new RemainingQuota(value) : null;
     }
 
+    /// <summary>The remaining balance when known, as a non-negative value object.</summary>
+    [JsonIgnore]
+    public RemainingQuota? RemainingQuota { get; }
+
     /// <summary>The remaining balance when known.</summary>
-    public long? Remaining { get; }
+    public long? Remaining => this.RemainingQuota?.Value;
 }
