@@ -86,7 +86,7 @@ public sealed class RedisRetryBudgetTests(RedisTestFixture fixture) {
 
     private static ServiceProvider CreateProvider(IConnectionMultiplexer connection) {
         ServiceCollection services = new();
-        services.AddDistributedCounter(counter => counter.UseRedis(connection));
+        services.AddDistributedCounter(counter => counter.UseRedisConnection(connection));
         return services.BuildServiceProvider();
     }
 }

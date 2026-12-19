@@ -20,9 +20,7 @@ public static class DistributedCounterBuilderExtensions {
     /// <param name="builder">The distributed counter builder.</param>
     /// <param name="configure">The delegate used to configure <see cref="DistributedCounterOptions"/>.</param>
     /// <returns>The builder instance for fluent chaining.</returns>
-    public static IDistributedCounterBuilder Configure(
-        this IDistributedCounterBuilder builder,
-        Action<DistributedCounterOptions> configure) {
+    public static IDistributedCounterBuilder Configure(this IDistributedCounterBuilder builder, Action<DistributedCounterOptions> configure) {
         Preca.ThrowIfNull(builder);
         Preca.ThrowIfNull(configure);
 
@@ -42,7 +40,7 @@ public static class DistributedCounterBuilderExtensions {
             IDistributedCounterFactory factory = sp.GetRequiredService<IDistributedCounterFactory>();
             IOptions<DistributedCounterOptions> options = sp.GetRequiredService<IOptions<DistributedCounterOptions>>();
             TimeProvider timeProvider = sp.GetRequiredService<TimeProvider>();
-            ILogger<CounterAutoFlushService> logger = sp.GetService<ILogger<CounterAutoFlushService>>() 
+            ILogger<CounterAutoFlushService> logger = sp.GetService<ILogger<CounterAutoFlushService>>()
                 ?? NullLogger<CounterAutoFlushService>.Instance;
             return new CounterAutoFlushService(factory, options, timeProvider, logger);
         });
@@ -56,10 +54,7 @@ public static class DistributedCounterBuilderExtensions {
     /// <param name="name">The unique name of the counter.</param>
     /// <param name="strategy">The synchronization strategy to use for this counter.</param>
     /// <returns>The builder instance for fluent chaining.</returns>
-    public static IDistributedCounterBuilder AddCounter(
-        this IDistributedCounterBuilder builder,
-        string name,
-        CounterStrategy strategy) {
+    public static IDistributedCounterBuilder AddCounter(this IDistributedCounterBuilder builder, string name, CounterStrategy strategy) {
         Preca.ThrowIfNull(builder);
         Preca.ThrowIfNullOrWhiteSpace(name);
 
@@ -73,10 +68,9 @@ public static class DistributedCounterBuilderExtensions {
     /// <param name="name">The unique name of the counter.</param>
     /// <param name="configure">The configuration delegate.</param>
     /// <returns>The builder instance for fluent chaining.</returns>
-    public static IDistributedCounterBuilder AddCounter(
-        this IDistributedCounterBuilder builder,
-        string name,
-        Action<CounterConfiguration> configure) {
+    public static IDistributedCounterBuilder AddCounter(this IDistributedCounterBuilder builder,
+                                                        string name,
+                                                        Action<CounterConfiguration> configure) {
         Preca.ThrowIfNull(builder);
         Preca.ThrowIfNullOrWhiteSpace(name);
         Preca.ThrowIfNull(configure);
@@ -91,9 +85,8 @@ public static class DistributedCounterBuilderExtensions {
     /// <param name="builder">The distributed counter builder.</param>
     /// <param name="strategy">The synchronization strategy. Defaults to <see cref="CounterStrategy.Buffered"/>.</param>
     /// <returns>The builder instance for fluent chaining.</returns>
-    public static IDistributedCounterBuilder AddCounter<TTag>(
-        this IDistributedCounterBuilder builder,
-        CounterStrategy strategy = CounterStrategy.Buffered) where TTag : notnull {
+    public static IDistributedCounterBuilder AddCounter<TTag>(this IDistributedCounterBuilder builder,
+                                                              CounterStrategy strategy = CounterStrategy.Buffered) where TTag : notnull {
         Preca.ThrowIfNull(builder);
 
         return builder.Configure(options => options.AddCounter<TTag>(strategy));
@@ -106,9 +99,8 @@ public static class DistributedCounterBuilderExtensions {
     /// <param name="builder">The distributed counter builder.</param>
     /// <param name="configure">The configuration delegate.</param>
     /// <returns>The builder instance for fluent chaining.</returns>
-    public static IDistributedCounterBuilder AddCounter<TTag>(
-        this IDistributedCounterBuilder builder,
-        Action<CounterConfiguration> configure) where TTag : notnull {
+    public static IDistributedCounterBuilder AddCounter<TTag>(this IDistributedCounterBuilder builder,
+                                                              Action<CounterConfiguration> configure) where TTag : notnull {
         Preca.ThrowIfNull(builder);
         Preca.ThrowIfNull(configure);
 
@@ -122,8 +114,7 @@ public static class DistributedCounterBuilderExtensions {
     /// <typeparam name="TTag">The marker type representing the counter category.</typeparam>
     /// <param name="builder">The distributed counter builder.</param>
     /// <returns>The builder instance for fluent chaining.</returns>
-    public static IDistributedCounterBuilder AddImmediateCounter<TTag>(
-        this IDistributedCounterBuilder builder) where TTag : notnull {
+    public static IDistributedCounterBuilder AddImmediateCounter<TTag>(this IDistributedCounterBuilder builder) where TTag : notnull {
         Preca.ThrowIfNull(builder);
 
         return builder.Configure(options => options.AddImmediateCounter<TTag>());
@@ -135,9 +126,7 @@ public static class DistributedCounterBuilderExtensions {
     /// <param name="builder">The distributed counter builder.</param>
     /// <param name="name">The unique name of the counter.</param>
     /// <returns>The builder instance for fluent chaining.</returns>
-    public static IDistributedCounterBuilder AddImmediateCounter(
-        this IDistributedCounterBuilder builder,
-        string name) {
+    public static IDistributedCounterBuilder AddImmediateCounter(this IDistributedCounterBuilder builder, string name) {
         Preca.ThrowIfNull(builder);
         Preca.ThrowIfNullOrWhiteSpace(name);
 
@@ -151,8 +140,7 @@ public static class DistributedCounterBuilderExtensions {
     /// <typeparam name="TTag">The marker type representing the counter category.</typeparam>
     /// <param name="builder">The distributed counter builder.</param>
     /// <returns>The builder instance for fluent chaining.</returns>
-    public static IDistributedCounterBuilder AddBufferedCounter<TTag>(
-        this IDistributedCounterBuilder builder) where TTag : notnull {
+    public static IDistributedCounterBuilder AddBufferedCounter<TTag>(this IDistributedCounterBuilder builder) where TTag : notnull {
         Preca.ThrowIfNull(builder);
 
         return builder.Configure(options => options.AddBufferedCounter<TTag>());
@@ -164,9 +152,7 @@ public static class DistributedCounterBuilderExtensions {
     /// <param name="builder">The distributed counter builder.</param>
     /// <param name="name">The unique name of the counter.</param>
     /// <returns>The builder instance for fluent chaining.</returns>
-    public static IDistributedCounterBuilder AddBufferedCounter(
-        this IDistributedCounterBuilder builder,
-        string name) {
+    public static IDistributedCounterBuilder AddBufferedCounter(this IDistributedCounterBuilder builder, string name) {
         Preca.ThrowIfNull(builder);
         Preca.ThrowIfNullOrWhiteSpace(name);
 

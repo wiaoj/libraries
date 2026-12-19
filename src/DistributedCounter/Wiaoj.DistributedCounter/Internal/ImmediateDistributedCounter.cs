@@ -1,6 +1,7 @@
 ﻿using Wiaoj.DistributedCounter.Diagnostics;
 
-namespace Wiaoj.DistributedCounter.Internal; 
+namespace Wiaoj.DistributedCounter.Internal;
+
 internal sealed class ImmediateDistributedCounter(CounterKey key, ICounterStorage storage) : IDistributedCounter {
     public CounterKey Key { get; } = key;
     internal ICounterStorage Storage => storage;
@@ -10,8 +11,7 @@ internal sealed class ImmediateDistributedCounter(CounterKey key, ICounterStorag
     public ValueTask<CounterValue> IncrementAsync(long amount, CounterExpiry expiry, CancellationToken cancellationToken) {
         try {
             DistributedCounterMetrics.RecordIncrement(this.Key.Value, "Immediate", amount);
-        }
-        catch(Exception error) when(error is not (OperationCanceledException or OutOfMemoryException)) {
+        } catch(Exception error) when(error is not (OperationCanceledException or OutOfMemoryException)) {
             // A synchronous meter listener must never masquerade as a failed storage operation.
         }
         return storage.AtomicIncrementAsync(this.Key, amount, expiry, cancellationToken);

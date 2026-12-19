@@ -30,7 +30,7 @@ builder.Services.AddDistributedCounter(cfg => {
     });
 
     // Redis bağlantısı (Docker/Localhost varsayılanı)
-    cfg.UseRedis("localhost:6379");
+    cfg.UseRedisConnection("localhost:6379");
 });
 
 // --- 3. ORCHESTRATOR SERVİSİ ---

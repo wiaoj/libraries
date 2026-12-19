@@ -48,7 +48,7 @@ WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 
 // 1. Core Distributed Counter Infrastructure (In-Memory or Redis)
 builder.Services.AddDistributedCounter(counter => {
-    counter.UseInMemory(); // Local test için In-Memory (İsterseniz .UseRedis("localhost:6379") yapabilirsiniz)
+    counter.UseInMemory(); // Local test için In-Memory (İsterseniz .UseRedisConnection("localhost:6379") yapabilirsiniz)
 });
 
 // 2. Wiaoj Rate Limiting Setup with Negative Caching & Fail-Open

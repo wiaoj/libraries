@@ -1,5 +1,5 @@
-using System.Globalization;
 using StackExchange.Redis;
+using System.Globalization;
 
 namespace Wiaoj.DistributedCounter.StackExchangeRedis.Internal;
 
@@ -91,8 +91,7 @@ internal sealed class RedisGroupedCounterWriter(IDatabase database, string group
             dispatched = database.ExecuteAsync(ReadOnlyScriptCommand, command, flags);
             RedisResult result = await dispatched.WaitAsync(cancellationToken).ConfigureAwait(false);
             return ParseSnapshotReply((string[]?)result, command.Length - SnapshotCommandPrefixLength);
-        }
-        catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested) {
+        } catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested) {
             if(dispatched is not null) {
                 // WaitAsync cancels the wait, not an enqueued command. Observe any later failure
                 // without replaying the read or tying up the cancelled caller.
@@ -100,8 +99,7 @@ internal sealed class RedisGroupedCounterWriter(IDatabase database, string group
                     TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
             }
             return new(SnapshotStatus.Cancelled);
-        }
-        catch(Exception error) when(error is RedisTimeoutException or RedisException or InvalidCastException) {
+        } catch(Exception error) when(error is RedisTimeoutException or RedisException or InvalidCastException) {
             return new(SnapshotStatus.Unavailable);
         }
     }
@@ -112,7 +110,7 @@ internal sealed class RedisGroupedCounterWriter(IDatabase database, string group
     private object[]? BuildSnapshotCommand(ReadOnlySpan<SnapshotKey> keys) {
         if(keys.Length > MaxMembers) return null;
         HashSet<CounterKey> seen = new(keys.Length, CounterKey.OrdinalComparer);
-        var command = new object[keys.Length + SnapshotCommandPrefixLength];
+        object[] command = new object[keys.Length + SnapshotCommandPrefixLength];
         command[0] = Read;
         command[1] = 1;
         // ExecuteAsync chooses the cluster slot from arguments typed as RedisKey.
@@ -175,9 +173,10 @@ internal sealed class RedisGroupedCounterWriter(IDatabase database, string group
         return new(Status.Committed, values);
     }
 
-    internal static bool TryParseCanonicalReplyValue(string value, out long parsed) =>
-        long.TryParse(value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out parsed)
+    internal static bool TryParseCanonicalReplyValue(string value, out long parsed) {
+        return long.TryParse(value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out parsed)
         && string.Equals(value, parsed.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
 
     private static RedisKey BuildPackedKey(string groupId) {
         if(string.IsNullOrEmpty(groupId) || !IsSupportedMember(groupId))
@@ -187,7 +186,7 @@ internal sealed class RedisGroupedCounterWriter(IDatabase database, string group
 
     private RedisValue[]? BuildArguments(ReadOnlySpan<Entry> entries) {
         if(entries.Length > MaxMembers) return null;
-        HashSet<CounterKey> seen = new(CounterKey.OrdinalComparer);
+        HashSet<CounterKey> seen = [with(CounterKey.OrdinalComparer)];
         RedisValue[] args = new RedisValue[entries.Length * ArgumentStride];
         for(int i = 0; i < entries.Length; i++) {
             Entry entry = entries[i];

@@ -30,8 +30,9 @@ internal sealed class BufferedDistributedCounter : IDistributedCounter {
         });
     }
 
-    private ValueTask<Empty> EnsureInitializedAsync(CancellationToken cancellationToken) =>
-        this._initialSyncTask.GetValueAsync(cancellationToken);
+    private ValueTask<Empty> EnsureInitializedAsync(CancellationToken cancellationToken) {
+        return this._initialSyncTask.GetValueAsync(cancellationToken);
+    }
 
     public async ValueTask<CounterValue> IncrementAsync(long amount, CounterExpiry expiry, CancellationToken cancellationToken) {
         await this.EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
@@ -47,8 +48,9 @@ internal sealed class BufferedDistributedCounter : IDistributedCounter {
         return current;
     }
 
-    public ValueTask<CounterValue> DecrementAsync(long amount, CounterExpiry expiry, CancellationToken cancellationToken) =>
-        this.IncrementAsync(-amount, expiry, cancellationToken);
+    public ValueTask<CounterValue> DecrementAsync(long amount, CounterExpiry expiry, CancellationToken cancellationToken) {
+        return this.IncrementAsync(-amount, expiry, cancellationToken);
+    }
 
     public async ValueTask<CounterLimitResult> TryIncrementAsync(long amount, long limit, CounterExpiry expiry, CancellationToken cancellationToken) {
         await this._flushGate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -57,8 +59,7 @@ internal sealed class BufferedDistributedCounter : IDistributedCounter {
             CounterLimitResult result = await this.Storage.TryIncrementAsync(this.Key, amount, limit, expiry, cancellationToken).ConfigureAwait(false);
             if(result.IsAllowed) this.UpdateBase(result.CurrentValue);
             return result;
-        }
-        finally { this._flushGate.Release(); }
+        } finally { this._flushGate.Release(); }
     }
 
     public async ValueTask<CounterLimitResult> TryDecrementAsync(long amount, long minLimit, CounterExpiry expiry, CancellationToken cancellationToken) {
@@ -68,8 +69,7 @@ internal sealed class BufferedDistributedCounter : IDistributedCounter {
             CounterLimitResult result = await this.Storage.TryDecrementAsync(this.Key, amount, minLimit, expiry, cancellationToken).ConfigureAwait(false);
             if(result.IsAllowed) this.UpdateBase(result.CurrentValue);
             return result;
-        }
-        finally { this._flushGate.Release(); }
+        } finally { this._flushGate.Release(); }
     }
 
     public async ValueTask<bool> TryCompareExchangeAsync(
@@ -83,8 +83,7 @@ internal sealed class BufferedDistributedCounter : IDistributedCounter {
             bool success = await this.Storage.TryCompareExchangeAsync(this.Key, expectedValue, newValue, expiry, cancellationToken).ConfigureAwait(false);
             if(success) this.UpdateBase(newValue.Value);
             return success;
-        }
-        finally { this._flushGate.Release(); }
+        } finally { this._flushGate.Release(); }
     }
 
     public async ValueTask<CounterValue> GetValueAsync(CancellationToken cancellationToken) {
@@ -95,11 +94,13 @@ internal sealed class BufferedDistributedCounter : IDistributedCounter {
         }
     }
 
-    public ValueTask ResetAsync(CancellationToken cancellationToken) =>
-        this.ReplaceAsync(0, CounterExpiry.Infinite, delete: true, cancellationToken);
+    public ValueTask ResetAsync(CancellationToken cancellationToken) {
+        return this.ReplaceAsync(0, CounterExpiry.Infinite, delete: true, cancellationToken);
+    }
 
-    public ValueTask SetAsync(long value, CounterExpiry expiry, CancellationToken cancellationToken) =>
-        this.ReplaceAsync(value, expiry, delete: false, cancellationToken);
+    public ValueTask SetAsync(long value, CounterExpiry expiry, CancellationToken cancellationToken) {
+        return this.ReplaceAsync(value, expiry, delete: false, cancellationToken);
+    }
 
     private async ValueTask ReplaceAsync(long value, CounterExpiry expiry, bool delete, CancellationToken cancellationToken) {
         await this._flushGate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -118,12 +119,10 @@ internal sealed class BufferedDistributedCounter : IDistributedCounter {
             try {
                 if(delete) {
                     await this.Storage.DeleteAsync(this.Key, cancellationToken).ConfigureAwait(false);
-                }
-                else {
+                } else {
                     await this.Storage.SetAsync(this.Key, new CounterValue(value), expiry, cancellationToken).ConfigureAwait(false);
                 }
-            }
-            catch {
+            } catch {
                 // The store may have completed the replacement before losing its acknowledgement.
                 if(pending is { } unresolved) this.Settle(unresolved, default);
                 DistributedCounterMetrics.RecordUnknownFlushUpdates(1);
@@ -139,8 +138,7 @@ internal sealed class BufferedDistributedCounter : IDistributedCounter {
                 this._baseValue = value;
                 this._inFlightDelta = 0;
             }
-        }
-        finally { this._flushGate.Release(); }
+        } finally { this._flushGate.Release(); }
     }
 
     internal bool TryBeginFlush(out CounterUpdate update) {
@@ -164,8 +162,7 @@ internal sealed class BufferedDistributedCounter : IDistributedCounter {
     internal long FinishFlush(CounterUpdate update, CounterBatchOutcome outcome) {
         try {
             return this.Settle(update, outcome);
-        }
-        finally { this._flushGate.Release(); }
+        } finally { this._flushGate.Release(); }
     }
 
     private long CurrentValue => this._baseValue + this._inFlightDelta + this._localDelta;
@@ -224,8 +221,7 @@ internal sealed class BufferedDistributedCounter : IDistributedCounter {
         await this._flushGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try {
             await this.FlushCoreAsync(cancellationToken).ConfigureAwait(false);
-        }
-        finally { this._flushGate.Release(); }
+        } finally { this._flushGate.Release(); }
     }
 
     private async ValueTask FlushCoreAsync(CancellationToken cancellationToken) {
@@ -249,8 +245,7 @@ internal sealed class BufferedDistributedCounter : IDistributedCounter {
             try {
                 await outcomeStorage.BatchIncrementWithOutcomesAsync(new CounterUpdate[] { update }, outcomes, cancellationToken)
                     .ConfigureAwait(false);
-            }
-            finally {
+            } finally {
                 CounterBatchOutcome outcome = outcomes[0];
                 this.Settle(update, outcome);
                 if(outcome.Status is not (CounterBatchOutcomeStatus.Applied or CounterBatchOutcomeStatus.NotApplied)) {
@@ -271,8 +266,7 @@ internal sealed class BufferedDistributedCounter : IDistributedCounter {
         try {
             CounterValue result = await this.Storage.AtomicIncrementAsync(this.Key, update.Amount, update.Expiry, cancellationToken).ConfigureAwait(false);
             this.Settle(update, new(CounterBatchOutcomeStatus.Applied, result.Value));
-        }
-        catch {
+        } catch {
             this.Settle(update, default);
             DistributedCounterMetrics.RecordUnknownFlushUpdates(1);
             throw;

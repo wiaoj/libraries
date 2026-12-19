@@ -13,7 +13,7 @@ public sealed class RedisConditionalCounterContractTests(RedisTestFixture fixtur
         ServiceCollection services = new();
         services.AddDistributedCounter(builder => {
             builder.Configure(options => options.GlobalKeyPrefix = prefix);
-            builder.UseRedis(fixture.Connection);
+            builder.UseRedisConnection(fixture.Connection);
             builder.AddImmediateCounter("atomic");
             builder.AddImmediateCounter("cas");
             builder.AddImmediateCounter("intake");

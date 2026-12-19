@@ -76,16 +76,14 @@ internal sealed class DistributedCounterService : IDistributedCounterService {
                     for(int i = 0; i < count; i++) {
                         resultDict[names[i]] = valuesSpan[i];
                     }
-                }
-                finally {
+                } finally {
                     ArrayPool<CounterKey>.Shared.Return(keysArray);
                     ArrayPool<CounterValue>.Shared.Return(valuesArray);
                 }
             }
 
             return new CounterValueCollection(resultDict);
-        }
-        catch {
+        } catch {
             throw;
         }
     }

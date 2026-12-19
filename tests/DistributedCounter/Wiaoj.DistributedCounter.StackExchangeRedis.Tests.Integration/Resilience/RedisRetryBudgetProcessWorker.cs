@@ -28,7 +28,7 @@ public sealed class RedisRetryBudgetProcessWorker {
         string prefix = Assert.IsType<string>(await input.ReadLineAsync(ct));
         await using ConnectionMultiplexer connection = await ConnectionMultiplexer.ConnectAsync(options).WaitAsync(ct);
         var services = new ServiceCollection();
-        services.AddDistributedCounter(counter => counter.UseRedis(connection));
+        services.AddDistributedCounter(counter => counter.UseRedisConnection(connection));
         await using ServiceProvider provider = services.BuildServiceProvider();
         ICounterStorage storage = provider.GetRequiredService<ICounterStorage>();
         await Write(Environment.ProcessId.ToString(CultureInfo.InvariantCulture));

@@ -147,7 +147,7 @@ public sealed class RedisHostedCadenceRecoveryTests(RedisTestFixture fixture) {
             services.AddSingleton(typeof(ILogger<>), typeof(WitnessLogger<>));
             services.AddDistributedCounter(builder => {
                 builder.Configure(options => options.AutoFlushInterval = period);
-                builder.UseRedis();
+                builder.UseRedisConnection();
                 builder.AddBufferedCounter<CadenceTag>();
                 builder.AddAutoFlush();
             });

@@ -144,7 +144,7 @@ public sealed class RedisBufferedCounterRecoveryTests(RedisTestFixture fixture) 
         IServiceCollection services = new ServiceCollection();
         services.AddSingleton(connection);
         services.AddDistributedCounter(builder => {
-            builder.UseRedis();
+            builder.UseRedisConnection();
             builder.AddBufferedCounter<RecoveryTag>();
         });
         return services.BuildServiceProvider();
