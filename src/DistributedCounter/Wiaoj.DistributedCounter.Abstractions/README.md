@@ -172,7 +172,7 @@ The existing provider and key routing rules still apply: the standalone Redis
 batch path uses a bulk read per storage group, not a request for each name.
 Provider-specific aggregation and stronger consistency are separate work.
 
-The existing `CounterBatchReadBenchmarks` compares batched reads and aggregation at
+The opt-in `CounterAggregateComparisonBenchmarks` compares batched reads and aggregation at
 1, 16 and 128 names against the InMemory provider. The benchmark smoke build does
 not by itself report measured latency or allocations.
 

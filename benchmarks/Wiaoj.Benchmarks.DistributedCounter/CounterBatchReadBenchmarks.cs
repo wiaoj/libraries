@@ -49,12 +49,39 @@ public class CounterBatchReadBenchmarks {
         }
     }
 
-    [Benchmark(Baseline = true)]
+    [Benchmark]
     public ValueTask<CounterValueCollection> GetValues() => this._service.GetValuesAsync(this._names, CancellationToken.None);
 
-    [Benchmark]
-    public ValueTask<CounterAggregate> GetAggregate() => this._service.GetAggregateAsync(this._names, CancellationToken.None);
+    internal ValueTask<CounterAggregate> AggregateValues() => this._service.GetAggregateAsync(this._names, CancellationToken.None);
 
     [GlobalCleanup]
     public void Cleanup() => this._provider.Dispose();
+}
+
+[MemoryDiagnoser]
+public class CounterAggregateComparisonBenchmarks {
+    private readonly CounterBatchReadBenchmarks _batch = new();
+
+    [Params(1, 16, 128)]
+    public int BatchSize { get; set; }
+
+    [GlobalSetup]
+    public void Setup() {
+        this._batch.BatchSize = this.BatchSize;
+        this._batch.Setup();
+        CounterAggregate aggregate = this._batch.AggregateValues().AsTask().GetAwaiter().GetResult();
+        long expectedSum = (long)this.BatchSize * (this.BatchSize + 1) / 2;
+        if(aggregate != new CounterAggregate(this.BatchSize, expectedSum, 1, this.BatchSize)) {
+            throw new InvalidOperationException($"Aggregate benchmark setup produced {aggregate}.");
+        }
+    }
+
+    [Benchmark(Baseline = true)]
+    public ValueTask<CounterValueCollection> GetValues() => this._batch.GetValues();
+
+    [Benchmark]
+    public ValueTask<CounterAggregate> GetAggregate() => this._batch.AggregateValues();
+
+    [GlobalCleanup]
+    public void Cleanup() => this._batch.Cleanup();
 }
