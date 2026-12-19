@@ -160,6 +160,96 @@ public sealed class EndpointSliceTests {
         public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch + _elapsed + _wallShift;
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RepeatedContinuationOrDuplicateSliceUidCannotCommitAList(bool duplicateUid) {
+        int calls = 0;
+        var source = new KubernetesEndpointSliceSource(Options, null, (_, _) => Task.FromResult(++calls switch {
+            1 => Reply(Page("same", "cursor", Slice("first", "10.96.0.2"))),
+            2 when duplicateUid => Reply(Page("same", "", Slice("first", "10.96.0.3"))),
+            2 => Reply(Page("same", "cursor", Slice("second", "10.96.0.3"))),
+            _ => throw new Xunit.Sdk.XunitException("Repeated cursor should not be requested again.")
+        }));
+        await AssertWithdrawnBeforePublishing(source);
+        Assert.Equal(2, calls);
+    }
+
+    [Fact]
+    public async Task OversizedListPageWithdrawsBeforeParsingOrPublishing() {
+        var source = new KubernetesEndpointSliceSource(Options, null, (_, _) => Task.FromResult(
+            new HttpResponseMessage(HttpStatusCode.OK) {
+                Content = new ByteArrayContent(new byte[SliceProtocol.MaxPageBytes + 1])
+            }));
+        await AssertWithdrawnBeforePublishing(source);
+    }
+
+    [Fact]
+    public async Task SliceCountAboveMembershipLimitWithdraws() {
+        object[] items = Enumerable.Range(0, SliceProtocol.MaxSlices + 1)
+            .Select(n => Slice($"uid-{n}", "10.96.0.2", zeroBackends: true)).ToArray();
+        var source = new KubernetesEndpointSliceSource(Options, null, (_, _) =>
+            Task.FromResult(Reply(Page("list", "", items))));
+        await AssertWithdrawnBeforePublishing(source);
+    }
+
+    [Fact]
+    public async Task EndpointCountAboveMembershipLimitWithdraws() {
+        // Spread the minimum over-cap fixture across valid-sized objects.
+        const int perSlice = 1000;
+        object[] items = Enumerable.Range(0, (SliceProtocol.MaxEndpoints / perSlice) + 1)
+            .Select(n => (object)new {
+                metadata = new {
+                    uid = $"uid-{n}", @namespace = "discovery",
+                    labels = new Dictionary<string, string> { ["kubernetes.io/service-name"] = "preview" }
+                },
+                addressType = "IPv4",
+                ports = new[] { new { name = "http", protocol = "TCP", port = 8080 } },
+                endpoints = Enumerable.Range(n * perSlice, Math.Min(perSlice, SliceProtocol.MaxEndpoints + 1 - n * perSlice))
+                    .Select(a => new {
+                        addresses = new[] { $"10.96.{a / 256}.{a % 256}" },
+                        conditions = new { ready = true }
+                    }).ToArray()
+            }).ToArray();
+        var options = new KubernetesEndpointSliceOptions { Namespace = "discovery", ServiceName = "preview", PortName = "http" };
+        var source = new KubernetesEndpointSliceSource(options, null, (_, _) => Task.FromResult(Reply(Page("list", "", items))));
+        await AssertWithdrawnBeforePublishing(source);
+    }
+
+    [Fact]
+    public async Task WatchEventCountLimitWithdrawsWithoutPublishingOverLimitFrame() {
+        int calls = 0;
+        string frame = "{\"type\":\"BOOKMARK\",\"object\":{\"metadata\":{\"resourceVersion\":\"progress\"}}}\n";
+        string payload = string.Concat(Enumerable.Repeat(frame, SliceProtocol.MaxWatchEvents + 1));
+        var source = new KubernetesEndpointSliceSource(Options, new ManualClock(), (_, _) =>
+            Task.FromResult(++calls == 1 ? Reply(Page("list", "", Slice("ready", "10.96.0.2"))) :
+                new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(payload) }));
+        await using var snapshots = source.WatchAsync(Stop).GetAsyncEnumerator();
+        Assert.True(await snapshots.MoveNextAsync());
+        for (int n = 0; n < SliceProtocol.MaxWatchEvents; n++) {
+            Assert.True(await snapshots.MoveNextAsync());
+            Assert.Equal("progress", snapshots.Current.Revision);
+        }
+        Assert.True(await snapshots.MoveNextAsync());
+        Assert.True(snapshots.Current.IsWithdrawn);
+    }
+
+    [Fact]
+    public void ExcessPodCidrCountIsRejectedBeforeOpeningTransport() {
+        var cidr = IPNetwork.Parse("10.96.0.0/24");
+        var options = new KubernetesEndpointSliceOptions {
+            Namespace = "discovery", ServiceName = "preview", PortName = "http",
+            AllowedPodNetworks = System.Collections.Immutable.ImmutableArray.CreateRange(Enumerable.Repeat(cidr, 65))
+        };
+        Assert.Throws<ArgumentException>(() => new KubernetesEndpointSliceSource(options));
+    }
+
+    private static async Task AssertWithdrawnBeforePublishing(KubernetesEndpointSliceSource source) {
+        await using var snapshots = source.WatchAsync(Stop).GetAsyncEnumerator();
+        Assert.True(await snapshots.MoveNextAsync());
+        Assert.True(snapshots.Current.IsWithdrawn);
+    }
+
     [Fact]
     public async Task MismatchedPageRevisionFailsClosed() {
         int calls = 0;

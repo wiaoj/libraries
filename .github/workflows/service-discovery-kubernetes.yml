@@ -29,7 +29,7 @@ jobs:
       - name: Verify membership, deadlines and loopback TLS
         run: >-
           dotnet test --project tests/ServiceDiscovery/Wiaoj.ServiceDiscovery.Kubernetes.Tests.Unit/Wiaoj.ServiceDiscovery.Kubernetes.Tests.Unit.csproj
-          -c Release --minimum-expected-tests 58
+          -c Release --minimum-expected-tests 67
       - name: Install pinned kind and kubectl
         shell: bash
         run: |

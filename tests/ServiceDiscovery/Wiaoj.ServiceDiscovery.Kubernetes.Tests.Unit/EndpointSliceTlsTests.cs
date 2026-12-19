@@ -55,6 +55,20 @@ public sealed class EndpointSliceTlsTests {
         Assert.Null(await seen);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CaBundleLimitsFailBeforeARequestIsOpened(bool oversizedBytes) {
+        using TlsFixture server = new(correctHost: true);
+        using var timeout = NewTimeout();
+        var ct = timeout.Token;
+        string authoritativePem = await File.ReadAllTextAsync(server.CaFile, ct);
+        string overLimit = oversizedBytes ? new string(' ', 256 * 1024 + 1) :
+            string.Concat(Enumerable.Repeat(authoritativePem + "\n", 65));
+        await File.WriteAllTextAsync(server.CaFile, overLimit, ct);
+        await Assert.ThrowsAsync<InvalidDataException>(() => EndpointSliceClient.OpenAsync(server.Options, ct));
+    }
+
     [Fact]
     public async Task RejectsPartialPemRatherThanKeepingAnEarlierCertificateThenRecovers() {
         using TlsFixture server = new(correctHost: true);
