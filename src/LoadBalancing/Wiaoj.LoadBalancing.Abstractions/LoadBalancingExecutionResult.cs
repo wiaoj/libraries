@@ -1,12 +1,5 @@
 namespace Wiaoj.LoadBalancing;
 
-public enum LoadBalancingExecutionStatus {
-    Uninitialized,
-    Completed,
-    AdmissionDenied,
-    DeadlineExceeded
-}
-
 /// <summary>A completed work value, a typed admission denial, or an expired caller deadline.</summary>
 /// <remarks>Completed means the operation ran and returned, not that its protocol-level value indicated success.</remarks>
 public readonly struct LoadBalancingExecutionResult<TResult> {
