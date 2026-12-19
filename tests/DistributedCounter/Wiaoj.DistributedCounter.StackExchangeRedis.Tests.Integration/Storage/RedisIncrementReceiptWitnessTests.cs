@@ -137,9 +137,12 @@ public sealed class RedisIncrementReceiptWitnessTests(RedisTestFixture fixture) 
     private static RedisKey FreshKey() => $"test-only:dc-receipt-witness:{Guid.NewGuid():N}";
 
     private static async Task<string[]> ApplyAsync(IDatabase db, RedisKey key, string operation, string delta, int expiryMs,
-        int retentionMs, CancellationToken cancellationToken) =>
-        ((string[]?)await db.ScriptEvaluateAsync(Proof, [key], [operation, delta, expiryMs, retentionMs])
-            .WaitAsync(cancellationToken)) ?? throw new InvalidOperationException("Redis proof returned no result.");
+        int retentionMs, CancellationToken cancellationToken) {
+        RedisResult result = await db.ScriptEvaluateAsync(Proof, [key], [operation, delta, expiryMs, retentionMs])
+            .WaitAsync(cancellationToken);
+        string?[] values = (string?[]?)result ?? throw new InvalidOperationException("Redis proof returned no result.");
+        return Array.ConvertAll(values, value => value ?? throw new InvalidOperationException("Redis proof returned a null field."));
+    }
 
     // Exact decimal math copied from RedisGroupedCounterWriter.Apply on epic base 438fb5e.
     // This isolated proof is not a storage format or provider registration. The retention argument
