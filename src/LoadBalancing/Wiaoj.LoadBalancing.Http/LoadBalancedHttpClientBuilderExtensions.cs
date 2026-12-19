@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Wiaoj.LoadBalancing;
 using Wiaoj.LoadBalancing.Http;
 using Wiaoj.Preconditions;
 
