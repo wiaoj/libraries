@@ -690,3 +690,36 @@ if (!result.Decision.IsAllowed) {
 The first denial ends evaluation. Earlier successful tiers are not rolled
 back. The result identifies the denying policy, not the counter key, and
 contains the deciding tier's remaining quota rather than a combined quota.
+
+
+### Atomic fixed-window tiers (explicit opt-in)
+
+`TryAcquireAtomicFixedWindowTiersAsync` uses the already registered **named,
+unwrapped `UseFixedWindow`** policies and their existing counter identities.
+Every tier spends the same cost in one atomic provider operation, or none do.
+
+```csharp
+RateLimitTier[] tiers = [
+    new("global", "all"),
+    new("tenant", tenantId),
+    new("user", userId)
+];
+RateLimitTierDecision decision = await limiter.TryAcquireAtomicFixedWindowTiersAsync(tiers, 1, cancellationToken);
+```
+
+All legs must resolve to distinct physical keys on one immediate counter
+storage instance implementing `IAtomicCounterLimitStorage`. The shipped
+InMemory provider supports this within one process. The shipped Redis string
+provider does not support it, including same-slot requests. Mixed routes,
+buffered counters, decorators, concurrency permits and other algorithms
+are not eligible. Invalid input or unsupported configuration throws
+before charging; no sequential fallback is attempted.
+
+The first oversized tier is returned after route validation. Otherwise a
+known quota denial identifies the first rejecting tier without a retry
+estimate, and an admission reports the last tier's remaining budget.
+A provider failure or uncertain acknowledgment throws and must not be
+retried automatically. The atomic path does not emit scalar per-tier
+acquire diagnostics. Ordinary single-policy and `TryAcquireTiersAsync`
+calls keep their existing semantics, including earlier debits if a
+later sequential tier is rejected.

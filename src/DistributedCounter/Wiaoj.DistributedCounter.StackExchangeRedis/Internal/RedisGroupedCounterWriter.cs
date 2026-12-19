@@ -1,0 +1,206 @@
+using System.Globalization;
+using StackExchange.Redis;
+
+namespace Wiaoj.DistributedCounter.StackExchangeRedis.Internal;
+
+/// <summary>
+/// Private single-slot grouped counter lane. An explicit route owns one packed Redis key;
+/// it is not the per-key Redis provider and must never target that provider's keys.
+/// </summary>
+internal sealed class RedisGroupedCounterWriter(IDatabase database, string groupId) {
+    public RedisKey PackedKey { get; } = BuildPackedKey(groupId);
+
+    public const int MaxMembers = 64;
+    private const long MaxTtlMilliseconds = 2_592_000_000; // 30 days.
+    private const int MaxMemberLength = 64;
+
+    public enum Status { Committed, Rejected, NotDispatched, Unknown }
+    public readonly record struct Entry(RedisGroupedCounterWriter Route, CounterKey Member, long Delta, CounterExpiry InitialExpiry);
+    public readonly record struct Outcome(Status Status, IReadOnlyList<long>? Values = null);
+
+    public async ValueTask<Outcome> IncrementAsync(ReadOnlyMemory<Entry> entries, CancellationToken cancellationToken = default) {
+        if(cancellationToken.IsCancellationRequested) return new(Status.NotDispatched);
+        if(entries.IsEmpty) return new(Status.Committed, []);
+        RedisValue[]? args = BuildArguments(entries.Span);
+        if(args is null) return new(Status.Rejected);
+        if(cancellationToken.IsCancellationRequested) return new(Status.NotDispatched);
+
+        try {
+            // One submission only. Cancelling the wait cannot cancel an enqueued Redis command.
+            RedisResult result = await database.ScriptEvaluateAsync(Apply, [this.PackedKey], args)
+                .WaitAsync(cancellationToken).ConfigureAwait(false);
+            string[]? reply = (string[]?)result;
+            if(reply is null || reply.Length == 0) return new(Status.Unknown);
+            if(reply.Length == 1 && reply[0] is "bounds" or "invalid" or "overflow") return new(Status.Rejected);
+            if(reply[0] != "ok" || reply.Length != entries.Length + 1) return new(Status.Unknown);
+            long[] values = new long[entries.Length];
+            for(int i = 0; i < values.Length; i++) {
+                if(!TryParseCanonicalReplyValue(reply[i + 1], out values[i]))
+                    return new(Status.Unknown);
+            }
+            return new(Status.Committed, values);
+        }
+        // StackExchange.Redis timeout derives from TimeoutException, not RedisException.
+        catch(Exception error) when(error is RedisTimeoutException or RedisException or OperationCanceledException or InvalidCastException) {
+            // No retry or inference from current values; only a receipt/typed rejection settles this submission.
+            return new(Status.Unknown);
+        }
+    }
+
+    internal static bool TryParseCanonicalReplyValue(string value, out long parsed) =>
+        long.TryParse(value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out parsed)
+        && string.Equals(value, parsed.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+
+    private static RedisKey BuildPackedKey(string groupId) {
+        if(string.IsNullOrEmpty(groupId) || !IsSupportedMember(groupId))
+            throw new ArgumentException("Expected a bounded ASCII group ID.", nameof(groupId));
+        return RedisCounterKeyspace.GroupKey(groupId);
+    }
+
+    private RedisValue[]? BuildArguments(ReadOnlySpan<Entry> entries) {
+        if(entries.Length > MaxMembers) return null;
+        HashSet<CounterKey> seen = new(CounterKey.OrdinalComparer);
+        RedisValue[] args = new RedisValue[entries.Length * 3];
+        for(int i = 0; i < entries.Length; i++) {
+            Entry entry = entries[i];
+            if(!ReferenceEquals(entry.Route, this) || !IsSupportedMember(entry.Member.Value)
+                || !seen.Add(entry.Member)) return null;
+            long ticks = entry.InitialExpiry.Value?.Ticks ?? 0;
+            long ttl = ticks / TimeSpan.TicksPerMillisecond;
+            if(ticks % TimeSpan.TicksPerMillisecond != 0 || ttl < 0 || ttl > MaxTtlMilliseconds) return null;
+            args[3 * i] = entry.Member.Value;
+            args[3 * i + 1] = entry.Delta;
+            args[3 * i + 2] = ttl;
+        }
+        return args;
+    }
+
+    // The private lane accepts only bounded ASCII member IDs, not existing general CounterKey strings.
+    private static bool IsSupportedMember(string member) {
+        if(member.Length is 0 or > MaxMemberLength) return false;
+        foreach(char ch in member) {
+            if(!char.IsAsciiLetterOrDigit(ch) && ch is not ('-' or '_' or '.')) return false;
+        }
+        return true;
+    }
+
+    // Exact decimal add/compare are isolated here pending shared contract integration.
+    private const string Apply = """
+        local int64_min = '-9223372036854775808'
+        local int64_max = '9223372036854775807'
+
+        local function sign(s)
+            return s:sub(1, 1) == '-' and -1 or 1
+        end
+
+        local function compare_magnitude(a, b)
+            if #a ~= #b then return #a < #b and -1 or 1 end
+            if a == b then return 0 end
+            return a < b and -1 or 1
+        end
+
+        local function magnitude(s, polarity)
+            return polarity < 0 and s:sub(2) or s
+        end
+
+        local function compare(a, b)
+            local sa, sb = sign(a), sign(b)
+            if sa ~= sb then return sa end
+            return sa * compare_magnitude(magnitude(a, sa), magnitude(b, sb))
+        end
+
+        local function negate(s)
+            if s == '0' then return s end
+            return sign(s) < 0 and s:sub(2) or '-' .. s
+        end
+
+        local function digit(s, i)
+            return i > 0 and (s:byte(i) - 48) or 0
+        end
+
+        -- With opposite signs, subtract the smaller magnitude from the larger one.
+        local function add(a, b)
+            local sa, sb = sign(a), sign(b)
+            a, b = magnitude(a, sa), magnitude(b, sb)
+            local direction = sa == sb and 1 or -1
+            if compare_magnitude(a, b) < 0 then
+                a, b, sa = b, a, sb
+            end
+
+            local i, j = #a, #b
+            local carry, out = 0, {}
+            while i > 0 do
+                local n = digit(a, i) + direction * digit(b, j) + carry
+                carry = math.floor(n / 10)
+                out[#out + 1] = string.char(48 + (n - 10 * carry))
+                i, j = i - 1, j - 1
+            end
+            if carry > 0 then out[#out + 1] = '1' end
+            local value = table.concat(out):reverse():gsub('^0+', '')
+            if value == '' then return '0' end
+            return sa < 0 and '-' .. value or value
+        end
+        local function int64(s)
+            return type(s) == 'string' and #s <= 20 and
+                (s == '0' or s:match('^%-?[1-9]%d*$')) and
+                compare(s, int64_min) >= 0 and compare(s, int64_max) <= 0
+        end
+
+        local max_fields, max_bytes, max_batch = 64, 16384, 64
+        local server_time = redis.call('TIME')
+        local now = tonumber(server_time[1]) * 1000 + math.floor(tonumber(server_time[2]) / 1000)
+        local kind = redis.call('TYPE', KEYS[1]).ok
+        if kind ~= 'none' and kind ~= 'string' then return {'invalid'} end
+        if redis.call('STRLEN', KEYS[1]) > max_bytes then return {'bounds'} end
+        local raw = redis.call('GET', KEYS[1])
+        local state = {}
+        if raw then
+            if raw:sub(1, 4) ~= 'g1:{' then return {'invalid'} end
+            local decoded, value = pcall(cjson.decode, raw:sub(4))
+            if not decoded or type(value) ~= 'table' then return {'invalid'} end
+            state = value
+        end
+        local count = 0
+        for id, field in pairs(state) do
+            count = count + 1
+            if count > max_fields or type(id) ~= 'string' or #id > 64 or type(field) ~= 'table' or
+               not int64(field[1]) or type(field[2]) ~= 'number' or field[2] < 0 or
+               field[2] > 9007199254740991 or field[2] % 1 ~= 0 then return {'invalid'} end
+        end
+        for id, field in pairs(state) do
+            if field[2] ~= 0 and field[2] <= now then state[id], count = nil, count - 1 end
+        end
+
+        if #ARGV == 0 or #ARGV % 3 ~= 0 or #ARGV / 3 > max_batch then return {'bounds'} end
+        local seen, reply = {}, {'ok'}
+        for i = 1, #ARGV, 3 do
+            local id, delta, ttl = ARGV[i], ARGV[i + 1], ARGV[i + 2]
+            if #id == 0 or #id > 64 or seen[id] or not int64(delta) or not int64(ttl) or #ttl > 10 then
+                return {'invalid'}
+            end
+            seen[id], ttl = true, tonumber(ttl)
+            if ttl < 0 or ttl > 2592000000 then return {'invalid'} end
+            local current = state[id]
+            if not current then count = count + 1 end
+            if count > max_fields then return {'bounds'} end
+            local value = add(current and current[1] or '0', delta)
+            if not int64(value) then return {'overflow'} end
+            local expires = current and current[2] or (ttl > 0 and now + ttl or 0)
+            state[id] = {value, expires}
+            reply[#reply + 1] = value
+        end
+
+        local latest, persistent = 0, false
+        for _, field in pairs(state) do
+            if field[2] == 0 then persistent = true else latest = math.max(latest, field[2]) end
+        end
+        local packed = 'g1:' .. cjson.encode(state)
+        if #packed > max_bytes then return {'bounds'} end
+        local args = {KEYS[1], packed}
+        if not persistent then
+            args[3], args[4] = 'PXAT', string.format('%.0f', latest)
+        end
+        redis.call('SET', unpack(args))
+        return reply
+        """;
+}

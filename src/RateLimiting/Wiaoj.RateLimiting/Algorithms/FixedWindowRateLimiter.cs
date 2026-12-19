@@ -84,6 +84,11 @@ public sealed class FixedWindowRateLimiter : IStoreBackedRateLimitAlgorithm {
         this._logger = logger;
     }
 
+    internal int Limit => this._limit;
+
+    internal CounterLimitTarget DescribeAtomicCharge(string key, int cost) =>
+        new(this._counterFactory, this._counterName, key, cost, this._limit, CounterExpiry.From(this._window));
+
     /// <inheritdoc/>
     public ValueTask<RateLimitDecision> TryAcquireAsync(string key, int cost, CancellationToken cancellationToken = default) =>
         TryAcquireCoreAsync(key, cost, null, cancellationToken);

@@ -17,10 +17,51 @@ namespace Wiaoj.DistributedCounter.StackExchangeRedis.Internal;
 /// </remarks>
 internal sealed class RedisCounterStorage : ICounterBatchOutcomeStorage {
     private readonly IConnectionMultiplexer _redis;
+    private readonly RedisScalarKeyspace _keyspace;
     private readonly int? _dbIndex = null;
 
-    public RedisCounterStorage(IConnectionMultiplexer redis) {
+    public RedisCounterStorage(IConnectionMultiplexer redis) : this(redis, RedisScalarKeyspace.Legacy) { }
+
+    internal RedisCounterStorage(IConnectionMultiplexer redis, RedisScalarKeyspace keyspace) {
         this._redis = redis;
+        this._keyspace = keyspace;
+    }
+
+    // Explicit internal activation, on the same connection and database used by these guarded scalar routes.
+    // Other scalar writers sharing this database must enforce the reservation as well.
+    internal RedisGroupedCounterWriter OpenGroup(string groupId) {
+        if(this._keyspace != RedisScalarKeyspace.ReserveGroupedPrefix)
+            throw new InvalidOperationException("Grouped counters require scalar keyspace reservation.");
+        return new(this.Db, groupId);
+    }
+
+    private RedisKey ToScalarKey(CounterKey key) {
+        if(this._keyspace == RedisScalarKeyspace.ReserveGroupedPrefix)
+            RedisCounterKeyspace.ValidateScalarKey(key);
+        return key.ToRedisKey();
+    }
+
+    private readonly record struct ScalarBatchCommand(RedisKey Key, long Delta, long TtlMs);
+
+    // Managed mode dispatches only these captured, validated commands, never caller memory again.
+    // Legacy mode does not allocate a staging buffer or inspect the keys a second time.
+    private ScalarBatchCommand[]? StageScalarBatch(ReadOnlyMemory<CounterUpdate> updates) {
+        if(this._keyspace != RedisScalarKeyspace.ReserveGroupedPrefix) return null;
+        ReadOnlySpan<CounterUpdate> span = updates.Span;
+        var staged = new ScalarBatchCommand[span.Length];
+        for(int i = 0; i < staged.Length; i++) {
+            CounterUpdate update = span[i];
+            staged[i] = new(this.ToScalarKey(update.Key), update.Amount, update.Expiry.GetTtlMilliseconds());
+        }
+        return staged;
+    }
+
+    private static void QueueStagedBatch(IBatch batch, ScalarBatchCommand[] commands, Task<RedisResult>[] tasks) {
+        for(int i = 0; i < commands.Length; i++) {
+            ScalarBatchCommand command = commands[i];
+            tasks[i] = batch.ScriptEvaluateAsync(DistributedCounterRedisLuaScripts.IncrementWithExpire,
+                [command.Key], [command.Delta, command.TtlMs]);
+        }
     }
 
     /// <summary>
@@ -56,13 +97,13 @@ internal sealed class RedisCounterStorage : ICounterBatchOutcomeStorage {
         cancellationToken.ThrowIfCancellationRequested();
 
         if(!expiry.Value.HasValue) {
-            long result = await this.Db.StringIncrementAsync(key.Value, amount).ConfigureAwait(false);
+            long result = await this.Db.StringIncrementAsync(this.ToScalarKey(key), amount).ConfigureAwait(false);
             return new CounterValue(result);
         }
 
         TimeSpan ttl = expiry.Value.Value;
 
-        RedisKey[] keys = [key.Value];
+        RedisKey[] keys = [this.ToScalarKey(key)];
         RedisValue[] values = [amount, (long)ttl.TotalMilliseconds];
 
         RedisResult resultLua = await this.Db.ScriptEvaluateAsync(
@@ -80,7 +121,7 @@ internal sealed class RedisCounterStorage : ICounterBatchOutcomeStorage {
 
         long ttlMs = expiry.GetTtlMilliseconds();
 
-        RedisKey[] keys = [key.ToRedisKey()];
+        RedisKey[] keys = [this.ToScalarKey(key)];
         RedisValue[] values = [amount, limit, ttlMs];
 
         RedisResult result = await this.Db.ScriptEvaluateAsync(
@@ -98,7 +139,7 @@ internal sealed class RedisCounterStorage : ICounterBatchOutcomeStorage {
 
         long ttlMs = expiry.GetTtlMilliseconds();
 
-        RedisKey[] keys = [key.ToRedisKey()];
+        RedisKey[] keys = [this.ToScalarKey(key)];
         RedisValue[] values = [amount, minLimit, ttlMs];
 
         RedisResult result = await this.Db.ScriptEvaluateAsync(
@@ -121,7 +162,7 @@ internal sealed class RedisCounterStorage : ICounterBatchOutcomeStorage {
         cancellationToken.ThrowIfCancellationRequested();
 
         long ttlMs = expiry.GetTtlMilliseconds();
-        RedisKey[] keys = [key.ToRedisKey()];
+        RedisKey[] keys = [this.ToScalarKey(key)];
         RedisValue[] values = [expectedValue.Value, newValue.Value, ttlMs];
 
         RedisResult result = await this.Db.ScriptEvaluateAsync(
@@ -165,7 +206,7 @@ internal sealed class RedisCounterStorage : ICounterBatchOutcomeStorage {
     public async ValueTask<CounterValue> GetAsync(CounterKey key, CancellationToken cancellationToken = default) {
         cancellationToken.ThrowIfCancellationRequested();
 
-        RedisValue val = await this.Db.StringGetAsync(key.Value).ConfigureAwait(false);
+        RedisValue val = await this.Db.StringGetAsync(this.ToScalarKey(key)).ConfigureAwait(false);
         return val.ToCounter();
     }
 
@@ -173,7 +214,7 @@ internal sealed class RedisCounterStorage : ICounterBatchOutcomeStorage {
     public async ValueTask<IDictionary<CounterKey, CounterValue>> GetManyAsync(IEnumerable<CounterKey> keys, CancellationToken cancellationToken = default) {
         cancellationToken.ThrowIfCancellationRequested();
 
-        RedisKey[] keyArray = [.. keys.Select(k => k.ToRedisKey())];
+        RedisKey[] keyArray = [.. keys.Select(this.ToScalarKey)];
         if(keyArray.Length == 0) return new Dictionary<CounterKey, CounterValue>();
 
         RedisValue[] values = await this.Db.StringGetAsync(keyArray).ConfigureAwait(false);
@@ -203,7 +244,7 @@ internal sealed class RedisCounterStorage : ICounterBatchOutcomeStorage {
         try {
             ReadOnlySpan<CounterKey> keysSpan = keys.Span;
             for(int i = 0; i < count; i++) {
-                redisKeys[i] = keysSpan[i].ToRedisKey();
+                redisKeys[i] = this.ToScalarKey(keysSpan[i]);
             }
 
             RedisKey[] actualKeys = [.. redisKeys.Take(count)];
@@ -224,7 +265,7 @@ internal sealed class RedisCounterStorage : ICounterBatchOutcomeStorage {
     public async ValueTask DeleteAsync(CounterKey key, CancellationToken cancellationToken = default) {
         cancellationToken.ThrowIfCancellationRequested();
 
-        await this.Db.KeyDeleteAsync(key.Value).ConfigureAwait(false);
+        await this.Db.KeyDeleteAsync(this.ToScalarKey(key)).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -237,7 +278,7 @@ internal sealed class RedisCounterStorage : ICounterBatchOutcomeStorage {
         cancellationToken.ThrowIfCancellationRequested();
 
         await this.Db.StringSetAsync(
-            key.Value,
+            this.ToScalarKey(key),
             value.Value,
             expiry.Value,
             keepTtl: false).ConfigureAwait(false);
@@ -248,20 +289,25 @@ internal sealed class RedisCounterStorage : ICounterBatchOutcomeStorage {
         cancellationToken.ThrowIfCancellationRequested();
 
         if(updates.IsEmpty) return;
+        ScalarBatchCommand[]? staged = this.StageScalarBatch(updates);
 
         IBatch batch = this.Db.CreateBatch();
-        ReadOnlySpan<CounterUpdate> span = updates.Span;
-        Task<RedisResult>[] tasks = new Task<RedisResult>[span.Length];
+        Task<RedisResult>[] tasks = new Task<RedisResult>[updates.Length];
+        if(staged is not null) {
+            QueueStagedBatch(batch, staged, tasks);
+        }
+        else {
+            ReadOnlySpan<CounterUpdate> span = updates.Span;
+            for(int i = 0; i < span.Length; i++) {
+                ref readonly CounterUpdate update = ref span[i];
+                long ttlMs = update.Expiry.GetTtlMilliseconds();
 
-        for(int i = 0; i < span.Length; i++) {
-            ref readonly CounterUpdate update = ref span[i];
-            long ttlMs = update.Expiry.GetTtlMilliseconds();
-
-            tasks[i] = batch.ScriptEvaluateAsync(
-                DistributedCounterRedisLuaScripts.IncrementWithExpire,
-                [update.Key.Value],
-                [update.Amount, ttlMs]
-            );
+                tasks[i] = batch.ScriptEvaluateAsync(
+                    DistributedCounterRedisLuaScripts.IncrementWithExpire,
+                    [update.Key.Value],
+                    [update.Amount, ttlMs]
+                );
+            }
         }
 
         batch.Execute();
@@ -283,13 +329,19 @@ internal sealed class RedisCounterStorage : ICounterBatchOutcomeStorage {
         outcomes.Span[..updates.Length].Fill(new(CounterBatchOutcomeStatus.NotApplied, 0));
         cancellationToken.ThrowIfCancellationRequested();
         if(updates.IsEmpty) return;
+        ScalarBatchCommand[]? staged = this.StageScalarBatch(updates);
 
         IBatch batch = this.Db.CreateBatch();
         Task<RedisResult>[] tasks = new Task<RedisResult>[updates.Length];
-        for(int i = 0; i < tasks.Length; i++) {
-            CounterUpdate update = updates.Span[i];
-            tasks[i] = batch.ScriptEvaluateAsync(DistributedCounterRedisLuaScripts.IncrementWithExpire,
-                [update.Key.Value], [update.Amount, update.Expiry.GetTtlMilliseconds()]);
+        if(staged is not null) {
+            QueueStagedBatch(batch, staged, tasks);
+        }
+        else {
+            for(int i = 0; i < tasks.Length; i++) {
+                CounterUpdate update = updates.Span[i];
+                tasks[i] = batch.ScriptEvaluateAsync(DistributedCounterRedisLuaScripts.IncrementWithExpire,
+                    [update.Key.Value], [update.Amount, update.Expiry.GetTtlMilliseconds()]);
+            }
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -312,6 +364,6 @@ internal sealed class RedisCounterStorage : ICounterBatchOutcomeStorage {
     public async ValueTask<TimeSpan?> GetTtlAsync(CounterKey key, CancellationToken cancellationToken = default) {
         cancellationToken.ThrowIfCancellationRequested();
 
-        return await this.Db.KeyTimeToLiveAsync(key.ToRedisKey()).ConfigureAwait(false);
+        return await this.Db.KeyTimeToLiveAsync(this.ToScalarKey(key)).ConfigureAwait(false);
     }
 }

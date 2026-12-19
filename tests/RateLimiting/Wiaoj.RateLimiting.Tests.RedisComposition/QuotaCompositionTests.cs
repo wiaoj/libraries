@@ -15,6 +15,212 @@ using Xunit;
 namespace Wiaoj.RateLimiting.Tests.RedisComposition;
 
 public sealed class QuotaCompositionTests(ITestOutputHelper output) {
+
+    [Fact]
+    public async Task GroupedCounterProofHasOneCommitAndIndependentExpiry() {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromMinutes(1));
+        CancellationToken ct = deadline.Token;
+        await using var redis = CreateRedis();
+        await redis.StartAsync(ct);
+        await using var a = await ConnectionMultiplexer.ConnectAsync(redis.GetConnectionString()).WaitAsync(ct);
+        await using var b = await ConnectionMultiplexer.ConnectAsync(redis.GetConnectionString()).WaitAsync(ct);
+        IDatabase left = a.GetDatabase(), right = b.GetDatabase();
+        RedisKey key = NewFixtureKey();
+        RedisKey overflowKey = NewFixtureKey();
+
+        static async Task<string[]> RunAsync(IDatabase db, RedisKey group, RedisValue[] values, CancellationToken token) =>
+            ((string[]?)await db.ScriptEvaluateAsync(GroupedCounterProof, [group], values).WaitAsync(token)) ??
+            throw new InvalidOperationException("The grouped Redis script returned no reply.");
+
+        Assert.Equal(["ok", "9007199254740993", "9223372036854775807"],
+            await RunAsync(left, overflowKey, ["first", "9007199254740993", "30000", "last", "9223372036854775807", "30000"], ct));
+        RedisValue before = await left.StringGetAsync(overflowKey).WaitAsync(ct);
+        long expiryBefore = (long)await left.ExecuteAsync("PEXPIRETIME", overflowKey.ToString()).WaitAsync(ct);
+        Assert.True(expiryBefore > 0);
+        Assert.Equal(["overflow"], await RunAsync(right, overflowKey, ["first", "1", "60000", "last", "1", "60000"], ct));
+        Assert.Equal(before, await left.StringGetAsync(overflowKey).WaitAsync(ct));
+        Assert.Equal(expiryBefore, (long)await left.ExecuteAsync("PEXPIRETIME", overflowKey.ToString()).WaitAsync(ct));
+
+        RedisKey malformedKey = NewFixtureKey();
+        Assert.True(await left.StringSetAsync(malformedKey, "false", TimeSpan.FromSeconds(30)).WaitAsync(ct));
+        long malformedExpiry = (long)await left.ExecuteAsync("PEXPIRETIME", malformedKey.ToString()).WaitAsync(ct);
+        Assert.True(malformedExpiry > 0);
+        Assert.Equal(["invalid"], await RunAsync(right, malformedKey, ["valid", "1", "60000"], ct));
+        Assert.Equal((RedisValue)"false", await left.StringGetAsync(malformedKey).WaitAsync(ct));
+        Assert.Equal(malformedExpiry, (long)await left.ExecuteAsync("PEXPIRETIME", malformedKey.ToString()).WaitAsync(ct));
+
+        RedisKey underflowKey = NewFixtureKey();
+        Assert.Equal(["ok", "-9007199254740993", "-9223372036854775808"],
+            await RunAsync(left, underflowKey, ["first", "-9007199254740993", "30000", "last", "-9223372036854775808", "30000"], ct));
+        RedisValue underflowBefore = await left.StringGetAsync(underflowKey).WaitAsync(ct);
+        long underflowExpiry = (long)await left.ExecuteAsync("PEXPIRETIME", underflowKey.ToString()).WaitAsync(ct);
+        Assert.True(underflowExpiry > 0);
+        Assert.Equal(["overflow"], await RunAsync(right, underflowKey, ["first", "1", "60000", "last", "-1", "60000"], ct));
+        Assert.Equal(underflowBefore, await left.StringGetAsync(underflowKey).WaitAsync(ct));
+        Assert.Equal(underflowExpiry, (long)await left.ExecuteAsync("PEXPIRETIME", underflowKey.ToString()).WaitAsync(ct));
+        Assert.Equal(["ok", "-9007199254740992", "-9223372036854775807"],
+            await RunAsync(right, underflowKey, ["first", "1", "-1", "last", "1", "-1"], ct));
+
+        Assert.Equal(["ok", "1", "1"], await RunAsync(left, key, ["left", "1", "0", "right", "1", "0"], ct));
+        async Task WriteAsync(IDatabase db) {
+            for(int i = 0; i < 24; i++) {
+                string[] reply = await RunAsync(db, key, ["left", "1", "-1", "right", "1", "-1"], ct);
+                Assert.Equal("ok", reply[0]);
+                Assert.Equal(reply[1], reply[2]);
+            }
+        }
+        async Task ReadAsync() {
+            for(int i = 0; i < 24; i++) {
+                string[] snapshot = await RunAsync(right, key, ["@read", "left", "right"], ct);
+                Assert.Equal(snapshot[0], snapshot[1]);
+            }
+        }
+        await Task.WhenAll(WriteAsync(left), WriteAsync(right), ReadAsync());
+        Assert.Equal(["49", "49"], await RunAsync(right, key, ["@read", "left", "right"], ct));
+
+        Assert.Equal(["ok", "1", "1"],
+            await RunAsync(left, key, ["short", "1", "1000", "long", "1", "30000"], ct));
+        Assert.Equal(["ok", "2"], await RunAsync(right, key, ["long", "1", "-1"], ct));
+        string[] mixed;
+        do {
+            mixed = await RunAsync(right, key, ["@read", "short", "long", "left"], ct);
+            Assert.Equal("2", mixed[1]);
+            Assert.Equal("49", mixed[2]);
+            if(mixed[0] == "missing") break;
+            Assert.Equal("1", mixed[0]);
+            await Task.Delay(20, ct);
+        } while(true);
+        Assert.Equal(-1L, (long)await right.ExecuteAsync("PEXPIRETIME", key.ToString()).WaitAsync(ct));
+    }
+
+    // Proof only. Exact decimal add/compare are copied from DistributedCounterRedisLuaScripts.IntegerMath;
+    // that helper is private to the shipped provider, which this experiment deliberately does not change.
+    private const string GroupedCounterProof = """
+        local int64_min = '-9223372036854775808'
+        local int64_max = '9223372036854775807'
+
+        local function sign(s)
+            return s:sub(1, 1) == '-' and -1 or 1
+        end
+
+        local function compare_magnitude(a, b)
+            if #a ~= #b then return #a < #b and -1 or 1 end
+            if a == b then return 0 end
+            return a < b and -1 or 1
+        end
+
+        local function magnitude(s, polarity)
+            return polarity < 0 and s:sub(2) or s
+        end
+
+        local function compare(a, b)
+            local sa, sb = sign(a), sign(b)
+            if sa ~= sb then return sa end
+            return sa * compare_magnitude(magnitude(a, sa), magnitude(b, sb))
+        end
+
+        local function negate(s)
+            if s == '0' then return s end
+            return sign(s) < 0 and s:sub(2) or '-' .. s
+        end
+
+        local function digit(s, i)
+            return i > 0 and (s:byte(i) - 48) or 0
+        end
+
+        -- With opposite signs, subtract the smaller magnitude from the larger one.
+        local function add(a, b)
+            local sa, sb = sign(a), sign(b)
+            a, b = magnitude(a, sa), magnitude(b, sb)
+            local direction = sa == sb and 1 or -1
+            if compare_magnitude(a, b) < 0 then
+                a, b, sa = b, a, sb
+            end
+
+            local i, j = #a, #b
+            local carry, out = 0, {}
+            while i > 0 do
+                local n = digit(a, i) + direction * digit(b, j) + carry
+                carry = math.floor(n / 10)
+                out[#out + 1] = string.char(48 + (n - 10 * carry))
+                i, j = i - 1, j - 1
+            end
+            if carry > 0 then out[#out + 1] = '1' end
+            local value = table.concat(out):reverse():gsub('^0+', '')
+            if value == '' then return '0' end
+            return sa < 0 and '-' .. value or value
+        end
+        local function int64(s)
+            return type(s) == 'string' and #s <= 20 and
+                (s == '0' or s:match('^%-?[1-9]%d*$')) and
+                compare(s, int64_min) >= 0 and compare(s, int64_max) <= 0
+        end
+
+        local max_fields, max_bytes, max_batch = 32, 4096, 8
+        local server_time = redis.call('TIME')
+        local now = tonumber(server_time[1]) * 1000 + math.floor(tonumber(server_time[2]) / 1000)
+        if redis.call('STRLEN', KEYS[1]) > max_bytes then return {'bounds'} end
+        local raw = redis.call('GET', KEYS[1])
+        local state = {}
+        if raw then
+            if raw:match('^%s*{') == nil then return {'invalid'} end
+            local decoded, value = pcall(cjson.decode, raw)
+            if not decoded or type(value) ~= 'table' then return {'invalid'} end
+            state = value
+        end
+        local count = 0
+        for id, field in pairs(state) do
+            count = count + 1
+            if count > max_fields or type(id) ~= 'string' or #id > 64 or type(field) ~= 'table' or
+               not int64(field[1]) or type(field[2]) ~= 'number' or field[2] < 0 or
+               field[2] > 9007199254740991 or field[2] % 1 ~= 0 then return {'invalid'} end
+        end
+        for id, field in pairs(state) do
+            if field[2] ~= 0 and field[2] <= now then state[id], count = nil, count - 1 end
+        end
+
+        -- Every observation is one EVAL, not multiple independent reads.
+        if ARGV[1] == '@read' then
+            if #ARGV < 2 or #ARGV - 1 > max_batch then return {'bounds'} end
+            local snapshot = {}
+            for i = 2, #ARGV do snapshot[i - 1] = state[ARGV[i]] and state[ARGV[i]][1] or 'missing' end
+            return snapshot
+        end
+
+        if #ARGV == 0 or #ARGV % 3 ~= 0 or #ARGV / 3 > max_batch then return {'bounds'} end
+        local seen, reply = {}, {'ok'}
+        for i = 1, #ARGV, 3 do
+            local id, delta, ttl = ARGV[i], ARGV[i + 1], ARGV[i + 2]
+            if id == '@read' or #id == 0 or #id > 64 or seen[id] or not int64(delta) or not int64(ttl) or #ttl > 8 then
+                return {'invalid'}
+            end
+            seen[id], ttl = true, tonumber(ttl)
+            if ttl < -1 or ttl > 60000 then return {'invalid'} end
+            local current = state[id]
+            if not current then count = count + 1 end
+            if count > max_fields then return {'bounds'} end
+            local value = add(current and current[1] or '0', delta)
+            if not int64(value) then return {'overflow'} end
+            local expires = ttl > 0 and now + ttl or (ttl == -1 and current and current[2] or 0)
+            state[id] = {value, expires}
+            reply[#reply + 1] = value
+        end
+
+        local latest, persistent = 0, false
+        for _, field in pairs(state) do
+            if field[2] == 0 then persistent = true else latest = math.max(latest, field[2]) end
+        end
+        local packed = cjson.encode(state)
+        if #packed > max_bytes then return {'bounds'} end
+        local args = {KEYS[1], packed}
+        if not persistent then
+            args[3], args[4] = 'PXAT', string.format('%.0f', latest)
+        end
+        redis.call('SET', unpack(args))
+        return reply
+        """;
+
     [Fact]
     public async Task IndependentHostsShareTenantQuotaWithoutRetryOrRefund() {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
@@ -78,6 +284,57 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
             using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             await redis.DisposeAsync().AsTask().WaitAsync(cleanup.Token);
         }
+    }
+
+    [Fact]
+    public async Task AtomicFixedWindowRejectsRedisAndMixedRoutesWithoutChangingLiveValuesOrDeadlines() {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromMinutes(2));
+        CancellationToken ct = deadline.Token;
+        await using var redis = CreateRedis();
+        await redis.StartAsync(ct);
+        ConfigurationOptions settings = new() { ConnectRetry = 0, BacklogPolicy = BacklogPolicy.FailFast };
+        settings.EndPoints.Add(new IPEndPoint(IPAddress.Loopback, redis.GetMappedPublicPort(6379)));
+        await using var connection = await ConnectionMultiplexer.ConnectAsync(settings).WaitAsync(ct);
+
+        ServiceCollection redisServices = new();
+        redisServices.AddDistributedCounter(counters => counters.UseRedis(connection));
+        using var redisProvider = redisServices.BuildServiceProvider();
+        var redisStore = redisProvider.GetRequiredService<ICounterStorage>();
+
+        const string local = "atomic-local";
+        const string remote = "atomic-redis";
+        TimeSpan ttl = TimeSpan.FromMinutes(2);
+        ServiceCollection services = new();
+        services.AddDistributedCounter(counters => counters.UseInMemory());
+        services.AddWiaojRateLimiting(rate => {
+            rate.AddPolicy(local, p => p.UseFixedWindow(5, ttl));
+            rate.AddPolicy(remote, p => p.UseFixedWindow(5, ttl));
+        });
+        services.Configure<DistributedCounterOptions>(options => options.Registrations[remote].StorageFactory = _ => redisStore);
+        using var provider = services.BuildServiceProvider();
+        var limiter = provider.GetRequiredService<IRateLimiter>();
+        var factory = provider.GetRequiredService<IDistributedCounterFactory>();
+        var localCounter = factory.Create(local, "a");
+        var remoteCounter = factory.Create(remote, "b");
+        var untouched = factory.Create(remote, "c");
+        var db = connection.GetDatabase();
+        await remoteCounter.SetAsync(2, CounterExpiry.From(ttl), ct);
+        DateTime? originalDeadline = await db.KeyExpireTimeAsync(remoteCounter.Key.Value).WaitAsync(ct);
+        Assert.NotNull(originalDeadline);
+
+        await Assert.ThrowsAsync<NotSupportedException>(() => limiter.TryAcquireAtomicFixedWindowTiersAsync(
+            [new(local, "a"), new(remote, "b")], 1, ct).AsTask());
+        await Assert.ThrowsAsync<NotSupportedException>(() => limiter.TryAcquireAtomicFixedWindowTiersAsync(
+            [new(remote, "b"), new(remote, "c")], 1, ct).AsTask());
+
+        Assert.Equal(0, (await localCounter.GetValueAsync(ct)).Value);
+        Assert.Null(await provider.GetRequiredService<ICounterStorage>().GetTtlAsync(localCounter.Key, ct));
+        Assert.Equal(2, (await remoteCounter.GetValueAsync(ct)).Value);
+        Assert.Equal(originalDeadline, await db.KeyExpireTimeAsync(remoteCounter.Key.Value).WaitAsync(ct));
+        Assert.False(await db.KeyExistsAsync(untouched.Key.Value).WaitAsync(ct));
+        Assert.True((await limiter.TryAcquireAsync(remote, "b", 1, ct)).IsAllowed);
+        Assert.Equal(3, (await remoteCounter.GetValueAsync(ct)).Value);
     }
 
     private static RedisContainer CreateRedis() => new RedisBuilder("redis:7.4-alpine")

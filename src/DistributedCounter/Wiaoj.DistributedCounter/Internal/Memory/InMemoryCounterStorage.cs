@@ -6,7 +6,7 @@ namespace Wiaoj.DistributedCounter.Internal.Memory;
 /// <summary>
 /// Thread-safe in-memory storage for testing and single-instance applications with sliding window expiration.
 /// </summary>
-internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAtomicCounterIncrementStorage, IDisposable {
+internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAtomicCounterIncrementStorage, IAtomicCounterLimitStorage, IDisposable {
     private readonly ConcurrentDictionary<string, CounterEntry> _counters = new(StringComparer.Ordinal);
     private readonly TimeProvider _timeProvider;
     // Scalar operations can still run concurrently. Atomic multi-key transactions exclude them
@@ -113,20 +113,10 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
     public ValueTask IncrementAtomicallyAsync(ReadOnlyMemory<CounterUpdate> updates,
         Memory<CounterValue> resultDestination, CancellationToken cancellationToken = default) {
         cancellationToken.ThrowIfCancellationRequested();
-        int count = updates.Length;
-        if(count > IAtomicCounterIncrementStorage.MaxKeys)
-            throw new ArgumentOutOfRangeException(nameof(updates), "Too many keys for an atomic operation.");
-        if(resultDestination.Length < count)
-            throw new ArgumentException("One output slot is required per key.", nameof(resultDestination));
+        CounterUpdate[] plan = CaptureAtomicPlan(updates, resultDestination, static update => update.Key);
+        int count = plan.Length;
         if(count == 0) return ValueTask.CompletedTask;
 
-        // Capture resolved input and validate duplicates before holding the storage gate.
-        CounterUpdate[] plan = updates.ToArray();
-        HashSet<string> keys = new(count, StringComparer.Ordinal);
-        foreach(CounterUpdate update in plan) {
-            if(update.Key.IsEmpty || !keys.Add(update.Key.Value))
-                throw new ArgumentException("Counter keys must be initialized and distinct.", nameof(updates));
-        }
         CounterEntry[] next = new CounterEntry[count];
         Span<CounterValue> destination = resultDestination.Span;
 
@@ -158,6 +148,67 @@ internal sealed class InMemoryCounterStorage : ICounterBatchOutcomeStorage, IAto
             this._transactionGate.ExitWriteLock();
         }
         return ValueTask.CompletedTask;
+    }
+
+    /// <inheritdoc/>
+    public ValueTask<CounterGroupLimitResult> TryIncrementAtomicallyAsync(ReadOnlyMemory<CounterLimitUpdate> updates,
+        Memory<CounterValue> resultDestination, CancellationToken cancellationToken = default) {
+        cancellationToken.ThrowIfCancellationRequested();
+        CounterLimitUpdate[] plan = CaptureAtomicPlan(updates, resultDestination, static update => update.Key);
+        if(plan.Length == 0) return ValueTask.FromResult(new CounterGroupLimitResult(null));
+
+        CounterEntry[] next = new CounterEntry[plan.Length];
+        Span<CounterValue> destination = resultDestination.Span;
+        // Resolve virtual time and caller-owned memory before entering the storage gate.
+        DateTimeOffset now = this._timeProvider.GetUtcNow();
+        cancellationToken.ThrowIfCancellationRequested();
+        this._transactionGate.EnterWriteLock();
+        try {
+            cancellationToken.ThrowIfCancellationRequested();
+            for(int i = 0; i < plan.Length; i++) {
+                CounterLimitUpdate update = plan[i];
+                bool live = this._counters.TryGetValue(update.Key.Value, out CounterEntry current) && current.IsLiveAt(now);
+                Int128 candidate = (Int128)(live ? current.Value : 0) + update.Amount;
+                if(candidate < long.MinValue || candidate > long.MaxValue) {
+                    return ValueTask.FromResult(new CounterGroupLimitResult(
+                        new CounterGroupLimitRejection(update.Key, CounterGroupLimitRejectionReason.Int64Overflow)));
+                }
+                if(candidate > update.Ceiling) {
+                    return ValueTask.FromResult(new CounterGroupLimitResult(
+                        new CounterGroupLimitRejection(update.Key, CounterGroupLimitRejectionReason.CeilingExceeded)));
+                }
+                next[i] = new((long)candidate, live ? current.ExpiresAt : Deadline(update.Expiry, now));
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            for(int i = 0; i < plan.Length; i++) {
+                this._counters[plan[i].Key.Value] = next[i];
+                destination[i] = new(next[i].Value);
+            }
+            return ValueTask.FromResult(new CounterGroupLimitResult(null));
+        }
+        finally {
+            this._transactionGate.ExitWriteLock();
+        }
+    }
+
+    private static TUpdate[] CaptureAtomicPlan<TUpdate>(ReadOnlyMemory<TUpdate> updates,
+        Memory<CounterValue> resultDestination, Func<TUpdate, CounterKey> selectKey) {
+        int count = updates.Length;
+        if(count > IAtomicCounterIncrementStorage.MaxKeys)
+            throw new ArgumentOutOfRangeException(nameof(updates), "Too many keys for an atomic operation.");
+        if(resultDestination.Length < count)
+            throw new ArgumentException("One output slot is required per key.", nameof(resultDestination));
+        if(count == 0) return [];
+
+        TUpdate[] plan = updates.ToArray();
+        HashSet<string> keys = new(count, StringComparer.Ordinal);
+        foreach(TUpdate update in plan) {
+            CounterKey key = selectKey(update);
+            if(key.IsEmpty || !keys.Add(key.Value))
+                throw new ArgumentException("Counter keys must be initialized and distinct.", nameof(updates));
+        }
+        return plan;
     }
 
     private SharedStateLease EnterShared(CancellationToken cancellationToken) {
