@@ -81,7 +81,7 @@ internal sealed class AdmissionLimiter<TRequest> : IRequestLimiter<TRequest> whe
                 cancellationToken.ThrowIfCancellationRequested();
                 RateLimitDecision decision;
                 if(quota.Bucket is { } bucket) {
-                    decision = bucket.Charge(key, cost);
+                    decision = bucket.Charge(key, cost, cancellationToken);
                     RateLimitingMetrics.RecordDecision(this._name, "TokenBucket", decision, cost, RequestType<TRequest>.MetricName);
                 }
                 else {

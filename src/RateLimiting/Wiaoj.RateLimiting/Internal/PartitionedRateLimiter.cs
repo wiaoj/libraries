@@ -20,7 +20,7 @@ internal sealed class PartitionedRateLimiter<TRequest>(string name, PartitionRul
 
     private RateLimitDecision Evaluate(TRequest request, int cost, CancellationToken cancellationToken) {
         if(rules.Length == 1) {
-            return this._buckets[0]!.Charge(this._root, cost);
+            return this._buckets[0]!.Charge(this._root, cost, cancellationToken);
         }
 
         string?[] keys = PartitionKey.Resolve(this._root, rules, request);
@@ -31,7 +31,7 @@ internal sealed class PartitionedRateLimiter<TRequest>(string name, PartitionRul
                 continue;
             }
             cancellationToken.ThrowIfCancellationRequested();
-            RateLimitDecision decision = buckets.Charge(key, cost);
+            RateLimitDecision decision = buckets.Charge(key, cost, cancellationToken);
             if(!decision.IsAllowed) {
                 return decision;
             }
