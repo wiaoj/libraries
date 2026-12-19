@@ -70,14 +70,14 @@ internal sealed class LazyBloomFilterProxy : IPersistentBloomFilter, IDisposable
     }
 
     public ValueTask SaveAsync(CancellationToken ct = default) {
-        return this._lazyFilter.IsValueCreated 
-            ? this.InnerFilter.SaveAsync(ct) 
+        return this._lazyFilter.IsValueCreated
+            ? this.InnerFilter.SaveAsync(ct)
             : ValueTask.CompletedTask;
     }
 
     public ValueTask ReloadAsync(CancellationToken ct = default) {
-        return this._lazyFilter.IsValueCreated 
-            ? this.InnerFilter.ReloadAsync(ct) 
+        return this._lazyFilter.IsValueCreated
+            ? this.InnerFilter.ReloadAsync(ct)
             : ValueTask.CompletedTask;
     }
 
@@ -90,8 +90,7 @@ internal sealed class LazyBloomFilterProxy : IPersistentBloomFilter, IDisposable
                         disposable.Dispose();
                     }
                 }
-            }
-            finally {
+            } finally {
                 this._disposeState.SetDisposed();
             }
             GC.SuppressFinalize(this);
@@ -102,8 +101,7 @@ internal sealed class LazyBloomFilterProxy : IPersistentBloomFilter, IDisposable
         if(this._disposeState.TryBeginDispose()) {
             try {
                 await this._lazyFilter.DisposeAsync().ConfigureAwait(false);
-            }
-            finally {
+            } finally {
                 this._disposeState.SetDisposed();
             }
             GC.SuppressFinalize(this);

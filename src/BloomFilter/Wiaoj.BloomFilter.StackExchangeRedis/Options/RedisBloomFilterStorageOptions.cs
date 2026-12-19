@@ -1,4 +1,6 @@
-namespace Wiaoj.BloomFilter.StackExchangeRedis.Options;
+#pragma warning disable IDE0130 // Namespace does not match folder structure
+namespace Wiaoj.BloomFilter.StackExchangeRedis;
+#pragma warning restore IDE0130 // Namespace does not match folder structure
 
 /// <summary>
 /// Configuration options for the Redis-backed Bloom Filter snapshot storage provider.

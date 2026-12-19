@@ -1,4 +1,3 @@
-using Microsoft.Extensions.Logging;
 using System.Diagnostics;
 using Wiaoj.BloomFilter.Diagnostics;
 using Wiaoj.Concurrency;
@@ -139,7 +138,7 @@ internal sealed class ScalableBloomFilter : BloomFilterBase {
             // Create new layer using the intelligent factory
             IPersistentBloomFilter newLayer = CreateLayer(newConfig);
 
-            var newLayers = new IPersistentBloomFilter[currentLayers.Length + 1];
+            IPersistentBloomFilter[] newLayers = new IPersistentBloomFilter[currentLayers.Length + 1];
             Array.Copy(currentLayers, newLayers, currentLayers.Length);
             newLayers[^1] = newLayer;
 
@@ -197,8 +196,7 @@ internal sealed class ScalableBloomFilter : BloomFilterBase {
                 IPersistentBloomFilter layer;
                 if(layerIndex < this._layers.Length) {
                     layer = this._layers[layerIndex];
-                }
-                else {
+                } else {
                     IPersistentBloomFilter previous = loadedLayers[^1];
                     long newExpectedItems = (long)(previous.Configuration.ExpectedItems * this._growthRate.Value);
                     double tightenedErrorRate = Math.Max(1e-6, previous.Configuration.ErrorRate * TighteningRatio);

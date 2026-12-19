@@ -27,7 +27,7 @@ public sealed record BloomFilterConfiguration {
     public FilterName Name { get; init; }
 
     /// <summary>
-    /// Gets the expected number of elements (n) to be inserted into the filter.
+    /// Gets the expected number of elements (paramName) to be inserted into the filter.
     /// </summary>
     public long ExpectedItems { get; init; }
 
@@ -97,7 +97,11 @@ public sealed record BloomFilterConfiguration {
     /// <returns>A new configuration instance.</returns>
     /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="count"/> is less than 1.</exception>
     public BloomFilterConfiguration WithShardCount(int count) {
-        Preca.ThrowIfLessThan(count, 1, () => new ArgumentOutOfRangeException(nameof(count), "Shard count must be greater than or equal to 1."));
+        Preca.ThrowIfLessThan(
+            count,
+            1,
+            nameof(count),
+            static (paramName) => new ArgumentOutOfRangeException(paramName, "Shard count must be greater than or equal to 1."));
         return this with { ShardCount = count };
     }
 

@@ -1,4 +1,6 @@
-namespace Wiaoj.BloomFilter.Storage;
+#pragma warning disable IDE0130 // Namespace does not match folder structure
+namespace Wiaoj.BloomFilter;
+#pragma warning restore IDE0130 // Namespace does not match folder structure
 
 /// <summary>
 /// Configuration options for the file system Bloom Filter persistence provider.

@@ -67,15 +67,13 @@ internal sealed class BloomFilterFactory(
         // Hydration and Failure Recovery
         try {
             await filter.ReloadAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch(Exception ex) {
+        } catch(Exception ex) {
             this._logger.LogHydrationFailed(ex, name);
 
             if(storage != null) {
                 try {
                     await storage.DeleteAsync(name, cancellationToken).ConfigureAwait(false);
-                }
-                catch(Exception delEx) {
+                } catch(Exception delEx) {
                     this._logger.LogCorruptFileCleanupFailed(delEx, name);
                 }
             }
@@ -104,11 +102,9 @@ internal sealed class BloomFilterFactory(
 
             await filter.SaveAsync(ct).ConfigureAwait(false);
             this._logger.LogSeedingCompleted(name, filter.GetPopCount());
-        }
-        catch(OperationCanceledException) {
+        } catch(OperationCanceledException) {
             this._logger.LogSeedingAborted(name);
-        }
-        catch(Exception ex) {
+        } catch(Exception ex) {
             this._logger.LogSeedingExecutionFailed(ex, name);
         }
     }

@@ -73,8 +73,7 @@ internal sealed class RotatingBloomFilter : BloomFilterBase {
         try {
             Shard[] currentShards = Atomic.Read(ref this._shards);
             return currentShards[^1].Filter.Add(item);
-        }
-        finally {
+        } finally {
             this._lock.ExitReadLock();
         }
     }
@@ -91,8 +90,7 @@ internal sealed class RotatingBloomFilter : BloomFilterBase {
                 if(currentShards[i].Filter.Contains(item)) return true;
             }
             return false;
-        }
-        finally {
+        } finally {
             this._lock.ExitReadLock();
         }
     }
@@ -132,8 +130,7 @@ internal sealed class RotatingBloomFilter : BloomFilterBase {
                     _ = Task.Run(async () => {
                         try {
                             await storage.DeleteAsync(deadFilterName, CancellationToken.None).ConfigureAwait(false);
-                        }
-                        catch(Exception ex) {
+                        } catch(Exception ex) {
                             logger.LogStorageDeleteFailed(ex, deadFilterName);
                         }
                     });
@@ -155,8 +152,7 @@ internal sealed class RotatingBloomFilter : BloomFilterBase {
             }
 
             Atomic.Write(ref this._shards, newShards);
-        }
-        finally {
+        } finally {
             this._lock.ExitWriteLock();
         }
     }
@@ -224,8 +220,7 @@ internal sealed class RotatingBloomFilter : BloomFilterBase {
                 total += currentShards[i].Filter.GetPopCount();
             }
             return total;
-        }
-        finally {
+        } finally {
             this._lock.ExitReadLock();
         }
     }
@@ -238,8 +233,7 @@ internal sealed class RotatingBloomFilter : BloomFilterBase {
             foreach(Shard shard in currentShards) {
                 if(shard.Filter is IDisposable d) d.Dispose();
             }
-        }
-        finally {
+        } finally {
             this._lock.ExitWriteLock();
             this._lock.Dispose();
         }

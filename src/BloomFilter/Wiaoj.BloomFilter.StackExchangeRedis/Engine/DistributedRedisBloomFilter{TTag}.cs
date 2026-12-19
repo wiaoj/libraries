@@ -1,6 +1,5 @@
 using Microsoft.Extensions.Options;
 using StackExchange.Redis;
-using Wiaoj.BloomFilter.StackExchangeRedis.Options;
 
 namespace Wiaoj.BloomFilter.StackExchangeRedis.Engine;
 
@@ -8,7 +7,7 @@ namespace Wiaoj.BloomFilter.StackExchangeRedis.Engine;
 /// Strongly-typed marker wrapper for <see cref="DistributedRedisBloomFilter"/> allowing Dependency Injection to distinguish between different filters.
 /// </summary>
 /// <typeparam name="TTag">The marker type identifying the filter domain context.</typeparam>
-public sealed class DistributedRedisBloomFilter<TTag> : DistributedRedisBloomFilter, IBloomFilter<TTag>, IAsyncBloomFilter<TTag> where TTag : notnull {
+internal sealed class DistributedRedisBloomFilter<TTag> : DistributedRedisBloomFilter, IBloomFilter<TTag>, IAsyncBloomFilter<TTag> where TTag : notnull {
     /// <summary>
     /// Initializes a new instance of the <see cref="DistributedRedisBloomFilter{TTag}"/> class.
     /// </summary>

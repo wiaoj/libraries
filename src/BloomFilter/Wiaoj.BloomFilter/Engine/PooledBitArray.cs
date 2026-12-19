@@ -45,7 +45,9 @@ internal sealed class PooledBitArray : IDisposable {
     }
 
     [DoesNotReturn]
-    private static void ThrowIndexOutOfRange() => throw new IndexOutOfRangeException("Bit index was outside the bounds of the bit array.");
+    private static void ThrowIndexOutOfRange() {
+        throw new IndexOutOfRangeException("Bit index was outside the bounds of the bit array.");
+    }
 
     /// <summary>
     /// Atomically sets the bit at the specified index to 1.

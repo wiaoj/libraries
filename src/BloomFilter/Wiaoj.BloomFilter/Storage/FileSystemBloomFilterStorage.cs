@@ -61,8 +61,7 @@ internal sealed class FileSystemBloomFilterStorage : IBloomFilterStorage {
                     await using GZipStream gzip = new(fs, CompressionLevel.Fastest, leaveOpen: true);
                     await source.CopyToAsync(gzip, cancellationToken).ConfigureAwait(false);
                     await gzip.FlushAsync(cancellationToken).ConfigureAwait(false);
-                }
-                else {
+                } else {
                     await source.CopyToAsync(fs, cancellationToken).ConfigureAwait(false);
                 }
 
@@ -72,8 +71,7 @@ internal sealed class FileSystemBloomFilterStorage : IBloomFilterStorage {
             // Atomic file replacement guaranteed by the OS kernel
             File.Move(tempPath, finalPath, overwrite: true);
             return true;
-        }
-        catch(Exception ex) {
+        } catch(Exception ex) {
             CleanupTemporaryFile(tempPath);
 
             if(!this._ignoreErrors) {
@@ -91,7 +89,7 @@ internal sealed class FileSystemBloomFilterStorage : IBloomFilterStorage {
         CancellationToken cancellationToken = default) {
 
         Preca.ThrowIfDefault(filterName);
-      
+
         try {
             string path = GetPath(filterName);
             if(!File.Exists(path) || new FileInfo(path).Length == 0) {
@@ -105,8 +103,7 @@ internal sealed class FileSystemBloomFilterStorage : IBloomFilterStorage {
             }
 
             return ValueTask.FromResult<(BloomFilterConfiguration?, Stream)?>((null, fs));
-        }
-        catch(Exception ex) when(this._ignoreErrors) {
+        } catch(Exception ex) when(this._ignoreErrors) {
             this._logger.LogStorageLoadFailed(ex, filterName);
             return ValueTask.FromResult<(BloomFilterConfiguration?, Stream)?>(null);
         }
@@ -115,17 +112,16 @@ internal sealed class FileSystemBloomFilterStorage : IBloomFilterStorage {
     /// <inheritdoc/>
     public Task DeleteAsync(
         FilterName filterName,
-        CancellationToken cancellationToken = default) { 
+        CancellationToken cancellationToken = default) {
         Preca.ThrowIfDefault(filterName);
-        
+
 
         try {
             string pattern = $"{filterName.Value}*{Extension}";
             foreach(string file in Directory.GetFiles(this._baseDirectory, pattern)) {
                 File.Delete(file);
             }
-        }
-        catch(Exception ex) when(this._ignoreErrors) {
+        } catch(Exception ex) when(this._ignoreErrors) {
             this._logger.LogStorageDeleteFailed(ex, filterName);
         }
 
@@ -141,8 +137,7 @@ internal sealed class FileSystemBloomFilterStorage : IBloomFilterStorage {
             if(File.Exists(path)) {
                 File.Delete(path);
             }
-        }
-        catch(Exception ex) {
+        } catch(Exception ex) {
             this._logger.LogTemporaryFileCleanupFailed(ex, path);
         }
     }

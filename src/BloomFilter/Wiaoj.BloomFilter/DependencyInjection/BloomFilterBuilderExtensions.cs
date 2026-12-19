@@ -7,7 +7,9 @@ using Wiaoj.BloomFilter.Engine;
 using Wiaoj.BloomFilter.Storage;
 using Wiaoj.Preconditions;
 
+#pragma warning disable IDE0130 // Namespace does not match folder structure
 namespace Wiaoj.BloomFilter;
+#pragma warning restore IDE0130 // Namespace does not match folder structure
 
 /// <summary>
 /// Extension methods for configuring and registering Bloom Filters via explicit method overloads.

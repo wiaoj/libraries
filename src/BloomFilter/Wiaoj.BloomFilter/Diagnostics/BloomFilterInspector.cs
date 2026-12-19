@@ -40,14 +40,14 @@ public static class BloomFilterInspector {
         return sb.ToString();
     }
 
-    private static IBloomFilter UnwrapFilter(IBloomFilter filter) { 
+    private static IBloomFilter UnwrapFilter(IBloomFilter filter) {
         if(filter.GetType().IsGenericType && filter.GetType().GetGenericTypeDefinition() == typeof(TypedBloomFilterWrapper<>)) {
-            var innerProp = filter.GetType().GetProperty("InnerFilter", BindingFlags.NonPublic | BindingFlags.Instance);
+            PropertyInfo? innerProp = filter.GetType().GetProperty("InnerFilter", BindingFlags.NonPublic | BindingFlags.Instance);
             if(innerProp != null) filter = (IBloomFilter)innerProp.GetValue(filter)!;
         }
-         
+
         if(filter is LazyBloomFilterProxy proxy) {
-            var loaded = proxy.GetInnerIfCreated();
+            IPersistentBloomFilter? loaded = proxy.GetInnerIfCreated();
             if(loaded != null) filter = loaded;
         }
 
@@ -56,7 +56,7 @@ public static class BloomFilterInspector {
 
     private static void InspectNode(IBloomFilter filter, StringBuilder sb, int indentLevel, string label) {
         if(filter is LazyBloomFilterProxy proxy) {
-            var inner = proxy.GetInnerIfCreated();
+            IPersistentBloomFilter? inner = proxy.GetInnerIfCreated();
             if(inner != null) {
                 InspectNode(inner, sb, indentLevel, label); // İçindekine devam et
                 return;
@@ -70,17 +70,13 @@ public static class BloomFilterInspector {
 
         if(type == typeof(ScalableBloomFilter)) {
             InspectScalableFilter(filter, sb, indentLevel, label);
-        }
-        else if(type == typeof(RotatingBloomFilter)) {
+        } else if(type == typeof(RotatingBloomFilter)) {
             InspectRotatingFilter(filter, sb, indentLevel, label);
-        }
-        else if(type == typeof(ShardedBloomFilter)) {
+        } else if(type == typeof(ShardedBloomFilter)) {
             InspectShardedFilter(filter, sb, indentLevel, label);
-        }
-        else if(filter is InMemoryBloomFilter inMemory) {
+        } else if(filter is InMemoryBloomFilter inMemory) {
             InspectInMemoryFilter(inMemory, sb, indentLevel, label);
-        }
-        else {
+        } else {
             sb.AppendLine($"{indent}>> [Unknown Filter Type: {GetFriendlyTypeName(type)}]");
         }
     }
@@ -88,7 +84,7 @@ public static class BloomFilterInspector {
     private static void InspectScalableFilter(IBloomFilter filter, StringBuilder sb, int indent, string label) {
         sb.AppendLine($"{new string(' ', indent)}▼ SCALABLE LAYER GROUP: {label}");
 
-        var layersField = filter.GetType().GetField("_layers", BindingFlags.NonPublic | BindingFlags.Instance);
+        FieldInfo? layersField = filter.GetType().GetField("_layers", BindingFlags.NonPublic | BindingFlags.Instance);
         if(layersField?.GetValue(filter) is IPersistentBloomFilter[] layers) {
             for(int i = 0; i < layers.Length; i++) {
                 string subLabel = $"Layer {i} {(i == layers.Length - 1 ? "(ACTIVE/WRITE)" : "(READ-ONLY)")}";
@@ -100,14 +96,14 @@ public static class BloomFilterInspector {
     private static void InspectRotatingFilter(IBloomFilter filter, StringBuilder sb, int indent, string label) {
         sb.AppendLine($"{new string(' ', indent)}▼ ROTATING TIME WINDOWS: {label}");
 
-        var shardsField = filter.GetType().GetField("_shards", BindingFlags.NonPublic | BindingFlags.Instance);
+        FieldInfo? shardsField = filter.GetType().GetField("_shards", BindingFlags.NonPublic | BindingFlags.Instance);
         if(shardsField?.GetValue(filter) is Array shardsArray) {
             for(int i = 0; i < shardsArray.Length; i++) {
-                var shardObj = shardsArray.GetValue(i);
+                object? shardObj = shardsArray.GetValue(i);
                 if(shardObj == null) continue;
 
-                var filterProp = shardObj.GetType().GetField("Filter", BindingFlags.Public | BindingFlags.Instance);
-                var expProp = shardObj.GetType().GetField("Expiration", BindingFlags.Public | BindingFlags.Instance);
+                FieldInfo? filterProp = shardObj.GetType().GetField("Filter", BindingFlags.Public | BindingFlags.Instance);
+                FieldInfo? expProp = shardObj.GetType().GetField("Expiration", BindingFlags.Public | BindingFlags.Instance);
 
                 IPersistentBloomFilter memFilter = (IPersistentBloomFilter)filterProp!.GetValue(shardObj)!;
                 UnixTimestamp expTime = (UnixTimestamp)expProp!.GetValue(shardObj)!;
@@ -121,7 +117,7 @@ public static class BloomFilterInspector {
     private static void InspectShardedFilter(IBloomFilter filter, StringBuilder sb, int indent, string label) {
         sb.AppendLine($"{new string(' ', indent)}▼ SHARDED MULTI-THREADED GROUP: {label}");
 
-        var shardsField = typeof(ShardedBloomFilter).GetField("_shards", BindingFlags.NonPublic | BindingFlags.Instance);
+        FieldInfo? shardsField = typeof(ShardedBloomFilter).GetField("_shards", BindingFlags.NonPublic | BindingFlags.Instance);
         if(shardsField?.GetValue(filter) is InMemoryBloomFilter[] shards) {
             for(int i = 0; i < shards.Length; i++) {
                 InspectInMemoryFilter(shards[i], sb, indent + 1, $"Shard #{i}");
@@ -150,9 +146,9 @@ public static class BloomFilterInspector {
 
     private static string GetBitSample(InMemoryBloomFilter filter) {
         try {
-            var bitsField = typeof(InMemoryBloomFilter).GetField("_bits", BindingFlags.NonPublic | BindingFlags.Instance);
+            FieldInfo? bitsField = typeof(InMemoryBloomFilter).GetField("_bits", BindingFlags.NonPublic | BindingFlags.Instance);
             if(bitsField?.GetValue(filter) is PooledBitArray bitArray) {
-                var arrayField = typeof(PooledBitArray).GetField("_array", BindingFlags.NonPublic | BindingFlags.Instance);
+                FieldInfo? arrayField = typeof(PooledBitArray).GetField("_array", BindingFlags.NonPublic | BindingFlags.Instance);
                 if(arrayField?.GetValue(bitArray) is ulong[] rawBits && rawBits.Length > 0) {
 
                     // Sadece ilk 64 biti (1 ulong) visualize et
@@ -164,8 +160,7 @@ public static class BloomFilterInspector {
                     return sample.ToString();
                 }
             }
-        }
-        catch { /* Diagnostic tool olduğu için hataları yutuyoruz, crash etmesin. */ }
+        } catch { /* Diagnostic tool olduğu için hataları yutuyoruz, crash etmesin. */ }
         return "N/A";
     }
 
@@ -177,9 +172,9 @@ public static class BloomFilterInspector {
 
     private static string GetFriendlyTypeName(Type type) {
         if(!type.IsGenericType) return type.Name;
-        var genericTypeName = type.GetGenericTypeDefinition().Name;
+        string genericTypeName = type.GetGenericTypeDefinition().Name;
         genericTypeName = genericTypeName[..genericTypeName.IndexOf('`')];
-        var genericArgs = string.Join(", ", type.GetGenericArguments().Select(a => a.Name));
+        string genericArgs = string.Join(", ", type.GetGenericArguments().Select(a => a.Name));
         return $"{genericTypeName}<{genericArgs}>";
     }
 }

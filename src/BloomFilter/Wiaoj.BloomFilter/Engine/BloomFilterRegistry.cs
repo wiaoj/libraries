@@ -16,7 +16,9 @@ internal sealed class BloomFilterRegistry : IBloomFilterRegistry, IDisposable {
         this._filters[filter.Name] = filter;
     }
 
-    public IEnumerable<IPersistentBloomFilter> GetAll() => this._filters.Values;
+    public IEnumerable<IPersistentBloomFilter> GetAll() {
+        return this._filters.Values;
+    }
 
     public void Dispose() {
         foreach(IPersistentBloomFilter filter in this._filters.Values) {

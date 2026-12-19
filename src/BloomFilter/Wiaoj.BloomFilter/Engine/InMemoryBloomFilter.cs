@@ -147,8 +147,7 @@ internal sealed class InMemoryBloomFilter : BloomFilterBase {
             }
 
             return atLeastOneSet;
-        }
-        finally {
+        } finally {
             this._rwLock.ExitReadLock();
         }
     }
@@ -170,8 +169,7 @@ internal sealed class InMemoryBloomFilter : BloomFilterBase {
         bool result;
         try {
             result = InternalContains(h1, h2);
-        }
-        finally {
+        } finally {
             this._rwLock.ExitReadLock();
         }
 
@@ -288,8 +286,7 @@ internal sealed class InMemoryBloomFilter : BloomFilterBase {
                     this._bits.WriteToStream(snapshotStream);
                     this._isDirty = false;
                     snapshotNeedsRetry = true;
-                }
-                finally {
+                } finally {
                     this._rwLock.ExitWriteLock();
                 }
 
@@ -318,8 +315,7 @@ internal sealed class InMemoryBloomFilter : BloomFilterBase {
                     new KeyValuePair<string, object?>(BloomFilterDiagnostics.TagFilterName, this.Name.Value));
 
                 this._logger.LogSaveSuccess(this.Configuration.Name, checksum, (int)snapshotStream.Length);
-            }
-            catch(Exception ex) {
+            } catch(Exception ex) {
                 if(snapshotNeedsRetry) {
                     this._isDirty = true;
                 }
@@ -369,12 +365,10 @@ internal sealed class InMemoryBloomFilter : BloomFilterBase {
 
                         if(stream.CanSeek) {
                             stream.Position = 0;
-                        }
-                        else {
+                        } else {
                             throw new DataIntegrityException($"Invalid Bloom Filter header in non-seekable stream for '{this.Configuration.Name}'. Cannot rewind stream to offset 0.");
                         }
-                    }
-                    else {
+                    } else {
                         ulong currentFingerprint = BloomFilterHeader.ComputeFingerprint(this.Configuration);
                         if(storedFingerprint != currentFingerprint) {
                             throw new DataIntegrityException($"Configuration fingerprint mismatch during reload. Disk: {storedFingerprint:X}, Memory: {currentFingerprint:X}");
@@ -404,8 +398,7 @@ internal sealed class InMemoryBloomFilter : BloomFilterBase {
                     newBits = null;
                     this._isDirty = false;
                     oldBits?.Dispose();
-                }
-                finally {
+                } finally {
                     this._rwLock.ExitWriteLock();
                 }
 
@@ -413,14 +406,12 @@ internal sealed class InMemoryBloomFilter : BloomFilterBase {
                 BloomFilterDiagnostics.ReloadDuration.Record(
                     elapsed.TotalMilliseconds,
                     new KeyValuePair<string, object?>(BloomFilterDiagnostics.TagFilterName, this.Name.Value));
-            }
-            catch(Exception ex) {
+            } catch(Exception ex) {
                 activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
                 activity?.AddException(ex);
                 this._logger.LogReloadFailed(ex, this.Configuration.Name);
                 throw;
-            }
-            finally {
+            } finally {
                 newBits?.Dispose();
             }
         }
@@ -432,8 +423,7 @@ internal sealed class InMemoryBloomFilter : BloomFilterBase {
         this._rwLock.EnterReadLock();
         try {
             return this._bits.GetPopCount();
-        }
-        finally {
+        } finally {
             this._rwLock.ExitReadLock();
         }
     }
@@ -445,8 +435,7 @@ internal sealed class InMemoryBloomFilter : BloomFilterBase {
             PooledBitArray? bits = this._bits;
             this._bits = null!;
             bits?.Dispose();
-        }
-        finally {
+        } finally {
             this._rwLock.ExitWriteLock();
             this._rwLock.Dispose();
         }

@@ -7,17 +7,12 @@ using Microsoft.IO;
 using StackExchange.Redis;
 using Wiaoj.BloomFilter.Engine;
 using Wiaoj.BloomFilter.StackExchangeRedis.Engine;
-using Wiaoj.BloomFilter.StackExchangeRedis.Options;
 using Wiaoj.BloomFilter.StackExchangeRedis.Storage;
 using Wiaoj.Preconditions;
 
-#pragma warning disable IDE0130
-using Wiaoj.BloomFilter.StackExchangeRedis;
-
 #pragma warning disable IDE0130 // Namespace does not match folder structure
 namespace Wiaoj.BloomFilter;
-#pragma warning restore IDE0130
-#pragma warning restore IDE0130
+#pragma warning restore IDE0130 // Namespace does not match folder structure
 
 /// <summary>
 /// Extension methods for configuring Redis-backed storage, distributed filters, and synchronized filters.

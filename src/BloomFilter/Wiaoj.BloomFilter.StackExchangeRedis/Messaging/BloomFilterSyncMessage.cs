@@ -6,7 +6,7 @@ namespace Wiaoj.BloomFilter.StackExchangeRedis.Messaging;
 /// Binary message published over Redis Pub/Sub to synchronize Bloom Filter additions across distributed peer nodes.
 /// Fixed wire size: 32 bytes (16 bytes OriginNodeId + 8 bytes Hash1 + 8 bytes Hash2).
 /// </summary>
-public readonly record struct BloomFilterSyncMessage(Guid OriginNodeId, ulong Hash1, ulong Hash2) {
+internal readonly record struct BloomFilterSyncMessage(Guid OriginNodeId, ulong Hash1, ulong Hash2) {
     /// <summary>
     /// The fixed binary wire size of the sync message in bytes.
     /// </summary>
@@ -27,7 +27,7 @@ public readonly record struct BloomFilterSyncMessage(Guid OriginNodeId, ulong Ha
     /// </summary>
     /// <param name="destination">The destination span of at least 32 bytes.</param>
     public void WriteTo(Span<byte> destination) {
-        if (destination.Length < WireSize) {
+        if(destination.Length < WireSize) {
             throw new ArgumentException($"Destination buffer must be at least {WireSize} bytes.", nameof(destination));
         }
 
@@ -43,7 +43,7 @@ public readonly record struct BloomFilterSyncMessage(Guid OriginNodeId, ulong Ha
     /// <param name="message">The parsed sync message if successful; otherwise, default.</param>
     /// <returns><see langword="true"/> if successfully parsed; otherwise, <see langword="false"/>.</returns>
     public static bool TryParse(ReadOnlySpan<byte> source, out BloomFilterSyncMessage message) {
-        if (source.Length != WireSize) {
+        if(source.Length != WireSize) {
             message = default;
             return false;
         }

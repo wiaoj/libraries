@@ -1,6 +1,6 @@
-using System.Collections.Concurrent;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using System.Collections.Concurrent;
 using Wiaoj.BloomFilter.Engine;
 using Wiaoj.BloomFilter.Seeder;
 
@@ -14,7 +14,9 @@ internal sealed class BloomFilterSeedingService(
 
     private static readonly ConcurrentDictionary<FilterName, bool> s_seededFilters = new();
 
-    internal static void ResetSeededState() => s_seededFilters.Clear();
+    internal static void ResetSeededState() {
+        s_seededFilters.Clear();
+    }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken) {
         foreach(IPersistentBloomFilter filter in registry.GetAll()) {
@@ -39,8 +41,7 @@ internal sealed class BloomFilterSeedingService(
                         logger.LogInformation("Auto-seeding filter: {Name}", filter.Name);
                         await seeder.SeedAsync(filter, stoppingToken).ConfigureAwait(false);
                         anySeeded = true;
-                    }
-                    catch(Exception ex) {
+                    } catch(Exception ex) {
                         logger.LogError(ex, "Seeding failed for {Name}", filter.Name);
                     }
                 }
@@ -54,19 +55,16 @@ internal sealed class BloomFilterSeedingService(
                             emptyBits.WriteToStream(ms);
                             ms.Position = 0;
                             await storage.SaveAsync(filter.Name, filter.Configuration, ms, stoppingToken).ConfigureAwait(false);
-                        }
-                        else {
+                        } else {
                             await filter.SaveAsync(stoppingToken).ConfigureAwait(false);
                         }
-                    }
-                    catch(Exception ex) {
+                    } catch(Exception ex) {
                         logger.LogError(ex, "Post-seeding save failed for {Name}", filter.Name);
                     }
                 }
 
                 s_seededFilters.TryAdd(filter.Name, true);
-            }
-            else {
+            } else {
                 s_seededFilters.TryAdd(filter.Name, true);
             }
         }

@@ -3,7 +3,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using StackExchange.Redis;
 using System.IO.Compression;
-using Wiaoj.BloomFilter.StackExchangeRedis.Options;
 using Wiaoj.Preconditions;
 
 namespace Wiaoj.BloomFilter.StackExchangeRedis.Storage;
@@ -12,7 +11,7 @@ namespace Wiaoj.BloomFilter.StackExchangeRedis.Storage;
 /// Redis-backed persistence storage provider for Bloom Filter snapshots.
 /// Stores serialized filter bit arrays as Redis binary strings with optional GZip compression and TTL.
 /// </summary>
-public sealed class RedisBloomFilterStorage : IBloomFilterStorage {
+internal sealed class RedisBloomFilterStorage : IBloomFilterStorage {
     private readonly IConnectionMultiplexer _redis;
     private readonly RedisBloomFilterStorageOptions _options;
     private readonly ILogger<RedisBloomFilterStorage> _logger;
@@ -49,7 +48,9 @@ public sealed class RedisBloomFilterStorage : IBloomFilterStorage {
 
     private IDatabase Db => this._redis.GetDatabase(this._options.Database ?? -1);
 
-    private RedisKey GetKey(FilterName filterName) => $"{this._options.KeyPrefix}{filterName.Value}";
+    private RedisKey GetKey(FilterName filterName) {
+        return $"{this._options.KeyPrefix}{filterName.Value}";
+    }
 
     /// <inheritdoc/>
     public async Task<bool> SaveAsync(
@@ -64,13 +65,11 @@ public sealed class RedisBloomFilterStorage : IBloomFilterStorage {
 
         try {
             using MemoryStream ms = new();
-            if (this._options.EnableCompression) {
-                await using (GZipStream gzip = new(ms, CompressionLevel.Fastest, leaveOpen: true)) {
-                    await source.CopyToAsync(gzip, cancellationToken).ConfigureAwait(false);
-                    await gzip.FlushAsync(cancellationToken).ConfigureAwait(false);
-                }
-            }
-            else {
+            if(this._options.EnableCompression) {
+                await using GZipStream gzip = new(ms, CompressionLevel.Fastest, leaveOpen: true);
+                await source.CopyToAsync(gzip, cancellationToken).ConfigureAwait(false);
+                await gzip.FlushAsync(cancellationToken).ConfigureAwait(false);
+            } else {
                 await source.CopyToAsync(ms, cancellationToken).ConfigureAwait(false);
             }
 
@@ -79,11 +78,9 @@ public sealed class RedisBloomFilterStorage : IBloomFilterStorage {
             byte[] payload = ms.ToArray();
             bool success = await this.Db.StringSetAsync(GetKey(filterName), payload, expiry: this._options.Ttl, keepTtl: false).ConfigureAwait(false);
             return success;
-        }
-        catch (OperationCanceledException) {
+        } catch(OperationCanceledException) {
             throw;
-        }
-        catch (Exception ex) when (this._options.IgnoreErrors) {
+        } catch(Exception ex) when(this._options.IgnoreErrors) {
             this._logger.LogWarning(ex, "Failed to save Bloom Filter snapshot '{FilterName}' to Redis.", filterName.Value);
             return false;
         }
@@ -100,23 +97,21 @@ public sealed class RedisBloomFilterStorage : IBloomFilterStorage {
             RedisValue value = await this.Db.StringGetAsync(GetKey(filterName)).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
 
-            if (value.IsNull) {
+            if(value.IsNull) {
                 return null;
             }
 
             byte[] bytes = (byte[])value!;
             Stream stream = new MemoryStream(bytes);
 
-            if (this._options.EnableCompression) {
+            if(this._options.EnableCompression) {
                 stream = new GZipStream(stream, CompressionMode.Decompress);
             }
 
             return (null, stream);
-        }
-        catch (OperationCanceledException) {
+        } catch(OperationCanceledException) {
             throw;
-        }
-        catch (Exception ex) when (this._options.IgnoreErrors) {
+        } catch(Exception ex) when(this._options.IgnoreErrors) {
             this._logger.LogWarning(ex, "Failed to load Bloom Filter snapshot '{FilterName}' from Redis.", filterName.Value);
             return null;
         }
@@ -144,11 +139,9 @@ public sealed class RedisBloomFilterStorage : IBloomFilterStorage {
                 end
                 """;
             await this.Db.ScriptEvaluateAsync(DeleteShardsScript, values: [shardPattern]).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) {
+        } catch(OperationCanceledException) {
             throw;
-        }
-        catch (Exception ex) when (this._options.IgnoreErrors) {
+        } catch(Exception ex) when(this._options.IgnoreErrors) {
             this._logger.LogWarning(ex, "Failed to delete Bloom Filter snapshot '{FilterName}' from Redis.", filterName.Value);
         }
     }

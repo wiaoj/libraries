@@ -25,15 +25,13 @@ internal sealed class BloomFilterAutoSaveService(
                     if(filter.IsDirty) {
                         try {
                             await filter.SaveAsync(stoppingToken);
-                        }
-                        catch(Exception ex) {
+                        } catch(Exception ex) {
                             logger.LogAutoSaveFailed(ex, FilterName.Parse(filter.Name));
                         }
                     }
                 }
             }
-        }
-        catch(OperationCanceledException) { }
+        } catch(OperationCanceledException) { }
     }
 
     public override async Task StopAsync(CancellationToken cancellationToken) {
@@ -46,8 +44,7 @@ internal sealed class BloomFilterAutoSaveService(
 
             try {
                 await filter.SaveAsync(CancellationToken.None);
-            }
-            catch(Exception ex) {
+            } catch(Exception ex) {
                 logger.LogFinalSaveFailed(ex, FilterName.Parse(filter.Name));
             }
         }

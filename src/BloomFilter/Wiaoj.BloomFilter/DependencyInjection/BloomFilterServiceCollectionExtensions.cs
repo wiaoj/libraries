@@ -9,10 +9,11 @@ using Wiaoj.BloomFilter.DependencyInjection;
 using Wiaoj.BloomFilter.Engine;
 using Wiaoj.BloomFilter.Seeder;
 using Wiaoj.BloomFilter.Seeding;
-using Wiaoj.BloomFilter.Storage;
 using Wiaoj.Preconditions;
 
+#pragma warning disable IDE0130 // Namespace does not match folder structure
 namespace Microsoft.Extensions.DependencyInjection;
+#pragma warning restore IDE0130 // Namespace does not match folder structure
 
 /// <summary>
 /// Service collection extension methods for Bloom Filter registration.
@@ -66,7 +67,7 @@ public static class BloomFilterServiceCollectionExtensions {
             options.Lifecycle.ShardingThresholdBytes = builder.Options.Lifecycle.ShardingThresholdBytes;
             options.Lifecycle.AutoResetOnMismatch = builder.Options.Lifecycle.AutoResetOnMismatch;
 
-            foreach(var (filterName, filterDef) in builder.Options.Filters) {
+            foreach((string? filterName, FilterDefinition? filterDef) in builder.Options.Filters) {
                 options.Filters[filterName] = filterDef;
             }
         });
