@@ -54,3 +54,42 @@ Pruned receipts cannot be recovered by clock changes.
 The caller can discard a successfully committed response and retry the same
 payload while its original receipt is live, but this is not an exactly-once
 contract.
+
+## Private Redis receipt lane candidate
+
+The grouped key reservation guards a separate receipt subfamily:
+`wiaoj:dc:grouped:v1:receipt:r1:<route>`. Colons are not accepted in ordinary
+g1 group IDs, so even identical route labels cannot alias. The legacy scalar
+route cannot open this lane. Existing raw/unmanaged writes are outside this
+boundary. No binding, ACL configuration or migration is added.
+
+One route is one counter. Its single packed state is
+`r1:[1,retentionMs,capacity,false|[value,deadlineMs],["r",[id,delta,initialTtlMs,result,deadlineMs],...]]`.
+Explicit immutable route policy is persisted; another handle with a different
+policy is rejected while state exists. Signed Int64 values are canonical
+decimal strings. The lane bounds encoded state to 16 KiB, receipt capacity to
+1–64, retention to whole milliseconds up to one day, and ASCII route and
+operation IDs to 64 characters. Initial finite balance TTL is whole milliseconds
+up to 30 days. Persisted millisecond timestamps are bounded to 13 decimal
+digits before Lua JSON encoding; the script rejects malformed shape,
+duplicate IDs, incompatible version, overflow and wrong key type without
+rewriting it.
+
+One Redis primary command uses Redis TIME, stages the replacement, and has at
+most one terminal mutation: a packed SET, or DEL only when a logical reset
+leaves neither balance nor live receipts. Live balance TTL is preserved on
+increment. Physical expiry is the latest balance/receipt deadline, or
+persistent if the balance is persistent. A matching live receipt returns the
+original result without SET, logical reset retains live receipts, and rejected
+new IDs cannot evict live ones. Expired records are removed during admitted
+updates and resets; no sweep or unbounded cleanup is needed. Redis TIME is
+wall clock, so this is not a monotonic elapsed-time promise.
+
+Cancellation before dispatch is known not dispatched. After dispatch a lost
+acknowledgement or caller cancellation reports Unknown; the adapter does not
+redirect, retry or fall back. The owned challenge confirms one dispatched
+EVAL during a suppressed-response window using an independent command
+counter. A new request using the identical operation ID and payload can replay
+a retained result; this is not reconnect, crash, replication, or exactly-once
+proof. Redis eviction, external deletion and server durability policy are
+outside the lane. No latency or bytes-per-receipt measurements are claimed.
