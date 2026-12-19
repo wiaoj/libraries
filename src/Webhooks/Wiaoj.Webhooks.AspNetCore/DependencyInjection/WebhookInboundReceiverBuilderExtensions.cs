@@ -1,5 +1,5 @@
 using Wiaoj.Webhooks.AspNetCore;
-using Microsoft.Extensions.DependencyInjection;
+using Wiaoj.Webhooks.AspNetCore.DependencyInjection;
 
 #pragma warning disable IDE0130 // Namespace does not match folder structure
 namespace Wiaoj.Webhooks;
@@ -10,7 +10,7 @@ public static class WebhookInboundReceiverBuilderExtensions {
     /// <summary>Registers inbound receiver policies and returns the child builder.</summary>
     public static IWebhookInboundBuilder AddInboundReceiver(this IWebhookBuilder builder) {
         Preca.ThrowIfNull(builder);
-        return builder.Services.AddInboundReceiver();
+        return WebhookInboundRegistrationBuilder.Register(builder.Services);
     }
 
     /// <summary>Configures the inbound receiver and returns the parent builder.</summary>
