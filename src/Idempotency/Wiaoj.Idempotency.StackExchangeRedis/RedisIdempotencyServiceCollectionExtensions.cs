@@ -1,10 +1,10 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using StackExchange.Redis;
 using Wiaoj.Idempotency;
-using Microsoft.Extensions.DependencyInjection;
+using Wiaoj.Idempotency.StackExchangeRedis;
 
 #pragma warning disable IDE0130 // Namespace does not match folder structure
-namespace Wiaoj.Idempotency.StackExchangeRedis;
+namespace Microsoft.Extensions.DependencyInjection;
 #pragma warning restore IDE0130
 
 /// <summary>
