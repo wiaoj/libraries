@@ -115,6 +115,15 @@ namespace Microsoft.Extensions.DependencyInjection;
 #pragma warning restore IDE0130 // Namespace does not match folder structure
 ```
 
+## Unions and result types
+
+- Model a result as a closed union of case types. Each case carries only the payload that is valid for it; do not add a `reason` enum plus optional fields that only some reasons may set.
+- Prefer the native `union` declaration for cold paths and reference-type cases.
+- Use the hand-written `[Union]` struct pattern when the result is on a hot path and its cases are value types. Native unions box struct cases: measured in this repository at about 44 bytes per produced decision.
+- The default value must be a safe case (a rejection), or the type must document that the default is not a decision. A default must never read as "allowed".
+- Keep one stored representation. Convenience properties may project from the active case, but must not duplicate its state or re-map sentinel values.
+- When the wire shape must stay flat, put the conversion in one converter and keep the typed properties out of serialization.
+
 ## Packing and API validation
 
 Every project in `Wiaoj.Publish.slnf` that is a package carries:
