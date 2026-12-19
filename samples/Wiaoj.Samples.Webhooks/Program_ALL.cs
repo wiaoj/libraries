@@ -41,7 +41,7 @@ builder.Services.AddWiaojWebhooks(webhooks => {
             .UseContentDigest(ContentDigestAlgorithm.Sha512)
             .AddPublishing();
 
-    webhooks.AddInbound(inbound => {
+    webhooks.AddInboundReceiver(inbound => {
         inbound.AddPolicy("GitHub", policy => policy
             .WithSigner<GitHubWebhookSigner>() // Gercek GitHub HMAC dogrulamasi aktif
             .WithEventFromHeader("X-GitHub-Event") // Event adini X-GitHub-Event header'indan oku
