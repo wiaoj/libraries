@@ -190,3 +190,18 @@ exactly-once, crash-recovery, or network-partition guarantee.
 ## License
 
 This project is licensed under the MIT License.
+
+
+### TTL-bound keys without factory retention
+
+For a caller that owns a high-cardinality, expiring key namespace, register the counter as immediate and check the optional factory capability. Normal factory creates and buffering are unchanged.
+
+```csharp
+if (counterFactory is IUntrackedImmediateCounterFactory untracked)
+{
+    var counter = untracked.CreateUntrackedImmediate("window", windowKey);
+    await counter.IncrementAsync(1, CounterExpiry.FromMinutes(5), cancellationToken);
+}
+```
+
+The caller owns TTL and explicit per-key reset. A fresh handle is allocated per call, with no entry added to the factory cache. Handles sharing a physical key on the same stable storage route share its balance. Keep tracked and untracked ownership in distinct key namespaces. `ResetAllAsync` and background flushing only cover tracked handles; retain ordinary factory creates where that contract is needed. This does not change backend expiration or the default SlidingWindow caller.
