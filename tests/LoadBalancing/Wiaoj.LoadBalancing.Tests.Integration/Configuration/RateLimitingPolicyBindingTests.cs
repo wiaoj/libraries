@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Wiaoj.LoadBalancing.Policies;
 using Wiaoj.LoadBalancing.RateLimiting;
@@ -141,7 +142,8 @@ public sealed class RateLimitingPolicyBindingTests {
     }
 
     [Fact]
-    public async Task OneLogicalDebitCoversTwoEndpointAttemptsAndEachEndpointChargesIndependently() {
+    public async Task AcquireAsyncPath_ChargesLogicalOnceAcrossTwoEndpointAttempts() {
+        // Characterization of ILoadBalancingRateLimited.AcquireAsync; EndpointRefusalReleasesTheLeaseAndMayReselectWhileExhaustionStops covers the lease side.
         var services = new ServiceCollection();
         var endpoint = new RecordingAlgorithm(deny: key => key.EndsWith(":a", StringComparison.Ordinal));
         services.AddWiaojRateLimiting(rate => {
@@ -172,7 +174,8 @@ public sealed class RateLimitingPolicyBindingTests {
     }
 
     [Fact]
-    public async Task EndpointDenialReleasesTheLogicalConcurrencyPermit() {
+    public async Task AcquireAsyncPath_EndpointDenialReleasesTheLogicalConcurrencyPermit() {
+        // Characterization of ILoadBalancingRateLimited.AcquireAsync; EndpointRefusalReleasesTheLeaseAndMayReselectWhileExhaustionStops covers the lease side.
         var services = new ServiceCollection();
         int endpointCalls = 0;
         var endpoint = new RecordingAlgorithm(deny: _ => endpointCalls++ == 0);
@@ -218,11 +221,13 @@ public sealed class RateLimitingPolicyBindingTests {
         var executor = new NamedEndpointRateLimitedExecutor<string>(
             new(pool, new FirstPolicy(), new(poolId), new GrantingCapacity()), limiter, "endpoint-retry");
         int attempts = 0;
+        var logical = Assert.IsAssignableFrom<IRateLimitHeadroom>(limiter.GetPolicy("logical-retry"));
 
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => executor.ExecuteWithLogicalQuotaAsync(
             "logical-retry", "tenant", 1, default, new("invalid-deadline"), TimeSpan.Zero,
             static (_, _) => throw new InvalidOperationException("Invalid deadline cannot dispatch."),
             new LoadBalancingRetryPolicy<int>(maxAttempts: 2, TimeSpan.Zero), Cancellation).AsTask());
+        Assert.Equal(2, (await logical.PeekAsync("tenant", Cancellation)).Remaining);
 
         var result = await executor.ExecuteWithLogicalQuotaAsync(
             "logical-retry", "tenant", 1, default, new("retry-attempt"), TimeSpan.FromSeconds(30),
@@ -233,7 +238,6 @@ public sealed class RateLimitingPolicyBindingTests {
         var execution = Assert.IsType<LoadBalancingExecutionResult<int>>(result.Value);
         Assert.Equal(2, execution.Value);
         Assert.Equal(2, attempts);
-        var logical = Assert.IsAssignableFrom<IRateLimitHeadroom>(limiter.GetPolicy("logical-retry"));
         Assert.Equal(1, (await logical.PeekAsync("tenant", Cancellation)).Remaining);
         var endpoint = Assert.IsAssignableFrom<IRateLimitHeadroom>(limiter.GetPolicy("endpoint-retry"));
         string prefix = $"wiaoj-lb:endpoint:v1:{poolId.Length}:{poolId}";
@@ -241,6 +245,138 @@ public sealed class RateLimitingPolicyBindingTests {
         Assert.Equal(0, (await endpoint.PeekAsync(prefix + B.Value, Cancellation)).Remaining);
         Assert.Equal(0, Assert.Single(pool.Endpoints, state => state.Id == A).InFlight);
         Assert.Equal(0, Assert.Single(pool.Endpoints, state => state.Id == B).InFlight);
+    }
+
+    [Fact]
+    public async Task ExecuteWithLogicalQuotaReportsEndpointDenialAndReleasesTheLease() {
+        // Existing EndpointQuotaExceptionIsPreservedAndAuthorityRefusalNeverDebits covers the endpoint-only executor, not the logical+retry overload.
+        var services = new ServiceCollection();
+        var endpoint = new RecordingAlgorithm(_ => true);
+        services.AddWiaojRateLimiting(rate => {
+            rate.AddPolicy("logical-denial", policy => policy.UseTokenBucket(2, Window));
+            rate.AddPolicy("endpoint-denial", policy => policy.UseAlgorithm(_ => endpoint));
+        });
+        await using var provider = services.BuildServiceProvider();
+        var limiter = provider.GetRequiredService<IRateLimiter>();
+        var pool = new EndpointPool<string>([new(A, "only")], new EndpointPoolOptions { RequireExternalCapacity = true });
+        var executor = new NamedEndpointRateLimitedExecutor<string>(
+            new(pool, new FirstPolicy(), new("denial-pool"), new GrantingCapacity()), limiter, "endpoint-denial");
+        int dispatched = 0;
+
+        var result = await executor.ExecuteWithLogicalQuotaAsync(
+            "logical-denial", "tenant", 1, default, new("endpoint-denial"), TimeSpan.FromSeconds(30),
+            (_, _) => ValueTask.FromResult(new LoadBalancingWorkResult<int>(++dispatched)),
+            new LoadBalancingRetryPolicy<int>(maxAttempts: 2, TimeSpan.Zero), Cancellation);
+
+        Assert.IsType<EndpointRateLimitRejected>(result.Value);
+        Assert.Equal(0, dispatched);
+        Assert.Equal(0, Assert.Single(pool.Endpoints).InFlight);
+        // The endpoint refusal does not refund the confirmed logical debit.
+        var logical = Assert.IsAssignableFrom<IRateLimitHeadroom>(limiter.GetPolicy("logical-denial"));
+        Assert.Equal(1, (await logical.PeekAsync("tenant", Cancellation)).Remaining);
+    }
+
+    [Fact]
+    public async Task RetryStopsAfterANonReplaySafeResult() {
+        // Existing RetryKeepsOneLogicalDebitAcrossTwoIndependentEndpointDebits only covers a replay-safe result.
+        var services = new ServiceCollection();
+        services.AddWiaojRateLimiting(rate => {
+            rate.AddPolicy("logical-noreplay", policy => policy.UseTokenBucket(2, Window));
+            rate.AddPolicy("endpoint-noreplay", policy => policy.UseTokenBucket(1, Window));
+        });
+        await using var provider = services.BuildServiceProvider();
+        var limiter = provider.GetRequiredService<IRateLimiter>();
+        const string poolId = "noreplay-pool";
+        var pool = new EndpointPool<string>([new(A, "first"), new(B, "second")],
+            new EndpointPoolOptions { RequireExternalCapacity = true });
+        var executor = new NamedEndpointRateLimitedExecutor<string>(
+            new(pool, new FirstPolicy(), new(poolId), new GrantingCapacity()), limiter, "endpoint-noreplay");
+        int attempts = 0;
+
+        var result = await executor.ExecuteWithLogicalQuotaAsync(
+            "logical-noreplay", "tenant", 1, default, new("noreplay-attempt"), TimeSpan.FromSeconds(30),
+            (_, _) => ValueTask.FromResult(new LoadBalancingWorkResult<int>(
+                ++attempts, replaySafety: LoadBalancingReplaySafety.NotReplayable)),
+            new LoadBalancingRetryPolicy<int>(maxAttempts: 2, TimeSpan.Zero), Cancellation);
+
+        Assert.Equal(1, Assert.IsType<LoadBalancingExecutionResult<int>>(result.Value).Value);
+        Assert.Equal(1, attempts);
+        var logical = Assert.IsAssignableFrom<IRateLimitHeadroom>(limiter.GetPolicy("logical-noreplay"));
+        Assert.Equal(1, (await logical.PeekAsync("tenant", Cancellation)).Remaining);
+        var endpoint = Assert.IsAssignableFrom<IRateLimitHeadroom>(limiter.GetPolicy("endpoint-noreplay"));
+        string prefix = $"wiaoj-lb:endpoint:v1:{poolId.Length}:{poolId}";
+        Assert.Equal(0, (await endpoint.PeekAsync(prefix + A.Value, Cancellation)).Remaining);
+        Assert.Equal(1, (await endpoint.PeekAsync(prefix + B.Value, Cancellation)).Remaining);
+    }
+
+    [Fact]
+    public async Task RetryDelayCannotOutliveTheOperationDeadline() {
+        // Existing RetryKeepsOneLogicalDebitAcrossTwoIndependentEndpointDebits uses a zero delay and never reaches the backoff.
+        var services = new ServiceCollection();
+        services.AddWiaojRateLimiting(rate => {
+            rate.AddPolicy("logical-delay", policy => policy.UseTokenBucket(2, Window));
+            rate.AddPolicy("endpoint-delay", policy => policy.UseTokenBucket(1, Window));
+        });
+        await using var provider = services.BuildServiceProvider();
+        var limiter = provider.GetRequiredService<IRateLimiter>();
+        const string poolId = "delay-pool";
+        var pool = new EndpointPool<string>([new(A, "first"), new(B, "second")],
+            new EndpointPoolOptions { RequireExternalCapacity = true });
+        var executor = new NamedEndpointRateLimitedExecutor<string>(
+            new(pool, new FirstPolicy(), new(poolId), new GrantingCapacity()), limiter, "endpoint-delay");
+        int attempts = 0;
+        long started = Stopwatch.GetTimestamp();
+
+        var result = await executor.ExecuteWithLogicalQuotaAsync(
+            "logical-delay", "tenant", 1, default, new("delay-attempt"), TimeSpan.FromMilliseconds(100),
+            (_, _) => ValueTask.FromResult(new LoadBalancingWorkResult<int>(
+                ++attempts, replaySafety: LoadBalancingReplaySafety.ReplaySafe)),
+            new LoadBalancingRetryPolicy<int>(maxAttempts: 2, TimeSpan.FromSeconds(30)), Cancellation);
+
+        Assert.Equal(LoadBalancingExecutionStatus.DeadlineExceeded,
+            Assert.IsType<LoadBalancingExecutionResult<int>>(result.Value).Status);
+        Assert.True(Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(5));
+        Assert.Equal(1, attempts);
+        var logical = Assert.IsAssignableFrom<IRateLimitHeadroom>(limiter.GetPolicy("logical-delay"));
+        Assert.Equal(1, (await logical.PeekAsync("tenant", Cancellation)).Remaining);
+        var endpoint = Assert.IsAssignableFrom<IRateLimitHeadroom>(limiter.GetPolicy("endpoint-delay"));
+        string prefix = $"wiaoj-lb:endpoint:v1:{poolId.Length}:{poolId}";
+        Assert.Equal(0, (await endpoint.PeekAsync(prefix + A.Value, Cancellation)).Remaining);
+        Assert.Equal(1, (await endpoint.PeekAsync(prefix + B.Value, Cancellation)).Remaining);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SubMillisecondRemainingReturnsDeadlineAndCancellationKeepsPrecedence(bool callerCancels) {
+        // Existing invalid-deadline coverage only checks a zero timeout; it does not cover a positive sub-millisecond remainder.
+        var services = new ServiceCollection();
+        services.AddWiaojRateLimiting(rate => {
+            rate.AddPolicy("logical-short", policy => policy.UseTokenBucket(2, Window));
+            rate.AddPolicy("endpoint-short", policy => policy.UseTokenBucket(1, Window));
+        });
+        await using var provider = services.BuildServiceProvider();
+        var limiter = provider.GetRequiredService<IRateLimiter>();
+        var pool = new EndpointPool<string>([new(A, "only")], new EndpointPoolOptions { RequireExternalCapacity = true });
+        var executor = new NamedEndpointRateLimitedExecutor<string>(
+            new(pool, new FirstPolicy(), new("short-pool"), new GrantingCapacity()),
+            limiter, "endpoint-short", new AdvanceOnceClock(TimeSpan.FromMilliseconds(1.5)));
+        using var caller = new CancellationTokenSource();
+        if(callerCancels) await caller.CancelAsync();
+
+        var task = executor.ExecuteWithLogicalQuotaAsync(
+            "logical-short", "tenant", 1, default, new("short-attempt"), TimeSpan.FromMilliseconds(2),
+            (_, _) => ValueTask.FromResult(new LoadBalancingWorkResult<int>(1)),
+            new LoadBalancingRetryPolicy<int>(maxAttempts: 2, TimeSpan.Zero), caller.Token).AsTask();
+
+        if(callerCancels) {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task);
+        } else {
+            Assert.Equal(LoadBalancingExecutionStatus.DeadlineExceeded,
+                Assert.IsType<LoadBalancingExecutionResult<int>>((await task).Value).Status);
+        }
+        var logical = Assert.IsAssignableFrom<IRateLimitHeadroom>(limiter.GetPolicy("logical-short"));
+        Assert.Equal(2, (await logical.PeekAsync("tenant", Cancellation)).Remaining);
     }
 
     [Fact]
@@ -297,6 +433,16 @@ public sealed class RateLimitingPolicyBindingTests {
 
         private sealed class Reservation : IAsyncDisposable {
             public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class AdvanceOnceClock(TimeSpan step) : TimeProvider {
+        private long _now;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() {
+            long value = _now;
+            _now += step.Ticks;
+            return value;
         }
     }
 

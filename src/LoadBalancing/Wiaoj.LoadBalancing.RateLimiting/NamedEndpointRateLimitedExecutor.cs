@@ -114,8 +114,10 @@ public sealed class NamedEndpointRateLimitedExecutor<TEndpoint> {
         }
 
         for(int attempt = 1; ; attempt++) {
+            cancellationToken.ThrowIfCancellationRequested();
             TimeSpan remaining = timeout - _clock.GetElapsedTime(started);
-            if(remaining <= TimeSpan.Zero)
+            // A positive sub-millisecond remainder is rejected by the executor's deadline validation.
+            if(remaining < TimeSpan.FromMilliseconds(1))
                 return LoadBalancingExecutionResult<TResult>.DeadlineExceeded;
 
             LoadBalancingContext attemptContext = attempt == 1 ? context : context with { Excluded = excluded };
@@ -143,8 +145,19 @@ public sealed class NamedEndpointRateLimitedExecutor<TEndpoint> {
                 return execution;
 
             excluded = (excluded ?? ImmutableHashSet<EndpointId>.Empty).Add(lastEndpoint);
-            if(retryPolicy.Delay > TimeSpan.Zero)
+            if(retryPolicy.Delay > TimeSpan.Zero) {
+                TimeSpan left = timeout - _clock.GetElapsedTime(started);
+                if(left < TimeSpan.FromMilliseconds(1))
+                    return LoadBalancingExecutionResult<TResult>.DeadlineExceeded;
+
+                // The backoff is part of the operation budget, not an unbounded wait after it.
+                if(retryPolicy.Delay >= left) {
+                    await Task.Delay(left, _clock, cancellationToken).ConfigureAwait(false);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return LoadBalancingExecutionResult<TResult>.DeadlineExceeded;
+                }
                 await Task.Delay(retryPolicy.Delay, _clock, cancellationToken).ConfigureAwait(false);
+            }
         }
     }
 
