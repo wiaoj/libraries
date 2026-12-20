@@ -20,6 +20,9 @@ policies, selectors, or leases without choosing a concrete pool.
   observation capability is unsupported or disabled, or the lease is late.
   Undefined observation values throw before capability detection, including for
   custom leases without observation support.
+- Set `LoadBalancingWorkResult<TResult>.ReplaySafety` to `ReplaySafe` only when
+  repeating the operation cannot duplicate its effect. The default `Unknown`
+  and `NotReplayable` are never retried by the executor.
 - Use `ILoadBalancerDiagnostics<T>` when the selector offers same-attempt
   decision details and optional read-only preview. An ordinary custom
   `ILoadBalancer<T>` need not implement diagnostics.

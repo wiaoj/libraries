@@ -135,8 +135,19 @@ The callback runs once for a completed value not transferred to the waiter,
 including if lease release fails. A cleanup fault does not change the primary
 result and is counted separately. Cleanup must also return its awaitable promptly.
 Keep dependencies alive through settlement and cleanup even if the caller's
-wait ends. This is not a host shutdown/drain service and does not add retries,
-quotas, circuits, HTTP or provider wiring.
+wait ends. This is not a host shutdown/drain service and adds no quotas,
+circuits, HTTP or provider wiring; retrying exists only through the explicit
+retry-policy overload.
+
+`ExecuteOnceAsync` and `ExecuteOwnedOnceAsync` also accept a
+`LoadBalancingRetryPolicy<TResult>`. Its total attempt limit and fixed backoff
+apply only to a `LoadBalancingWorkResult<TResult>` whose `ReplaySafety` is
+`ReplaySafe`; `Unknown` (the default) and `NotReplayable` are returned without
+another attempt. Each retry releases its lease first, cleans up an owned
+discarded value, excludes the attempted endpoint, waits without holding
+capacity, and selects again under the same total deadline. Work exceptions and
+admission denials are not retried, and later admissions use distinct attempt
+IDs.
 
 For DI, the modular overloads configure each pool without repeating its key
 inside endpoint callbacks:
