@@ -84,3 +84,27 @@ admission before the breaker; circuit state alone does not establish a hold.
 This records acceptance criteria, not runtime evidence. The existing
 two-process Redis probe tests do not exercise administrative commands,
 persisted server restart, or manual expiry.
+
+## Implemented minimal slice
+
+A node-local vertical slice now exists in `Wiaoj.Resilience`:
+
+- `CircuitAdministration` keeps a per-scope decision version, a manual hold, a
+  bounded command-outcome history keyed by command identity, and a bounded audit
+  history. Isolate and reset are conditional on the observed version; a duplicate
+  returns the original command's payload marked `Duplicate`, and a stale command
+  changes nothing.
+- `AdministrableCircuitBreaker` checks the hold before admission, places a hold
+  outside fail-open automatic bookkeeping, and records operation outcomes only
+  while the scope version still matches the one observed at admission. A child
+  hold applies to its own scope; a top-level hold denies before child admission.
+- Evidence: `CircuitAdministrationTests` covers isolate blocking admission, reset
+  restoring it, a stale callback after isolate/reset, duplicate and stale
+  commands, composite child/top-level scopes, and fail-open interaction.
+
+Still deferred: a shared or durable authority (Redis), timed holds with a
+backend-authoritative expiry, persisted restart retention, cross-process
+fencing, a public administration endpoint, authentication or approval policy,
+and the real-provider acceptance runs above. The bare `TryAcquireAsync` plus
+`OnSuccessAsync`/`OnFailureAsync` pair remains unfenced because it carries no
+acquisition identity; use the execution overloads when fencing matters.
