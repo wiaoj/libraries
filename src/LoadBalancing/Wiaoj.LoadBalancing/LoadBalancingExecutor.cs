@@ -1,9 +1,10 @@
+using System.Collections.Immutable;
 using Wiaoj.LoadBalancing.Internal;
 using Wiaoj.Preconditions;
 
 namespace Wiaoj.LoadBalancing;
 
-/// <summary>Runs one transport-independent operation through asynchronous admission, without retries.</summary>
+/// <summary>Runs one transport-independent operation through asynchronous admission, optionally retrying replay-safe work.</summary>
 public sealed class LoadBalancingExecutor<TEndpoint> {
     private static readonly TimeSpan MaxTimerPeriod = TimeSpan.FromMilliseconds(uint.MaxValue - 1);
     private readonly IAsyncLoadBalancer<TEndpoint> _loadBalancer;
@@ -27,7 +28,22 @@ public sealed class LoadBalancingExecutor<TEndpoint> {
         LoadBalancingContext context, LoadBalancingAttemptId attemptId, TimeSpan timeout,
         Func<TEndpoint, CancellationToken, ValueTask<LoadBalancingWorkResult<TResult>>> operation,
         CancellationToken cancellationToken = default) =>
-        ExecuteCoreAsync(context, attemptId, timeout, operation, cleanupAbandonedResult: null, cancellationToken);
+        ExecuteCoreAsync(context, attemptId, timeout, operation, cleanupAbandonedResult: null, retryPolicy: null, cancellationToken: cancellationToken);
+
+    /// <summary>Runs one operation, retrying only results the policy marks as replay-safe.</summary>
+    /// <remarks>
+    /// Each attempt releases its lease before the backoff and selects again with the previously attempted endpoint
+    /// excluded. A result whose replay safety is unknown or not replayable is returned without another attempt, even
+    /// when the policy would otherwise accept it. Work exceptions and admission denials are not retried.
+    /// The selector, operation and policy must return their awaitables promptly.
+    /// </remarks>
+    public ValueTask<LoadBalancingExecutionResult<TResult>> ExecuteOnceAsync<TResult>(
+        LoadBalancingContext context, LoadBalancingAttemptId attemptId, TimeSpan timeout,
+        Func<TEndpoint, CancellationToken, ValueTask<LoadBalancingWorkResult<TResult>>> operation,
+        LoadBalancingRetryPolicy<TResult> retryPolicy, CancellationToken cancellationToken = default) {
+        Preca.ThrowIfNull(retryPolicy);
+        return ExecuteCoreAsync(context, attemptId, timeout, operation, cleanupAbandonedResult: null, retryPolicy: retryPolicy, cancellationToken: cancellationToken);
+    }
 
     /// <summary>Runs one operation and explicitly cleans up a produced value not delivered to the caller.</summary>
     /// <remarks>
@@ -41,7 +57,22 @@ public sealed class LoadBalancingExecutor<TEndpoint> {
         Func<TEndpoint, CancellationToken, ValueTask<LoadBalancingWorkResult<TResult>>> operation,
         Func<TResult, ValueTask> cleanupAbandonedResult, CancellationToken cancellationToken = default) {
         Preca.ThrowIfNull(cleanupAbandonedResult);
-        return ExecuteCoreAsync(context, attemptId, timeout, operation, cleanupAbandonedResult, cancellationToken);
+        return ExecuteCoreAsync(context, attemptId, timeout, operation, cleanupAbandonedResult, retryPolicy: null, cancellationToken: cancellationToken);
+    }
+
+    /// <summary>Runs one operation with retry and cleans up every produced value not delivered to the caller.</summary>
+    /// <remarks>
+    /// A value from a retried attempt is cleaned up before the backoff. The final completed value transfers to the
+    /// caller. The same replay-safety, release and deadline rules as the non-owning retry overload apply.
+    /// </remarks>
+    public ValueTask<LoadBalancingExecutionResult<TResult>> ExecuteOwnedOnceAsync<TResult>(
+        LoadBalancingContext context, LoadBalancingAttemptId attemptId, TimeSpan timeout,
+        Func<TEndpoint, CancellationToken, ValueTask<LoadBalancingWorkResult<TResult>>> operation,
+        Func<TResult, ValueTask> cleanupAbandonedResult, LoadBalancingRetryPolicy<TResult> retryPolicy,
+        CancellationToken cancellationToken = default) {
+        Preca.ThrowIfNull(cleanupAbandonedResult);
+        Preca.ThrowIfNull(retryPolicy);
+        return ExecuteCoreAsync(context, attemptId, timeout, operation, cleanupAbandonedResult, retryPolicy: retryPolicy, cancellationToken: cancellationToken);
     }
 
     /// <summary>Checks one logical admission before selecting an endpoint, under the same deadline.</summary>
@@ -69,7 +100,8 @@ public sealed class LoadBalancingExecutor<TEndpoint> {
             if(admission is not LogicalAdmissionAllowed)
                 throw new InvalidOperationException("Logical admission did not return a decision.");
 
-            return await RunOwnedAsync(context, attemptId, operation, cleanupAbandonedResult: null, budget).ConfigureAwait(false);
+            return await RunOwnedAsync(context, attemptId, operation, cleanupAbandonedResult: null,
+                retryPolicy: null, budget: budget).ConfigureAwait(false);
         }
     }
 
@@ -132,14 +164,16 @@ public sealed class LoadBalancingExecutor<TEndpoint> {
     private async ValueTask<LoadBalancingExecutionResult<TResult>> ExecuteCoreAsync<TResult>(
         LoadBalancingContext context, LoadBalancingAttemptId attemptId, TimeSpan timeout,
         Func<TEndpoint, CancellationToken, ValueTask<LoadBalancingWorkResult<TResult>>> operation,
-        Func<TResult, ValueTask>? cleanupAbandonedResult, CancellationToken cancellationToken) {
+        Func<TResult, ValueTask>? cleanupAbandonedResult, LoadBalancingRetryPolicy<TResult>? retryPolicy,
+        CancellationToken cancellationToken) {
         Preca.ThrowIfNull(attemptId);
         Preca.ThrowIfNull(operation);
         Preca.ThrowIf(timeout < TimeSpan.FromMilliseconds(1) || timeout > MaxTimerPeriod,
             static () => new ArgumentOutOfRangeException(nameof(timeout), "The timeout must fit a positive timer delay."));
         cancellationToken.ThrowIfCancellationRequested();
         var budget = new ExecutionBudget(timeout, _clock, cancellationToken);
-        Task<LoadBalancingExecutionResult<TResult>> owner = RunOwnedAsync(context, attemptId, operation, cleanupAbandonedResult, budget);
+        Task<LoadBalancingExecutionResult<TResult>> owner = RunOwnedAsync(context, attemptId, operation,
+            cleanupAbandonedResult, budget, retryPolicy);
         await Task.WhenAny(owner, budget.Stopped).ConfigureAwait(false);
 
         if(!budget.IsStopped) {
@@ -187,23 +221,43 @@ public sealed class LoadBalancingExecutor<TEndpoint> {
     private async Task<LoadBalancingExecutionResult<TResult>> RunOwnedAsync<TResult>(
         LoadBalancingContext context, LoadBalancingAttemptId attemptId,
         Func<TEndpoint, CancellationToken, ValueTask<LoadBalancingWorkResult<TResult>>> operation,
-        Func<TResult, ValueTask>? cleanupAbandonedResult, ExecutionBudget budget) {
-        budget.ThrowIfStopped();
-        var admission = await _loadBalancer.AcquireAsync(context, attemptId, budget.WorkToken).ConfigureAwait(false);
-        return admission switch {
-            EndpointLeaseRejected rejected => Denied(rejected),
-            EndpointLeaseGranted<TEndpoint> granted =>
-                await RunGrantedAsync(granted.Lease, operation, cleanupAbandonedResult, budget).ConfigureAwait(false),
-            null => throw new InvalidOperationException("The selector did not return an admission decision."),
-        };
-
-        LoadBalancingExecutionResult<TResult> Denied(EndpointLeaseRejected rejected) {
+        Func<TResult, ValueTask>? cleanupAbandonedResult, ExecutionBudget budget,
+        LoadBalancingRetryPolicy<TResult>? retryPolicy) {
+        ImmutableHashSet<EndpointId>? excluded = context.Excluded;
+        int attempt = 0;
+        while(true) {
             budget.ThrowIfStopped();
-            return LoadBalancingExecutionResult<TResult>.Denied(rejected.Reason);
+            attempt++;
+            var attemptContext = attempt == 1 ? context : context with { Excluded = excluded };
+            var admission = await _loadBalancer.AcquireAsync(attemptContext, AttemptIdFor(attemptId, attempt),
+                budget.WorkToken).ConfigureAwait(false);
+            if(admission is EndpointLeaseRejected rejected) {
+                budget.ThrowIfStopped();
+                return LoadBalancingExecutionResult<TResult>.Denied(rejected.Reason);
+            }
+            if(admission is not EndpointLeaseGranted<TEndpoint> granted)
+                throw new InvalidOperationException("The selector did not return an admission decision.");
+
+            var lease = granted.Lease;
+            var endpointId = lease.EndpointId;
+            var outcome = await RunGrantedWorkAsync(lease, operation, cleanupAbandonedResult, budget)
+                .ConfigureAwait(false);
+            if(retryPolicy is null || !retryPolicy.ShouldRetry(outcome, attempt))
+                return LoadBalancingExecutionResult<TResult>.Completed(outcome.Value);
+
+            // The lease is already released. Owned values from a discarded attempt are cleaned before backoff.
+            await CleanupAbandonedAsync(outcome.Value, cleanupAbandonedResult).ConfigureAwait(false);
+            excluded = (excluded ?? ImmutableHashSet<EndpointId>.Empty).Add(endpointId);
+            budget.ThrowIfStopped();
+            await Task.Delay(retryPolicy.Delay, _clock, budget.WorkToken).ConfigureAwait(false);
+            budget.ThrowIfStopped();
         }
     }
 
-    private static async ValueTask<LoadBalancingExecutionResult<TResult>> RunGrantedAsync<TResult>(
+    private static LoadBalancingAttemptId AttemptIdFor(LoadBalancingAttemptId attemptId, int attempt) =>
+        attempt == 1 ? attemptId : new LoadBalancingAttemptId($"{attemptId.Value}#{attempt}");
+
+    private static async ValueTask<LoadBalancingWorkResult<TResult>> RunGrantedWorkAsync<TResult>(
         IAsyncLoadBalancerLease<TEndpoint> lease,
         Func<TEndpoint, CancellationToken, ValueTask<LoadBalancingWorkResult<TResult>>> operation,
         Func<TResult, ValueTask>? cleanupAbandonedResult, ExecutionBudget budget) {
@@ -231,6 +285,14 @@ public sealed class LoadBalancingExecutor<TEndpoint> {
             await CleanupAbandonedAsync(outcome.Value, cleanupAbandonedResult).ConfigureAwait(false);
             throw;
         }
+        return outcome;
+    }
+
+    private static async ValueTask<LoadBalancingExecutionResult<TResult>> RunGrantedAsync<TResult>(
+        IAsyncLoadBalancerLease<TEndpoint> lease,
+        Func<TEndpoint, CancellationToken, ValueTask<LoadBalancingWorkResult<TResult>>> operation,
+        Func<TResult, ValueTask>? cleanupAbandonedResult, ExecutionBudget budget) {
+        var outcome = await RunGrantedWorkAsync(lease, operation, cleanupAbandonedResult, budget).ConfigureAwait(false);
         return LoadBalancingExecutionResult<TResult>.Completed(outcome.Value);
     }
 
