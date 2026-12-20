@@ -119,20 +119,13 @@ public sealed class LoadBalancingResilienceExecutor<TEndpoint> : ILoadBalancingR
             ResiliencePolicyBinding? binding = _resolve(endpointId);
             string key = binding?.KeyFor(endpointId) ?? endpointId.Value;
 
-            LoadBalancingWorkResult<TResult> outcome;
-            try {
-                outcome = binding?.CreatePipeline is { } createPipeline
+            // Cancellation and unclassified exceptions propagate: only an explicit observation
+            // reports a backend fault, so nothing here is recorded as one.
+            LoadBalancingWorkResult<TResult> outcome =
+                binding?.CreatePipeline is { } createPipeline
                     ? await createPipeline(_provider!).ExecuteAsync(
                         key, callbackToken => operation(endpoint, callbackToken), token).ConfigureAwait(false)
                     : await operation(endpoint, token).ConfigureAwait(false);
-            } catch(OperationCanceledException) when(token.IsCancellationRequested) {
-                // Caller cancellation is not a backend fault.
-                throw;
-            } catch {
-                // An unclassified operation exception is not assumed to be a backend fault. A transport
-                // that knows it failed reports that through the explicit observation instead.
-                throw;
-            }
 
             if(binding?.CreateCircuit is { } resolveCircuit) {
                 ICircuitBreaker circuit = resolveCircuit(_provider!);
