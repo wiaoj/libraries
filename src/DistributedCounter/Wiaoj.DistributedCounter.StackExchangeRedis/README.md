@@ -113,16 +113,16 @@ builder.Services.AddKeyedSingleton<IConnectionMultiplexer>(
 
 builder.Services.AddDistributedCounter(counter => {
     // Default fallback storage
-    counter.UseRedisKeyed("analytics-cluster");
+    counter.UseRedisKeyedConnection("analytics-cluster");
 
     // Route security quota counter specifically to security-cluster
     counter.AddImmediateCounter<AuthRateLimitTag>(cfg => {
-        cfg.UseRedisKeyed("security-cluster");
+        cfg.UseRedisKeyedConnection("security-cluster");
     });
 
     // Route telemetry to analytics-cluster
     counter.AddBufferedCounter<TelemetryTag>(cfg => {
-        cfg.UseRedisKeyed("analytics-cluster");
+        cfg.UseRedisKeyedConnection("analytics-cluster");
     });
 });
 ```

@@ -27,7 +27,7 @@ public sealed record BloomFilterConfiguration {
     public FilterName Name { get; init; }
 
     /// <summary>
-    /// Gets the expected number of elements (paramName) to be inserted into the filter.
+    /// Gets the expected number of elements (n) to be inserted into the filter.
     /// </summary>
     public long ExpectedItems { get; init; }
 
