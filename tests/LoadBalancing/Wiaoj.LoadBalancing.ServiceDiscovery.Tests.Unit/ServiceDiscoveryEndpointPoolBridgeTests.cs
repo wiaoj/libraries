@@ -152,28 +152,17 @@ public sealed class ServiceDiscoveryEndpointPoolBridgeTests {
     }
 
     [Fact]
-    public void AWithdrawalIsRecoveredByAFreshCompleteInTheSameIncarnation() {
+    public void WithdrawalIsFinalForItsIncarnation() {
         var (bridge, pool, _) = Create();
         bridge.Apply(1, Complete("r1", new ServiceEndpoint("worker", 80)));
         bridge.Apply(1, EndpointSnapshot.Withdrawn(Now));
 
-        ServiceDiscoveryBridgeResult recovered = bridge.Apply(1, Complete("r2", new ServiceEndpoint("worker", 80)));
+        ServiceDiscoveryBridgeResult replay = bridge.Apply(1, Complete("r2", new ServiceEndpoint("worker", 80)));
+        ServiceDiscoveryBridgeResult reconnect = bridge.Apply(2, Complete("r3", new ServiceEndpoint("worker", 80)));
 
-        Assert.Equal(ServiceDiscoveryBridgeOutcome.Applied, recovered.Outcome);
+        Assert.Equal(ServiceDiscoveryBridgeOutcome.Withdrawn, replay.Outcome);
+        Assert.Equal(ServiceDiscoveryBridgeOutcome.Applied, reconnect.Outcome);
         Assert.Equal(3, pool.Updates.Count);
-    }
-
-    [Fact]
-    public void AnExpiredReplayAfterWithdrawalCannotResurrectMembers() {
-        var (bridge, pool, time) = Create();
-        bridge.Apply(1, Complete("r1", new ServiceEndpoint("worker", 80)));
-        bridge.Apply(1, EndpointSnapshot.Withdrawn(Now));
-        time.Advance(TimeSpan.FromMinutes(2));
-
-        ServiceDiscoveryBridgeResult replay = bridge.Apply(1, Complete("r1", new ServiceEndpoint("worker", 80)));
-
-        Assert.Equal(ServiceDiscoveryBridgeOutcome.Expired, replay.Outcome);
-        Assert.Equal(2, pool.Updates.Count);
     }
 
     [Fact]

@@ -5,10 +5,9 @@ existing `Wiaoj.LoadBalancing` endpoint pool.
 
 - A complete observation replaces the pool's membership as a unit. An empty complete
   observation is authoritative and clears it.
-- A withdrawal clears the pool. A later fresh complete observation in the same
-  incarnation is the source recovering; an expired replay is rejected by the freshness
-  check, so a stale observation cannot resurrect members. `MarkUnavailable` clears the
-  pool for a temporary loss without marking a withdrawal.
+- A withdrawal clears the pool and ends authority for that incarnation: a later complete
+  observation is ignored until a new incarnation arrives. A temporary unavailability
+  (`MarkUnavailable`) also clears the pool, but the same incarnation may recover.
 - `Apply` and `MarkUnavailable` are serialized by an internal lock.
 - Deliveries are fenced by source incarnation: a late callback from a replaced
   subscription is rejected, and a reconnect cannot resurrect withdrawn members.
