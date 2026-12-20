@@ -83,6 +83,6 @@ configured lease expiry; the adapter never claims a probe it does not dispatch.
 
 A retry inside the bound pipeline also runs while the endpoint lease is still held,
 including its backoff, so it does not release the completed attempt and reselect.
-The pilot's skipped `Bound_pipeline_retry_releases_and_reacquires_the_endpoint` test
-records the observed endpoint sequence `[a, a]` where reselection would produce
-`[a, b]`. Fixing it requires the adapter, not the pipeline, to own the retry loop.
+A local red run with two loopback endpoints observed the send sequence `[a, a]`
+where reselection would produce `[a, b]`. The repro is tracked in #831; fixing it
+requires the adapter, not the pipeline, to own the retry loop.

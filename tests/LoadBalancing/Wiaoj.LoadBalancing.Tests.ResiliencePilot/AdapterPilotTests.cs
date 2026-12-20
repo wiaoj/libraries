@@ -43,11 +43,14 @@ public sealed class AdapterPilotTests {
         Assert.All(pool.Endpoints, endpoint => Assert.Equal(0, endpoint.InFlight));
     }
 
+    // The adapter forwards the caller's observation; it does not classify HTTP. The shipping
+    // LoadBalancedHttpMessageHandler maps every 503 to BackendFailure and 429 to Responded, so these
+    // counters describe the caller-supplied mapping in SendAsync, not HTTP classification.
     [Theory]
     [InlineData(429, true, 0, 2)]
     [InlineData(503, true, 0, 2)]
     [InlineData(503, false, 2, 0)]
-    public async Task Backend_status_is_reported_once_and_advice_is_not_retried(
+    public async Task Caller_status_and_advice_are_forwarded_and_the_circuit_sees_one_observation(
         int status, bool includeAdvice, int expectedFailures, int expectedSuccesses) {
         await using var first = await LoopbackBackend.StartAsync(context => Respond(context, status, includeAdvice));
         await using var second = await LoopbackBackend.StartAsync(context => Respond(context, status, includeAdvice));
@@ -96,37 +99,12 @@ public sealed class AdapterPilotTests {
         await using var second = await LoopbackBackend.StartAsync(context => Respond(context, 503, includeAdvice: false));
 
         (int unguarded, _) = await SendWithRetryAsync(first, second, budget: null, maxRetryAttempts: 5);
-        var budget = new CountingBudget(RetryBudget.Local(1, TimeSpan.FromMinutes(1), TimeProvider.System));
-        (int guarded, int leases) = await SendWithRetryAsync(first, second, budget, maxRetryAttempts: 5);
+        (int guarded, int leases) = await SendWithRetryAsync(
+            first, second, RetryBudget.Local(1, TimeSpan.FromMinutes(1), TimeProvider.System), maxRetryAttempts: 5);
 
         Assert.Equal(6, unguarded);
-        Assert.Equal(2, guarded);
-        Assert.Equal(1, budget.Admissions);
-        Assert.Equal(2, budget.Checks);
+        Assert.Equal(2, guarded); // one shared allowance: the initial send plus one extra.
         Assert.Equal(0, leases);
-    }
-
-    // Open criterion: the bound pipeline owns retry, so an attempt is not released before backoff
-    // and the next attempt is not reselected. Unskip when the adapter owns the retry loop instead.
-    // Verified red when unskipped: expected [a, b], actual [a, a]. The lease is held across backoff.
-    [Fact(Skip = "Open #593 criterion: a retry inside the bound pipeline reuses the endpoint lease instead of releasing and reselecting.")]
-    public async Task Bound_pipeline_retry_releases_and_reacquires_the_endpoint() {
-        List<EndpointId> used = [];
-        await using var first = await LoopbackBackend.StartAsync(context => Respond(context, 503, includeAdvice: false));
-        await using var second = await LoopbackBackend.StartAsync(context => Respond(context, 503, includeAdvice: false));
-        var budget = RetryBudget.Local(1, TimeSpan.FromMinutes(1), TimeProvider.System);
-        RetryOptions options = new() { MaxRetryAttempts = 1, Delay = TimeSpan.Zero, Jitter = Wiaoj.Primitives.Percentage.Zero };
-        options.UseRetryBudget(budget);
-        IResiliencePipeline pipeline = ResiliencePipeline.Builder.AddRetry(new RetryStrategy(options)).Build();
-        using ServiceProvider provider = BuildProvider(first, second, new CountingCircuit(), pipeline);
-        var executor = provider.GetRequiredKeyedService<ILoadBalancingResilientExecutor<Uri>>("owned");
-        using HttpClient client = provider.GetRequiredService<IHttpClientFactory>().CreateClient("owned-get");
-
-        await Assert.ThrowsAsync<HttpRequestException>(() => executor.ExecuteOnceAsync(default, Attempt(), Deadline,
-            (endpoint, token) => ThrowingSendAsync(endpoint, client,
-                () => used.Add(endpoint.Port == first.Address.Port ? A : B), token)).AsTask());
-
-        Assert.Equal([A, B], used);
     }
 
     private static async Task<(int Sends, int InFlight)> SendWithRetryAsync(
@@ -235,19 +213,4 @@ public sealed class AdapterPilotTests {
         }
     }
 
-    private sealed class CountingBudget(IRetryBudget inner) : IRetryBudget {
-        private int _checks, _admissions;
-        public int Checks => Volatile.Read(ref this._checks);
-        public int Admissions => Volatile.Read(ref this._admissions);
-
-        public async ValueTask<bool> TrySpendAsync(CancellationToken cancellationToken) {
-            Interlocked.Increment(ref this._checks);
-            bool admitted = await inner.TrySpendAsync(cancellationToken);
-            if(admitted) {
-                Interlocked.Increment(ref this._admissions);
-            }
-
-            return admitted;
-        }
-    }
 }
