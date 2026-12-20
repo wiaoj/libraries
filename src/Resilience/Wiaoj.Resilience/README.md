@@ -192,6 +192,10 @@ For a budget shared by replicas, pass your host's Redis-backed DistributedCounte
 
 The fixed window starts when the first retry is admitted. After backoff and cancellation checks, admission spends one allowance immediately before the retry strategy invokes its supplied operation. A retry cancelled during backoff consumes nothing. The `OnRetry` hook describes a scheduled candidate before the wait and may still be called for a later denial. Denial returns or rethrows the outcome that triggered the candidate. There are no refunds for races after admission or for downstream gates hidden inside the operation. Budget configuration does not make a side-effecting operation safe to retry.
 
+#### Composed retry layers
+
+A composite pipeline may contain more than one retry layer. Without a budget each layer retries the whole inner chain, so two layers with two retries each can make up to nine physical attempts. Pass one `IRetryBudget` instance to every layer protecting the same dependency: each admitted extra attempt debits the shared allowance exactly once, so physical attempts are bounded by the initial attempt plus the remaining allowance, not by the product of the layers' maxima. A denial keeps the failure that triggered the candidate and starts no extra attempt. `TryDescribeSteps` reports every configured retry layer, so a double registration is visible; the core builder does not reject it automatically. The HTTP adapter's opt-in `RequireSingleWiaojRetryOwner` validates its handler chain instead. Retry loops in the application, inside a transport or in a redirect handler run outside the pipeline and cannot be observed or bounded here; give them their own budget or remove them. When a hedge and a retry are explicitly composed, give both the same budget instance: `Hedging.Start` does not join a retry pipeline automatically.
+
 ### Opt-in hedging trial
 
 Hedging is **off by default**. `Hedging.Start` is an explicit alternative to an automatic
