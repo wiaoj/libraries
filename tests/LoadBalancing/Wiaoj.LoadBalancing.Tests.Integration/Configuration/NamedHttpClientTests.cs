@@ -141,6 +141,83 @@ public sealed class NamedHttpClientTests {
         Assert.Throws<InvalidOperationException>(() => factory.CreateClient(clientName));
     }
 
+    [Fact]
+    public async Task TwoNamedClientsWithOverlappingEndpointIdsCannotBypassMandatoryAdmissionOrBlockEachOther() {
+        const string leftKey = "left-protected";
+        const string rightKey = "right-protected";
+        var shared = EndpointId.From("shared");
+        var leftUri = new Uri("http://left.invalid/");
+        var rightUri = new Uri("http://right.invalid/");
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        var services = new ServiceCollection();
+        services.AddLoadBalancing(lb => {
+            lb.AddKeyedPool<Uri>(leftKey, pool => {
+                pool.ConfigurePool(new EndpointPoolOptions { RequireExternalCapacity = true });
+                pool.AddEndpoint(shared, leftUri);
+            });
+            lb.AddKeyedPool<Uri>(rightKey, pool => {
+                pool.ConfigurePool(new EndpointPoolOptions { RequireExternalCapacity = true });
+                pool.AddEndpoint(shared, rightUri);
+            });
+        });
+        services.AddHttpClient("left-client", client => client.BaseAddress = new Uri("http://logical.invalid/"))
+            .AddLoadBalancedHandler(leftKey);
+        services.AddHttpClient("right-client", client => client.BaseAddress = new Uri("http://logical.invalid/"))
+            .AddLoadBalancedHandler(rightKey);
+
+        using var provider = services.BuildServiceProvider();
+        var factory = provider.GetRequiredService<IHttpClientFactory>();
+        using var leftClient = factory.CreateClient("left-client");
+        using var rightClient = factory.CreateClient("right-client");
+
+        // Both the raw selector and the configured handler are refused; neither reaches the transport.
+        var leftRaw = provider.GetRequiredKeyedService<ILoadBalancerDiagnostics<Uri>>(leftKey);
+        Assert.False(leftRaw.TryAcquire(default, out _, out var refusal));
+        Assert.Equal(LoadBalancingDecisionReason.ExternalCapacityRequired, refusal.Reason);
+        await Assert.ThrowsAsync<HttpRequestException>(() => leftClient.GetAsync("items", cancellationToken));
+        await Assert.ThrowsAsync<HttpRequestException>(() => rightClient.GetAsync("items", cancellationToken));
+
+        // A refusal in one pool's authority does not consume or block the other pool's admission.
+        var leftPool = provider.GetRequiredKeyedService<EndpointPool<Uri>>(leftKey);
+        var rightPool = provider.GetRequiredKeyedService<EndpointPool<Uri>>(rightKey);
+        var leftAsync = new AsyncLoadBalancer<Uri>(leftPool, new RoundRobinPolicy<Uri>(),
+            new LoadBalancingPoolId("left"), new RefusingAuthority());
+        var rightAsync = new AsyncLoadBalancer<Uri>(rightPool, new RoundRobinPolicy<Uri>(),
+            new LoadBalancingPoolId("right"), new GrantingAuthority());
+        var leftDenied = await leftAsync.AcquireAsync(default, new("left-attempt"), cancellationToken);
+        Assert.Equal(EndpointLeaseRejectionReason.Unavailable,
+            Assert.IsType<EndpointLeaseRejected>(leftDenied.Value).Reason);
+        var rightAdmission = await rightAsync.AcquireAsync(default, new("right-attempt"), cancellationToken);
+        var rightGrant = Assert.IsType<EndpointLeaseGranted<Uri>>(rightAdmission.Value);
+        await using(rightGrant.Lease) {
+            Assert.Equal(rightUri, rightGrant.Lease.Endpoint);
+            Assert.Equal(shared, rightGrant.Lease.EndpointId);
+            Assert.Equal(1, Assert.Single(rightPool.Endpoints).InFlight);
+        }
+        Assert.Equal(0, Assert.Single(rightPool.Endpoints).InFlight);
+        Assert.Equal(0, Assert.Single(leftPool.Endpoints).InFlight);
+    }
+
+    private sealed class RefusingAuthority : ILoadBalancingCapacityProvider {
+        public ValueTask<LoadBalancingCapacityResult> ReserveAsync(LoadBalancingCapacityRequest request,
+            CancellationToken cancellationToken = default) {
+            cancellationToken.ThrowIfCancellationRequested();
+            return ValueTask.FromResult(LoadBalancingCapacityResult.Unavailable);
+        }
+    }
+
+    private sealed class GrantingAuthority : ILoadBalancingCapacityProvider {
+        public ValueTask<LoadBalancingCapacityResult> ReserveAsync(LoadBalancingCapacityRequest request,
+            CancellationToken cancellationToken = default) {
+            cancellationToken.ThrowIfCancellationRequested();
+            return ValueTask.FromResult(LoadBalancingCapacityResult.Granted(new Permit()));
+        }
+
+        private sealed class Permit : IAsyncDisposable {
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
+    }
+
     public sealed class CatalogClient(HttpClient client) : IDisposable {
         public Task<string> GetItemsAsync(CancellationToken cancellationToken) =>
             client.GetStringAsync("items", cancellationToken);
