@@ -6,7 +6,7 @@ public sealed class CircuitBreakerManualControlTests {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
-    public async Task Isolate_denies_admission_and_reset_restores_it() {
+    public async Task Isolate_denies_admission_and_resume_restores_it() {
         FakeTimeProvider clock = new();
         CircuitBreakerManualControl manualControl = new(clock);
         CountingBreaker inner = new();
@@ -38,7 +38,7 @@ public sealed class CircuitBreakerManualControlTests {
     }
 
     [Fact]
-    public async Task A_stale_callback_from_before_isolate_and_reset_cannot_change_circuit_state() {
+    public async Task A_stale_callback_from_before_isolate_and_resume_cannot_change_circuit_state() {
         FakeTimeProvider clock = new();
         CircuitBreakerManualControl manualControl = new(clock);
         CountingBreaker inner = new();
@@ -165,6 +165,22 @@ public sealed class CircuitBreakerManualControlTests {
             Interlocked.Increment(ref this._failures);
             return ValueTask.CompletedTask;
         }
+    }
+
+    [Fact]
+    public async Task TheConstructorExposesTheAdvisoryRetryAfter() {
+        FakeTimeProvider clock = new();
+        CircuitBreakerManualControl manualControl = new(clock);
+        CountingBreaker inner = new();
+        ManuallyControlledCircuitBreaker withDefault = new(inner, manualControl, "default");
+        ManuallyControlledCircuitBreaker withExplicit = new(inner, manualControl, "explicit", TimeSpan.FromSeconds(7));
+        await manualControl.IsolateAsync(new("default", 0, "isolate-default"), Ct);
+        await manualControl.IsolateAsync(new("explicit", 0, "isolate-explicit"), Ct);
+
+        Assert.Equal(TimeSpan.FromSeconds(1), (await withDefault.TryAcquireAsync("read", Ct)).RetryAfter);
+        Assert.Equal(TimeSpan.FromSeconds(7), (await withExplicit.TryAcquireAsync("read", Ct)).RetryAfter);
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new ManuallyControlledCircuitBreaker(inner, manualControl, "negative", TimeSpan.FromSeconds(-1)));
     }
 
     private sealed class UnreachableBreaker : ICircuitBreaker {

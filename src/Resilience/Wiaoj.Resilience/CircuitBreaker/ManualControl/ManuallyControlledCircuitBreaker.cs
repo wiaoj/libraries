@@ -30,7 +30,21 @@ public sealed class ManuallyControlledCircuitBreaker : ICircuitBreaker {
     private readonly string _scope;
     private readonly TimeSpan _isolationRetryAfter;
 
-    /// <summary>Initializes a hold layer over <paramref name="inner"/>.</summary>
+    private const int DefaultIsolationRetryAfterSeconds = 1;
+
+    /// <summary>Initializes a hold layer over <paramref name="inner"/> with the default advisory retry delay.</summary>
+    /// <param name="inner">The circuit breaker that makes the automatic admission decision.</param>
+    /// <param name="manualControl">The node-local hold record shared by the scopes it manages.</param>
+    /// <param name="scope">The explicit policy or target scope this instance consults.</param>
+    /// <exception cref="ArgumentNullException">Thrown when a required argument is null.</exception>
+    /// <exception cref="ArgumentException">Thrown when <paramref name="scope"/> is empty or whitespace.</exception>
+    public ManuallyControlledCircuitBreaker(
+        ICircuitBreaker inner,
+        CircuitBreakerManualControl manualControl,
+        string scope)
+        : this(inner, manualControl, scope, TimeSpan.FromSeconds(DefaultIsolationRetryAfterSeconds)) { }
+
+    /// <summary>Initializes a hold layer over <paramref name="inner"/> with an explicit advisory retry delay.</summary>
     /// <param name="inner">The circuit breaker that makes the automatic admission decision.</param>
     /// <param name="manualControl">The node-local hold record shared by the scopes it manages.</param>
     /// <param name="scope">The explicit policy or target scope this instance consults.</param>
@@ -42,19 +56,18 @@ public sealed class ManuallyControlledCircuitBreaker : ICircuitBreaker {
         ICircuitBreaker inner,
         CircuitBreakerManualControl manualControl,
         string scope,
-        TimeSpan? isolationRetryAfter = null) {
+        TimeSpan isolationRetryAfter) {
         Preca.ThrowIfNull(inner);
         Preca.ThrowIfNull(manualControl);
         Preca.ThrowIfNullOrWhiteSpace(scope);
-        TimeSpan retryAfter = isolationRetryAfter ?? TimeSpan.FromSeconds(1);
-        if(retryAfter < TimeSpan.Zero) {
+        if(isolationRetryAfter < TimeSpan.Zero) {
             throw new ArgumentOutOfRangeException(nameof(isolationRetryAfter), "The advisory retry delay must not be negative.");
         }
 
         this._inner = inner;
         this._manualControl = manualControl;
         this._scope = scope;
-        this._isolationRetryAfter = retryAfter;
+        this._isolationRetryAfter = isolationRetryAfter;
     }
 
     /// <summary>Gets the explicit scope this instance consults.</summary>
