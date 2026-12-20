@@ -189,7 +189,9 @@ handlers, retry layers hidden inside opaque wrappers, redirects or retries
 inside a primary transport, or multiple independent clients called by the
 application. It assumes the standard factory builds and owns its handler list. Pick one owner across such
 compositions yourself and share an overall deadline. This guard does not
-coordinate hedges or establish a shared cross-layer admission budget.
+coordinate hedges and does not create a shared admission budget by itself; when
+composing a hedge with HTTP retry, pass one budget instance explicitly as
+described below.
 
 ### Observe suppressed HTTP retries
 
