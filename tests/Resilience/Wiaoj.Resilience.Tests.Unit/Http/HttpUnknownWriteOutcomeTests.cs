@@ -26,12 +26,14 @@ public sealed class HttpUnknownWriteOutcomeTests {
             var responsePause = new TestPauseGate(TestWait);
             var operationFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             using var body = new TrackingHttpContent("committed"u8.ToArray());
-            int writes = 0, lookups = 0;
+            int attempts = 0, writes = 0, lookups = 0, durableEffects = 0;
             var transport = new StubHttpMessageHandler(async (request, _, _) => {
+                Interlocked.Increment(ref attempts);
                 string key = Assert.Single(request.Headers.GetValues(OperationHeader));
                 if(request.Method == HttpMethod.Post) {
                     Interlocked.Increment(ref writes);
                     Assert.True(committed.TryAdd(key, HttpStatusCode.Created), "Unexpected automatic replay of a committed write.");
+                    Interlocked.Increment(ref durableEffects);
                     // Model a server/transport still completing after caller cancellation.
                     await responsePause.PauseAsync(ct);
                     return new HttpResponseMessage(HttpStatusCode.Created) { Content = body };
@@ -75,7 +77,9 @@ public sealed class HttpUnknownWriteOutcomeTests {
                 Assert.True(producerToken.IsCancellationRequested);
                 Assert.False(operationFinished.Task.IsCompleted);
                 Assert.False(body.IsDisposed);
+                Assert.Equal(1, Volatile.Read(ref attempts));
                 Assert.Equal(1, Volatile.Read(ref writes));
+                Assert.Equal(1, Volatile.Read(ref durableEffects));
                 Assert.Single(committed);
 
                 // Reconciliation is a separate read of the same application identity.
@@ -83,8 +87,10 @@ public sealed class HttpUnknownWriteOutcomeTests {
                 lookup.Headers.Add(OperationHeader, operationId);
                 using HttpResponseMessage reconciled = await client.SendAsync(lookup, ct);
                 Assert.Equal(HttpStatusCode.Created, reconciled.StatusCode);
+                Assert.Equal(2, Volatile.Read(ref attempts));
                 Assert.Equal(1, Volatile.Read(ref lookups));
                 Assert.Equal(1, Volatile.Read(ref writes));
+                Assert.Equal(1, Volatile.Read(ref durableEffects));
             } catch(Exception error) {
                 testFailure = error;
                 throw;
@@ -93,7 +99,9 @@ public sealed class HttpUnknownWriteOutcomeTests {
             }
 
             Assert.True(body.IsDisposed);
+            Assert.Equal(2, Volatile.Read(ref attempts));
             Assert.Equal(1, Volatile.Read(ref writes));
+            Assert.Equal(1, Volatile.Read(ref durableEffects));
             Assert.Single(committed);
         }
     }
