@@ -96,6 +96,12 @@ heap remained about 262,184 bytes above baseline, including reusable dictionary
 storage. These are local smoke measurements. Heap deltas use forced collections
 and include process noise. They do not measure peak RSS or contention.
 
+A non-consuming headroom read on the local token bucket measured 70 ns/op and
+0 B/op (median of five Release processes, 20,000 warmup reads and 100,000
+measured reads). The named token bucket exposes `IRateLimitHeadroom`; the
+RateLimiting README lists which algorithms support a reading and which are
+deliberately unsupported. A reading is a snapshot and never grants admission.
+
 ## Redis tenant quota
 
 The default mode illustrates basic policies. The optional tenant quota mode is a strict composition example, not a production service. Use a disposable Redis and bind both sample processes to loopback:
