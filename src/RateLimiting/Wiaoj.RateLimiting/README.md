@@ -431,17 +431,32 @@ acquisition will succeed. Cancellation and provider read failures propagate.
 | --- | --- | --- |
 | Named local token bucket | Whole tokens available at the current monotonic time | Time to a full refill assuming no further spend; zero if full |
 | Weighted sliding window | Whole units left under the current weighted estimate | Time until the next window boundary, when the estimate is reevaluated; not necessarily full quota |
+| Exact sliding log | Limit less the cost of unexpired entries | Time until the oldest live entry stops counting; zero when no entry is live |
+| GCRA | Whole units available from the stored theoretical arrival time | Time until a full burst is available; zero when the stored time is already past |
+| Redis token bucket | Whole units from the shared fixed-point credit, read on the Redis primary clock | Time to a full refill; zero when full |
 
 The token bucket reads one in-memory key in constant time. It does not create
 unknown keys, store refill updates, extend a lifetime or emit admission metrics.
 A sliding-window snapshot reads two counters without spending; the currently
-tracked counter factory may retain handles for those reads.
+tracked counter factory may retain handles for those reads. The exact sliding
+log reads and prunes nothing, and a new key at the tracking cap reports zero
+remaining without reclaiming an entry. GCRA reads one stored value without
+writing it. The Redis token bucket uses `EVAL_RO` on the primary and does not
+create, spend or renew a key; see its package README for the required Redis
+version and permissions.
 
-Fixed window, GCRA, exact sliding log, leaky queue, composite and typed trees
-do not currently expose this capability. Fixed-window expiry is stored by the
-provider on the first confirmed charge; a useful snapshot would need its actual
-TTL and a read that does not create a counter handle. Decorators can choose
-whether to preserve the capability.
+These readings are not exposed, deliberately:
+
+| Algorithm | Why there is no reading |
+| --- | --- |
+| Fixed window | The counter contract has no non-creating TTL read, and expiry is stored by the provider on the first confirmed charge; a wall-clock remainder would be wrong. |
+| Leaky queue | Queue debt and position are read internally for decisions, but the type does not expose a headroom contract; a wait in progress is not a permit to report. |
+| Composite | There is no aggregation contract. One tier without headroom makes the result incomplete, and peeking tiers separately would not match the composite's spent-permit order. |
+| Typed policy trees | The partitioned surface exposes decisions per request, not a per-rule headroom reading; nested rules would each need their own answer. |
+
+A reading never grants admission. Decorators can choose whether to preserve the
+capability; a named policy that supports headroom only reports it when the
+resolved decorator chain forwards it.
 
 ## Included Algorithms
 
