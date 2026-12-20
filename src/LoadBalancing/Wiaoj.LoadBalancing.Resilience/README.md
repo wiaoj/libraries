@@ -59,6 +59,20 @@ pipeline that does not retry or hedge.
 - Every endpoint lease is released on completion, refusal, failure, cancellation
   and deadline expiry.
 
+## Retry ownership and amplification
+
+The adapter owns no retry loop. If the bound pipeline contains retry layers, they
+are the only source of extra sends; the adapter never adds a second one. Pass one
+`IRetryBudget` instance to every retry or hedge layer that protects the same
+dependency: the physical sends are then bounded by the initial send plus the
+remaining allowance, not by the product of each layer's maximum. The pilot measures
+six sends for five allowed retries without a budget and two sends with one shared
+allowance.
+
+Retry layers that do not share a budget still multiply, and loops in the
+application, the transport or a redirect handler run outside the bound pipeline and
+cannot be observed or bounded here. Give them their own budget or remove them.
+
 ## Known boundary
 
 The public `ICircuitBreaker` contract has no neutral probe release. A half-open
@@ -66,3 +80,9 @@ probe is claimed by `TryAcquireAsync` only when the adapter then dispatches
 work, and that work's explicit outcome resolves it. A caller that cancels after
 the probe is granted but during dispatched work leaves the probe to its
 configured lease expiry; the adapter never claims a probe it does not dispatch.
+
+A retry inside the bound pipeline also runs while the endpoint lease is still held,
+including its backoff, so it does not release the completed attempt and reselect.
+The pilot's skipped `Bound_pipeline_retry_releases_and_reacquires_the_endpoint` test
+records the observed endpoint sequence `[a, a]` where reselection would produce
+`[a, b]`. Fixing it requires the adapter, not the pipeline, to own the retry loop.
