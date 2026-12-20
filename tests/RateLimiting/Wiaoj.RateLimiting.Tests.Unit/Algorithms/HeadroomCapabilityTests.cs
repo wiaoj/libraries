@@ -43,6 +43,16 @@ public sealed class HeadroomCapabilityTests {
     }
 
     [Fact]
+    public void NegativeCacheDecorator_DoesNotClaimHeadroomItCannotServe() {
+        FakeTimeProvider clock = new();
+        TokenBucketRateLimiter inner = new(4, Window, clock);
+        NegativeCacheRateLimiter cache = new(inner, clock);
+
+        Assert.IsAssignableFrom<IRateLimitHeadroom>(inner);
+        Assert.IsNotAssignableFrom<IRateLimitHeadroom>(cache);
+    }
+
+    [Fact]
     public void TypedPolicyTrees_DoNotExposeHeadroom() {
         ServiceCollection services = new();
         services.AddSingleton<TimeProvider>(new FakeTimeProvider());
