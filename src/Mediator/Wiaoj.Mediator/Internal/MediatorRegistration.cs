@@ -1,13 +1,13 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using System.Reflection;
 using Wiaoj.Mediator.Behaviors;
 
 namespace Wiaoj.Mediator.Internal;
 
 /// <summary>
-/// Turns the current <see cref="MediatorBuilder"/> configuration into service descriptors
-/// and into the frozen handler registry. Both are derived lazily so that builder calls made
-/// after <c>AddMediator</c> returned are still observed.
+/// Turns one completed <see cref="MediatorBuilder"/> configuration into service descriptors
+/// and into the frozen handler registry.
 /// </summary>
 internal static class MediatorRegistration {
 
@@ -15,23 +15,23 @@ internal static class MediatorRegistration {
     // Service registrations
     // ─────────────────────────────────────────────────────────────────────────
 
-    public static void Apply(MediatorBuilder builder) {
+    public static void Apply(IServiceCollection services, MediatorBuilder builder) {
         List<Type> allTypes = CollectTypes(builder);
 
         foreach(ExceptionHandlerDescriptor eh in FindExceptionHandlers(allTypes))
-            builder.AddOwned(ServiceDescriptor.Scoped(eh.Interface, eh.Implementation));
+            services.TryAddScoped(eh.Interface, eh.Implementation);
 
         foreach(ProcessorDescriptor pd in FindPreProcessors(allTypes))
-            builder.AddOwned(new ServiceDescriptor(pd.Implementation, pd.Implementation, builder.DefaultLifetime));
+            services.TryAdd(new ServiceDescriptor(pd.Implementation, pd.Implementation, builder.DefaultLifetime));
 
         foreach(ProcessorDescriptor pd in FindPostProcessors(allTypes))
-            builder.AddOwned(new ServiceDescriptor(pd.Implementation, pd.Implementation, builder.DefaultLifetime));
+            services.TryAdd(new ServiceDescriptor(pd.Implementation, pd.Implementation, builder.DefaultLifetime));
 
         foreach(HandlerDescriptor h in FindHandlers(allTypes)) {
-            builder.AddOwned(new ServiceDescriptor(h.Implementation, h.Implementation, builder.DefaultLifetime));
+            services.TryAdd(new ServiceDescriptor(h.Implementation, h.Implementation, builder.DefaultLifetime));
 
             foreach(BehaviorRegistration behavior in FindBehaviors(builder, h))
-                builder.AddOwned(new ServiceDescriptor(behavior.Type, behavior.Type, behavior.Lifetime));
+                services.TryAdd(new ServiceDescriptor(behavior.Type, behavior.Type, behavior.Lifetime));
         }
     }
 

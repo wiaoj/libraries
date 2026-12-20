@@ -1,28 +1,9 @@
 using Microsoft.Extensions.DependencyInjection;
+using System.Diagnostics;
 
 namespace Wiaoj.Mediator.Tests.Unit;
 
 public sealed class MediatorRegistrationTests {
-    [Fact]
-    public void Fluent_Overload_Returns_A_Builder_Attached_To_The_Service_Collection() {
-        ServiceCollection services = new();
-
-        IMediatorBuilder builder = services.AddMediator();
-
-        Assert.Same(services, builder.Services);
-        Assert.Single(services, d => d.ServiceType == typeof(IMediatorBuilder));
-    }
-
-    [Fact]
-    public void AddMediator_Returns_The_Same_Builder_For_The_Same_Service_Collection() {
-        ServiceCollection services = new();
-
-        IMediatorBuilder first = services.AddMediator();
-        IMediatorBuilder second = services.AddMediator();
-
-        Assert.Same(first, second);
-    }
-
     [Fact]
     public void Callback_Overload_Returns_The_Service_Collection() {
         ServiceCollection services = new();
@@ -46,17 +27,32 @@ public sealed class MediatorRegistrationTests {
     }
 
     [Fact]
-    public async Task Fluent_Overload_Registers_The_Configured_Handler() {
+    public void Calling_AddMediator_Twice_Does_Not_Duplicate_Registrations() {
         ServiceCollection services = new();
 
-        services.AddMediator()
-            .RegisterHandler<PingHandler>();
+        services.AddMediator(builder => builder.RegisterHandler<PingHandler>());
+        services.AddMediator(builder => builder.RegisterHandler<PingHandler>());
 
-        using ServiceProvider provider = services.BuildServiceProvider();
-        IMediator mediator = provider.GetRequiredService<IMediator>();
+        Assert.Single(services, d => d.ServiceType == typeof(PingHandler));
+        Assert.Single(services, d => d.ServiceType == typeof(IMediator));
+    }
 
-        string response = await mediator.Send(new Ping("fluent"), TestContext.Current.CancellationToken);
+    [Fact]
+    public async Task OpenTelemetry_Enabled_In_The_Callback_Emits_An_Activity() {
+        List<string> started = [];
+        using ActivityListener listener = new() {
+            ShouldListenTo = source => source.Name == "Wiaoj.Mediator",
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+            ActivityStarted = activity => started.Add(activity.OperationName)
+        };
+        ActivitySource.AddActivityListener(listener);
 
-        Assert.Equal("Pong: fluent", response);
+        using ServiceProvider provider = new ServiceCollection()
+            .AddMediator(builder => builder.RegisterHandler<PingHandler>().WithOpenTelemetry())
+            .BuildServiceProvider();
+
+        await provider.GetRequiredService<IMediator>().Send(new Ping("traced"), TestContext.Current.CancellationToken);
+
+        Assert.Contains(started, name => name.StartsWith("Mediator Send Ping", StringComparison.Ordinal));
     }
 }
