@@ -42,7 +42,7 @@ internal sealed class CounterAutoFlushService : BackgroundService {
     /// <inheritdoc/>
     protected override async Task ExecuteAsync(CancellationToken stoppingToken) {
         if(this._options.AutoFlushInterval <= TimeSpan.Zero) {
-            this._logger.LogWarning("AutoFlushInterval is zero or negative. Background flush service is disabled.");
+            this._logger.LogAutoFlushDisabled();
             return;
         }
 
@@ -56,7 +56,7 @@ internal sealed class CounterAutoFlushService : BackgroundService {
                 } catch(OperationCanceledException ex) when(IsExpectedCancellation(ex, stoppingToken)) {
                     break;
                 } catch(Exception ex) {
-                    this._logger.LogError(ex, "Critical failure occurred during distributed counter auto-flush loop.");
+                    this._logger.LogAutoFlushLoopFailed(ex);
                 }
             }
         } catch(OperationCanceledException ex) when(IsExpectedCancellation(ex, stoppingToken)) { }
@@ -75,7 +75,7 @@ internal sealed class CounterAutoFlushService : BackgroundService {
             // BackgroundService requests cancellation even if the host's wait budget is already spent.
             await base.StopAsync(cancellationToken).ConfigureAwait(false);
             if(cancellationToken.IsCancellationRequested || this.ExecuteTask is { IsCompleted: false }) {
-                this._logger.LogDebug("Skipping final distributed counter flush because shutdown did not leave time to drain.");
+                this._logger.LogSkipFinalFlush();
                 return;
             }
 
@@ -89,7 +89,7 @@ internal sealed class CounterAutoFlushService : BackgroundService {
                 TaskScheduler.Default);
             await finalFlush.WaitAsync(cancellationToken).ConfigureAwait(false);
         } catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested) {
-            this._logger.LogDebug("Shutdown stopped waiting for the distributed counter flush.");
+            this._logger.LogShutdownWaitStopped();
         } finally {
             this._shutdownFinished.TrySetResult();
         }
@@ -98,12 +98,12 @@ internal sealed class CounterAutoFlushService : BackgroundService {
     private async Task FlushOnShutdownAsync(CancellationToken cancellationToken) {
         try {
             cancellationToken.ThrowIfCancellationRequested();
-            this._logger.LogInformation("Application is stopping. Performing final distributed counter flush...");
+            this._logger.LogFinalFlushStarting();
             await FlushAllStoragesAsync(cancellationToken).ConfigureAwait(false);
         } catch(OperationCanceledException ex) when(IsExpectedCancellation(ex, cancellationToken)) {
-            this._logger.LogDebug("The final distributed counter flush was canceled during shutdown.");
+            this._logger.LogFinalFlushCanceled();
         } catch(Exception ex) {
-            this._logger.LogError(ex, "Final batch flush failed during shutdown.");
+            this._logger.LogFinalFlushFailed(ex);
         }
     }
 
@@ -180,8 +180,7 @@ internal sealed class CounterAutoFlushService : BackgroundService {
 
             for(int i = 0; i < captured; i++) {
                 if(outcomes[i].Status is not (CounterBatchOutcomeStatus.Applied or CounterBatchOutcomeStatus.NotApplied)) {
-                    this._logger.LogWarning("Buffered counter {CounterKey} has an unknown storage outcome for delta {Delta}.",
-                        updates[i].Key.Value, updates[i].Amount);
+                    this._logger.LogUnknownBufferedOutcome(updates[i].Key.Value, updates[i].Amount);
                 }
                 if(values[i] != 0) {
                     long drift = values[i];
@@ -194,19 +193,14 @@ internal sealed class CounterAutoFlushService : BackgroundService {
             }
 
             if(unknown > 0 || rejected > 0) {
-                this._logger.LogWarning(
-                    "Distributed counter flush returned {NotApplied} unapplied updates and {Unknown} unknown outcomes. " +
-                    "Only confirmed unapplied updates are eligible for automatic retry.",
-                    rejected, unknown);
+                this._logger.LogPartialFlushOutcome(rejected, unknown);
                 if(unknown > 0) DistributedCounterMetrics.RecordUnknownFlushUpdates(unknown);
             }
 
             if(failure is not null) {
                 if(failure is not OperationCanceledException cancellation || !IsExpectedCancellation(cancellation, cancellationToken)) {
                     activity?.SetStatus(ActivityStatusCode.Error, failure.Message);
-                    this._logger.LogError(new EventId(201), failure,
-                        "Distributed counter batch flush failed. Updates acquired: {Acquired}; confirmed unapplied: {NotApplied}; unknown: {Unknown}.",
-                        captured, rejected, unknown);
+                    this._logger.LogBatchFlushFailed(failure, captured, rejected, unknown);
                 }
                 System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
             }
