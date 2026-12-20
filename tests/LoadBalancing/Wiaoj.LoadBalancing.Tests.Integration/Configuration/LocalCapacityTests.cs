@@ -146,6 +146,33 @@ public sealed class LocalCapacityTests {
     }
 
     [Fact]
+    public async Task CancelingDrainWaitKeepsTheLeaseAndDisposalReleasesBothCountsExactlyOnce() {
+        // Not a contention test: each round proves a cancelled local drain wait owns no release,
+        // while the lease disposal returns both the endpoint and the aggregate pool count once.
+        for(int round = 0; round < 50; round++) {
+            var pool = new EndpointPool<string>([new(Primary, "primary-worker"), new(Secondary, "secondary-worker")],
+                new EndpointPoolOptions { MaxInFlight = 1, DefaultEndpointMaxInFlight = 1 });
+            var selector = new LoadBalancer<string>(pool, new RoundRobinPolicy<string>());
+            var held = Acquire(selector, Target(Primary));
+            using var canceled = CancellationTokenSource.CreateLinkedTokenSource(Cancellation);
+            var wait = pool.DrainAsync(Primary, canceled.Token).AsTask();
+            Assert.False(wait.IsCompleted);
+            await canceled.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => wait);
+
+            Assert.Equal(1, Assert.Single(pool.Endpoints, endpoint => endpoint.Id == Primary).InFlight);
+            Assert.False(selector.TryAcquire(Target(Secondary), out var blocked, out var busy));
+            Assert.Null(blocked);
+            Assert.Equal(LoadBalancingDecisionReason.PoolSaturated, busy.Reason);
+
+            held.Dispose();
+            held.Dispose();
+            Assert.All(pool.Endpoints, endpoint => Assert.Equal(0, endpoint.InFlight));
+            using var afterRelease = Acquire(selector, Target(Secondary));
+        }
+    }
+
+    [Fact]
     public void ExceptionBeforeOwnershipTransferCannotLeakEitherCapacityCounter() {
         Assert.ThrowsAny<ArgumentOutOfRangeException>(() => new EndpointPoolOptions { MaxInFlight = 0 });
         Assert.ThrowsAny<ArgumentOutOfRangeException>(() => new EndpointPoolOptions { DefaultEndpointMaxInFlight = -1 });
