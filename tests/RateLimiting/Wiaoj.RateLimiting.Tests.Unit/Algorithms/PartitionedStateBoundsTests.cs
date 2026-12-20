@@ -110,6 +110,9 @@ public sealed class PartitionedStateBoundsTests(ITestOutputHelper output) {
                 }
             });
 
+            // The exact count depends on which distinct fresh user buckets the 32 parallel
+            // calls reach; at least one fresh bucket always admits, and the bound stays below
+            // the tracked-entry cap. It is a range on purpose, not a deterministic value.
             Assert.InRange(allowed, 1, 8);
             Assert.InRange(limiter.RetainedEntryCount, 0, 8);
             Assert.Equal(RateLimitRejectionReason.QuotaExceeded,

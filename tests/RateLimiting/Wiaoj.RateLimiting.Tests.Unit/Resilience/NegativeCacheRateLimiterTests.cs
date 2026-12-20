@@ -347,6 +347,31 @@ public sealed class NegativeCacheRateLimiterTests {
         }
 
         [Fact]
+        public async Task TheSweepCursorResumesPastLiveEntriesToReachExpiredOnes() {
+            const int batch = NegativeCacheRateLimiter.MaxPruneExaminations;
+            FakeTimeProvider clock = new();
+            MockRateLimitAlgorithm inner = new();
+            inner.SetOutcome(RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, TimeSpan.FromMinutes(10)));
+            NegativeCacheRateLimiter cache = new(inner, clock, NullLogger<NegativeCacheRateLimiter>.Instance,
+                (batch * 2) + 1);
+
+            for(int i = 0; i < batch; i++) {
+                await cache.TryAcquireAsync($"live-{i}", 1, Ct);
+            }
+            clock.Advance(TimeSpan.FromMinutes(9));
+            inner.SetOutcome(RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, TimeSpan.FromSeconds(1)));
+            for(int i = 0; i < batch; i++) {
+                await cache.TryAcquireAsync($"short-{i}", 1, Ct);
+            }
+            clock.Advance(TimeSpan.FromSeconds(2));
+
+            // The first pass examines only live entries; the cursor must resume at the second batch.
+            Assert.Equal(0, cache.PruneIdle());
+            Assert.Equal(batch, cache.PruneIdle());
+            Assert.Equal(batch, cache.RetainedEntryCount);
+        }
+
+        [Fact]
         public void CapacityMustBePositive() =>
             Assert.Throws<ArgumentOutOfRangeException>(() => new NegativeCacheRateLimiter(new MockRateLimitAlgorithm(),
                 TimeProvider.System, NullLogger<NegativeCacheRateLimiter>.Instance, 0));
