@@ -1,6 +1,8 @@
 param(
     [Parameter(Mandatory = $true)]
-    [string] $ScratchDirectory
+    [string] $ScratchDirectory,
+    [ValidateSet('core', 'healthchecks', 'http', 'ratelimiting', 'all')]
+    [string[]] $Profiles = @('all')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -8,7 +10,6 @@ $PSNativeCommandUseErrorActionPreference = $true
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
 $work = Join-Path ([IO.Path]::GetFullPath($ScratchDirectory)) ("load-balancing-smoke-" + [Guid]::NewGuid().ToString("N"))
 $feed = Join-Path $work "feed"
-$consumer = Join-Path $work "consumer"
 $packageCache = Join-Path $work "nuget-cache"
 $version = '0.0.0-lb423'
 # Keep the first-party graph on the same candidate version; no published Wiaoj artifact
@@ -31,10 +32,9 @@ $projects = @(
 )
 $packageIds = $projects | ForEach-Object { Split-Path $_ -Leaf }
 $previousCache = $env:NUGET_PACKAGES
-$insideConsumer = $false
 
 try {
-    New-Item -ItemType Directory -Path $feed, $consumer | Out-Null
+    New-Item -ItemType Directory -Path $feed | Out-Null
     Push-Location $repo
     try {
         $candidateSdk = (dotnet --version).Trim()
@@ -76,18 +76,92 @@ try {
         Pop-Location
     }
 
-    Copy-Item (Join-Path $PSScriptRoot 'Consumer.csproj.in') (Join-Path $consumer 'Consumer.csproj')
-    Copy-Item (Join-Path $PSScriptRoot 'Program.cs.in') (Join-Path $consumer 'Program.cs')
-    Copy-Item (Join-Path $repo 'global.json') (Join-Path $consumer 'global.json')
     $env:NUGET_PACKAGES = $packageCache
-    Push-Location $consumer
-    $insideConsumer = $true
-    $consumerSdk = (dotnet --version).Trim()
-    if ($consumerSdk -ne $candidateSdk) { throw "Consumer SDK $consumerSdk differs from candidate SDK $candidateSdk." }
-    Write-Host "External consumer SDK: $consumerSdk"
-    # Pin every first-party candidate to this feed. Third-party dependencies may use NuGet.org.
     $feedXml = [System.Security.SecurityElement]::Escape($feed)
-    @"
+    foreach ($profile in $Profiles) {
+        $consumer = Join-Path $work "consumer-$profile"
+        New-Item -ItemType Directory -Path $consumer | Out-Null
+        $packages = switch ($profile) {
+            'core' { @('Wiaoj.LoadBalancing') }
+            'healthchecks' { @('Wiaoj.LoadBalancing', 'Wiaoj.LoadBalancing.HealthChecks') }
+            'http' { @('Wiaoj.LoadBalancing', 'Wiaoj.LoadBalancing.Http') }
+            'ratelimiting' { @('Wiaoj.LoadBalancing', 'Wiaoj.LoadBalancing.RateLimiting') }
+            'all' {
+                @('Wiaoj.LoadBalancing', 'Wiaoj.LoadBalancing.HealthChecks',
+                    'Wiaoj.LoadBalancing.Http', 'Wiaoj.LoadBalancing.RateLimiting')
+            }
+        }
+        $references = ($packages | ForEach-Object {
+            "    <PackageReference Include=`"$_`" Version=`"[`$(SmokeVersion)]`" />"
+        }) -join "`n"
+        @"
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+$references
+  </ItemGroup>
+</Project>
+"@ | Set-Content (Join-Path $consumer 'Consumer.csproj') -Encoding utf8
+
+        $program = switch ($profile) {
+            'core' {
+                @'
+using Wiaoj.LoadBalancing;
+using Wiaoj.LoadBalancing.Policies;
+
+EndpointPool<string> pool = new([new(EndpointId.From("core"), "worker")]);
+ILoadBalancer<string> selector = new LoadBalancer<string>(pool, new RoundRobinPolicy<string>());
+if(!selector.TryAcquire(default, out var lease))
+    throw new InvalidOperationException("Core-only consumption failed to acquire.");
+using(lease) {
+    if(lease.Endpoint != "worker")
+        throw new InvalidOperationException("Core-only consumption selected the wrong endpoint.");
+}
+Console.WriteLine("core-only consumption");
+'@
+            }
+            'healthchecks' {
+                @'
+using Wiaoj.LoadBalancing.HealthChecks;
+
+using var probe = new HttpEndpointReadinessProbe("/ready");
+if(probe is null)
+    throw new InvalidOperationException("HealthChecks-only consumption failed.");
+Console.WriteLine("healthchecks-alone consumption");
+'@
+            }
+            'http' {
+                @'
+using Wiaoj.LoadBalancing.Http;
+
+_ = typeof(LoadBalancedHttpMessageHandler);
+Console.WriteLine("http-alone consumption");
+'@
+            }
+            'ratelimiting' {
+                @'
+using Wiaoj.LoadBalancing.RateLimiting;
+
+_ = typeof(IEndpointRateLimitedLoadBalancer<>);
+Console.WriteLine("ratelimiting-alone consumption");
+'@
+            }
+            'all' { Get-Content (Join-Path $PSScriptRoot 'Program.cs.in') -Raw }
+        }
+        $program | Set-Content (Join-Path $consumer 'Program.cs') -Encoding utf8
+        Copy-Item (Join-Path $repo 'global.json') (Join-Path $consumer 'global.json')
+        Push-Location $consumer
+        try {
+            $consumerSdk = (dotnet --version).Trim()
+            if ($consumerSdk -ne $candidateSdk) { throw "Consumer SDK $consumerSdk differs from candidate SDK $candidateSdk." }
+            Write-Host "External consumer SDK for ${profile}: $consumerSdk"
+            # Pin every first-party candidate to this feed. Third-party dependencies may use NuGet.org.
+            @"
 <configuration>
   <packageSources>
     <clear/><add key="candidate" value="$feedXml"/><add key="nuget.org" value="https://api.nuget.org/v3/index.json"/>
@@ -98,10 +172,13 @@ try {
   </packageSourceMapping>
 </configuration>
 "@ | Set-Content NuGet.Config -Encoding utf8
-    dotnet restore Consumer.csproj --configfile NuGet.Config "-p:SmokeVersion=$version"
-    dotnet run --project Consumer.csproj -c Release --no-restore "-p:SmokeVersion=$version"
+            dotnet restore Consumer.csproj --configfile NuGet.Config "-p:SmokeVersion=$version"
+            dotnet run --project Consumer.csproj -c Release --no-restore "-p:SmokeVersion=$version"
+        } finally {
+            Pop-Location
+        }
+    }
 } finally {
-    if ($insideConsumer) { Pop-Location }
     $env:NUGET_PACKAGES = $previousCache
     if (Test-Path $work) { Remove-Item -LiteralPath $work -Recurse -Force }
 }

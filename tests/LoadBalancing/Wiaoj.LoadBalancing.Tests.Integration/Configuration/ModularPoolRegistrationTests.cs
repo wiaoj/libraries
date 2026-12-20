@@ -167,6 +167,23 @@ public sealed class ModularPoolRegistrationTests {
     }
 
     [Fact]
+    public void ConflictingPolicyReferencesUseTheLastConfiguredSlot() {
+        var services = new ServiceCollection();
+        services.AddSingleton<LeastInFlightPolicy<string>>();
+        services.AddKeyedSingleton<ILoadBalancingPolicy<string>>("first", (_, _) => new RoundRobinPolicy<string>());
+        services.AddKeyedSingleton<ILoadBalancingPolicy<string>>("second", (_, _) => new PowerOfTwoChoicesPolicy<string>());
+        services.AddLoadBalancing(lb => lb.AddPool<string>(pool => {
+            pool.AddEndpoint("primary", "worker");
+            pool.UsePolicy("first");
+            pool.UsePolicy<string, LeastInFlightPolicy<string>>();
+            pool.UsePolicy("second");
+        }));
+
+        using var provider = services.BuildServiceProvider();
+        Assert.Equal("PowerOfTwoChoices", provider.GetRequiredService<ILoadBalancer<string>>().PolicyName);
+    }
+
+    [Fact]
     public void MissingNamedPolicyFailsWhenTheSelectorActivates() {
         var services = new ServiceCollection();
         services.AddLoadBalancing(lb => lb.AddPool<string>(pool => {
