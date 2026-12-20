@@ -62,6 +62,25 @@ public static partial class LoadBalancingBuilderExtensions {
         return pool.UsePolicy(static _ => new RoundRobinPolicy<TEndpoint>());
     }
 
+    /// <summary>Selects the policy registered as a keyed service under <paramref name="policyKey"/>.</summary>
+    /// <remarks>The key is resolved from the provider when the selector activates, not during registration.</remarks>
+    public static ILoadBalancingPoolBuilder<TEndpoint> UsePolicy<TEndpoint>(
+        this ILoadBalancingPoolBuilder<TEndpoint> pool, object policyKey) {
+        Preca.ThrowIfNull(pool);
+        Preca.ThrowIfNull(policyKey);
+        return pool.UsePolicy(provider =>
+            provider.GetRequiredKeyedService<ILoadBalancingPolicy<TEndpoint>>(policyKey));
+    }
+
+    /// <summary>Selects the policy registered by its concrete service type.</summary>
+    /// <remarks>The type is resolved from the provider when the selector activates, not during registration.</remarks>
+    public static ILoadBalancingPoolBuilder<TEndpoint> UsePolicy<TEndpoint, TPolicy>(
+        this ILoadBalancingPoolBuilder<TEndpoint> pool)
+        where TPolicy : class, ILoadBalancingPolicy<TEndpoint> {
+        Preca.ThrowIfNull(pool);
+        return pool.UsePolicy(static provider => provider.GetRequiredService<TPolicy>());
+    }
+
     private static ILoadBalancingBuilder RegisterModularPool<TEndpoint>(
         ILoadBalancingBuilder builder, object? serviceKey, Action<ILoadBalancingPoolBuilder<TEndpoint>> configure) {
         Preca.ThrowIfNull(builder);

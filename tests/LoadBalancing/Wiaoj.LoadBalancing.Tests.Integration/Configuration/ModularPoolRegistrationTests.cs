@@ -124,6 +124,61 @@ public sealed class ModularPoolRegistrationTests {
     }
 
     [Fact]
+    public void EndpointMaxInFlightOverridesThePoolDefault() {
+        var services = new ServiceCollection();
+        services.AddLoadBalancing(lb => lb.AddPool<string>(pool => {
+            pool.ConfigurePool(new EndpointPoolOptions { DefaultEndpointMaxInFlight = 5 });
+            pool.AddEndpoint("primary", "worker", endpoint => endpoint.WithMaxInFlight(2));
+        }));
+        using var provider = services.BuildServiceProvider();
+        var selector = provider.GetRequiredService<ILoadBalancerDiagnostics<string>>();
+        var endpoints = provider.GetRequiredService<IEndpointPool<string>>();
+        using var first = Acquire(selector);
+        using var second = Acquire(selector);
+        Assert.False(selector.TryAcquire(default, out _, out var saturated));
+        Assert.Equal(LoadBalancingDecisionReason.NoEligibleBackends, saturated.Reason);
+        Assert.Equal(1, saturated.Saturated);
+        Assert.Equal(2, Assert.Single(endpoints.Endpoints).InFlight);
+        var invalid = new ServiceCollection().AddLoadBalancing();
+        Assert.Equal("maxInFlight", Assert.ThrowsAny<ArgumentOutOfRangeException>(() =>
+            invalid.AddPool<int>(pool =>
+                pool.AddEndpoint("invalid", 1, endpoint => endpoint.WithMaxInFlight(0)))).ParamName);
+    }
+
+    [Fact]
+    public void NamedAndTypedPolicyReferencesResolveFromTheProvider() {
+        var services = new ServiceCollection();
+        services.AddSingleton<LeastInFlightPolicy<string>>();
+        services.AddKeyedSingleton<ILoadBalancingPolicy<string>>("named", (_, _) => new RoundRobinPolicy<string>());
+        services.AddLoadBalancing(lb => {
+            lb.AddPool<string>(pool => {
+                pool.AddEndpoint("typed", "typed");
+                pool.UsePolicy<string, LeastInFlightPolicy<string>>();
+            });
+            lb.AddKeyedPool<string>("keyed", pool => {
+                pool.AddEndpoint("named", "named");
+                pool.UsePolicy("named");
+            });
+        });
+
+        using var provider = services.BuildServiceProvider();
+        Assert.Equal("LeastInFlight", provider.GetRequiredService<ILoadBalancer<string>>().PolicyName);
+        Assert.Equal("RoundRobin", provider.GetRequiredKeyedService<ILoadBalancer<string>>("keyed").PolicyName);
+    }
+
+    [Fact]
+    public void MissingNamedPolicyFailsWhenTheSelectorActivates() {
+        var services = new ServiceCollection();
+        services.AddLoadBalancing(lb => lb.AddPool<string>(pool => {
+            pool.AddEndpoint("primary", "worker");
+            pool.UsePolicy("missing");
+        }));
+
+        using var provider = services.BuildServiceProvider();
+        Assert.ThrowsAny<InvalidOperationException>(() => provider.GetRequiredService<ILoadBalancer<string>>());
+    }
+
+    [Fact]
     public void FirstCompleteRegistrationWinsAcrossLegacyAndModularOverloads() {
         var services = new ServiceCollection();
         var builder = DependencyInjectionTests.CaptureBuilder(services);

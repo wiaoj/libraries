@@ -19,6 +19,29 @@ would not imply lock-free selection or measure how many locks were acquired.
 The runtime integration test separately checks that a synchronous lease for
 an ordinary key does not call a provider exercised by the protected key.
 
+## Recorded short-run measurement
+
+Environment: Windows 11, AMD Ryzen 5 7500F 3.70 GHz, .NET SDK 11.0.100 with host
+.NET 11.0.0, Release, BenchmarkDotNet 0.15.8, `--job Short` (3 warmup and 3
+measurement iterations, in-process toolchain), recorded 2026-12-21.
+
+| Method | Mean | Ratio | Allocated | Alloc Ratio |
+| --- | ---: | ---: | ---: | ---: |
+| Unconfigured | 160.1 ns | 1.00 | 112 B | 1.00 |
+| EndpointOnly | 159.5 ns | 1.00 | 112 B | 1.00 |
+| EndpointAndPool | 162.6 ns | 1.02 | 112 B | 1.00 |
+
+The unconfigured and capacity-configured paths allocate the same 112 B per
+operation in this short run, and neither mode performs a network call because no
+HTTP client or capacity provider participates. These are indicative short-run
+numbers, not a CI threshold.
+
+`[ThreadingDiagnoser]` is declared on the class, but BenchmarkDotNet 0.15.8
+rejects it on .NET 11 under the in-process toolchain (`ThreadingDiagnoser
+supports only .NET Core 3.0+`). This run therefore records allocations only; no
+lock-contention measurement is available until the diagnoser supports the host
+runtime. The attribute stays in place for runs that can collect it.
+
 For a historical comparison, also run the pre-existing
 `SingleWorkerLeaseBenchmarks` at the revision before #666 and at the
 candidate revision, using the same SDK, CPU, configuration and parameters.
