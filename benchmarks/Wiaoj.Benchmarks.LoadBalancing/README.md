@@ -48,3 +48,27 @@ candidate revision, using the same SDK, CPU, configuration and parameters.
 This check compares the original unconfigured scenario across revisions;
 `SynchronousCapacityPathBenchmarks` compares modes on one revision.
 Do not turn elapsed time into a CI threshold.
+
+## Instrumentation overhead (#611)
+
+`InstrumentationOverheadBenchmarks` compares an unsubscribed meter with a
+`MeterListener` enabled for `Wiaoj.LoadBalancing`. The listener drains the
+existing counters; it does not add a new instrument or an identifier tag.
+
+```sh
+dotnet run --project benchmarks/Wiaoj.Benchmarks.LoadBalancing -c Release -p:GeneratePackageOnBuild=false -- --filter '*InstrumentationOverheadBenchmarks*' --job Short
+```
+
+Recorded 2026-12-21 on the same machine and SDK as the capacity run
+(`--job Short`, 3 warmup and 3 measurement iterations, in-process toolchain):
+
+| Listen | Mean | Allocated |
+| --- | ---: | ---: |
+| False (instrumentation disabled) | 164.6 ns | 112 B |
+| True (listener enabled) | 217.3 ns | 136 B |
+
+With no listener, the meter path stays at the unconfigured baseline. Enabling
+a listener added about 53 ns and 24 B per acquire/dispose operation in this
+short run. These are indicative numbers, not a CI threshold; the allocation
+column includes the workload's own 112 B.
+

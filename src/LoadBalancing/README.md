@@ -503,7 +503,25 @@ Unit tests cover selection, ownership, and configuration. Integration tests cove
 | Readiness timing | [Serial readiness experiment](../../benchmarks/Wiaoj.Benchmarks.LoadBalancing.Readiness/README.md): synthetic probes, virtual and wall-clock observations, no CI performance threshold. |
 | Performance | Standalone synthetic BDN workloads above; not functional test thresholds or an end-to-end latency/load certification. |
 
-The [Ubuntu](https://github.com/wiaoj/libraries/actions/runs/47431282809/job/145384923930) and [Windows](https://github.com/wiaoj/libraries/actions/runs/47431282809/job/145384924270) standalone jobs at commit `2a16cb28a0583a0f986f46f64bc84ed2e3eadbf5` each passed **177 tests, zero failures or skips**, and packed and consumed five local candidates with SDK 11.0.100 in the former incubation layout, outside the repo with a fresh NuGet cache. This evidence belongs to Load Balancing, not the broader repository regression or unrelated package tests. To reproduce packaging after the Release build, run the [package smoke script](../../.github/package-smoke/load-balancing/Test-Packages.ps1) with an explicitly chosen scratch directory outside the repository. The script packs the five Load Balancing candidates and their complete first-party source package graph at one scratch version. It validates their package identities, dependency versions and the Load Balancing READMEs/binaries before restoring and running a consumer outside the repository. A published Wiaoj package cannot replace a local candidate. It does not publish anything. Dedicated CI compiles the sample and benchmark projects, but does not run throughput benchmarks.
+The [Ubuntu](https://github.com/wiaoj/libraries/actions/runs/47431282809/job/145384923930) and [Windows](https://github.com/wiaoj/libraries/actions/runs/47431282809/job/145384924270) standalone jobs at commit `2a16cb28a0583a0f986f46f64bc84ed2e3eadbf5` each passed **177 tests, zero failures or skips**, and packed and consumed five local candidates with SDK 11.0.100 in the former incubation layout, outside the repo with a fresh NuGet cache. This evidence belongs to Load Balancing, not the broader repository regression or unrelated package tests. To reproduce packaging after the Release build, run the [package smoke script](../../.github/package-smoke/load-balancing/Test-Packages.ps1) with an explicitly chosen scratch directory outside the repository. The script packs the Load Balancing candidates and their complete first-party source package graph at one scratch version. It validates their package identities, dependency versions and the Load Balancing READMEs/binaries before restoring and running consumers outside the repository. A published Wiaoj package cannot replace a local candidate. It does not publish anything. Dedicated CI compiles the sample and benchmark projects, but does not run throughput benchmarks.
+
+The script also runs the adapter-isolation consumption matrix. `-Profiles` accepts `core`, each adapter alone, or `all`:
+
+| Profile | Direct package references | Result (2026-12-21, SDK 11.0.100) |
+| --- | --- | --- |
+| `core` | `Wiaoj.LoadBalancing` | Pass |
+| `healthchecks` | core + `Wiaoj.LoadBalancing.HealthChecks` | Pass |
+| `http` | core + `Wiaoj.LoadBalancing.Http` | Pass |
+| `ratelimiting` | core + `Wiaoj.LoadBalancing.RateLimiting` | Pass |
+| `all` | core + all three adapters | Pass |
+
+Prerequisites: a Release pack of the candidate graph, the pinned SDK, network access for third-party NuGet packages, and a scratch directory outside the repository. The matrix proves that each package restores and runs without the other adapters; it does not publish the packages or change release eligibility.
+
+```powershell
+./.github/package-smoke/load-balancing/Test-Packages.ps1 -ScratchDirectory $env:TEMP `
+    -Profiles core,healthchecks,http,ratelimiting,all
+```
+
 
 The three regular suites (unit, integration, fixture unit) are in both the [main test filter](../../.github/test-filters/all-tests.slnf) and the [focused filter](../../.github/test-filters/load-balancing.slnf). Use the focused filter for this family without running unrelated suites.
 
