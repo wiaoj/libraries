@@ -127,6 +127,12 @@ The logical debit remains spent if endpoint capacity or quota later refuses.
 Logical cost is explicit; endpoint cost stays one unit. No retry, reselect,
 workload permit, circuit or HTTP transport is enabled by this call.
 
+The retry overload of `ExecuteWithLogicalQuotaAsync` takes a
+`LoadBalancingRetryPolicy`. The logical policy is still evaluated once for the
+whole operation, while each replay-safe physical attempt acquires and releases
+its own lease and charges its own endpoint bucket. The retry delay holds no
+endpoint or pool capacity, and confirmed debits remain non-refundable.
+
 ## Bind policies to pool and endpoint builders
 
 `UseRateLimiting` on a modular pool or endpoint builder binds an existing

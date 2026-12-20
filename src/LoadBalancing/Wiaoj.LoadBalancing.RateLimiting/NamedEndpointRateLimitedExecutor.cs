@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Globalization;
 using Wiaoj.LoadBalancing.Internal;
 using Wiaoj.Preconditions;
@@ -22,6 +23,7 @@ public sealed class NamedEndpointRateLimitedExecutor<TEndpoint> {
     private readonly IRateLimiter _limiter;
     private readonly string _policyName;
     private readonly string _poolKeyPrefix;
+    private readonly TimeProvider _clock;
 
     /// <summary>Binds a selector and a policy dedicated to endpoint quota; the selector owns its persistent pool ID.</summary>
     public NamedEndpointRateLimitedExecutor(AsyncLoadBalancer<TEndpoint> selector, IRateLimiter limiter,
@@ -30,6 +32,7 @@ public sealed class NamedEndpointRateLimitedExecutor<TEndpoint> {
         Preca.ThrowIfNull(limiter);
         ArgumentException.ThrowIfNullOrWhiteSpace(policyName);
         _executor = new(selector, timeProvider);
+        _clock = timeProvider ?? TimeProvider.System;
         _limiter = limiter;
         _policyName = policyName;
         string pool = selector.PoolId.Value;
@@ -69,14 +72,88 @@ public sealed class NamedEndpointRateLimitedExecutor<TEndpoint> {
         return _executor.ExecuteOnceWithEndpointCheckAsync<TResult, RateLimitRejection, NamedQuotaExecutionResult<TResult>>(
             context, attemptId, timeout, CheckAsync, operation, static result => result,
             static (endpoint, rejection) => new EndpointRateLimitRejected(endpoint, rejection), cancellationToken,
-            new(CheckLogicalAsync, static rejection => new LogicalAdmissionRejected<RateLimitRejection>(rejection)));
+            new(token => CheckLogicalAsync(logicalPolicyName, logicalKey, logicalCost, token),
+                static rejection => new LogicalAdmissionRejected<RateLimitRejection>(rejection)));
+    }
 
-        async ValueTask<LogicalAdmissionDecision<RateLimitRejection>> CheckLogicalAsync(CancellationToken token) {
-            var result = await _limiter.TryAcquireAsync(logicalPolicyName, logicalKey, logicalCost, token).ConfigureAwait(false);
-            if(result.TryGetValue(out RateLimitRejection rejection))
-                return new LogicalAdmissionRejected<RateLimitRejection>(rejection);
-            return new LogicalAdmissionAllowed();
+    /// <summary>Charges one logical quota, then runs retry-safe physical attempts with a dedicated endpoint quota.</summary>
+    /// <remarks>
+    /// The logical policy is evaluated once for the whole operation, even when the retry policy dispatches more than
+    /// one attempt. Every attempt acquires and releases its own authoritative lease and charges its own endpoint
+    /// bucket. The endpoint policy must be dedicated and distinct from the logical policy. Confirmed debits are not
+    /// refunded. Only non-owning result values are used, and provider resources must stay alive until work settles.
+    /// </remarks>
+    public async ValueTask<NamedQuotaExecutionResult<TResult>> ExecuteWithLogicalQuotaAsync<TResult>(
+        string logicalPolicyName, string logicalKey, int logicalCost,
+        LoadBalancingContext context, LoadBalancingAttemptId attemptId, TimeSpan timeout,
+        Func<TEndpoint, CancellationToken, ValueTask<LoadBalancingWorkResult<TResult>>> operation,
+        LoadBalancingRetryPolicy<TResult> retryPolicy,
+        CancellationToken cancellationToken = default) {
+        ArgumentException.ThrowIfNullOrWhiteSpace(logicalPolicyName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(logicalKey);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(logicalCost);
+        Preca.ThrowIfNull(retryPolicy);
+        ArgumentOutOfRangeException.ThrowIfLessThan(timeout, TimeSpan.FromMilliseconds(1));
+        if(StringComparer.Ordinal.Equals(logicalPolicyName, _policyName))
+            throw new ArgumentException("Logical and endpoint quota must use distinct named policies.", nameof(logicalPolicyName));
+
+        long started = _clock.GetTimestamp();
+        ImmutableHashSet<EndpointId>? excluded = context.Excluded;
+        EndpointId lastEndpoint = default;
+        LoadBalancingWorkResult<TResult>? lastWork = null;
+
+        async ValueTask<EndpointCheckDecision<RateLimitRejection>> CaptureCheckAsync(EndpointId id, CancellationToken token) {
+            lastEndpoint = id;
+            return await CheckAsync(id, token).ConfigureAwait(false);
         }
+
+        async ValueTask<LoadBalancingWorkResult<TResult>> CaptureWorkAsync(TEndpoint endpoint, CancellationToken token) {
+            LoadBalancingWorkResult<TResult> work = await operation(endpoint, token).ConfigureAwait(false);
+            lastWork = work;
+            return work;
+        }
+
+        for(int attempt = 1; ; attempt++) {
+            TimeSpan remaining = timeout - _clock.GetElapsedTime(started);
+            if(remaining <= TimeSpan.Zero)
+                return LoadBalancingExecutionResult<TResult>.DeadlineExceeded;
+
+            LoadBalancingContext attemptContext = attempt == 1 ? context : context with { Excluded = excluded };
+            LoadBalancingAttemptId currentAttempt = attempt == 1 ? attemptId : new($"{attemptId.Value}#{attempt}");
+            lastEndpoint = default;
+            lastWork = null;
+            LogicalExecutionCheck<RateLimitRejection, NamedQuotaExecutionResult<TResult>>? logical = attempt == 1
+                ? new(token => CheckLogicalAsync(logicalPolicyName, logicalKey, logicalCost, token),
+                    static rejection => new LogicalAdmissionRejected<RateLimitRejection>(rejection))
+                : null;
+
+            NamedQuotaExecutionResult<TResult> result =
+                await _executor.ExecuteOnceWithEndpointCheckAsync<TResult, RateLimitRejection, NamedQuotaExecutionResult<TResult>>(
+                    attemptContext, currentAttempt, remaining, CaptureCheckAsync, CaptureWorkAsync, static result => result,
+                    static (endpoint, rejection) => new EndpointRateLimitRejected(endpoint, rejection), cancellationToken,
+                    logical).ConfigureAwait(false);
+
+            if(result is EndpointRateLimitRejected or LogicalAdmissionRejected<RateLimitRejection>)
+                return result;
+            if(result is not LoadBalancingExecutionResult<TResult> execution)
+                throw new InvalidOperationException("The endpoint check returned an unexpected outcome.");
+            if(execution.Status is not LoadBalancingExecutionStatus.Completed)
+                return execution;
+            if(lastWork is not { } work || !retryPolicy.ShouldRetry(work, attempt))
+                return execution;
+
+            excluded = (excluded ?? ImmutableHashSet<EndpointId>.Empty).Add(lastEndpoint);
+            if(retryPolicy.Delay > TimeSpan.Zero)
+                await Task.Delay(retryPolicy.Delay, _clock, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private async ValueTask<LogicalAdmissionDecision<RateLimitRejection>> CheckLogicalAsync(
+        string policyName, string key, int cost, CancellationToken token) {
+        var result = await _limiter.TryAcquireAsync(policyName, key, cost, token).ConfigureAwait(false);
+        if(result.TryGetValue(out RateLimitRejection rejection))
+            return new LogicalAdmissionRejected<RateLimitRejection>(rejection);
+        return new LogicalAdmissionAllowed();
     }
 
     private async ValueTask<EndpointCheckDecision<RateLimitRejection>> CheckAsync(EndpointId id, CancellationToken token) {
