@@ -98,6 +98,31 @@ public sealed class ResilienceCompositionTests {
     }
 
     [Fact]
+    public async Task Passive_cooldown_excludes_the_endpoint_until_its_window_elapses() {
+        var clock = new ManualClock();
+        var pool = new EndpointPool<string>([new(A, "a") { MaxInFlight = 1 }], new EndpointPoolOptions {
+            PassiveHealth = new PassiveHealthOptions {
+                FailureThreshold = 1,
+                FailureWindow = TimeSpan.FromMinutes(1),
+                Cooldown = TimeSpan.FromMinutes(1)
+            },
+            TimeProvider = clock
+        });
+        var selector = new LoadBalancer<string>(pool, new RoundRobinPolicy<string>());
+        var executor = new LoadBalancingResilienceExecutor<string>(
+            selector, new LoadBalancingPoolId("pool"), new ScriptedCircuitBreaker { FailureThreshold = 10 });
+
+        await executor.ExecuteOnceAsync(default, Attempt(), Timeout, Failure);
+        var cooled = await executor.ExecuteOnceAsync(default, Attempt(), Timeout, Success);
+        Assert.Equal(LoadBalancingExecutionStatus.AdmissionDenied, cooled.Execution.Status);
+
+        clock.Advance(TimeSpan.FromMinutes(1));
+        var recovered = await executor.ExecuteOnceAsync(default, Attempt(), Timeout, Success);
+        Assert.Equal(LoadBalancingExecutionStatus.Completed, recovered.Execution.Status);
+        Assert.Equal(0, pool.Endpoints[0].InFlight);
+    }
+
+    [Fact]
     public async Task One_shared_budget_bounds_pipeline_retries_inside_the_adapter() {
         (int unguardedSends, _) = await RunRetryAsync(budget: null, maxRetryAttempts: 5);
         CountingBudget budget = new(RetryBudget.Local(2, TimeSpan.FromMinutes(1), TimeProvider.System));
