@@ -744,16 +744,22 @@ RateLimitTierDecision decision = await limiter.TryAcquireAtomicFixedWindowTiersA
 All legs must resolve to distinct physical keys on one immediate counter
 storage instance implementing `IAtomicCounterGroupLimitStorage`. The shipped
 InMemory provider supports this within one process. The shipped Redis string
-provider does not support it, including same-slot requests. Mixed routes,
-buffered counters, decorators, concurrency permits and other algorithms
-are not eligible. Invalid input or unsupported configuration throws
-before charging; no sequential fallback is attempted.
+provider does not support it: same-slot and cross-slot requests are both
+rejected before routing or mutation, never split into per-key calls. Mixed
+routes and stores, buffered counters, decorators, composite or other
+wrapped/mixed policies, concurrency permits and other algorithms are not
+eligible. Local concurrency permits (#617) and mixed typed policies (#619)
+are separate state owners and are never part of this counter transaction.
+Policies, keys, cost, expiry, duplicate resolved keys and routing are
+validated before any counter is changed. Invalid input or unsupported
+configuration throws before charging; no sequential fallback is attempted.
 
 The first oversized tier is returned after route validation. Otherwise a
 known quota denial identifies the first rejecting tier without a retry
 estimate, and an admission reports the last tier's remaining budget.
-A provider failure or uncertain acknowledgment throws and must not be
-retried automatically. The atomic path does not emit scalar per-tier
-acquire diagnostics. Ordinary single-policy and `TryAcquireTiersAsync`
-calls keep their existing semantics, including earlier debits if a
-later sequential tier is rejected.
+A known denial is a returned decision. A provider failure or uncertain
+acknowledgment is indeterminate: it throws, may follow a committed write,
+and must not be treated as a no-write denial or retried automatically.
+The atomic path does not emit scalar per-tier acquire diagnostics. Ordinary
+single-policy and `TryAcquireTiersAsync` calls keep their existing semantics,
+including earlier debits if a later sequential tier is rejected.

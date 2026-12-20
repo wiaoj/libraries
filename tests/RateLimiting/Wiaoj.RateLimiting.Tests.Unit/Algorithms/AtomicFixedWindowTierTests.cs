@@ -11,6 +11,10 @@ public sealed class AtomicFixedWindowTierTests {
     private const string Identity = "account";
     private const string Bucket = "bucket";
     private const string Decorated = "decorated";
+    private const string CompositeMixed = "composite-mixed";
+    private const string CompositeFixed = "composite-fixed";
+    private const string FailOpen = "fail-open";
+    private const string Huge = "huge";
     private static readonly TimeSpan Window = TimeSpan.FromMinutes(1);
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
     private static readonly RateLimitTier[] Tiers = [new(Root, Identity), new(Tenant, Identity), new(User, Identity)];
@@ -91,6 +95,9 @@ public sealed class AtomicFixedWindowTierTests {
         var rejected = await limiter.TryAcquireAtomicFixedWindowTiersAsync(Tiers, cost: 4, Ct);
         Assert.Equal(User, rejected.RejectedPolicyName);
         Assert.Equal(RateLimitRejectionReason.CostExceedsCapacity, rejected.Decision.RejectionReason);
+        var firstOversized = await limiter.TryAcquireAtomicFixedWindowTiersAsync(Tiers, cost: 10, Ct);
+        Assert.Equal(Root, firstOversized.RejectedPolicyName);
+        Assert.Equal(RateLimitRejectionReason.CostExceedsCapacity, firstOversized.Decision.RejectionReason);
         foreach(var item in await Read(store, keys)) Assert.Equal((0L, (TimeSpan?)null), item);
     }
 
@@ -222,6 +229,148 @@ public sealed class AtomicFixedWindowTierTests {
         }
     }
 
+    [Fact]
+    public async Task InvalidShapeIsRejectedBeforeAnyTierIsCharged() {
+        using var provider = Provider(new FakeTimeProvider());
+        var limiter = provider.GetRequiredService<IRateLimiter>();
+        var factory = provider.GetRequiredService<IDistributedCounterFactory>();
+        var storage = provider.GetRequiredService<ICounterStorage>();
+        CounterKey root = factory.Create(Root, Identity).Key;
+        CancellationToken ct = Ct;
+
+        await Assert.ThrowsAnyAsync<ArgumentNullException>(() =>
+            AtomicFixedWindowTierExtensions.TryAcquireAtomicFixedWindowTiersAsync(null!, Tiers, 1, ct).AsTask());
+        await Assert.ThrowsAnyAsync<ArgumentNullException>(() =>
+            limiter.TryAcquireAtomicFixedWindowTiersAsync(null!, 1, ct).AsTask());
+        await Assert.ThrowsAnyAsync<ArgumentException>(() =>
+            limiter.TryAcquireAtomicFixedWindowTiersAsync(Tiers, 0, ct).AsTask());
+        await Assert.ThrowsAnyAsync<ArgumentException>(() =>
+            limiter.TryAcquireAtomicFixedWindowTiersAsync(Tiers, -1, ct).AsTask());
+        await Assert.ThrowsAnyAsync<ArgumentException>(() =>
+            limiter.TryAcquireAtomicFixedWindowTiersAsync([], 1, ct).AsTask());
+        await Assert.ThrowsAnyAsync<ArgumentException>(() =>
+            limiter.TryAcquireAtomicFixedWindowTiersAsync(new RateLimitTier[65], 1, ct).AsTask());
+        await Assert.ThrowsAnyAsync<ArgumentException>(() =>
+            limiter.TryAcquireAtomicFixedWindowTiersAsync([Tiers[0], default], 1, ct).AsTask());
+        await Assert.ThrowsAnyAsync<ArgumentException>(() =>
+            limiter.TryAcquireAtomicFixedWindowTiersAsync([Tiers[0], new(" ", Identity)], 1, ct).AsTask());
+        using CancellationTokenSource canceled = new();
+        canceled.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            limiter.TryAcquireAtomicFixedWindowTiersAsync(Tiers, 1, canceled.Token).AsTask());
+
+        Assert.Equal(0, (await storage.GetAsync(root, ct)).Value);
+        Assert.Null(await storage.GetTtlAsync(root, ct));
+    }
+
+    [Theory]
+    [InlineData(CompositeMixed)]
+    [InlineData(CompositeFixed)]
+    [InlineData(FailOpen)]
+    public async Task WrappedOrMixedPoliciesAreRejectedWithoutChargingAnyLeg(string unsupported) {
+        using var provider = Provider(new FakeTimeProvider());
+        var limiter = provider.GetRequiredService<IRateLimiter>();
+        var root = provider.GetRequiredService<IDistributedCounterFactory>().Create(Root, Identity);
+        var storage = provider.GetRequiredService<ICounterStorage>();
+
+        await Assert.ThrowsAsync<NotSupportedException>(() => limiter.TryAcquireAtomicFixedWindowTiersAsync(
+            [Tiers[0], new(unsupported, Identity)], 1, Ct).AsTask());
+
+        Assert.Equal(0, (await root.GetValueAsync(Ct)).Value);
+        Assert.Null(await storage.GetTtlAsync(root.Key, Ct));
+    }
+
+    [Fact]
+    public async Task OnePolicyWithDistinctKeysSharesTheSameAtomicBoundary() {
+        using var provider = Provider(new FakeTimeProvider());
+        var limiter = provider.GetRequiredService<IRateLimiter>();
+        var factory = provider.GetRequiredService<IDistributedCounterFactory>();
+        var storage = provider.GetRequiredService<ICounterStorage>();
+        RateLimitTier[] tiers = [new(User, "first"), new(User, "second")];
+
+        RateLimitTierDecision result = await limiter.TryAcquireAtomicFixedWindowTiersAsync(tiers, 1, Ct);
+
+        Assert.True(result.Decision.IsAllowed);
+        Assert.Equal(2, result.Decision.Remaining);
+        Assert.Null(result.RejectedPolicyName);
+        CounterKey[] keys = tiers.Select(tier => factory.Create(tier.PolicyName, tier.Key).Key).ToArray();
+        Assert.All(await Read(storage, keys), entry => Assert.Equal(1, entry.Value));
+    }
+
+    [Fact]
+    public async Task DenyingTheFinalTierLeavesEarlierMissingCountersMissing() {
+        FakeTimeProvider clock = new();
+        using var provider = Provider(clock);
+        var limiter = provider.GetRequiredService<IRateLimiter>();
+        var factory = provider.GetRequiredService<IDistributedCounterFactory>();
+        var storage = provider.GetRequiredService<ICounterStorage>();
+        CounterKey user = factory.Create(User, Identity).Key;
+        await storage.SetAsync(user, new CounterValue(3), CounterExpiry.From(Window * 3), Ct);
+        clock.Advance(TimeSpan.FromSeconds(10));
+        CounterKey root = factory.Create(Root, Identity).Key;
+        var userBefore = await Read(storage, [user]);
+
+        RateLimitTierDecision result = await limiter.TryAcquireAtomicFixedWindowTiersAsync([Tiers[0], Tiers[2]], 1, Ct);
+
+        Assert.Equal(User, result.RejectedPolicyName);
+        Assert.Equal(RateLimitRejectionReason.QuotaExceeded, result.Decision.RejectionReason);
+        Assert.Equal((0L, (TimeSpan?)null), (await Read(storage, [root]))[0]);
+        Assert.Equal(userBefore, await Read(storage, [user]));
+    }
+
+    [Fact]
+    public async Task ConcurrentConsumersAdmitExactlyTheCapacityWithoutPartialCharges() {
+        using var provider = Provider(new FakeTimeProvider());
+        var limiter = provider.GetRequiredService<IRateLimiter>();
+        var factory = provider.GetRequiredService<IDistributedCounterFactory>();
+        var storage = provider.GetRequiredService<ICounterStorage>();
+        const int consumers = 32;
+        TaskCompletionSource<bool> start = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        RateLimitTier[] tiers = [new(User, "contended")];
+
+        Task<RateLimitTierDecision>[] tasks = Enumerable.Range(0, consumers).Select(_ => Task.Run(async () => {
+            await start.Task;
+            return await limiter.TryAcquireAtomicFixedWindowTiersAsync(tiers, 1, Ct);
+        }, Ct)).ToArray();
+        start.SetResult(true);
+        RateLimitTierDecision[] outcomes = await Task.WhenAll(tasks);
+
+        Assert.Equal(3, outcomes.Count(outcome => outcome.Decision.IsAllowed));
+        foreach(RateLimitTierDecision denied in outcomes.Where(outcome => !outcome.Decision.IsAllowed)) {
+            Assert.Equal(User, denied.RejectedPolicyName);
+            Assert.Equal(RateLimitRejectionReason.QuotaExceeded, denied.Decision.RejectionReason);
+            Assert.Null(denied.Decision.RetryAfter);
+        }
+        CounterKey key = factory.Create(User, "contended").Key;
+        Assert.Equal(3, (await storage.GetAsync(key, Ct)).Value);
+        Assert.NotNull(await storage.GetTtlAsync(key, Ct));
+    }
+
+    [Fact]
+    public async Task UnrepresentableExpiryIsRejectedBeforePublishingAnyTier() {
+        using var provider = Provider(new FakeTimeProvider());
+        var limiter = provider.GetRequiredService<IRateLimiter>();
+        var factory = provider.GetRequiredService<IDistributedCounterFactory>();
+        var storage = provider.GetRequiredService<ICounterStorage>();
+        CounterKey root = factory.Create(Root, Identity).Key;
+        CounterKey huge = factory.Create(Huge, Identity).Key;
+
+        await Assert.ThrowsAnyAsync<ArgumentOutOfRangeException>(() => limiter.TryAcquireAtomicFixedWindowTiersAsync(
+            [Tiers[0], new(Huge, Identity)], 1, Ct).AsTask());
+
+        Assert.Equal((0L, (TimeSpan?)null), (await Read(storage, [root]))[0]);
+        Assert.Equal((0L, (TimeSpan?)null), (await Read(storage, [huge]))[0]);
+    }
+
+    [Fact]
+    public async Task AnUnspecifiedProviderResultIsNotReportedAsAQuotaDenial() {
+        using var provider = Provider(new FakeTimeProvider(), services => services.AddSingleton<ICounterStorage>(new UnspecifiedStorage()));
+        var limiter = provider.GetRequiredService<IRateLimiter>();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            limiter.TryAcquireAtomicFixedWindowTiersAsync(Tiers, 1, Ct).AsTask());
+    }
+
     private static async Task<(long Value, TimeSpan? Ttl)[]> Read(ICounterStorage store, CounterKey[] keys) {
         var snapshot = await store.GetManyAsync(keys, Ct);
         var entries = new (long, TimeSpan?)[keys.Length];
@@ -240,6 +389,14 @@ public sealed class AtomicFixedWindowTierTests {
             rate.AddPolicy(User, p => p.UseFixedWindow(3, Window * 3));
             rate.AddPolicy(Bucket, p => p.UseTokenBucket(3, Window));
             rate.AddPolicy(Decorated, p => p.UseFixedWindow(3, Window).WithNegativeCaching());
+            rate.AddPolicy(CompositeMixed, p => p.UseComposite(
+                first => first.UseFixedWindow(9, Window),
+                second => second.UseTokenBucket(3, Window)));
+            rate.AddPolicy(CompositeFixed, p => p.UseComposite(
+                first => first.UseFixedWindow(9, Window),
+                second => second.UseFixedWindow(8, Window)));
+            rate.AddPolicy(FailOpen, p => p.UseFixedWindow(3, Window).WithFailOpen());
+            rate.AddPolicy(Huge, p => p.UseFixedWindow(9, TimeSpan.MaxValue));
         });
         configure?.Invoke(services);
         return services.BuildServiceProvider();
@@ -269,6 +426,23 @@ public sealed class AtomicFixedWindowTierTests {
             Assert.True((await inner.TryIncrementAtomicallyAsync(updates, destination, ct)).IsAllowed);
             throw new TimeoutException("Fixture lost the acknowledgment after a real in-memory group commit.");
         }
+
+        public ValueTask<CounterValue> AtomicIncrementAsync(CounterKey key, long amount, CounterExpiry expiry, CancellationToken ct) => throw new NotSupportedException();
+        public ValueTask<CounterLimitResult> TryIncrementAsync(CounterKey key, long amount, long limit, CounterExpiry expiry, CancellationToken ct) => throw new NotSupportedException();
+        public ValueTask<CounterLimitResult> TryDecrementAsync(CounterKey key, long amount, long minimum, CounterExpiry expiry, CancellationToken ct) => throw new NotSupportedException();
+        public ValueTask<bool> TryCompareExchangeAsync(CounterKey key, CounterValue expected, CounterValue value, CounterExpiry expiry, CancellationToken ct) => throw new NotSupportedException();
+        public ValueTask<CounterValue> GetAsync(CounterKey key, CancellationToken ct) => throw new NotSupportedException();
+        public ValueTask<TimeSpan?> GetTtlAsync(CounterKey key, CancellationToken ct) => throw new NotSupportedException();
+        public ValueTask<IDictionary<CounterKey, CounterValue>> GetManyAsync(IEnumerable<CounterKey> keys, CancellationToken ct) => throw new NotSupportedException();
+        public ValueTask GetManyAsync(ReadOnlyMemory<CounterKey> keys, Memory<CounterValue> values, CancellationToken ct) => throw new NotSupportedException();
+        public ValueTask DeleteAsync(CounterKey key, CancellationToken ct) => throw new NotSupportedException();
+        public ValueTask SetAsync(CounterKey key, CounterValue value, CounterExpiry expiry, CancellationToken ct) => throw new NotSupportedException();
+        public ValueTask BatchIncrementAsync(ReadOnlyMemory<CounterUpdate> updates, Memory<long> values, CancellationToken ct) => throw new NotSupportedException();
+    }
+
+    private sealed class UnspecifiedStorage : IAtomicCounterGroupLimitStorage {
+        public ValueTask<CounterGroupLimitResult> TryIncrementAtomicallyAsync(ReadOnlyMemory<CounterLimitUpdate> updates,
+            Memory<CounterValue> destination, CancellationToken ct) => ValueTask.FromResult<CounterGroupLimitResult>(default);
 
         public ValueTask<CounterValue> AtomicIncrementAsync(CounterKey key, long amount, CounterExpiry expiry, CancellationToken ct) => throw new NotSupportedException();
         public ValueTask<CounterLimitResult> TryIncrementAsync(CounterKey key, long amount, long limit, CounterExpiry expiry, CancellationToken ct) => throw new NotSupportedException();
