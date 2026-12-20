@@ -339,6 +339,50 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
     }
 
     [Fact]
+    public async Task AtomicFixedWindowRejectsSameSlotAndCrossSlotRedisRequestsBeforeMutation() {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromMinutes(1));
+        CancellationToken ct = deadline.Token;
+        await using var redis = CreateRedis();
+        await redis.StartAsync(ct);
+        ConfigurationOptions settings = new() { ConnectRetry = 0, BacklogPolicy = BacklogPolicy.FailFast };
+        settings.EndPoints.Add(new IPEndPoint(IPAddress.Loopback, redis.GetMappedPublicPort(6379)));
+        await using var connection = await ConnectionMultiplexer.ConnectAsync(settings).WaitAsync(ct);
+
+        const string left = "atomic-slot-left";
+        const string right = "atomic-slot-right";
+        TimeSpan ttl = TimeSpan.FromMinutes(2);
+        ServiceCollection services = new();
+        services.AddDistributedCounter(counters => counters.UseRedisConnection(connection));
+        services.AddWiaojRateLimiting(rate => {
+            rate.AddPolicy(left, p => p.UseFixedWindow(5, ttl));
+            rate.AddPolicy(right, p => p.UseFixedWindow(5, ttl));
+        });
+        using var provider = services.BuildServiceProvider();
+        var limiter = provider.GetRequiredService<IRateLimiter>();
+        var factory = provider.GetRequiredService<IDistributedCounterFactory>();
+
+        RateLimitTier first = new(left, "{a}:first");
+        RateLimitTier sameSlot = new(right, "{a}:second");
+        RateLimitTier crossSlot = new(right, "{b}:third");
+        CounterKey firstKey = factory.Create(first.PolicyName, first.Key).Key;
+        CounterKey sameSlotKey = factory.Create(sameSlot.PolicyName, sameSlot.Key).Key;
+        CounterKey crossSlotKey = factory.Create(crossSlot.PolicyName, crossSlot.Key).Key;
+        Assert.Equal(connection.GetHashSlot((RedisKey)firstKey.Value), connection.GetHashSlot((RedisKey)sameSlotKey.Value));
+        Assert.NotEqual(connection.GetHashSlot((RedisKey)firstKey.Value), connection.GetHashSlot((RedisKey)crossSlotKey.Value));
+
+        await Assert.ThrowsAsync<NotSupportedException>(() =>
+            limiter.TryAcquireAtomicFixedWindowTiersAsync([first, sameSlot], 1, ct).AsTask());
+        await Assert.ThrowsAsync<NotSupportedException>(() =>
+            limiter.TryAcquireAtomicFixedWindowTiersAsync([first, crossSlot], 1, ct).AsTask());
+
+        IDatabase db = connection.GetDatabase();
+        Assert.False(await db.KeyExistsAsync(firstKey.Value).WaitAsync(ct));
+        Assert.False(await db.KeyExistsAsync(sameSlotKey.Value).WaitAsync(ct));
+        Assert.False(await db.KeyExistsAsync(crossSlotKey.Value).WaitAsync(ct));
+    }
+
+    [Fact]
     public async Task RedisBucketProviderProofVerifiesAtomicRefillAndSpend() {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         deadline.CancelAfter(TimeSpan.FromMinutes(1));
