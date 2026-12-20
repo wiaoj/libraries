@@ -226,7 +226,7 @@ builder.Services.AddKeyedSingleton<IConnectionMultiplexer>(
 
 builder.Services.AddDistributedCounter(dc => {
     // Default fallback storage
-    dc.UseRedis("main-redis:6379");
+    dc.UseRedisConnection("main-redis:6379");
 });
 
 builder.Services.AddWiaojRateLimiting(limiter => {

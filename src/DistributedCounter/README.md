@@ -66,7 +66,7 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddDistributedCounter(counter => {
     // Set global default storage
-    counter.UseRedis("localhost:6379,abortConnect=false");
+    counter.UseRedisConnection("localhost:6379,abortConnect=false");
 
     // Enable background periodic auto-flush for buffered counters
     counter.AddAutoFlush();
@@ -194,11 +194,11 @@ Route specific counter categories to different storage backends or keyed service
 using Wiaoj.DistributedCounter.StackExchangeRedis;
 builder.Services.AddDistributedCounter(counter => {
     // Default storage
-    counter.UseRedis("redis-main:6379");
+    counter.UseRedisConnection("redis-main:6379");
 
     // Route security counters to an isolated Redis instance
     counter.AddImmediateCounter<PaymentQuotaTag>(cfg => {
-        cfg.UseRedis("redis-secure:6379");
+        cfg.UseRedisConnection("redis-secure:6379");
     });
 
     // Route telemetry counters exclusively to in-memory storage
