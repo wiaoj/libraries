@@ -15,6 +15,18 @@ public sealed class WellKnownDiscoveryRegistrationTests {
     }
 
     [Fact]
+    public void The_fluent_discovery_overload_returns_the_child_builder() {
+        ServiceCollection services = new();
+        IWellKnownBuilder root = services.AddWellKnown();
+
+        IWellKnownDiscoveryBuilder child = root.AddDiscovery();
+
+        Assert.NotSame(root, child);
+        Assert.Equal(nameof(OAuthDiscoveryClient), child.HttpClient.Name);
+        Assert.NotNull(child.Options);
+    }
+
+    [Fact]
     public void Discovery_exposes_named_http_client_and_options_but_keeps_safe_defaults() {
         ServiceCollection services = new();
         IWellKnownBuilder root = services.AddWellKnown();
