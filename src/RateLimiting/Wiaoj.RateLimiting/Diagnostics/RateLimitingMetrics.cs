@@ -50,7 +50,7 @@ internal static class RateLimitingMetrics {
         "rate_limit.negative_cache.evictions", unit: "{entry}", description: "Cached denials evicted to admit newer cache entries.");
 
     private static readonly Counter<long> NegativeCacheCleanups = Meter.CreateCounter<long>(
-        "rate_limit.negative_cache.cleanups", unit: "{entry}", description: "Expired cached denials reclaimed by an idle sweep.");
+        "rate_limit.negative_cache.cleanups", unit: "{entry}", description: "Expired cached denials reclaimed by a sweep.");
 
     internal static void RecordNegativeCacheEviction() => NegativeCacheEvictions.Add(1);
 

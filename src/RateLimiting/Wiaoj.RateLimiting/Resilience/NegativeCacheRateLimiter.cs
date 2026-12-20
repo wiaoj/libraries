@@ -136,9 +136,17 @@ public sealed class NegativeCacheRateLimiter : IRateLimitAlgorithm {
                 this.Remove(old);
             }
 
+            long now = this._timeProvider.GetTimestamp();
             if(this._denialCache.Count == this._maxEntries) {
                 // Expired denials are dead weight: reclaim them before displacing a live one.
-                swept = this.PruneExpiredUnderLock(this._timeProvider.GetTimestamp(), MaxPruneExaminations);
+                swept = this.PruneExpiredUnderLock(now, MaxPruneExaminations);
+                // The cursor may not have visited an already-expired head; reclaim it instead
+                // of counting it as an eviction of live state.
+                while(this._denialCache.Count == this._maxEntries && this._insertionOrder.First is { } head
+                    && this._timeProvider.GetElapsedTime(head.Value.StartedAt, now) >= head.Value.Rejection.RetryAdvice!.Value.Delay) {
+                    this.Remove(head);
+                    swept++;
+                }
             }
             evicted = this._denialCache.Count == this._maxEntries;
             if(evicted) this.Remove(this._insertionOrder.First!);

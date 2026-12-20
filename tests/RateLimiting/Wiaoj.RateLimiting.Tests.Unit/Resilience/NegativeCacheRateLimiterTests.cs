@@ -263,6 +263,10 @@ public sealed class NegativeCacheRateLimiterTests {
 
             for(int round = 0; round < 50; round++) {
                 foreach(string key in keys) await cache.TryAcquireAsync(key, 1, Ct);
+                // A second acquisition of the same key is a denial (or a cached one), so the
+                // sweep equality below cannot be a vacuous 0 == 0.
+                await cache.TryAcquireAsync(keys[0], 1, Ct);
+                Assert.InRange(cache.RetainedEntryCount, 1, maxEntries);
                 clock.Advance(Window);
                 await Parallel.ForAsync(0, 64, Ct, async (i, ct) => {
                     if(i % 2 == 0) {

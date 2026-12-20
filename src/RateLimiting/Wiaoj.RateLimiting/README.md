@@ -493,7 +493,7 @@ the allocation cost of incoming requests.
 | Exact sliding-window log | Opt-in `maxTrackedKeys` on standalone and named policies; legacy logs do not have a key cap. | Successful acquisition retains weighted receipts. A timer visits at most 256 identities per tick to retire empty logs; it does not retire keys with live receipts. |
 | Typed partitioned / mixed inline token quota | A key cap per configured rule, with one key for a root quota and a configurable child `maxKeys` (default 4,096). Rule caps are independent, not a single shared dictionary. | Inline buckets use the bounded token index; the policy owner's `PruneIdle()` visits each inline bucket rule. Already-consumed quota is not refunded on a later rule's denial. |
 | Standalone and typed local concurrency | `LocalConcurrencyLimiter` bounds active keys. Typed concurrency and mixed policies bound active keys per configured permit rule, with one key for a root rule. Both also bound permits per key. | The last lease for a key removes it; inactive keys are not retained and live permits are never evicted. A failed atomic permit reservation creates no partial path. |
-| Negative denial cache | Bounded entry count (default 4,096) with a bounded idle sweep. Entries cache operation denials, not authoritative quota. | A read removes its expired denial; insertion at capacity first sweeps expired entries, then displaces the oldest live entry. `PruneIdle()` examines at most 256 entries per call and resumes from a cursor. Eviction cannot restore quota because every miss consults the wrapped algorithm. |
+| Negative denial cache | Bounded entry count (default 4,096) with a bounded idle sweep. Entries cache operation denials, not authoritative quota. | A read removes its expired denial; insertion at capacity sweeps up to 256 entries from the cursor, reclaims an expired head, then displaces the oldest entry. `PruneIdle()` examines at most 256 entries per call and resumes from a cursor. Eviction cannot restore quota because every miss consults the wrapped algorithm. |
 
 Typed rule trees allow at most 64 scopes including the root and eight partition
 or condition levels. For inline time-quota and permit state, the sum of their
@@ -634,8 +634,8 @@ retry advice. It preserves the original reason, advice countdown, and cost match
 It never caches store unavailability, success or cancellation.
 
 The default is 4,096 entries per limiter; use `WithNegativeCaching(maxEntries: 256)`
-to tune that bound. At capacity it first sweeps expired denials, then drops the
-oldest live cached denial in constant time. That eviction does **not** reset or
+to tune that bound. At capacity it sweeps up to 256 entries from the cursor,
+reclaims an expired head, and only then drops the oldest live cached denial. That eviction does **not** reset or
 credit a counter: the next request must ask the authoritative limiter. Expiry on
 access, the bounded `PruneIdle()` sweep and FIFO eviction are timer-free, and
 none holds the cache lock across a store call. `PruneIdle()` examines at most
