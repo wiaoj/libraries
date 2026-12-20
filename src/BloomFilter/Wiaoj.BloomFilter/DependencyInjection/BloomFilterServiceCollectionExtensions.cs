@@ -8,7 +8,6 @@ using Wiaoj.BloomFilter;
 using Wiaoj.BloomFilter.DependencyInjection;
 using Wiaoj.BloomFilter.Engine;
 using Wiaoj.BloomFilter.Seeding;
-using Wiaoj.BloomFilter.Seeding;
 using Wiaoj.Preconditions;
 
 #pragma warning disable IDE0130 // Namespace does not match folder structure
