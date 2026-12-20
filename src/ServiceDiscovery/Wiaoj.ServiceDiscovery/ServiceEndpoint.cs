@@ -18,7 +18,7 @@ public sealed record ServiceEndpoint {
 
     private static string NormalizeHost(string host) {
         // No DNS lookup. IP text is parsed by Wiaoj.Net; anything else is validated as an ASCII DNS name.
-        if(IPAddressText.TryParseCanonical(host, out IPAddress? address))
+        if(IPAddress.TryParseCanonical(host, out IPAddress? address))
             return address.ToString();
 
         // Preserve the final DNS root label: "worker" and "worker." can resolve differently.

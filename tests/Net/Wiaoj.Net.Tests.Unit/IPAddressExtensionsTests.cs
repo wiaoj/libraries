@@ -6,15 +6,15 @@ namespace Wiaoj.Net.Tests.Unit;
 /// <summary>The canonical IP text rules shared with ServiceDiscovery (#786).</summary>
 [Trait("Category", "Unit")]
 [Trait("Feature", "Net")]
-[Trait("Component", "IPAddressText")]
-public sealed class IPAddressTextTests {
+[Trait("Component", "IPAddressExtensions")]
+public sealed class IPAddressExtensionsTests {
 
     [Theory]
     [InlineData("0.0.0.0", "0.0.0.0")]
     [InlineData("192.0.2.32", "192.0.2.32")]
     [InlineData("255.255.255.255", "255.255.255.255")]
     public void AcceptsCanonicalIPv4(string text, string canonical) {
-        Assert.True(IPAddressText.TryParseCanonical(text, out IPAddress? address));
+        Assert.True(IPAddress.TryParseCanonical(text, out IPAddress? address));
         Assert.NotNull(address);
         Assert.Equal(canonical, address.ToString());
     }
@@ -24,15 +24,14 @@ public sealed class IPAddressTextTests {
     [InlineData("2001:0db8:0:0:0:0:0:1", "2001:db8::1")]
     [InlineData("2001:DB8::1", "2001:db8::1")]
     public void AcceptsIPv6AndCanonicalizesIt(string text, string canonical) {
-        Assert.True(IPAddressText.TryParseCanonical(text, out IPAddress? address));
+        Assert.True(IPAddress.TryParseCanonical(text, out IPAddress? address));
         Assert.NotNull(address);
         Assert.Equal(canonical, address.ToString());
     }
 
     [Fact]
     public void AcceptsAnIPv4MappedIPv6Address() {
-        Assert.True(IPAddressText.TryParseCanonical("::ffff:192.0.2.1", out IPAddress? address));
-        Assert.NotNull(address);
+        Assert.True(IPAddress.TryParseCanonical("::ffff:192.0.2.1", out IPAddress? address));
         Assert.NotNull(address);
         Assert.Equal(AddressFamily.InterNetworkV6, address.AddressFamily);
         Assert.Equal(IPAddress.Parse("::ffff:192.0.2.1"), address);
@@ -53,7 +52,7 @@ public sealed class IPAddressTextTests {
     [InlineData("fe80::1%3")]
     [InlineData("::1%lo0")]
     public void RejectsNonCanonicalScopedOrBracketedText(string? text) {
-        Assert.False(IPAddressText.TryParseCanonical(text, out IPAddress? address));
+        Assert.False(IPAddress.TryParseCanonical(text, out IPAddress? address));
         Assert.Null(address);
     }
 
@@ -62,7 +61,7 @@ public sealed class IPAddressTextTests {
     [InlineData("worker.")]
     [InlineData("NODE.Example")]
     public void LeavesDnsNamesToTheCaller(string text) {
-        Assert.False(IPAddressText.TryParseCanonical(text, out IPAddress? address));
+        Assert.False(IPAddress.TryParseCanonical(text, out IPAddress? address));
         Assert.Null(address);
     }
 }
