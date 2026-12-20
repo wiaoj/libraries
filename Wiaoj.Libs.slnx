@@ -247,6 +247,9 @@
     <Project Path="tests/LoadBalancing/Wiaoj.LoadBalancing.Tests.Integration/Wiaoj.LoadBalancing.Tests.Integration.csproj" />
     <Project Path="tests/LoadBalancing/Wiaoj.LoadBalancing.Tests.Unit/Wiaoj.LoadBalancing.Tests.Unit.csproj" />
   </Folder>
+  <Folder Name="/tests/Mediator/">
+    <Project Path="tests/Mediator/Wiaoj.Mediator.Tests.Unit/Wiaoj.Mediator.Tests.Unit.csproj" />
+  </Folder>
   <Folder Name="/tests/Modulith/">
     <Project Path="tests/Modulith/Wiaoj.Modulith.Tests.Unit/Wiaoj.Modulith.Tests.Unit.csproj" Id="9f4c2996-1708-4765-950a-b19ff6a0f078" />
   </Folder>

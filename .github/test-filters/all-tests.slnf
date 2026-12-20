@@ -25,6 +25,7 @@
     "tests/LoadBalancing/Wiaoj.LoadBalancing.ServiceDiscovery.Tests.Unit/Wiaoj.LoadBalancing.ServiceDiscovery.Tests.Unit.csproj",
       "tests/LoadBalancing/Wiaoj.LoadBalancing.Tests.Integration/Wiaoj.LoadBalancing.Tests.Integration.csproj",
       "tests/LoadBalancing/Wiaoj.LoadBalancing.Tests.Unit/Wiaoj.LoadBalancing.Tests.Unit.csproj",
+      "tests/Mediator/Wiaoj.Mediator.Tests.Unit/Wiaoj.Mediator.Tests.Unit.csproj",
       "tests/Modulith/Wiaoj.Modulith.Tests.Unit/Wiaoj.Modulith.Tests.Unit.csproj",
       "tests/Net/Wiaoj.Net.Tests.Unit/Wiaoj.Net.Tests.Unit.csproj",
       "tests/Pagination/Wiaoj.Pagination.AspNetCore.Tests.Unit/Wiaoj.Pagination.AspNetCore.Tests.Unit.csproj",
