@@ -189,7 +189,7 @@ using Wiaoj.DistributedCounter.StackExchangeRedis;
 builder.Services.AddDistributedCounter(c => c.UseInMemory());
 
 // 2. Multi-Node Cluster Mode (Shared Circuit State across Kubernetes Pods)
-builder.Services.AddDistributedCounter(c => c.UseRedis("redis-cluster:6379"));
+builder.Services.AddDistributedCounter(c => c.UseRedisConnection("redis-cluster:6379"));
 ```
 
 ---
