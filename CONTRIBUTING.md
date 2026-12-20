@@ -83,7 +83,7 @@ The fluent overload has no moment at which the configuration is known to be fini
 
 A callback overload may additionally validate on the registration line, because its configuration *is* complete when the callback returns. `AddIdentifiers(configure)` fails immediately when no codec was chosen, while `AddIdentifiers()` reports the same mistake when the host starts.
 
-A package may offer **only** the callback overload when the complete configuration is needed while the service collection is still being built, so it cannot be deferred to resolution. It says why in the method's `<remarks>`. This applies today only to `AddModulith`: it instantiates the active modules and calls each module's `Register(services, …)` as soon as the callback returns.
+A package may offer **only** the callback overload when the complete configuration is needed while the service collection is still being built, so it cannot be deferred to resolution. It says why in the method's `<remarks>`. This applies today to `AddModulith`, which instantiates the active modules and calls each module's `Register(services, …)` as soon as the callback returns, and to `AddMediator`, which must add handler descriptors before the provider is built and cannot know when a fluent configuration is finished.
 
 ### Builder types
 
@@ -173,4 +173,5 @@ change. Do not point the baseline at a version that is not on the feed.
 
 These predate the rules above. Align them when you next change their public API, and remove them from this list.
 
+- `Wiaoj.Mediator`: `AddMediator` offers only the callback overload.
 - `Wiaoj.Webhooks.AspNetCore`: use nested `AddInboundReceiver` with `AddWiaojWebhooks` when configuring the webhook engine, or standalone `AddInboundReceiver` for a receiver-only host.

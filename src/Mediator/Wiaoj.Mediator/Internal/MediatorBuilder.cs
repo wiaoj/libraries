@@ -1,5 +1,4 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Wiaoj.Mediator.Internal;
 
@@ -12,12 +11,7 @@ internal enum BehaviorCategory {
 
 internal sealed record BehaviorRegistryItem(Type Type, BehaviorCategory Category, ServiceLifetime Lifetime);
 
-internal sealed class MediatorBuilder(IServiceCollection services) : IMediatorBuilder {
-    // Descriptors this builder owns. They are removed and re-derived on every configuration
-    // change, so calls made after AddMediator returned still take effect.
-    private readonly List<ServiceDescriptor> ownedDescriptors = [];
-
-    public IServiceCollection Services { get; } = services;
+internal sealed class MediatorBuilder : IMediatorBuilder {
 
     public List<Type> AssemblyMarkers { get; } = [];
     public List<Type> ManualHandlers { get; } = [];
@@ -32,7 +26,6 @@ internal sealed class MediatorBuilder(IServiceCollection services) : IMediatorBu
 
     public IMediatorBuilder WithDefaultLifetime(ServiceLifetime lifetime) {
         this.DefaultLifetime = lifetime;
-        this.Synchronize();
         return this;
     }
 
@@ -45,13 +38,11 @@ internal sealed class MediatorBuilder(IServiceCollection services) : IMediatorBu
 
     public IMediatorBuilder RegisterHandlersFromAssemblyContaining<TMarker>() {
         this.AssemblyMarkers.Add(typeof(TMarker));
-        this.Synchronize();
         return this;
     }
 
     public IMediatorBuilder RegisterHandler<THandler>() {
         this.ManualHandlers.Add(typeof(THandler));
-        this.Synchronize();
         return this;
     }
 
@@ -59,13 +50,11 @@ internal sealed class MediatorBuilder(IServiceCollection services) : IMediatorBu
 
     public IMediatorBuilder RegisterPreProcessor<TPreProcessor>() {
         this.ManualPreProcessors.Add(typeof(TPreProcessor));
-        this.Synchronize();
         return this;
     }
 
     public IMediatorBuilder RegisterPostProcessor<TPostProcessor>() {
         this.ManualPostProcessors.Add(typeof(TPostProcessor));
-        this.Synchronize();
         return this;
     }
 
@@ -73,7 +62,6 @@ internal sealed class MediatorBuilder(IServiceCollection services) : IMediatorBu
 
     public IMediatorBuilder AddOpenBehavior(Type behaviorType, ServiceLifetime lifetime = ServiceLifetime.Scoped) {
         this.Behaviors.Add(new BehaviorRegistryItem(behaviorType, BehaviorCategory.All, lifetime));
-        this.Synchronize();
         return this;
     }
 
@@ -83,7 +71,6 @@ internal sealed class MediatorBuilder(IServiceCollection services) : IMediatorBu
 
     public IMediatorBuilder AddCommandBehavior(Type behaviorType, ServiceLifetime lifetime = ServiceLifetime.Scoped) {
         this.Behaviors.Add(new BehaviorRegistryItem(behaviorType, BehaviorCategory.Command, lifetime));
-        this.Synchronize();
         return this;
     }
 
@@ -93,7 +80,6 @@ internal sealed class MediatorBuilder(IServiceCollection services) : IMediatorBu
 
     public IMediatorBuilder AddQueryBehavior(Type behaviorType, ServiceLifetime lifetime = ServiceLifetime.Scoped) {
         this.Behaviors.Add(new BehaviorRegistryItem(behaviorType, BehaviorCategory.Query, lifetime));
-        this.Synchronize();
         return this;
     }
 
@@ -103,7 +89,6 @@ internal sealed class MediatorBuilder(IServiceCollection services) : IMediatorBu
 
     public IMediatorBuilder AddStreamBehavior(Type behaviorType, ServiceLifetime lifetime = ServiceLifetime.Scoped) {
         this.Behaviors.Add(new BehaviorRegistryItem(behaviorType, BehaviorCategory.Stream, lifetime));
-        this.Synchronize();
         return this;
     }
 
@@ -130,36 +115,5 @@ internal sealed class MediatorBuilder(IServiceCollection services) : IMediatorBu
     public bool HasPostProcessor(Type processorType) {
         return this.ManualPostProcessors.Contains(processorType)
                                                              || this.AssemblyMarkers.Any(m => m.Assembly == processorType.Assembly);
-    }
-
-    // ── Registration ────────────────────────────────────────────────────────
-
-    /// <summary>
-    /// Adds a descriptor only when the collection has no descriptor for its service type,
-    /// remembering the ones added here so a later configuration change can replace them.
-    /// </summary>
-    internal void AddOwned(ServiceDescriptor descriptor) {
-        int count = this.Services.Count;
-        this.Services.TryAdd(descriptor);
-        if(this.Services.Count > count)
-            this.ownedDescriptors.Add(descriptor);
-    }
-
-    /// <summary>
-    /// Re-derives every registration from the current configuration. Called after each
-    /// builder call so configuration made after <c>AddMediator</c> returned is not ignored.
-    /// </summary>
-    internal void Synchronize() {
-        foreach(ServiceDescriptor descriptor in this.ownedDescriptors) {
-            for(int i = this.Services.Count - 1; i >= 0; i--) {
-                if(ReferenceEquals(this.Services[i], descriptor)) {
-                    this.Services.RemoveAt(i);
-                    break;
-                }
-            }
-        }
-
-        this.ownedDescriptors.Clear();
-        MediatorRegistration.Apply(this);
     }
 }

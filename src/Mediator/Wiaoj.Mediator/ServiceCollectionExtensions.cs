@@ -13,44 +13,14 @@ namespace Microsoft.Extensions.DependencyInjection;
 public static class ServiceCollectionExtensions {
 
     /// <summary>
-    /// Registers Wiaoj Mediator infrastructure and returns a builder for handlers,
-    /// processors, behaviors, lifetime and diagnostics.
-    /// </summary>
-    /// <remarks>
-    /// The returned builder stays attached to <paramref name="services"/>: calls made after
-    /// this method returns still register services. Pipelines are compiled when the
-    /// mediator is first resolved, so the whole configuration is observed.
-    /// Calling this again returns the same builder for the same service collection.
-    /// </remarks>
-    /// <param name="services">The service collection.</param>
-    /// <returns>The mediator builder.</returns>
-    public static IMediatorBuilder AddMediator(this IServiceCollection services) {
-        Preca.ThrowIfNull(services);
-
-        if(services.FirstOrDefault(x => x.ServiceType == typeof(IMediatorBuilder))?.ImplementationInstance is MediatorBuilder existing)
-            return existing;
-
-        MediatorBuilder builder = new(services);
-        services.AddSingleton<IMediatorBuilder>(builder);
-
-        // Built on first resolution so behaviors and handlers added after AddMediator
-        // returned are part of the compiled pipelines.
-        services.TryAddSingleton(sp => MediatorRegistration.BuildRegistry(builder));
-
-        // Chosen on resolution so WithOpenTelemetry() works from either overload,
-        // including after the fluent call.
-        services.TryAddScoped<IMediator>(sp => builder.IsTracingEnabled
-            ? new TracingMediator(sp, sp.GetRequiredService<HandlerRegistry>())
-            : new Mediator(sp, sp.GetRequiredService<HandlerRegistry>()));
-
-        services.TryAddScoped<ISender>(sp => sp.GetRequiredService<IMediator>());
-
-        return builder;
-    }
-
-    /// <summary>
     /// Registers Wiaoj Mediator: handlers, processors, behaviors, exception handlers, and the mediator itself.
     /// </summary>
+    /// <remarks>
+    /// The callback is the only registration overload: handler descriptors must be in the
+    /// collection before the provider is built, and a fluent builder cannot know when its
+    /// configuration is complete. Pipelines are compiled on first resolution, after the
+    /// callback has finished.
+    /// </remarks>
     /// <param name="services">The service collection.</param>
     /// <param name="configure">Fluent configuration delegate.</param>
     /// <returns>The service collection, for chaining.</returns>
@@ -61,7 +31,21 @@ public static class ServiceCollectionExtensions {
         Preca.ThrowIfNull(services);
         Preca.ThrowIfNull(configure);
 
-        configure(services.AddMediator());
+        MediatorBuilder builder = new();
+        configure(builder);
+
+        MediatorRegistration.Apply(services, builder);
+
+        // Built on first resolution so startup does not compile pipelines nobody uses.
+        services.TryAddSingleton(sp => MediatorRegistration.BuildRegistry(builder));
+
+        if(builder.IsTracingEnabled)
+            services.TryAddScoped<IMediator, TracingMediator>();
+        else
+            services.TryAddScoped<IMediator, Mediator>();
+
+        services.TryAddScoped<ISender>(sp => sp.GetRequiredService<IMediator>());
+
         return services;
     }
 }

@@ -7,9 +7,6 @@ namespace Wiaoj.Mediator;
 /// </summary>
 public interface IMediatorBuilder {
 
-    /// <summary>Gets the service collection that holds the Mediator registrations.</summary>
-    IServiceCollection Services { get; }
-
     // ─────────────────────────────────────────────────────────────────────────
     // Lifetime &amp; Diagnostics
     // ─────────────────────────────────────────────────────────────────────────

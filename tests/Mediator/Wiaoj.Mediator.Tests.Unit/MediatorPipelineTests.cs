@@ -7,8 +7,7 @@ public sealed class MediatorPipelineTests {
     public async Task Assembly_Scanning_Registers_Handlers() {
         ServiceCollection services = new();
         services.AddSingleton<BehaviorLog>();
-        services.AddMediator()
-            .RegisterHandlersFromAssemblyContaining<PingHandler>();
+        services.AddMediator(builder => builder.RegisterHandlersFromAssemblyContaining<PingHandler>());
 
         using ServiceProvider provider = services.BuildServiceProvider();
 
@@ -21,10 +20,10 @@ public sealed class MediatorPipelineTests {
     public async Task Pre_And_Post_Processors_Run_Around_The_Handler() {
         ServiceCollection services = new();
         services.AddSingleton<BehaviorLog>();
-        services.AddMediator()
+        services.AddMediator(builder => builder
             .RegisterHandler<PingHandler>()
             .RegisterPreProcessor<PingPreProcessor>()
-            .RegisterPostProcessor<PingPostProcessor>();
+            .RegisterPostProcessor<PingPostProcessor>());
 
         using ServiceProvider provider = services.BuildServiceProvider();
         await provider.GetRequiredService<IMediator>().Send(new Ping("processors"), TestContext.Current.CancellationToken);
@@ -35,8 +34,7 @@ public sealed class MediatorPipelineTests {
     [Fact]
     public async Task Exception_Handler_Recovers_The_Response() {
         ServiceCollection services = new();
-        services.AddMediator()
-            .RegisterHandlersFromAssemblyContaining<BoomHandler>();
+        services.AddMediator(builder => builder.RegisterHandlersFromAssemblyContaining<BoomHandler>());
 
         using ServiceProvider provider = services.BuildServiceProvider();
 
