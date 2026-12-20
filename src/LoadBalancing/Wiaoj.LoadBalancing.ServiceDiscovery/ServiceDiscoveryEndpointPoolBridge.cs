@@ -86,6 +86,9 @@ public sealed class ServiceDiscoveryEndpointPoolBridge<TEndpoint> {
             this._withdrawn = false;
         }
 
+        if(this._withdrawn)
+            return new(ServiceDiscoveryBridgeOutcome.Withdrawn, 0);
+
         if(snapshot.IsWithdrawn) {
             if(this._withdrawn)
                 return new(ServiceDiscoveryBridgeOutcome.Withdrawn, 0);
