@@ -1,57 +1,53 @@
 # Change Discipline
 
-Rules for keeping a change small, reviewable and stable. They come from real churn in this repository, so each rule names the failure it prevents. Pair them with `evidence-based-qa.md`, which governs verification.
+Rules for keeping a change small, reviewable and stable. Pair them with `evidence-based-qa.md`, which governs verification. Each rule states the failure it prevents; keep the rationale to one sentence.
 
 ## 1. One pull request, one intent
 
-A rename, a namespace or visibility change, a formatting sweep and a behavior change are different PRs.
+A rename, a namespace or visibility change, a formatting sweep and a behavior change are separate PRs.
 
-Why: a 2,000-line mixed diff cannot be reviewed line by line. In the Bloom Filter reworks, a duplicated `using` (CS0105), a duplicated `InternalsVisibleTo` and a `(paramName)` leak into prose all survived review.
+A mixed diff cannot be reviewed line by line, so mechanical mistakes hide inside it.
 
 ## 2. Do not mass-reformat
 
-Formatting comes from one source (`.editorconfig` or the formatter), not from hand normalization inside a feature PR. Expression-bodied members, `var` and existing spacing stay unless the change touches that code anyway.
+Formatting comes from one source (`.editorconfig` or the formatter), not from hand normalization inside a feature PR.
 
-Why: reformatting inflates the diff, hides the real change, creates conflicts and is applied inconsistently.
+It inflates the diff, hides the real change, creates conflicts and is applied inconsistently.
 
-## 3. A reversed decision needs a written reason
+## 3. Record decisions that reverse or break a contract
 
-If a PR reverses behavior that an earlier PR documented and tested, it must say why (ADR, changelog or PR description) and update the documentation deliberately. Do not silently rewrite the old test to match the new behavior.
+If a change reverses documented behavior or breaks the public API, say why (ADR, changelog, PR description) and update the docs and tests deliberately. Prefer an `[Obsolete]` shim, and keep a baseline or API record instead of deleting a `CompatibilitySuppressions` file.
 
-Why: within one day "withdrawal is final for its incarnation" became "a withdrawal can recover in the same incarnation", each time with confident docs and tests.
+A silent change leaves the next reader trusting documentation that is no longer true.
 
-## 4. Public API breaks are decisions
+## 4. Do not repeat a helper
 
-When a break is accepted, record it: `[Obsolete]` forwarding shim where possible, a baseline/API record, a changelog line. Never delete a `CompatibilitySuppressions` file just to make the validation pass. If the project is pre-1.0 and breaks are accepted, say so in the PR.
+The same non-trivial code in a third place becomes one shared helper, in the lowest package that owns the concept.
 
-## 5. Do not repeat a helper
+Copies drift, and a fix applied to one copy misses the others.
 
-The same non-trivial code in a third place becomes one shared helper. Keep the helper in the lowest package that owns the concept.
+## 5. Verify docs after a rename or move
 
-Examples: the fatal-exception catch filter and the assembly-version lookup were copied dozens of times instead of living in one place.
+Grep the whole repository for the old name, including READMEs, samples and XML doc comments, and check that a mechanical rename did not leak into prose.
 
-## 6. Verify docs after rename or move
+A rename is not complete while an example still calls the removed method.
 
-After renaming or moving a type or method, grep the whole repository for the old name, including READMEs, samples and XML doc comments. A mechanical rename also leaks into prose: check that parameter names were not substituted into sentences.
-
-## 7. Never weaken a check to get green
+## 6. Never weaken a check to get green
 
 Fix the consumer or the code. Do not remove a baseline entry, drop a receiver from a framework map, or turn a failing rule into a warning.
 
-## 8. Close on evidence, not on a link
+A weakened gate silently accepts the next regression.
 
-An issue closes when its acceptance criteria are verified: tests, documentation and (where applicable) an API decision. "A PR is linked" is not completion. An epic closes when every child has evidence or a written disposition.
+## 7. Close on evidence, not on a link
 
-## 9. Respect priority before adding surface
+An issue closes when its acceptance criteria are verified: tests, documentation and, where applicable, an API decision. An epic closes when every child has evidence or a written disposition.
 
-Do not add new configuration surface while the same package has unresolved P0 issues. Prefer fixing the existing path. If the feature has no consumer outside its own tests, say why it is needed.
+"A PR is linked" does not prove the behavior, and an epic closed this way hides unfinished work.
 
-## 10. Prefer deletion and consolidation to another layer
+## 8. Check priority and need before adding surface
 
-Before adding a new wrapper, value object or builder, check whether the existing type can carry the invariant. Extra layers are acceptable when they remove an ambiguity, not when they only rename it.
+Do not add configuration surface while the same package has unresolved P0 work, and do not add a wrapper, value object or builder when the existing type can carry the invariant.
 
-## What not to put in a rules file
+More surface means more to maintain, document and keep consistent.
 
-- Live status (open PRs, issue progress): keep it in GitHub.
-- A retrospective list of specific PRs: keep it in the epic or PR description.
-- Blaming language ("AI slop"): write a testable instruction instead.
+Keep live status and retrospectives in GitHub; write testable instructions here.

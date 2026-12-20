@@ -6,24 +6,21 @@ Guidance for AI agents working in this repository. For humans, `CONTRIBUTING.md`
 
 1. `CONTRIBUTING.md` — packaging, DI registration shape, namespace and API rules.
 2. `.agents/rules/evidence-based-qa.md` — red-to-green evidence, concurrency repetition, claim/evidence matrix.
-3. `.agents/rules/change-discipline.md` — how to keep a change reviewable and how not to churn the codebase.
+3. `.agents/rules/change-discipline.md` — how to keep a change reviewable and stable.
 
 Do not duplicate those rules here. If a rule needs to change, change it in its own file.
 
 ## Repository shape
 
-- .NET 11 / C# library suite. One solution: `Wiaoj.Libs.slnx`. `Wiaoj.Publish.slnf` is the explicit release allowlist; being packable does not put a project in the release.
-- Source under `src/<Family>/<Project>`, tests under `tests/<Family>/<Project>.Tests.<Kind>`, benchmarks under `benchmarks/`.
-- Prefer the narrowest verification that proves the change: build the touched project, then run the matching test project with `dotnet test <test.csproj>`.
+- .NET 11 / C# library suite with one solution, `Wiaoj.Libs.slnx`.
+- `Wiaoj.Publish.slnf` is the explicit release allowlist; being packable does not put a project in the release.
+- Source: `src/<Family>/<Project>`. Tests: `tests/<Family>/<Project>.Tests.<Kind>`. Benchmarks: `benchmarks/`.
+- Packages follow the modular builder and namespace conventions in `CONTRIBUTING.md`.
 
-## Non-negotiables
+## Verification
 
-- One pull request carries one intent.
-- Do not mass-reformat code you are not otherwise changing.
-- Do not reverse a documented decision without recording why.
-- Treat a public API break as a decision, not an accident.
-- Extract a shared helper when the same code appears a third time.
-- Never weaken a check or delete a baseline entry to get green.
-- After a rename or move, grep the docs, samples and READMEs for the old name.
-- Close an issue on evidence, not on "a PR is linked".
-- Do not add new surface while the package's open P0 work is unresolved.
+Use the narrowest check that proves the change:
+
+1. Build the touched project.
+2. Run the matching test project: `dotnet test <test.csproj>`.
+3. State which provider the test used (InMemory, Redis, HTTP, ...) when the result depends on it.
