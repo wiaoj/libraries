@@ -23,6 +23,9 @@ public sealed class NegativeCacheRateLimiter : IRateLimitAlgorithm {
     private long _generation;
 
     internal const int MaxPruneExaminations = 256;
+    // A full live cache must not pay a 256-entry scan on every insertion.
+    private static readonly TimeSpan CapacitySweepInterval = TimeSpan.FromSeconds(1);
+    private long _lastCapacitySweepTimestamp;
 
     private readonly record struct CachedDenial(string Key, long StartedAt, int Cost, RateLimitRejection Rejection);
 
@@ -137,7 +140,10 @@ public sealed class NegativeCacheRateLimiter : IRateLimitAlgorithm {
             }
 
             long now = this._timeProvider.GetTimestamp();
-            if(this._denialCache.Count == this._maxEntries) {
+            if(this._denialCache.Count == this._maxEntries
+                && this._timeProvider.GetElapsedTime(this._lastCapacitySweepTimestamp, now) >= CapacitySweepInterval) {
+                // A full live cache would otherwise pay a 256-entry scan on every insertion.
+                this._lastCapacitySweepTimestamp = now;
                 // Expired denials are dead weight: reclaim them before displacing a live one.
                 swept = this.PruneExpiredUnderLock(now, MaxPruneExaminations);
                 // The cursor may not have visited an already-expired head; reclaim it instead
