@@ -435,6 +435,12 @@ acquisition will succeed. Cancellation and provider read failures propagate.
 | GCRA | Whole units available from the stored theoretical arrival time | Time until a full burst is available; zero when the stored time is already past |
 | Redis token bucket | Whole units from the shared fixed-point credit, read on the Redis primary clock | Time to a full refill; zero when full |
 
+Read cost is not uniform. In the sample measurements the local token bucket and
+exact sliding log allocate nothing per read, while the weighted sliding window
+and GCRA allocate through their counter-backed paths; the sample README records
+the measured ns and bytes. The Redis token bucket requires a live primary and is
+measured by the Redis composition test when it runs.
+
 The token bucket reads one in-memory key in constant time. It does not create
 unknown keys, store refill updates, extend a lifetime or emit admission metrics.
 A sliding-window snapshot reads two counters without spending; the currently
