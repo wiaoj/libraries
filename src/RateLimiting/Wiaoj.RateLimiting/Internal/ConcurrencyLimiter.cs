@@ -1,6 +1,6 @@
 namespace Wiaoj.RateLimiting.Internal;
 
-internal sealed class ConcurrencyLimiter<TRequest>(string name, int permits, int maxKeys, Func<TRequest, object?>? selector)
+internal sealed class ConcurrencyLimiter<TRequest>(string name, int permits, int maxKeys, IPartitionSelector<TRequest>? selector)
     : IConcurrencyLimiter<TRequest> where TRequest : notnull {
     private readonly LocalConcurrencyLimiter _limiter = new(permits, maxKeys);
     private readonly string _root = PartitionKey.Root(name);
@@ -8,7 +8,7 @@ internal sealed class ConcurrencyLimiter<TRequest>(string name, int permits, int
     public ConcurrencyAcquisition TryAcquire(TRequest request, CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(request);
         cancellationToken.ThrowIfCancellationRequested();
-        string key = selector is null ? this._root : PartitionKey.Child(this._root, 1, selector(request));
+        string key = selector is null ? this._root : PartitionKey.Child(this._root, 1, selector, request);
         if(this._limiter.TryAcquire(key, out var lease, out var decision, cancellationToken)) {
             return new ConcurrencyAcquisition(lease);
         }

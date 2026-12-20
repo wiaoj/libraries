@@ -4,7 +4,7 @@ namespace Wiaoj.RateLimiting.DependencyInjection;
 
 internal sealed class ConcurrencyPolicyBuilder<TRequest>(int depth = 0, Func<TRequest, bool>? condition = null)
     : IConcurrencyPolicyBuilder<TRequest>, IConcurrencyPartitionBuilder<TRequest> where TRequest : notnull {
-    private readonly List<(Func<TRequest, object?>? Select, ConcurrencyPolicyBuilder<TRequest> Child)> _children = [];
+    private readonly List<(IPartitionSelector<TRequest>? Select, ConcurrencyPolicyBuilder<TRequest> Child)> _children = [];
     private ConcurrencySettings? _limit;
     private bool _sealed;
 
@@ -58,7 +58,7 @@ internal sealed class ConcurrencyPolicyBuilder<TRequest>(int depth = 0, Func<TRe
         PartitionKey.ValidateType(typeof(TKey));
         if(depth >= 8) throw new InvalidOperationException("At most eight partition or condition levels are supported.");
         ConcurrencyPolicyBuilder<TRequest> child = new(depth + 1);
-        this._children.Add((request => selector(request), child));
+        this._children.Add((PartitionKey.Selector(selector), child));
         return child;
     }
 
@@ -85,7 +85,7 @@ internal sealed class ConcurrencyPolicyBuilder<TRequest>(int depth = 0, Func<TRe
         return [.. rules];
     }
 
-    private void Flatten(List<PartitionRule<TRequest, ConcurrencySettings>> rules, int parent, Func<TRequest, object?>? select) {
+    private void Flatten(List<PartitionRule<TRequest, ConcurrencySettings>> rules, int parent, IPartitionSelector<TRequest>? select) {
         if(this._limit is null && this._children.Count == 0) {
             throw new InvalidOperationException("Every leaf must configure MaxConcurrency.");
         }

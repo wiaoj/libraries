@@ -37,6 +37,30 @@ internal static class PartitionMeasurements {
             Console.WriteLine($"depth {depth}: {ns:F0} ns/op, {allocated:F0} B/op");
         }
 
+        ServiceCollection headroomServices = new();
+        headroomServices.AddSingleton<TimeProvider>(clock);
+        headroomServices.AddWiaojRateLimiting(rate =>
+            rate.AddPolicy("headroom", policy => policy.UseTokenBucket(1_000_000, Window)));
+        using var headroomProvider = headroomServices.BuildServiceProvider();
+        var quota = headroomProvider.GetRequiredService<IRateLimiter>().GetPolicy("headroom");
+        if(quota is IRateLimitHeadroom headroom) {
+            const int count = 100_000;
+            if(!(await quota.TryAcquireAsync("probe", 500_000)).IsAllowed) {
+                throw new InvalidOperationException("The headroom probe could not spend its initial quota.");
+            }
+            for(int i = 0; i < 20_000; i++) {
+                await headroom.PeekAsync("probe");
+            }
+            long baseline = GC.GetAllocatedBytesForCurrentThread();
+            long start = Stopwatch.GetTimestamp();
+            for(int i = 0; i < count; i++) {
+                await headroom.PeekAsync("probe");
+            }
+            double ns = Stopwatch.GetElapsedTime(start).TotalNanoseconds / count;
+            double allocated = (GC.GetAllocatedBytesForCurrentThread() - baseline) / (double)count;
+            Console.WriteLine($"headroom token bucket: {ns:F0} ns/op, {allocated:F0} B/op");
+        }
+
         ServiceCollection fanoutServices = new();
         fanoutServices.AddSingleton<TimeProvider>(clock);
         fanoutServices.AddWiaojRateLimiting().AddPartitionedPolicy<Request>()

@@ -4,7 +4,7 @@ namespace Wiaoj.RateLimiting.DependencyInjection;
 
 internal sealed class PartitionedRateLimitPolicyBuilder<TRequest>(int depth = 0, Func<TRequest, bool>? condition = null)
     : IPartitionedRateLimitPolicyBuilder<TRequest> where TRequest : notnull {
-    private readonly List<(Func<TRequest, object?>? Select, PartitionedRateLimitPolicyBuilder<TRequest> Child)> _children = [];
+    private readonly List<(IPartitionSelector<TRequest>? Select, PartitionedRateLimitPolicyBuilder<TRequest> Child)> _children = [];
     private BucketSettings? _bucket;
     private bool _sealed;
 
@@ -40,7 +40,7 @@ internal sealed class PartitionedRateLimitPolicyBuilder<TRequest>(int depth = 0,
             throw new InvalidOperationException("At most eight partition or condition levels are supported.");
         }
         PartitionedRateLimitPolicyBuilder<TRequest> child = new(depth + 1);
-        this._children.Add((request => selector(request), child));
+        this._children.Add((PartitionKey.Selector(selector), child));
         return child;
     }
 
@@ -57,7 +57,7 @@ internal sealed class PartitionedRateLimitPolicyBuilder<TRequest>(int depth = 0,
         return [.. rules];
     }
 
-    private void Flatten(List<PartitionRule<TRequest, BucketSettings>> rules, int parent, Func<TRequest, object?>? selector) {
+    private void Flatten(List<PartitionRule<TRequest, BucketSettings>> rules, int parent, IPartitionSelector<TRequest>? selector) {
         if(this._bucket == null && this._children.Count == 0) {
             throw new InvalidOperationException("Every leaf must configure a rate limit.");
         }

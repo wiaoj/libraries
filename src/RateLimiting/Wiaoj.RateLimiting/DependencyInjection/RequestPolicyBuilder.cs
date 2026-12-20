@@ -3,7 +3,7 @@ using Wiaoj.RateLimiting.Internal;
 namespace Wiaoj.RateLimiting.DependencyInjection;
 
 internal sealed class RequestPolicyBuilder<TRequest>(int depth = 0) : IRequestPolicyBuilder<TRequest> where TRequest : notnull {
-    private readonly List<(Func<TRequest, object?>? Select, Func<TRequest, bool>? Condition, RequestPolicyBuilder<TRequest> Child)> _children = [];
+    private readonly List<(IPartitionSelector<TRequest>? Select, Func<TRequest, bool>? Condition, RequestPolicyBuilder<TRequest> Child)> _children = [];
     private ConcurrencySettings? _limit;
     private WindowSettings? _window;
     private BucketSettings? _bucket;
@@ -62,7 +62,7 @@ internal sealed class RequestPolicyBuilder<TRequest>(int depth = 0) : IRequestPo
     public IRequestPolicyBuilder<TRequest> PartitionBy<TKey>(Func<TRequest, TKey> selector) {
         ArgumentNullException.ThrowIfNull(selector);
         PartitionKey.ValidateType(typeof(TKey));
-        return AddChild(request => selector(request), null);
+        return AddChild(PartitionKey.Selector(selector), null);
     }
 
     public IRequestPolicyBuilder<TRequest> PartitionBy<TKey>(Func<TRequest, TKey> selector, Action<IRequestPolicyBuilder<TRequest>> configure) {
@@ -78,7 +78,7 @@ internal sealed class RequestPolicyBuilder<TRequest>(int depth = 0) : IRequestPo
         return this;
     }
 
-    private RequestPolicyBuilder<TRequest> AddChild(Func<TRequest, object?>? select, Func<TRequest, bool>? condition) {
+    private RequestPolicyBuilder<TRequest> AddChild(IPartitionSelector<TRequest>? select, Func<TRequest, bool>? condition) {
         EnsureMutable();
         if(depth >= 8) throw new InvalidOperationException("At most eight partition or condition levels are supported.");
         RequestPolicyBuilder<TRequest> child = new(depth + 1);
@@ -102,7 +102,7 @@ internal sealed class RequestPolicyBuilder<TRequest>(int depth = 0) : IRequestPo
     }
 
     private void Flatten(List<PartitionRule<TRequest, AdmissionSettings>> rules, int parent,
-        Func<TRequest, object?>? select, Func<TRequest, bool>? condition) {
+        IPartitionSelector<TRequest>? select, Func<TRequest, bool>? condition) {
         if(rules.Count >= 64) throw new InvalidOperationException("At most 64 scopes including the root are supported.");
         if(this._failure is not null && this._policy is null && this._window is null) throw new InvalidOperationException("OnStoreFailure requires a named policy or a counter window in the same scope.");
         if(this._children.Count == 0 && this._limit is null && this._bucket is null && this._policy is null && this._window is null) {
