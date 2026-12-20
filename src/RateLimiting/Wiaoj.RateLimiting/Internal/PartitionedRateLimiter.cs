@@ -47,4 +47,8 @@ internal sealed class PartitionedRateLimiter<TRequest>(string name, PartitionRul
         }
         return removed;
     }
+
+    // Retained bucket identities per rule. Test/diagnostic surface only; no partition values are exposed.
+    internal int RetainedEntryCountFor(int rule) => this._buckets[rule]?.Count ?? 0;
+    internal int RetainedEntryCount => this._buckets.Sum(buckets => buckets?.Count ?? 0);
 }

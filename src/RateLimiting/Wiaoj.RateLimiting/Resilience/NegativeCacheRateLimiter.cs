@@ -19,7 +19,10 @@ public sealed class NegativeCacheRateLimiter : IRateLimitAlgorithm {
     private readonly Lock _gate = new();
     private readonly Dictionary<string, LinkedListNode<CachedDenial>> _denialCache = new(StringComparer.Ordinal);
     private readonly LinkedList<CachedDenial> _insertionOrder = new();
+    private LinkedListNode<CachedDenial>? _sweepCursor;
     private long _generation;
+
+    internal const int MaxPruneExaminations = 256;
 
     private readonly record struct CachedDenial(string Key, long StartedAt, int Cost, RateLimitRejection Rejection);
 
@@ -124,6 +127,8 @@ public sealed class NegativeCacheRateLimiter : IRateLimitAlgorithm {
     }
 
     private bool Remember(CachedDenial denial, long generation) {
+        bool evicted;
+        int swept = 0;
         lock(this._gate) {
             if(generation != this._generation) return false;
             if(this._denialCache.TryGetValue(denial.Key, out var old)) {
@@ -131,14 +136,56 @@ public sealed class NegativeCacheRateLimiter : IRateLimitAlgorithm {
                 this.Remove(old);
             }
 
-            bool evicted = this._denialCache.Count == this._maxEntries;
+            if(this._denialCache.Count == this._maxEntries) {
+                // Expired denials are dead weight: reclaim them before displacing a live one.
+                swept = this.PruneExpiredUnderLock(this._timeProvider.GetTimestamp(), MaxPruneExaminations);
+            }
+            evicted = this._denialCache.Count == this._maxEntries;
             if(evicted) this.Remove(this._insertionOrder.First!);
             this._denialCache.Add(denial.Key, this._insertionOrder.AddLast(denial));
-            return evicted;
         }
+        if(swept > 0) RateLimitingMetrics.RecordNegativeCacheCleanup(swept);
+        return evicted;
+    }
+
+    /// <summary>Reclaims expired denials in bounded batches without touching authoritative quota.</summary>
+    /// <remarks>Call periodically when the cache is idle. The oldest unexamined entry is revisited on the next call.
+    /// Eviction never restores quota because every miss consults the wrapped algorithm.</remarks>
+    /// <returns>The number of expired entries removed by this pass.</returns>
+    public int PruneIdle() {
+        int removed;
+        lock(this._gate) {
+            removed = this.PruneExpiredUnderLock(this._timeProvider.GetTimestamp(), MaxPruneExaminations);
+        }
+        if(removed > 0) RateLimitingMetrics.RecordNegativeCacheCleanup(removed);
+        return removed;
+    }
+
+    // Insertion order is not expiry order: each denial carries its own retry delay.
+    private int PruneExpiredUnderLock(long now, int budget) {
+        if(this._insertionOrder.Count == 0) {
+            this._sweepCursor = null;
+            return 0;
+        }
+
+        this._sweepCursor ??= this._insertionOrder.First;
+        int removed = 0;
+        int limit = Math.Min(budget, this._insertionOrder.Count);
+        for(int examined = 0; examined < limit && this._sweepCursor is { } node; examined++) {
+            LinkedListNode<CachedDenial>? next = node.Next ?? this._insertionOrder.First;
+            CachedDenial cached = node.Value;
+            TimeSpan elapsed = this._timeProvider.GetElapsedTime(cached.StartedAt, now);
+            if(elapsed >= cached.Rejection.RetryAdvice!.Value.Delay) {
+                this.Remove(node);
+                removed++;
+            }
+            this._sweepCursor = this._insertionOrder.Count == 0 ? null : next;
+        }
+        return removed;
     }
 
     private void Remove(LinkedListNode<CachedDenial> node) {
+        if(ReferenceEquals(this._sweepCursor, node)) this._sweepCursor = null;
         this._denialCache.Remove(node.Value.Key);
         this._insertionOrder.Remove(node);
     }
@@ -149,6 +196,7 @@ public sealed class NegativeCacheRateLimiter : IRateLimitAlgorithm {
             this._generation++;
             this._denialCache.Clear();
             this._insertionOrder.Clear();
+            this._sweepCursor = null;
         }
     }
 }

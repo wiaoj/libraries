@@ -67,6 +67,32 @@ public sealed class ConcurrencyPolicyTests {
     }
 
     [Fact]
+    public void NestedActiveKeysAreReclaimedOnlyAfterTheLastChildReleaseAcrossRepeatedRounds() {
+        for(int round = 0; round < 50; round++) {
+            using var provider = Create(p => {
+                p.MaxConcurrency(8);
+                p.PartitionBy(r => r.Tenant, tenant => {
+                    tenant.MaxConcurrency(10, maxActiveKeys: 2);
+                    tenant.PartitionBy(r => r.Catalog, child => child.MaxConcurrency(1, maxActiveKeys: 4));
+                });
+            });
+            var limiter = Resolve(provider);
+            var first = Granted(limiter.TryAcquire(new("A", 1), Ct));
+            var second = Granted(limiter.TryAcquire(new("A", 2), Ct));
+            var third = Granted(limiter.TryAcquire(new("B", 3), Ct));
+            Refused(limiter.TryAcquire(new("C", 4), Ct), RateLimitRejectionReason.PartitionLimitReached);
+
+            first.Dispose();
+            // A still owns the second child, so its empty branch must not be reclaimed yet.
+            Refused(limiter.TryAcquire(new("C", 4), Ct), RateLimitRejectionReason.PartitionLimitReached);
+            second.Dispose();
+            using var fourth = Granted(limiter.TryAcquire(new("C", 4), Ct));
+            third.Dispose();
+            using var fifth = Granted(limiter.TryAcquire(new("D", 5), Ct));
+        }
+    }
+
+    [Fact]
     public void TupleKeysValidateBeforeGrantAndExceptionsReleaseTheSlot() {
         using var provider = Create(p => p.PartitionBy(r => (r.Catalog, r.Locale)).MaxConcurrency(1, 2));
         var limiter = Resolve(provider);

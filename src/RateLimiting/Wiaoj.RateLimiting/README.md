@@ -386,6 +386,11 @@ to remove. Live paths can still spend. Each acquisition reclaims at most one
 idle entry per visited rule after a full refill window since the last successful
 charge. Call `limiter.PruneIdle()` to drain all eligible entries during quiet
 periods. Cleanup and charging share a per-rule lock. No timer is required.
+Rules do not own one another's entries: reclaiming an ancestor never evicts a
+descendant, and an unexpired descendant keeps its own quota when an ancestor
+expires. After a denial, ancestors already charged are reclaimed on their own
+expiry; no branch placeholder survives. Concurrent `PruneIdle()` and
+reacquisition serialize per rule.
 Each completed partitioned request records one `rate_limit.decisions` measurement.
 Only accepted requests contribute their cost once to `rate_limit.cost.consumed`.
 A later denial still leaves earlier bucket charges in place. The counter measures
@@ -488,7 +493,7 @@ the allocation cost of incoming requests.
 | Exact sliding-window log | Opt-in `maxTrackedKeys` on standalone and named policies; legacy logs do not have a key cap. | Successful acquisition retains weighted receipts. A timer visits at most 256 identities per tick to retire empty logs; it does not retire keys with live receipts. |
 | Typed partitioned / mixed inline token quota | A key cap per configured rule, with one key for a root quota and a configurable child `maxKeys` (default 4,096). Rule caps are independent, not a single shared dictionary. | Inline buckets use the bounded token index; the policy owner's `PruneIdle()` visits each inline bucket rule. Already-consumed quota is not refunded on a later rule's denial. |
 | Standalone and typed local concurrency | `LocalConcurrencyLimiter` bounds active keys. Typed concurrency and mixed policies bound active keys per configured permit rule, with one key for a root rule. Both also bound permits per key. | The last lease for a key removes it; inactive keys are not retained and live permits are never evicted. A failed atomic permit reservation creates no partial path. |
-| Negative denial cache | Bounded FIFO entry count (default 4,096). Entries cache operation denials, not authoritative quota. | A read removes its expired denial; insertion at capacity displaces the oldest entry. There is no idle sweep; unrelated expired entries may stay until read, displaced or reset. Eviction cannot restore quota. |
+| Negative denial cache | Bounded entry count (default 4,096) with a bounded idle sweep. Entries cache operation denials, not authoritative quota. | A read removes its expired denial; insertion at capacity first sweeps expired entries, then displaces the oldest live entry. `PruneIdle()` examines at most 256 entries per call and resumes from a cursor. Eviction cannot restore quota because every miss consults the wrapped algorithm. |
 
 Typed rule trees allow at most 64 scopes including the root and eight partition
 or condition levels. For inline time-quota and permit state, the sum of their
@@ -503,9 +508,15 @@ The deterministic retention fixture drives 2,048 fresh keys per burst across
 three controlled-clock waves for standalone token buckets and leaky queues.
 It checks logical occupancy, exact released entries and nonempty cleanup
 passes, and separately checks 96 detached queue holders under cancellation
-and completion. The existing sliding-log and concurrency fixtures cover their
-own state and controlled races. These are retention regressions, not a
-throughput benchmark, a high-fanout nested memory benchmark, or RSS evidence.
+and completion. The nested fixture drives 4,096 tenant/user/device acquisitions
+against per-rule caps and records peak and retained entries, allocation bytes
+and controlled-clock cleanup time. A 50-round concurrent expiry/reacquisition
+fixture checks that retained keys stay bounded and a live key's quota decision
+does not change. Further fixtures cover ancestor pruning with an unexpired
+child, orphan-free cleanup after a denial, and the negative-cache sweep. The
+existing sliding-log and concurrency fixtures cover their own state and
+controlled races. These are retention regressions with diagnostic memory
+output, not a throughput benchmark or RSS evidence.
 
 ## Dependency Injection Setup
 
@@ -623,12 +634,15 @@ retry advice. It preserves the original reason, advice countdown, and cost match
 It never caches store unavailability, success or cancellation.
 
 The default is 4,096 entries per limiter; use `WithNegativeCaching(maxEntries: 256)`
-to tune that bound. At capacity it drops the oldest cached denial in constant
-time. That eviction does **not** reset or credit a counter: the next request
-must ask the authoritative limiter. Expiry on access and FIFO eviction are
-timer-free, and neither holds the cache lock across a store call. Reset clears
-only the cache and prevents pre-reset requests from repopulating it. The
-`rate_limit.negative_cache.evictions` counter does not carry request keys.
+to tune that bound. At capacity it first sweeps expired denials, then drops the
+oldest live cached denial in constant time. That eviction does **not** reset or
+credit a counter: the next request must ask the authoritative limiter. Expiry on
+access, the bounded `PruneIdle()` sweep and FIFO eviction are timer-free, and
+none holds the cache lock across a store call. `PruneIdle()` examines at most
+256 entries per call and resumes from a cursor. Reset clears only the cache and
+prevents pre-reset requests from repopulating it. The
+`rate_limit.negative_cache.evictions` and `rate_limit.negative_cache.cleanups`
+counters do not carry request keys.
 
 This bounds denial-cache entries, not backend keys or the state of the algorithm
 underneath. In particular, DistributedCounter's tracked handles are owned by the
