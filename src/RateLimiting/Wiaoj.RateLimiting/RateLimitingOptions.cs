@@ -6,7 +6,7 @@ namespace Wiaoj.RateLimiting;
 public sealed class RateLimitingOptions {
     internal Dictionary<string, Func<IServiceProvider, IRateLimitAlgorithm>> CounterPolicies { get; } = new(StringComparer.Ordinal);
     internal Func<IServiceProvider, IRateLimitAlgorithm>? DefaultCounterPolicy { get; set; }
-    internal HashSet<string> StandalonePolicies { get; } = new(StringComparer.Ordinal);
+    internal HashSet<string> NonComposablePolicies { get; } = new(StringComparer.Ordinal);
 
     /// <summary>
     /// Gets the registered policy factories indexed by policy name.
