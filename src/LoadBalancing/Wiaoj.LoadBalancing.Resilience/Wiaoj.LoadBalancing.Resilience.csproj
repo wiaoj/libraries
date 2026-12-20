@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <RootNamespace>Wiaoj.LoadBalancing.Resilience</RootNamespace>
+    <AssemblyName>Wiaoj.LoadBalancing.Resilience</AssemblyName>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Wiaoj.LoadBalancing/Wiaoj.LoadBalancing.csproj" />
+    <ProjectReference Include="../../Resilience/Wiaoj.Resilience/Wiaoj.Resilience.csproj" />
+    <InternalsVisibleTo Include="Wiaoj.LoadBalancing.Resilience.Tests.Unit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="README.md" Pack="true" PackagePath="/" />
+  </ItemGroup>
+</Project>

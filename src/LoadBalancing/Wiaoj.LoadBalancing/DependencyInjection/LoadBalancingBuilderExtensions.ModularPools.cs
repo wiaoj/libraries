@@ -89,21 +89,30 @@ public static partial class LoadBalancingBuilderExtensions {
         if(IsPoolRegistered<TEndpoint>(services, serviceKey))
             return builder;
 
-        var plan = new LoadBalancingPoolBuilder<TEndpoint>(serviceKey);
-        configure(plan);
-        // Keep callback validation atomic: publish only if it succeeds and has not registered
-        // the same pool through another registration path while it was running.
-        var snapshot = plan.Freeze();
-        if(!IsPoolRegistered<TEndpoint>(services, serviceKey))
-            PublishModularPool<TEndpoint>(services, serviceKey, () => snapshot);
-        return builder;
+        int before = services.Count;
+        try {
+            var plan = new LoadBalancingPoolBuilder<TEndpoint>(services, serviceKey);
+            configure(plan);
+            // Keep callback validation atomic: publish only if it succeeds and has not registered
+            // the same pool through another registration path while it was running.
+            var snapshot = plan.Freeze();
+            if(!IsPoolRegistered<TEndpoint>(services, serviceKey))
+                PublishModularPool<TEndpoint>(services, serviceKey, () => snapshot);
+            return builder;
+        } catch {
+            // Adapter callbacks may add descriptors while the pool is still being configured.
+            // A failed callback must leave the collection exactly as it found it.
+            while(services.Count > before)
+                services.RemoveAt(services.Count - 1);
+            throw;
+        }
     }
 
     private static ILoadBalancingPoolBuilder<TEndpoint> RegisterFluentPool<TEndpoint>(
         ILoadBalancingBuilder builder, object? serviceKey) {
         Preca.ThrowIfNull(builder);
         var services = builder.Services;
-        var plan = new LoadBalancingPoolBuilder<TEndpoint>(serviceKey);
+        var plan = new LoadBalancingPoolBuilder<TEndpoint>(services, serviceKey);
         if(!IsPoolRegistered<TEndpoint>(services, serviceKey))
             PublishModularPool<TEndpoint>(services, serviceKey, plan.Freeze);
         return plan;
