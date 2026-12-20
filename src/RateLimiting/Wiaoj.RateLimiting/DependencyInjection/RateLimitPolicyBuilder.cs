@@ -3,10 +3,10 @@ using Wiaoj.Preconditions;
 
 namespace Wiaoj.RateLimiting.DependencyInjection;
 
-internal sealed class RateLimitPolicyBuilder : IRateLimitPolicyBuilder {
+internal sealed class RateLimitPolicyBuilder : IRateLimitPolicyBuilder, INonComposableRateLimitPolicyBuilder {
     private Func<IServiceProvider, IRateLimitAlgorithm>? _algorithmFactory;
     private readonly bool _topLevelNamed;
-    internal bool RequiresStandaloneNamedPolicy { get; private set; }
+    internal bool RequiresNonComposablePolicy { get; private set; }
     private readonly List<Func<IServiceProvider, IRateLimitAlgorithm, IRateLimitAlgorithm>> _decorators = [];
 
     public IServiceCollection Services { get; }
@@ -25,16 +25,16 @@ internal sealed class RateLimitPolicyBuilder : IRateLimitPolicyBuilder {
     public IRateLimitPolicyBuilder UseAlgorithm(Func<IServiceProvider, IRateLimitAlgorithm> factory) {
         Preca.ThrowIfNull(factory);
         this.RequiresCounterFactory = false;
-        this.RequiresStandaloneNamedPolicy = false;
+        this.RequiresNonComposablePolicy = false;
         this._algorithmFactory = factory;
         return this;
     }
 
-    public IRateLimitPolicyBuilder UseStandaloneNamedAlgorithm(Func<IServiceProvider, IRateLimitAlgorithm> factory) {
+    public IRateLimitPolicyBuilder UseNonComposableAlgorithm(Func<IServiceProvider, IRateLimitAlgorithm> factory) {
         if(!this._topLevelNamed)
-            throw new InvalidOperationException("This algorithm requires a top-level named policy.");
+            throw new InvalidOperationException("A non-composable algorithm requires a top-level named policy.");
         this.UseAlgorithm(factory);
-        this.RequiresStandaloneNamedPolicy = true;
+        this.RequiresNonComposablePolicy = true;
         return this;
     }
 
@@ -55,7 +55,7 @@ internal sealed class RateLimitPolicyBuilder : IRateLimitPolicyBuilder {
             throw new InvalidOperationException($"No rate limiting algorithm was configured for policy '{this.PolicyName}'.");
         }
 
-        if(this.RequiresStandaloneNamedPolicy && this._decorators.Count != 0) {
+        if(this.RequiresNonComposablePolicy && this._decorators.Count != 0) {
             throw new InvalidOperationException($"Policy '{this.PolicyName}' does not support decorators.");
         }
 

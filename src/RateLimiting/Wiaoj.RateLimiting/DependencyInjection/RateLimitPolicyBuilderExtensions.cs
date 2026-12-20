@@ -12,6 +12,24 @@ namespace Wiaoj.RateLimiting;
 /// </summary>
 public static class RateLimitPolicyBuilderExtensions {
 
+    /// <summary>Registers an algorithm that owns its admission: no decorator wraps it and composition cannot reuse it.</summary>
+    /// <remarks>Use when an in-flight debit may commit without a reply; a decorator cannot synthesize an
+    /// admission for that operation. Throws <see cref="NotSupportedException"/> when the builder cannot
+    /// provide this invariant, and <see cref="InvalidOperationException"/> when the policy is not top-level named.</remarks>
+    /// <param name="builder">The policy builder.</param>
+    /// <param name="factory">The algorithm factory delegate.</param>
+    /// <returns>The policy builder instance for chaining.</returns>
+    public static IRateLimitPolicyBuilder UseNonComposableAlgorithm(
+        this IRateLimitPolicyBuilder builder, Func<IServiceProvider, IRateLimitAlgorithm> factory) {
+        Preca.ThrowIfNull(builder);
+        Preca.ThrowIfNull(factory);
+
+        if(builder is not INonComposableRateLimitPolicyBuilder nonComposable)
+            throw new NotSupportedException("This builder cannot protect an algorithm from policy decorators.");
+
+        return nonComposable.UseNonComposableAlgorithm(factory);
+    }
+
     /// <summary>Chooses how the policy handles a classified counter-store failure. Unguarded policies propagate it.</summary>
     /// <remarks>For fail-open or fail-closed, call after selecting a store-backed algorithm and before adding
     /// decorators that do not expose its store boundary. Does not retry a debit or use a local quota.</remarks>

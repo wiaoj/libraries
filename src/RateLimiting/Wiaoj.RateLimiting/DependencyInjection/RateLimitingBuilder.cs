@@ -21,8 +21,8 @@ internal sealed class RateLimitingBuilder : IRateLimitingBuilder {
         this.Services.Configure<RateLimitingOptions>(options => {
             Func<IServiceProvider, IRateLimitAlgorithm> factory = policyBuilder.Build();
             options.Policies[policyName] = factory;
-            if(policyBuilder.RequiresStandaloneNamedPolicy) options.StandalonePolicies.Add(policyName);
-            else options.StandalonePolicies.Remove(policyName);
+            if(policyBuilder.RequiresNonComposablePolicy) options.NonComposablePolicies.Add(policyName);
+            else options.NonComposablePolicies.Remove(policyName);
             if(policyBuilder.RequiresCounterFactory) options.CounterPolicies[policyName] = factory;
             else options.CounterPolicies.Remove(policyName);
         });

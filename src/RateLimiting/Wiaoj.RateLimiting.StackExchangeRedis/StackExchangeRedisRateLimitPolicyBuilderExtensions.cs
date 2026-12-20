@@ -32,7 +32,7 @@ public static class StackExchangeRedisRateLimitPolicyBuilderExtensions {
         ArgumentOutOfRangeException.ThrowIfLessThan(database, -1);
         long periodMilliseconds = refillPeriod.Ticks / TimeSpan.TicksPerMillisecond;
 
-        return builder.UseStandaloneNamedAlgorithm(services => new RedisTokenBucketRateLimiter(
+        return builder.UseNonComposableAlgorithm(services => new RedisTokenBucketRateLimiter(
             services.GetRequiredService<IConnectionMultiplexer>().GetDatabase(database), scope, policy, capacity, periodMilliseconds));
     }
 }

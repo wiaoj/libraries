@@ -33,7 +33,7 @@ internal sealed class AdmissionLimiter<TRequest> : IRequestLimiter<TRequest> whe
         for(int index = 0; index < rules.Length; index++) {
             var settings = rules[index].Settings!;
             if(settings.Policy is { } policy) {
-                if(provider.GetRequiredService<IOptions<RateLimitingOptions>>().Value.StandalonePolicies.Contains(policy))
+                if(provider.GetRequiredService<IOptions<RateLimitingOptions>>().Value.NonComposablePolicies.Contains(policy))
                     throw new InvalidOperationException($"Policy '{policy}' must be invoked as a top-level named policy, not by typed admission.");
                 var algorithm = provider.GetRequiredService<IRateLimiter>().GetPolicy(policy);
                 if(settings.Failure is not null && algorithm is not IStoreBackedRateLimitAlgorithm) {
