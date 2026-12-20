@@ -27,7 +27,7 @@ public sealed class NegativeCacheRateLimiter : IRateLimitAlgorithm {
     private static readonly TimeSpan CapacitySweepInterval = TimeSpan.FromSeconds(1);
     private long _lastCapacitySweepTimestamp;
 
-    private readonly record struct CachedDenial(string Key, long StartedAt, int Cost, RateLimitRejection Rejection);
+    private readonly record struct CachedDenial(string Key, long StartedAt, int Cost, RateLimitRejection Rejection, RetryAdvice Advice);
 
     internal int RetainedEntryCount {
         get { lock(this._gate) return this._denialCache.Count; }
@@ -103,7 +103,7 @@ public sealed class NegativeCacheRateLimiter : IRateLimitAlgorithm {
         if(decision is RateLimitRejection { Reason: RateLimitRejectionReason.QuotaExceeded, RetryAdvice: { } advice } rejection
             && advice.Delay > TimeSpan.Zero && !cancellationToken.IsCancellationRequested
             && this._timeProvider.GetElapsedTime(now) < advice.Delay
-            && this.Remember(new(key, now, cost, rejection), generation)) {
+            && this.Remember(new(key, now, cost, rejection, advice), generation)) {
             RateLimitingMetrics.RecordNegativeCacheEviction();
         }
 
@@ -116,7 +116,7 @@ public sealed class NegativeCacheRateLimiter : IRateLimitAlgorithm {
             if(this._denialCache.TryGetValue(key, out var node)) {
                 CachedDenial cached = node.Value;
                 TimeSpan elapsed = this._timeProvider.GetElapsedTime(cached.StartedAt, now);
-                TimeSpan delay = cached.Rejection.RetryAdvice!.Value.Delay;
+                TimeSpan delay = cached.Advice.Delay;
                 if(elapsed >= delay) this.Remove(node);
                 else if(cost == cached.Cost) {
                     TimeSpan retryAfter = elapsed > TimeSpan.Zero ? delay - elapsed : delay;
@@ -149,7 +149,7 @@ public sealed class NegativeCacheRateLimiter : IRateLimitAlgorithm {
                 // The cursor may not have visited an already-expired head; reclaim it instead
                 // of counting it as an eviction of live state.
                 while(this._denialCache.Count == this._maxEntries && this._insertionOrder.First is { } head
-                    && this._timeProvider.GetElapsedTime(head.Value.StartedAt, now) >= head.Value.Rejection.RetryAdvice!.Value.Delay) {
+                    && this._timeProvider.GetElapsedTime(head.Value.StartedAt, now) >= head.Value.Advice.Delay) {
                     this.Remove(head);
                     swept++;
                 }
@@ -189,7 +189,7 @@ public sealed class NegativeCacheRateLimiter : IRateLimitAlgorithm {
             LinkedListNode<CachedDenial>? next = node.Next ?? this._insertionOrder.First;
             CachedDenial cached = node.Value;
             TimeSpan elapsed = this._timeProvider.GetElapsedTime(cached.StartedAt, now);
-            if(elapsed >= cached.Rejection.RetryAdvice!.Value.Delay) {
+            if(elapsed >= cached.Advice.Delay) {
                 this.Remove(node);
                 removed++;
             }
