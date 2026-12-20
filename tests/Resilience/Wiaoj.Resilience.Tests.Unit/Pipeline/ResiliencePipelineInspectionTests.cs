@@ -73,6 +73,29 @@ public sealed class ResiliencePipelineInspectionTests {
         Assert.Empty(unsupported);
     }
 
+    [Fact]
+    public void Inspection_overhead_is_a_snapshot_allocation_and_nothing_else() {
+        IResiliencePipeline pipeline = ResiliencePipeline.Builder
+            .AddTimeout(TimeSpan.FromSeconds(1))
+            .AddRetry()
+            .AddTimeout(TimeSpan.FromSeconds(2))
+            .AddRetry()
+            .AddTimeout(TimeSpan.FromSeconds(3))
+            .Build();
+        const int iterations = 10_000;
+
+        Assert.True(pipeline.TryDescribeSteps(out IReadOnlyList<ResiliencePipelineStepDescription> warmup));
+        Assert.Equal(5, warmup.Count);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for(int i = 0; i < iterations; i++) {
+            _ = pipeline.TryDescribeSteps(out _);
+        }
+
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        long perCall = allocated / iterations;
+        Assert.True(perCall <= 256, $"Inspection allocated {perCall} bytes per call over {iterations} calls.");
+    }
+
     private sealed class ActivePipeline;
     private sealed class RetryPolicy;
 
