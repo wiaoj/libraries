@@ -12,6 +12,7 @@
     <ProjectReference Include="../../Extensions/Primitives/Wiaoj.Primitives/Wiaoj.Primitives.csproj" />
     <InternalsVisibleTo Include="Wiaoj.LoadBalancing.HealthChecks" />
     <InternalsVisibleTo Include="Wiaoj.LoadBalancing.RateLimiting" />
+    <InternalsVisibleTo Include="Wiaoj.LoadBalancing.Resilience" />
     <InternalsVisibleTo Include="Wiaoj.LoadBalancing.Tests.Unit" />
   </ItemGroup>
 

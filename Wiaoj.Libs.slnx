@@ -102,6 +102,7 @@
     <Project Path="src/LoadBalancing/Wiaoj.LoadBalancing.HealthChecks/Wiaoj.LoadBalancing.HealthChecks.csproj" />
     <Project Path="src/LoadBalancing/Wiaoj.LoadBalancing.Http/Wiaoj.LoadBalancing.Http.csproj" />
     <Project Path="src/LoadBalancing/Wiaoj.LoadBalancing.RateLimiting/Wiaoj.LoadBalancing.RateLimiting.csproj" />
+    <Project Path="src/LoadBalancing/Wiaoj.LoadBalancing.Resilience/Wiaoj.LoadBalancing.Resilience.csproj" />
     <Project Path="src/LoadBalancing/Wiaoj.LoadBalancing.ServiceDiscovery/Wiaoj.LoadBalancing.ServiceDiscovery.csproj" />
     <Project Path="src/LoadBalancing/Wiaoj.LoadBalancing.Testing/Wiaoj.LoadBalancing.Testing.csproj" />
   </Folder>
@@ -244,6 +245,7 @@
   <Folder Name="/tests/LoadBalancing/">
     <Project Path="tests/LoadBalancing/Wiaoj.LoadBalancing.Testing.Tests.Unit/Wiaoj.LoadBalancing.Testing.Tests.Unit.csproj" />
 <Project Path="tests/LoadBalancing/Wiaoj.LoadBalancing.ServiceDiscovery.Tests.Unit/Wiaoj.LoadBalancing.ServiceDiscovery.Tests.Unit.csproj" />
+    <Project Path="tests/LoadBalancing/Wiaoj.LoadBalancing.Resilience.Tests.Unit/Wiaoj.LoadBalancing.Resilience.Tests.Unit.csproj" />
     <Project Path="tests/LoadBalancing/Wiaoj.LoadBalancing.Tests.Integration/Wiaoj.LoadBalancing.Tests.Integration.csproj" />
     <Project Path="tests/LoadBalancing/Wiaoj.LoadBalancing.Tests.Unit/Wiaoj.LoadBalancing.Tests.Unit.csproj" />
   </Folder>
