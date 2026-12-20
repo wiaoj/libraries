@@ -49,7 +49,14 @@ internal static class RateLimitingMetrics {
     private static readonly Counter<long> NegativeCacheEvictions = Meter.CreateCounter<long>(
         "rate_limit.negative_cache.evictions", unit: "{entry}", description: "Cached denials evicted to admit newer cache entries.");
 
+    private static readonly Counter<long> NegativeCacheCleanups = Meter.CreateCounter<long>(
+        "rate_limit.negative_cache.cleanups", unit: "{entry}", description: "Expired cached denials reclaimed by a sweep.");
+
     internal static void RecordNegativeCacheEviction() => NegativeCacheEvictions.Add(1);
+
+    internal static void RecordNegativeCacheCleanup(int removed) {
+        if(NegativeCacheCleanups.Enabled) NegativeCacheCleanups.Add(removed);
+    }
 
     public static void RecordPartitions(string policy, int removed, bool saturated, string? requestType = null) {
         if(!PartitionEvents.Enabled) return;

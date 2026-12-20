@@ -1,3 +1,4 @@
+using Wiaoj.Preconditions;
 using Wiaoj.RateLimiting.Diagnostics;
 
 namespace Wiaoj.RateLimiting.Internal;
@@ -47,4 +48,11 @@ internal sealed class PartitionedRateLimiter<TRequest>(string name, PartitionRul
         }
         return removed;
     }
+
+    // Retained bucket identities per rule. Test/diagnostic surface only; no partition values are exposed.
+    internal int RetainedEntryCountFor(int rule) {
+        Preca.ThrowIf(rule < 0 || rule >= this._buckets.Length, static () => new ArgumentOutOfRangeException(nameof(rule)));
+        return this._buckets[rule]?.Count ?? 0;
+    }
+    internal int RetainedEntryCount => this._buckets.Sum(buckets => buckets?.Count ?? 0);
 }

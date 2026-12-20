@@ -229,6 +229,61 @@ public sealed class NegativeCacheRateLimiterTests {
         }
 
         [Fact]
+        public async Task CleanupMetricsCountReclaimedEntriesWithoutTaggingTheKey() {
+            FakeTimeProvider clock = new();
+            MockRateLimitAlgorithm inner = new();
+            inner.SetOutcome(RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, Window));
+            NegativeCacheRateLimiter cache = new(inner, clock, NullLogger<NegativeCacheRateLimiter>.Instance, 4);
+            await cache.TryAcquireAsync("private-tenant-a", 1, Ct);
+            await cache.TryAcquireAsync("private-tenant-b", 1, Ct);
+
+            List<(long Count, int TagCount)> measurements = [];
+            using MeterListener listener = new() {
+                InstrumentPublished = (instrument, source) => {
+                    if(instrument.Meter.Name == "Wiaoj.RateLimiting"
+                        && instrument.Name == "rate_limit.negative_cache.cleanups")
+                        source.EnableMeasurementEvents(instrument);
+                }
+            };
+            listener.SetMeasurementEventCallback<long>((_, count, tags, _) => measurements.Add((count, tags.Length)));
+            listener.Start();
+
+            clock.Advance(Window);
+            Assert.Equal(2, cache.PruneIdle());
+            Assert.Equal((2L, 0), Assert.Single(measurements));
+        }
+
+        [Fact]
+        public async Task ConcurrentIdleSweepAndReacquisitionKeepTheCacheConsistent() {
+            const int maxEntries = 16;
+            FakeTimeProvider clock = new();
+            CountingAlgorithm inner = new(new TokenBucketRateLimiter(1, Window, clock));
+            NegativeCacheRateLimiter cache = new(inner, clock, NullLogger<NegativeCacheRateLimiter>.Instance, maxEntries);
+            string[] keys = Enumerable.Range(0, 32).Select(i => $"key-{i}").ToArray();
+
+            for(int round = 0; round < 50; round++) {
+                foreach(string key in keys) await cache.TryAcquireAsync(key, 1, Ct);
+                // A second acquisition of the same key is a denial (or a cached one), so the
+                // sweep equality below cannot be a vacuous 0 == 0.
+                await cache.TryAcquireAsync(keys[0], 1, Ct);
+                Assert.InRange(cache.RetainedEntryCount, 1, maxEntries);
+                clock.Advance(Window);
+                await Parallel.ForAsync(0, 64, Ct, async (i, ct) => {
+                    if(i % 2 == 0) {
+                        cache.PruneIdle();
+                    }
+                    else {
+                        await cache.TryAcquireAsync(keys[i % keys.Length], 1, ct);
+                    }
+                });
+                Assert.InRange(cache.RetainedEntryCount, 0, maxEntries);
+                clock.Advance(Window);
+                Assert.Equal(cache.RetainedEntryCount, cache.PruneIdle());
+                Assert.Equal(0, cache.RetainedEntryCount);
+            }
+        }
+
+        [Fact]
         public async Task CacheResetCannotBeUndoneByAnInFlightDenial() {
             FakeTimeProvider clock = new();
             var release = new TaskCompletionSource<RateLimitDecision>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -292,9 +347,77 @@ public sealed class NegativeCacheRateLimiterTests {
         }
 
         [Fact]
+        public async Task TheSweepCursorResumesPastLiveEntriesToReachExpiredOnes() {
+            const int batch = NegativeCacheRateLimiter.MaxPruneExaminations;
+            FakeTimeProvider clock = new();
+            MockRateLimitAlgorithm inner = new();
+            inner.SetOutcome(RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, TimeSpan.FromMinutes(10)));
+            NegativeCacheRateLimiter cache = new(inner, clock, NullLogger<NegativeCacheRateLimiter>.Instance,
+                (batch * 2) + 1);
+
+            for(int i = 0; i < batch; i++) {
+                await cache.TryAcquireAsync($"live-{i}", 1, Ct);
+            }
+            clock.Advance(TimeSpan.FromMinutes(9));
+            inner.SetOutcome(RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, TimeSpan.FromSeconds(1)));
+            for(int i = 0; i < batch; i++) {
+                await cache.TryAcquireAsync($"short-{i}", 1, Ct);
+            }
+            clock.Advance(TimeSpan.FromSeconds(2));
+
+            // The first pass examines only live entries; the cursor must resume at the second batch.
+            Assert.Equal(0, cache.PruneIdle());
+            Assert.Equal(batch, cache.PruneIdle());
+            Assert.Equal(batch, cache.RetainedEntryCount);
+        }
+
+        [Fact]
         public void CapacityMustBePositive() =>
             Assert.Throws<ArgumentOutOfRangeException>(() => new NegativeCacheRateLimiter(new MockRateLimitAlgorithm(),
                 TimeProvider.System, NullLogger<NegativeCacheRateLimiter>.Instance, 0));
+
+        [Fact]
+        public async Task IdleSweepReclaimsExpiredDenialsInBoundedBatches() {
+            const int extra = 8;
+            FakeTimeProvider clock = new();
+            MockRateLimitAlgorithm inner = new();
+            inner.SetOutcome(RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, TimeSpan.FromSeconds(5)));
+            NegativeCacheRateLimiter cache = new(inner, clock, NullLogger<NegativeCacheRateLimiter>.Instance,
+                NegativeCacheRateLimiter.MaxPruneExaminations + extra);
+            for(int i = 0; i < NegativeCacheRateLimiter.MaxPruneExaminations + extra; i++) {
+                Assert.False((await cache.TryAcquireAsync($"key-{i}", 1, Ct)).IsAllowed);
+            }
+            Assert.Equal(NegativeCacheRateLimiter.MaxPruneExaminations + extra, cache.RetainedEntryCount);
+
+            clock.Advance(TimeSpan.FromSeconds(5));
+            Assert.Equal(NegativeCacheRateLimiter.MaxPruneExaminations, cache.PruneIdle());
+            Assert.Equal(extra, cache.PruneIdle());
+            Assert.Equal(0, cache.PruneIdle());
+            Assert.Equal(0, cache.RetainedEntryCount);
+        }
+
+        [Fact]
+        public async Task CapacityReclaimsExpiredEntriesBeforeDisplacingTheOldestLiveDenial() {
+            FakeTimeProvider clock = new();
+            MockRateLimitAlgorithm inner = new();
+            NegativeCacheRateLimiter cache = new(inner, clock, NullLogger<NegativeCacheRateLimiter>.Instance, 2);
+
+            inner.SetOutcome(RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, TimeSpan.FromMinutes(10)));
+            Assert.False((await cache.TryAcquireAsync("long", 1, Ct)).IsAllowed);
+            inner.SetOutcome(RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, TimeSpan.FromSeconds(1)));
+            Assert.False((await cache.TryAcquireAsync("short", 1, Ct)).IsAllowed);
+            clock.Advance(TimeSpan.FromSeconds(2));
+
+            inner.SetOutcome(RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, TimeSpan.FromMinutes(10)));
+            Assert.False((await cache.TryAcquireAsync("new", 1, Ct)).IsAllowed);
+            int calls = inner.CallCount;
+
+            inner.SetOutcome(RateLimitDecision.Allowed());
+            Assert.False((await cache.TryAcquireAsync("long", 1, Ct)).IsAllowed);
+            Assert.Equal(calls, inner.CallCount);
+            Assert.True((await cache.TryAcquireAsync("short", 1, Ct)).IsAllowed);
+            Assert.Equal(calls + 1, inner.CallCount);
+        }
 
         private sealed class CountingAlgorithm(IRateLimitAlgorithm inner) : IRateLimitAlgorithm {
             private int _calls;
