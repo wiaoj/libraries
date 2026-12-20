@@ -16,4 +16,7 @@ public interface ILoadBalancingEndpointBuilder<TEndpoint> {
 
     /// <summary>Sets whether the endpoint is initially enabled.</summary>
     ILoadBalancingEndpointBuilder<TEndpoint> WithEnabled(bool enabled);
+
+    /// <summary>Sets this endpoint's process-local concurrent-lease limit, overriding the pool default.</summary>
+    ILoadBalancingEndpointBuilder<TEndpoint> WithMaxInFlight(int maxInFlight);
 }

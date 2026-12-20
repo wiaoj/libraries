@@ -123,5 +123,14 @@ internal sealed class LoadBalancingPoolBuilder<TEndpoint>(object? serviceKey) : 
             }
             return this;
         }
+
+        public ILoadBalancingEndpointBuilder<TEndpoint> WithMaxInFlight(int maxInFlight) {
+            Preca.ThrowIfLessThan(maxInFlight, 1, nameof(maxInFlight));
+            lock(pool._gate) {
+                pool.CheckOpen();
+                Definition = Definition with { MaxInFlight = maxInFlight };
+            }
+            return this;
+        }
     }
 }
