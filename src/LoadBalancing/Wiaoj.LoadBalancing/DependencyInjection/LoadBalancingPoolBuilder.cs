@@ -1,9 +1,11 @@
+using Microsoft.Extensions.DependencyInjection;
 using Wiaoj.LoadBalancing.Policies;
 using Wiaoj.Preconditions;
 
 namespace Wiaoj.LoadBalancing.DependencyInjection;
 
-internal sealed class LoadBalancingPoolBuilder<TEndpoint>(object? serviceKey) : ILoadBalancingPoolBuilder<TEndpoint> {
+internal sealed class LoadBalancingPoolBuilder<TEndpoint>(object? serviceKey, IServiceCollection services)
+    : ILoadBalancingPoolBuilder<TEndpoint> {
     private readonly object _gate = new();
     private HashSet<EndpointId> _ids = new();
     private List<EndpointBuilder> _endpoints = new();
@@ -13,6 +15,10 @@ internal sealed class LoadBalancingPoolBuilder<TEndpoint>(object? serviceKey) : 
     private Snapshot? _snapshot;
 
     public object? ServiceKey { get; } = serviceKey;
+
+    // Sibling adapter packages reach this through InternalsVisibleTo so their builder extensions can
+    // publish registration-local services without widening the public pool/endpoint contracts.
+    internal IServiceCollection Services { get; } = services;
 
     public ILoadBalancingEndpointBuilder<TEndpoint> AddEndpoint(EndpointId id, TEndpoint endpoint) =>
         AddEndpointCore(id, endpoint, null);
@@ -101,8 +107,9 @@ internal sealed class LoadBalancingPoolBuilder<TEndpoint>(object? serviceKey) : 
     internal sealed record Snapshot(EndpointDefinition<TEndpoint>[] Endpoints, EndpointPoolOptions PoolOptions,
         LoadBalancerOptions<TEndpoint> SelectorOptions, Func<IServiceProvider, ILoadBalancingPolicy<TEndpoint>> CreatePolicy);
 
-    private sealed class EndpointBuilder(LoadBalancingPoolBuilder<TEndpoint> pool, EndpointDefinition<TEndpoint> definition)
+    internal sealed class EndpointBuilder(LoadBalancingPoolBuilder<TEndpoint> pool, EndpointDefinition<TEndpoint> definition)
         : ILoadBalancingEndpointBuilder<TEndpoint> {
+        internal LoadBalancingPoolBuilder<TEndpoint> Owner => pool;
         public object? ServiceKey => pool.ServiceKey;
         public EndpointId Id { get; } = definition.Id;
         public TEndpoint Endpoint { get; } = definition.Endpoint;

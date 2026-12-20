@@ -70,7 +70,7 @@ public static partial class LoadBalancingBuilderExtensions {
         if(IsPoolRegistered<TEndpoint>(services, serviceKey))
             return builder;
 
-        var plan = new LoadBalancingPoolBuilder<TEndpoint>(serviceKey);
+        var plan = new LoadBalancingPoolBuilder<TEndpoint>(serviceKey, services);
         configure(plan);
         // Keep callback validation atomic: publish only if it succeeds and has not registered
         // the same pool through another registration path while it was running.
@@ -84,7 +84,7 @@ public static partial class LoadBalancingBuilderExtensions {
         ILoadBalancingBuilder builder, object? serviceKey) {
         Preca.ThrowIfNull(builder);
         var services = builder.Services;
-        var plan = new LoadBalancingPoolBuilder<TEndpoint>(serviceKey);
+        var plan = new LoadBalancingPoolBuilder<TEndpoint>(serviceKey, services);
         if(!IsPoolRegistered<TEndpoint>(services, serviceKey))
             PublishModularPool<TEndpoint>(services, serviceKey, plan.Freeze);
         return plan;

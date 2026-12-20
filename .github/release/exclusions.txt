@@ -14,6 +14,7 @@ src/LoadBalancing/Wiaoj.LoadBalancing.Abstractions/Wiaoj.LoadBalancing.Abstracti
 src/LoadBalancing/Wiaoj.LoadBalancing.HealthChecks/Wiaoj.LoadBalancing.HealthChecks.csproj
 src/LoadBalancing/Wiaoj.LoadBalancing.Http/Wiaoj.LoadBalancing.Http.csproj
 src/LoadBalancing/Wiaoj.LoadBalancing.RateLimiting/Wiaoj.LoadBalancing.RateLimiting.csproj
+src/LoadBalancing/Wiaoj.LoadBalancing.Resilience/Wiaoj.LoadBalancing.Resilience.csproj
 src/LoadBalancing/Wiaoj.LoadBalancing.Testing/Wiaoj.LoadBalancing.Testing.csproj
 
 # Dedicated test-support packages not in this release train.
