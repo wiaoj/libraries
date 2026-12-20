@@ -16,7 +16,7 @@ internal static partial class LoadBalancedHttpTelemetry {
     internal static ILogger Logger(ILoggerFactory factory) {
         try {
             return factory.CreateLogger(Name);
-        } catch(Exception) {
+        } catch(Exception error) when(error is not (OutOfMemoryException or AccessViolationException)) {
             return NullLogger.Instance;
         }
     }
@@ -29,11 +29,11 @@ internal static partial class LoadBalancedHttpTelemetry {
         try {
             if(Attempts.Enabled)
                 Attempts.Add(1, new KeyValuePair<string, object?>("outcome", name));
-        } catch(Exception) { }
+        } catch(Exception error) when(error is not (OutOfMemoryException or AccessViolationException)) { }
         try {
             if(logger != NullLogger.Instance)
                 HttpAttempt(logger, name);
-        } catch(Exception) { }
+        } catch(Exception error) when(error is not (OutOfMemoryException or AccessViolationException)) { }
     }
 
     [LoggerMessage(2104, LogLevel.Debug, "Load-balancing HTTP attempt reported {Outcome}.")]
