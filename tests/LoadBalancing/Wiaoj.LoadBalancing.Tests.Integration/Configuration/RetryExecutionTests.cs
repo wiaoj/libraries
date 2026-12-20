@@ -170,7 +170,11 @@ public sealed class RetryExecutionTests {
         await clock.BackoffScheduled.Task.WaitAsync(TestGuard, Cancellation);
         Assert.Equal(["value-1"], cleaned);
         var trace = events.ToArray();
-        Assert.True(Array.IndexOf(trace, "cleanup-value-1") < Array.IndexOf(trace, "backoff"));
+        int cleanupIndex = Array.IndexOf(trace, "cleanup-value-1");
+        int backoffIndex = Array.IndexOf(trace, "backoff");
+        Assert.True(cleanupIndex >= 0, "The discarded owned value was not cleaned up.");
+        Assert.True(backoffIndex >= 0, "The retry backoff was not scheduled.");
+        Assert.True(cleanupIndex < backoffIndex);
 
         clock.Advance(RetryDelay);
         var result = await running.WaitAsync(TestGuard, Cancellation);
