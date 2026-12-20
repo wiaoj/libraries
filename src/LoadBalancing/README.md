@@ -8,7 +8,7 @@ An in-process backend selector for .NET 11. It ranks eligible backends, reserves
 | [`Wiaoj.LoadBalancing`](Wiaoj.LoadBalancing/README.md) | The pool, selectors, built-in policies, optional coalescing, and opt-in DI registration. |
 | [`Wiaoj.LoadBalancing.Http`](Wiaoj.LoadBalancing.Http/README.md) | An asynchronous HTTP adapter for configured application backends. |
 | [`Wiaoj.LoadBalancing.HealthChecks`](Wiaoj.LoadBalancing.HealthChecks/README.md) | Optional manual or explicitly host-managed readiness and a fixed-path HTTP probe. |
-| [`Wiaoj.LoadBalancing.RateLimiting`](Wiaoj.LoadBalancing.RateLimiting/README.md) | Optional, per-registration, in-process token quotas. Independent of the HTTP adapter. |
+| [`Wiaoj.LoadBalancing.RateLimiting`](Wiaoj.LoadBalancing.RateLimiting/README.md) | Optional per-registration token quotas and named or typed RateLimiting policy binding. Independent of the HTTP adapter. |
 | [`Wiaoj.LoadBalancing.Testing`](Wiaoj.LoadBalancing.Testing/README.md) | Non-packable synthetic backend fixture for local tests and demos. |
 
 ## Architecture and defaults

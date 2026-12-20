@@ -126,3 +126,56 @@ registrations that alias those names to the same quota owner are not isolated.
 The logical debit remains spent if endpoint capacity or quota later refuses.
 Logical cost is explicit; endpoint cost stays one unit. No retry, reselect,
 workload permit, circuit or HTTP transport is enabled by this call.
+
+## Bind policies to pool and endpoint builders
+
+`UseRateLimiting` on a modular pool or endpoint builder binds an existing
+RateLimiting policy to that exact registration. The callback receives the
+parent identity (`ServiceKey`, and `EndpointId` for an endpoint callback), so
+the caller never repeats the DI key or endpoint ID.
+
+```csharp
+services.AddWiaojRateLimiting(rate => {
+    rate.AddPolicy("orders-logical", policy => policy.UseTokenBucket(100, TimeSpan.FromMinutes(1)));
+    rate.AddPolicy("orders-endpoint", policy => policy.UseTokenBucket(10, TimeSpan.FromSeconds(10)));
+});
+services.AddLoadBalancing(lb => {
+    lb.AddKeyedPool<Uri>("orders", pool => {
+        pool.AddEndpoint("primary", primaryUri, endpoint =>
+            endpoint.UseRateLimiting(limits => limits.UseEndpointPolicy("orders-endpoint")));
+        pool.UseRateLimiting(limits => limits.UseLogicalPolicy("orders-logical"));
+    });
+});
+
+var quota = provider.GetRequiredKeyedService<ILoadBalancingRateLimited<Uri>>("orders");
+var result = await quota.AcquireAsync("tenant-42", new LoadBalancingContext(), cancellationToken);
+using var lease = result.Lease;
+```
+
+- A **named** reference uses `IRateLimiter` and its registered policy name.
+- A **typed** reference uses `IRequestLimiter<TRequest>` and a selector for the
+  request: `UseLogicalPolicy<TRequest>(context => ...)` or
+  `UseEndpointPolicy<TRequest>((endpoint, id) => ...)`. The RateLimiting package
+  owns all `PartitionBy` and `When` evaluation; this adapter only invokes it.
+- The logical policy runs once before selection. Its key is the explicit
+  argument, or `LoadBalancingContext.SessionKey` when omitted; a named logical
+  policy requires one of them. A logical refusal returns `LogicalDenied`
+  without selecting an endpoint.
+- The endpoint policy runs on each selected candidate. A refusal releases that
+  lease, records no backend failure, and may select another candidate from the
+  same bounded snapshot. A granted endpoint is returned with its lease.
+- Endpoint keys combine the registration identity with the endpoint ID, so two
+  pools that use the same endpoint IDs and policy name keep separate budgets.
+- One reference per slot is allowed. A different reference for an already-bound
+  slot throws before any service descriptor is added; repeating the same
+  reference is a no-op.
+- Charges are not refunded. A logical debit stays spent when endpoint admission,
+  capacity or work later refuses. Endpoint debits spent on earlier candidates
+  stay spent after a later refusal or reselection. A `StoreUnavailable` or other
+  `RateLimitRejection` from RateLimiting is returned as a refusal, not converted
+  into a backend failure. Concurrency permits are owned by the returned lease and
+  are released when it is disposed.
+
+Inline policy configuration through `IRateLimitPolicyBuilder` is a later
+increment; this slice binds named and typed references only. The existing
+registration-local token bucket methods remain separate and unchanged.
