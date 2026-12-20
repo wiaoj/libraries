@@ -1,3 +1,4 @@
+using Wiaoj.Preconditions;
 namespace Wiaoj.Webhooks.Internal;
 
 internal sealed class WebhookOAuth : IWebhookAuthorizationPreparation {
@@ -29,7 +30,7 @@ internal sealed class WebhookOAuth : IWebhookAuthorizationPreparation {
         try {
             return await slot.AcquireAsync(ct).ConfigureAwait(false);
         }
-        catch(Exception ex) when(ex is not (OutOfMemoryException or AccessViolationException)) {
+        catch(Exception ex) when(!ExceptionFilters.IsFatal(ex)) {
             ct.ThrowIfCancellationRequested();
             return Preparation.Unavailable;
         }

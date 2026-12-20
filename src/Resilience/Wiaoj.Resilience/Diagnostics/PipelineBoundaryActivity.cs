@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Wiaoj.Preconditions;
 
 namespace Wiaoj.Resilience.Diagnostics;
 
@@ -20,7 +21,7 @@ internal readonly struct PipelineBoundaryActivity(Activity? span, Activity? prev
             candidate?.Start();
             return new PipelineBoundaryActivity(candidate, previous);
         }
-        catch(Exception error) when(error is not (OutOfMemoryException or AccessViolationException)) {
+        catch(Exception error) when(!ExceptionFilters.IsFatal(error)) {
             StopAndRestore(candidate, previous);
             return default;
         }
@@ -36,7 +37,7 @@ internal readonly struct PipelineBoundaryActivity(Activity? span, Activity? prev
         try {
             candidate?.Dispose();
         }
-        catch(Exception error) when(error is not (OutOfMemoryException or AccessViolationException)) {
+        catch(Exception error) when(!ExceptionFilters.IsFatal(error)) {
             // A stopped listener can throw before the framework restores Activity.Current.
         }
         finally {
@@ -44,7 +45,7 @@ internal readonly struct PipelineBoundaryActivity(Activity? span, Activity? prev
                 try {
                     Activity.Current = previous;
                 }
-                catch(Exception error) when(error is not (OutOfMemoryException or AccessViolationException)) {
+                catch(Exception error) when(!ExceptionFilters.IsFatal(error)) {
                     // The ambient value is assigned before CurrentChanged subscribers run.
                 }
             }

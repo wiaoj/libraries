@@ -381,13 +381,13 @@ public static class CircuitBreakerExecutionExtensions {
         // A dispatched operation follows the existing completion path and never uses this rollback branch.
         try {
             await admission.ReleaseUnusedAsync(key).ConfigureAwait(false);
-        } catch(Exception error) when(error is not (OutOfMemoryException or AccessViolationException)) {
+        } catch(Exception error) when(!ExceptionFilters.IsFatal(error)) {
             // Provider rollback diagnostics may call application logging. Neither can replace caller cancellation.
         }
 
         try {
             ResilienceTracing.MarkCancelled(activity);
-        } catch(Exception error) when(error is not (OutOfMemoryException or AccessViolationException)) {
+        } catch(Exception error) when(!ExceptionFilters.IsFatal(error)) {
             // Cancellation telemetry is best-effort.
         }
         cancellationToken.ThrowIfCancellationRequested();

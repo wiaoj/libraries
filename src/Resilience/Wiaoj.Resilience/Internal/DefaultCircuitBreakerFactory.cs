@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using System.Collections.Concurrent;
 using Wiaoj.Resilience.DependencyInjection;
+using Wiaoj.Preconditions;
 
 namespace Wiaoj.Resilience.Internal;
 
@@ -101,7 +102,7 @@ internal sealed class TypedCircuitBreakerWrapper<TPolicy>(ICircuitBreakerFactory
             try {
                 return factory.Create(PolicyName);
             }
-            catch(Exception error) when(error is not (OutOfMemoryException or AccessViolationException)) {
+            catch(Exception error) when(!ExceptionFilters.IsFatal(error)) {
                 // Clear only this failed construction, not an unrelated or recursively resolved one.
                 _ = Interlocked.CompareExchange(ref this._inner, null, entry!);
                 throw;

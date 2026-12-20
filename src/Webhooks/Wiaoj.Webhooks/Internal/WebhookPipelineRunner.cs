@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging;
 using System.Diagnostics;
 using Wiaoj.Webhooks.Diagnostics;
 using Wiaoj.Webhooks.Idempotency;
+using Wiaoj.Preconditions;
 
 namespace Wiaoj.Webhooks.Internal;
 
@@ -142,7 +143,7 @@ internal sealed class WebhookPipelineRunner : IWebhookDeliveryPipeline {
     }
 
     private static bool IsNonFatalDispatchFailure(Exception error, CancellationToken token) =>
-        error is not (OutOfMemoryException or AccessViolationException)
+        !ExceptionFilters.IsFatal(error)
         && !(error is OperationCanceledException && token.IsCancellationRequested);
 
     private static WebhookDelegate BuildPipeline(IReadOnlyList<IWebhookMiddleware> middleware, IWebhookDeliverer deliverer, IWebhookAuthorizationPreparation authorization) {

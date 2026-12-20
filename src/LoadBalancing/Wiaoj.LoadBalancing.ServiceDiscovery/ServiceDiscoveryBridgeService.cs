@@ -55,7 +55,7 @@ public sealed class ServiceDiscoveryBridgeService<TEndpoint> : BackgroundService
             catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested) {
                 break;
             }
-            catch(Exception error) when(error is not (OutOfMemoryException or AccessViolationException)) {
+            catch(Exception error) when(!ExceptionFilters.IsFatal(error)) {
                 ServiceDiscoveryBridgeLogs.SubscriptionFailed(this._logger, error);
             }
 

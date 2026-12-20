@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using Wiaoj.Preconditions;
 
 namespace Wiaoj.Webhooks.Internal;
 
@@ -53,7 +54,7 @@ internal sealed class OAuthTokenSlot(WebhookOAuthProfile profile, IHttpClientFac
         try {
             credential = await profile.Resolve(deadline.Token).AsTask().WaitAsync(deadline.Token).ConfigureAwait(false);
         }
-        catch(Exception ex) when(ex is not (OutOfMemoryException or AccessViolationException)) {
+        catch(Exception ex) when(!ExceptionFilters.IsFatal(ex)) {
             return Preparation.Unavailable;
         }
         if(credential is null || string.IsNullOrWhiteSpace(credential.Id)
@@ -126,7 +127,7 @@ internal sealed class OAuthTokenSlot(WebhookOAuthProfile profile, IHttpClientFac
         catch(Exception ex) when(ex is JsonException or InvalidOperationException) {
             return new(PreparedRequestAuthorization.None, WebhookOAuth.Invalid("Invalid OAuth issuer response."));
         }
-        catch(Exception ex) when(ex is not (OutOfMemoryException or AccessViolationException)) {
+        catch(Exception ex) when(!ExceptionFilters.IsFatal(ex)) {
             return Preparation.Unavailable;
         }
     }

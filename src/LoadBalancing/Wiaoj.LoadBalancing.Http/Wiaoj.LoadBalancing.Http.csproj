@@ -11,6 +11,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../Wiaoj.LoadBalancing.Abstractions/Wiaoj.LoadBalancing.Abstractions.csproj" />
+    <ProjectReference Include="..\..\Preconditions\Wiaoj.Preconditions\Wiaoj.Preconditions.csproj" />
   </ItemGroup>
 
   <ItemGroup>

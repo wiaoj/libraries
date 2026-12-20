@@ -10,6 +10,7 @@
   <ItemGroup>
     <ProjectReference Include="../Wiaoj.LoadBalancing.Abstractions/Wiaoj.LoadBalancing.Abstractions.csproj" />
     <ProjectReference Include="../../Extensions/Primitives/Wiaoj.Primitives/Wiaoj.Primitives.csproj" />
+    <ProjectReference Include="../../Preconditions/Wiaoj.Preconditions/Wiaoj.Preconditions.csproj" />
     <InternalsVisibleTo Include="Wiaoj.LoadBalancing.HealthChecks" />
     <InternalsVisibleTo Include="Wiaoj.LoadBalancing.RateLimiting" />
     <InternalsVisibleTo Include="Wiaoj.LoadBalancing.Tests.Unit" />

@@ -1,4 +1,5 @@
 using Wiaoj.DistributedCounter;
+using Wiaoj.Preconditions;
 
 namespace Wiaoj.Resilience;
 
@@ -60,7 +61,7 @@ public static class RetryBudget {
             CounterLimitResult result;
             try {
                 result = await storage.TryIncrementAsync(key, 1, capacity, expiry, cancellationToken).ConfigureAwait(false);
-            } catch(Exception error) when(error is not (OutOfMemoryException or AccessViolationException)) {
+            } catch(Exception error) when(!ExceptionFilters.IsFatal(error)) {
                 // An uncertain write is not retried or replaced with a local decision.
                 cancellationToken.ThrowIfCancellationRequested();
                 return false;

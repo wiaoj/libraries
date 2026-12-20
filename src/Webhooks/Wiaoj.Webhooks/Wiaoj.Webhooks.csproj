@@ -27,6 +27,7 @@
     <ProjectReference Include="..\..\Http\Wiaoj.Http\Wiaoj.Http.csproj" />
     <ProjectReference Include="..\..\Idempotency\Wiaoj.Idempotency\Wiaoj.Idempotency.csproj" />
     <ProjectReference Include="..\Wiaoj.Webhooks.Abstractions\Wiaoj.Webhooks.Abstractions.csproj" />
+    <ProjectReference Include="..\..\Preconditions\Wiaoj.Preconditions\Wiaoj.Preconditions.csproj" />
   </ItemGroup>
 
   <ItemGroup>

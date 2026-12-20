@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Diagnostics.Metrics;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Wiaoj.Preconditions;
 
 namespace Wiaoj.LoadBalancing.Http;
 
@@ -16,7 +17,7 @@ internal static partial class LoadBalancedHttpTelemetry {
     internal static ILogger Logger(ILoggerFactory factory) {
         try {
             return factory.CreateLogger(Name);
-        } catch(Exception error) when(error is not (OutOfMemoryException or AccessViolationException)) {
+        } catch(Exception error) when(!ExceptionFilters.IsFatal(error)) {
             return NullLogger.Instance;
         }
     }
@@ -29,11 +30,11 @@ internal static partial class LoadBalancedHttpTelemetry {
         try {
             if(Attempts.Enabled)
                 Attempts.Add(1, new KeyValuePair<string, object?>("outcome", name));
-        } catch(Exception error) when(error is not (OutOfMemoryException or AccessViolationException)) { }
+        } catch(Exception error) when(!ExceptionFilters.IsFatal(error)) { }
         try {
             if(logger != NullLogger.Instance)
                 HttpAttempt(logger, name);
-        } catch(Exception error) when(error is not (OutOfMemoryException or AccessViolationException)) { }
+        } catch(Exception error) when(!ExceptionFilters.IsFatal(error)) { }
     }
 
     [LoggerMessage(2104, LogLevel.Debug, "Load-balancing HTTP attempt reported {Outcome}.")]

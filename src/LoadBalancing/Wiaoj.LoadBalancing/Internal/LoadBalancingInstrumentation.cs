@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Wiaoj.Preconditions;
 
 namespace Wiaoj.LoadBalancing.Internal;
 
@@ -71,7 +72,7 @@ internal static partial class LoadBalancingInstrumentation {
 
     private static void RestoreAmbient(Activity? activity) {
         try { Activity.Current = activity; }
-        catch(Exception error) when(error is not (OutOfMemoryException or AccessViolationException)) { }
+        catch(Exception error) when(!ExceptionFilters.IsFatal(error)) { }
     }
 
     internal static void ReportSelection(ILogger logger, Activity? activity, in LoadBalancingDecision decision, bool internalInvariantFailure) {
@@ -118,11 +119,11 @@ internal static partial class LoadBalancingInstrumentation {
                 activity.SetTag("load_balancing.failure_phase", phase);
                 activity.SetStatus(ActivityStatusCode.Error);
             }
-        } catch(Exception error) when(error is not (OutOfMemoryException or AccessViolationException)) { }
+        } catch(Exception error) when(!ExceptionFilters.IsFatal(error)) { }
         try {
             if(logger != NullLogger.Instance)
                 SelectionFault(logger, phase);
-        } catch(Exception error) when(error is not (OutOfMemoryException or AccessViolationException)) { }
+        } catch(Exception error) when(!ExceptionFilters.IsFatal(error)) { }
         Count(Attempts, 1, "reason", "Faulted");
     }
 
@@ -130,7 +131,7 @@ internal static partial class LoadBalancingInstrumentation {
         try {
             if(activity is { IsAllDataRequested: true })
                 activity.SetTag("load_balancing.failure_phase", phase);
-        } catch(Exception error) when(error is not (OutOfMemoryException or AccessViolationException)) { }
+        } catch(Exception error) when(!ExceptionFilters.IsFatal(error)) { }
     }
 
     internal static void ReportQuota(ILogger logger, Activity? activity, string outcome,
@@ -146,11 +147,11 @@ internal static partial class LoadBalancingInstrumentation {
                 if(outcome == "Faulted")
                     activity.SetStatus(ActivityStatusCode.Error);
             }
-        } catch(Exception error) when(error is not (OutOfMemoryException or AccessViolationException)) { }
+        } catch(Exception error) when(!ExceptionFilters.IsFatal(error)) { }
         try {
             if(logger != NullLogger.Instance)
                 QuotaDecision(logger, outcome, selectionAttempts, quotaDenials, retryAfter.HasValue);
-        } catch(Exception error) when(error is not (OutOfMemoryException or AccessViolationException)) { }
+        } catch(Exception error) when(!ExceptionFilters.IsFatal(error)) { }
     }
 
     internal static void IncrementActive() => Interlocked.Increment(ref _activeLeaseCount);
@@ -163,7 +164,7 @@ internal static partial class LoadBalancingInstrumentation {
         try {
             if(elapsed is { } duration && LeaseDuration.Enabled)
                 LeaseDuration.Record(Math.Max(0, duration.TotalSeconds));
-        } catch(Exception error) when(error is not (OutOfMemoryException or AccessViolationException)) { }
+        } catch(Exception error) when(!ExceptionFilters.IsFatal(error)) { }
     }
 
     internal static bool MeasuresLeaseDuration => LeaseDuration.Enabled;
@@ -178,7 +179,7 @@ internal static partial class LoadBalancingInstrumentation {
         try {
             if(logger != NullLogger.Instance)
                 UntransferredCapacityReleaseWarning(logger);
-        } catch(Exception error) when(error is not (OutOfMemoryException or AccessViolationException)) { }
+        } catch(Exception error) when(!ExceptionFilters.IsFatal(error)) { }
     }
 
     internal static void EndpointChanged(ILogger logger, EndpointTransition transition) {
@@ -200,7 +201,7 @@ internal static partial class LoadBalancingInstrumentation {
                 EndpointUnavailable(logger, name);
             else
                 EndpointStateChanged(logger, name);
-        } catch(Exception error) when(error is not (OutOfMemoryException or AccessViolationException)) { }
+        } catch(Exception error) when(!ExceptionFilters.IsFatal(error)) { }
     }
 
     internal static bool ObserveCoalescingCallers(ILogger logger) => Coalescing.Enabled || logger != NullLogger.Instance;
@@ -223,14 +224,14 @@ internal static partial class LoadBalancingInstrumentation {
             }
             if(logger != NullLogger.Instance)
                 SharedWork(logger, name);
-        } catch(Exception error) when(error is not (OutOfMemoryException or AccessViolationException)) { }
+        } catch(Exception error) when(!ExceptionFilters.IsFatal(error)) { }
     }
 
     private static void Count(Counter<long> instrument, long count, string tag, string value) {
         try {
             if(count != 0 && instrument.Enabled)
                 instrument.Add(count, new KeyValuePair<string, object?>(tag, value));
-        } catch(Exception error) when(error is not (OutOfMemoryException or AccessViolationException)) { }
+        } catch(Exception error) when(!ExceptionFilters.IsFatal(error)) { }
     }
 
     [LoggerMessage(2100, LogLevel.Debug, "Load-balancing selection returned {Reason} with {Eligible} eligible endpoints and {Excluded} endpoints excluded by the caller.")]

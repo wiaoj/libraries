@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using System.Diagnostics;
 using System.Runtime.ExceptionServices;
 using Wiaoj.Resilience.Http.Diagnostics;
+using Wiaoj.Preconditions;
 
 namespace Wiaoj.Resilience.Http.Internal;
 
@@ -416,7 +417,7 @@ internal sealed class HttpResiliencePipelineBuilder : IHttpResiliencePipelineBui
         bool admitted;
         try {
             admitted = await budget.TrySpendAsync(cancellationToken).ConfigureAwait(false);
-        } catch(Exception error) when(error is not (OutOfMemoryException or AccessViolationException)) {
+        } catch(Exception error) when(!ExceptionFilters.IsFatal(error)) {
             // A write whose outcome is not confirmed cannot authorize an extra request.
             cancellationToken.ThrowIfCancellationRequested();
             return BudgetAdmission.Error;

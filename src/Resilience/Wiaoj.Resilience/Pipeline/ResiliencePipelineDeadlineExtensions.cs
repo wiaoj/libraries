@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.ExceptionServices;
 using Wiaoj.Resilience.Diagnostics;
+using Wiaoj.Preconditions;
 
 namespace Wiaoj.Resilience;
 
@@ -88,7 +89,7 @@ public static class ResiliencePipelineDeadlineExtensions {
         Exception? failure = null;
         try {
             result = await RunStage(primary, deadline, primaryStage: true, activity, fallbackFromException: false, cancellationToken).ConfigureAwait(false);
-        } catch(Exception error) when(error is not (OutOfMemoryException or AccessViolationException)) {
+        } catch(Exception error) when(!ExceptionFilters.IsFatal(error)) {
             failure = error;
         }
         cancellationToken.ThrowIfCancellationRequested();
@@ -101,7 +102,7 @@ public static class ResiliencePipelineDeadlineExtensions {
         try {
             cancellationToken.ThrowIfCancellationRequested();
             alternative = failure is { } exception ? fallback?.Select(exception) : fallback?.Select(result);
-        } catch(Exception error) when(error is not (OutOfMemoryException or AccessViolationException)) {
+        } catch(Exception error) when(!ExceptionFilters.IsFatal(error)) {
             cancellationToken.ThrowIfCancellationRequested();
             if(deadline is { } afterSelectionError && afterSelectionError.Remaining(primaryStage: false) <= TimeSpan.Zero) {
                 throw CreateTimeout(primaryStage: false, TimeSpan.Zero, activity);
@@ -133,7 +134,7 @@ public static class ResiliencePipelineDeadlineExtensions {
                 TResult undelimitedResult = await operation(cancellationToken).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
                 return undelimitedResult;
-            } catch(Exception error) when(cancellationToken.IsCancellationRequested && error is not (OutOfMemoryException or AccessViolationException)) {
+            } catch(Exception error) when(cancellationToken.IsCancellationRequested && !ExceptionFilters.IsFatal(error)) {
                 cancellationToken.ThrowIfCancellationRequested();
                 throw;
             }
@@ -160,7 +161,7 @@ public static class ResiliencePipelineDeadlineExtensions {
                 pending = work.AsTask();
                 result = await pending.WaitAsync(linked.Token).ConfigureAwait(false);
             }
-        } catch(Exception error) when(error is not (OutOfMemoryException or AccessViolationException)) {
+        } catch(Exception error) when(!ExceptionFilters.IsFatal(error)) {
             // A blocking delegate can cross the cutoff and throw a non-cancellation exception
             // before the timer callback has had a chance to run.
             if(cancellationToken.IsCancellationRequested) {

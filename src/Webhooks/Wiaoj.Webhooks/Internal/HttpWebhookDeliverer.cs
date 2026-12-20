@@ -7,6 +7,7 @@ using Wiaoj.Primitives.Buffers;
 using Wiaoj.Webhooks.Diagnostics;
 using Wiaoj.Webhooks.Retries;
 using Wiaoj.Webhooks.Security;
+using Wiaoj.Preconditions;
 
 namespace Wiaoj.Webhooks.Internal;
 
@@ -100,7 +101,7 @@ internal sealed class HttpWebhookDeliverer : IWebhookDeliverer, IAuthorizedWebho
             this._logger.LogHttpRequestTimedOut(context.TargetUrl, context.Endpoint.Id);
             return WebhookDeliveryResult.Timeout($"Request to '{context.TargetUrl}' timed out.");
         }
-        catch(Exception ex) when(authorization.IsAuthenticated && ex is not (OutOfMemoryException or AccessViolationException)) {
+        catch(Exception ex) when(authorization.IsAuthenticated && !ExceptionFilters.IsFatal(ex)) {
             cancellationToken.ThrowIfCancellationRequested();
             if(ex.TryGetSsrfRefusal(out _)) {
                 Activity.Current?.SetTag("webhook.ssrf_blocked", true);
