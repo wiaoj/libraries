@@ -29,3 +29,12 @@ Every completion report or PR description for fixes must include a structured Cl
 
 ## 6. Independent Verification Pass (Cross-Checking)
 - When generating reports, cross-check cited file paths, method names, and line numbers directly against the source tree before finalizing.
+
+## 7. Test Volume and Duplication
+- Before adding a test, name the existing test that does not cover the scenario, or state that none does. Put that line in the PR or commit message.
+- One test file per algorithm or behavior area, using theories for the input matrix. Do not add a parallel "capability" file for every algorithm.
+- Label characterization tests: they pin current behavior, they are not bug guards. Keep them only when the pinned behavior is a contract.
+- A rename, namespace move or documentation-only change does not rewrite or add tests. Update type names mechanically where required.
+- The N >= 50 repetition rule applies to races, concurrency, leases and atomicity claims, not to pure parsing or validation tests.
+- Coverage follows risk: distributed state, exactly-once ownership, cancellation and fencing get repetition; value objects and argument guards get one case per boundary.
+
