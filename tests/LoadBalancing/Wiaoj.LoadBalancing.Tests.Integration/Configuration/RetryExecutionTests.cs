@@ -149,6 +149,41 @@ public sealed class RetryExecutionTests {
     }
 
     [Fact]
+    public async Task OwnedRetryCleansTheDiscardedValueBeforeBackoffAndTransfersTheLastValue() {
+        ConcurrentQueue<string> events = new();
+        var clock = new TraceClock(events, RetryDelay);
+        var first = new Lease(events, "a", EndpointId.From("a"));
+        var second = new Lease(events, "b", EndpointId.From("b"));
+        var leases = new Queue<Lease>([first, second]);
+        var selector = new Selector((_, _, _) => Grant(leases.Dequeue()));
+        var executor = new LoadBalancingExecutor<string>(selector, clock);
+        var cleaned = new List<string>();
+        int work = 0;
+        var running = executor.ExecuteOwnedOnceAsync<string>(default, Attempt, Deadline, (_, _) =>
+            ValueTask.FromResult(new LoadBalancingWorkResult<string>($"value-{++work}",
+                replaySafety: LoadBalancingReplaySafety.ReplaySafe)), value => {
+                cleaned.Add(value);
+                events.Enqueue($"cleanup-{value}");
+                return ValueTask.CompletedTask;
+            }, new LoadBalancingRetryPolicy<string>(2, RetryDelay), Cancellation).AsTask();
+
+        await clock.BackoffScheduled.Task.WaitAsync(TestGuard, Cancellation);
+        Assert.Equal(["value-1"], cleaned);
+        var trace = events.ToArray();
+        int cleanupIndex = Array.IndexOf(trace, "cleanup-value-1");
+        int backoffIndex = Array.IndexOf(trace, "backoff");
+        Assert.True(cleanupIndex >= 0, "The discarded owned value was not cleaned up.");
+        Assert.True(backoffIndex >= 0, "The retry backoff was not scheduled.");
+        Assert.True(cleanupIndex < backoffIndex);
+
+        clock.Advance(RetryDelay);
+        var result = await running.WaitAsync(TestGuard, Cancellation);
+        Assert.Equal(LoadBalancingExecutionStatus.Completed, result.Status);
+        Assert.Equal("value-2", result.Value);
+        Assert.Equal(["value-1"], cleaned);
+    }
+
+    [Fact]
     public async Task WithoutARetryPolicyAReplaySafeResultStillRunsOnce() {
         ConcurrentQueue<string> events = new();
         var clock = new TraceClock(events, RetryDelay);

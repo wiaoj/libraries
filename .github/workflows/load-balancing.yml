@@ -61,4 +61,4 @@ jobs:
         shell: pwsh
         env:
           SMOKE_SCRATCH: ${{ runner.temp }}
-        run: ./.github/package-smoke/load-balancing/Test-Packages.ps1 -ScratchDirectory $env:SMOKE_SCRATCH
+        run: ./.github/package-smoke/load-balancing/Test-Packages.ps1 -ScratchDirectory $env:SMOKE_SCRATCH -Profiles core,healthchecks,http,ratelimiting,all
