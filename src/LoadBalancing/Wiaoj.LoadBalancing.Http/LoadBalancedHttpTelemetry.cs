@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Diagnostics.Metrics;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -6,7 +7,10 @@ namespace Wiaoj.LoadBalancing.Http;
 
 internal static partial class LoadBalancedHttpTelemetry {
     private const string Name = "Wiaoj.LoadBalancing.Http";
-    private static readonly Meter Meter = new(Name);
+    private static readonly string Version =
+        typeof(LoadBalancedHttpTelemetry).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+        ?? typeof(LoadBalancedHttpTelemetry).Assembly.GetName().Version?.ToString() ?? "1.0.0";
+    private static readonly Meter Meter = new(Name, Version);
     private static readonly Counter<long> Attempts = Meter.CreateCounter<long>("wiaoj.load_balancing.http.attempts", "{attempt}");
 
     internal static ILogger Logger(ILoggerFactory factory) {
