@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Time.Testing;
 using Wiaoj.Resilience.Tests.Unit.Helpers;
 
 namespace Wiaoj.Resilience.Tests.Unit.Helpers;
@@ -48,6 +49,54 @@ public sealed class ScriptedOperationTests {
         await canceled.CancelAsync();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending.AsTask());
+    }
+
+    [Fact]
+    public async Task AStorageErrorStepIsReplayedLikeAnyOtherFailure() {
+        IOException outage = new("counter store unreachable");
+        ScriptedOperation<int> script = new ScriptedOperation<int>().ThenStorageError(outage).Then(2);
+
+        Assert.Same(outage, await Assert.ThrowsAsync<IOException>(() => script.InvokeAsync(Ct).AsTask()));
+        Assert.Equal(2, await script.InvokeAsync(Ct));
+    }
+
+    [Fact]
+    public async Task ASlowStepWaitsOnTheProvidedClock() {
+        FakeTimeProvider time = new();
+        ScriptedOperation<string> script = new ScriptedOperation<string>()
+            .ThenSlow(TimeSpan.FromSeconds(5), time, "slow");
+
+        ValueTask<string> pending = script.InvokeAsync(Ct);
+        Assert.False(pending.IsCompleted);
+        time.Advance(TimeSpan.FromSeconds(5));
+        Assert.Equal("slow", await pending);
+    }
+
+    [Fact]
+    public async Task ALateCompletionIgnoresTheCallersToken() {
+        using CancellationTokenSource canceled = new();
+        TaskCompletionSource<int> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        ScriptedOperation<int> script = new ScriptedOperation<int>().ThenLateCompletion(completion.Task);
+        await canceled.CancelAsync();
+
+        ValueTask<int> pending = script.InvokeAsync(canceled.Token);
+        Assert.False(pending.IsCompleted);
+        completion.SetResult(7);
+        Assert.Equal(7, await pending);
+    }
+
+    [Fact]
+    public async Task ACustomStepCanComposeTheExistingGate() {
+        TestPauseGate gate = new(TimeSpan.FromSeconds(10));
+        ScriptedOperation<int> script = new ScriptedOperation<int>().ThenAwait(async token => {
+            await gate.PauseAsync(token);
+            return 42;
+        });
+        Task<int> pending = script.InvokeAsync(Ct).AsTask();
+
+        await gate.WaitUntilPausedAsync(Ct);
+        await gate.ResumeAndDrainAsync(pending, originalFailure: null);
+        Assert.Equal(42, await pending);
     }
 
     [Fact]

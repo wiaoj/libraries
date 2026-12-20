@@ -19,6 +19,30 @@ internal sealed class ScriptedOperation<T> {
         return this;
     }
 
+    // A storage outage is still a thrown outcome, but naming it keeps a replayable
+    // circuit/retry script readable and lets the README list it as a supported case.
+    public ScriptedOperation<T> ThenStorageError(Exception error) => this.ThenThrow(error);
+
+    // A slow response that waits on the caller's clock, so a FakeTimeProvider controls it.
+    public ScriptedOperation<T> ThenSlow(TimeSpan delay, TimeProvider timeProvider, T value) {
+        this._steps.Enqueue(async token => {
+            await Task.Delay(delay, timeProvider, token);
+            return value;
+        });
+        return this;
+    }
+
+    // A completion that ignores the token: the caller can stop waiting before it arrives.
+    public ScriptedOperation<T> ThenLateCompletion(Task<T> completion) {
+        this._steps.Enqueue(_ => new ValueTask<T>(completion));
+        return this;
+    }
+
+    public ScriptedOperation<T> ThenAwait(Func<CancellationToken, ValueTask<T>> step) {
+        this._steps.Enqueue(step);
+        return this;
+    }
+
     public ScriptedOperation<T> ThenPause(TestPauseGate gate, T value) {
         this._steps.Enqueue(async token => {
             await gate.PauseAsync(token);
