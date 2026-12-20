@@ -533,6 +533,21 @@ existing sliding-log and concurrency fixtures cover their own state and
 controlled races. These are retention regressions with diagnostic memory
 output, not a throughput benchmark or RSS evidence.
 
+Retained managed memory after each churn wave, measured once on Windows .NET 11
+with a controlled clock as `GC.GetTotalMemory(forceFullCollection: true)` less
+the baseline after 2,048 fresh keys per wave. Bounded runs use `maxTrackedKeys`
+96; legacy runs have no key cap. These are diagnostic numbers, not a bound,
+RSS evidence or a performance threshold:
+
+| Path | Wave | Bounded retained bytes | Legacy retained bytes |
+| --- | ---: | ---: | ---: |
+| Token bucket | 1 | 9,600 | 323,848 |
+| Token bucket | 2 | 9,064 | 652,872 |
+| Token bucket | 3 | 9,600 | 1,032,120 |
+| Leaky queue | 1 | 1,704 | 487,632 |
+| Leaky queue | 2 | 1,704 | 980,496 |
+| Leaky queue | 3 | 1,704 | 1,523,584 |
+
 ## Dependency Injection Setup
 
 ### Configuring Named and Typed Policies

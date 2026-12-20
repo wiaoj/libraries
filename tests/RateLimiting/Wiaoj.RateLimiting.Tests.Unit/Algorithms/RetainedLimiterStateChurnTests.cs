@@ -17,9 +17,9 @@ public sealed class RetainedLimiterStateChurnTests(ITestOutputHelper output) {
         var legacy = await Exercise(useQueue, bounded: false);
 
         for(int wave = 0; wave < Waves; wave++) {
-            Assert.Equal(new Wave(TrackingLimit, 0, TrackingLimit, useQueue ? 2 : 1), bounded[wave]);
+            Assert.Equal(new Wave(TrackingLimit, 0, TrackingLimit, useQueue ? 2 : 1, bounded[wave].RetainedBytes), bounded[wave]);
             int totalLegacyKeys = (wave + 1) * KeysPerWave;
-            Assert.Equal(new Wave(totalLegacyKeys, totalLegacyKeys, 0, 0), legacy[wave]);
+            Assert.Equal(new Wave(totalLegacyKeys, totalLegacyKeys, 0, 0, legacy[wave].RetainedBytes), legacy[wave]);
         }
 
         string mode = useQueue ? "LeakyQueue" : "TokenBucket";
@@ -28,7 +28,8 @@ public sealed class RetainedLimiterStateChurnTests(ITestOutputHelper output) {
             var cap = bounded[wave];
             var uncapped = legacy[wave];
             output.WriteLine($"wave={wave + 1} live={cap.Live}/{uncapped.Live} idle={cap.Idle}/{uncapped.Idle} " +
-                $"reclaimed={cap.Reclaimed}/{uncapped.Reclaimed} nonempty-passes={cap.NonemptyPasses}/{uncapped.NonemptyPasses}");
+                $"reclaimed={cap.Reclaimed}/{uncapped.Reclaimed} nonempty-passes={cap.NonemptyPasses}/{uncapped.NonemptyPasses} " +
+                $"retained-bytes={cap.RetainedBytes}/{uncapped.RetainedBytes}");
         }
     }
 
@@ -36,6 +37,7 @@ public sealed class RetainedLimiterStateChurnTests(ITestOutputHelper output) {
         FakeTimeProvider clock = new();
         var mode = Create(useQueue, bounded, clock);
         Wave[] observations = new Wave[Waves];
+        long baseline = GC.GetTotalMemory(forceFullCollection: true);
 
         for(int wave = 0; wave < Waves; wave++) {
             string first = $"wave-{wave}/key-0";
@@ -69,7 +71,8 @@ public sealed class RetainedLimiterStateChurnTests(ITestOutputHelper output) {
                 reclaimed += removed;
                 nonemptyPasses++;
             }
-            observations[wave] = new(live, mode.Count(), reclaimed, nonemptyPasses);
+            observations[wave] = new(live, mode.Count(), reclaimed, nonemptyPasses,
+                GC.GetTotalMemory(forceFullCollection: true) - baseline);
         }
 
         return observations;
@@ -137,5 +140,5 @@ public sealed class RetainedLimiterStateChurnTests(ITestOutputHelper output) {
     }
 
     private sealed record Mode(IRateLimitAlgorithm Algorithm, Func<int> Count, Func<int> Prune);
-    private readonly record struct Wave(int Live, int Idle, int Reclaimed, int NonemptyPasses);
+    private readonly record struct Wave(int Live, int Idle, int Reclaimed, int NonemptyPasses, long RetainedBytes);
 }
