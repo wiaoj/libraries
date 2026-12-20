@@ -1,1 +1,3 @@
 # Existing extension-namespace violations. path	receiver	declared	expected
+Endpoints/Wiaoj.Endpoints/EndpointRouteBuilderExtensions.cs	IEndpointRouteBuilder	Microsoft.AspNetCore.Routing	Microsoft.AspNetCore.Builder
+WellKnown/Wiaoj.WellKnown.AspNetCore/WellKnownEndpointExtensions.cs	IEndpointRouteBuilder	Microsoft.AspNetCore.Routing	Microsoft.AspNetCore.Builder

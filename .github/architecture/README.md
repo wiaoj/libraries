@@ -8,14 +8,14 @@ cannot resolve generic parameters, arbitrary nested receivers or every framework
 
 - A type declared in this repository must match the namespace that declares it.
 - A small explicit map covers the framework builders named in `CONTRIBUTING.md`
-  (`IServiceCollection`, `IHttpClientBuilder`, `ModelBuilder`).
+  (`IServiceCollection`, `IHttpClientBuilder`, `ModelBuilder`) plus `IEndpointRouteBuilder`,
+  whose mapping extensions conventionally live in `Microsoft.AspNetCore.Builder`.
 - Any other receiver is printed as `unresolved` and does not fail the check. This is
   deliberate for BCL types such as `ILogger`, `Task` or `RedisValue`: forcing their
   extensions into a framework namespace pollutes it and only moves the mismatch behind
-  an `IDE0130` pragma. Package-owned diagnostics namespaces are the better home.
-- `IEndpointRouteBuilder` is also reported rather than enforced: its mapping extensions
-  conventionally live in `Microsoft.AspNetCore.Builder`, while the type itself is
-  declared in `Microsoft.AspNetCore.Routing`.
+  an `IDE0130` pragma. Package-owned diagnostics namespaces are the better home. An
+  `unresolved` receiver that belongs to this repository or to the framework map is
+  always a failure, never a note.
 
 ## Baseline
 
