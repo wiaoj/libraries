@@ -3,6 +3,7 @@
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
     <PackageReference Include="xunit.v3" />
     <ProjectReference Include="../../../src/LoadBalancing/Wiaoj.LoadBalancing/Wiaoj.LoadBalancing.csproj" />
+    <ProjectReference Include="../../../src/LoadBalancing/Wiaoj.LoadBalancing.Resilience/Wiaoj.LoadBalancing.Resilience.csproj" />
     <ProjectReference Include="../../../src/Http/Wiaoj.Http/Wiaoj.Http.csproj" />
     <ProjectReference Include="../../../src/Net/Wiaoj.Net/Wiaoj.Net.csproj" />
     <ProjectReference Include="../../../src/RateLimiting/Wiaoj.RateLimiting/Wiaoj.RateLimiting.csproj" />
