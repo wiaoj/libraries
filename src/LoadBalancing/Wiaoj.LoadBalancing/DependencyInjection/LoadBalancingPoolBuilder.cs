@@ -1,9 +1,11 @@
+using Microsoft.Extensions.DependencyInjection;
 using Wiaoj.LoadBalancing.Policies;
 using Wiaoj.Preconditions;
 
 namespace Wiaoj.LoadBalancing.DependencyInjection;
 
-internal sealed class LoadBalancingPoolBuilder<TEndpoint>(object? serviceKey) : ILoadBalancingPoolBuilder<TEndpoint> {
+internal sealed class LoadBalancingPoolBuilder<TEndpoint>(IServiceCollection services, object? serviceKey)
+    : ILoadBalancingPoolBuilder<TEndpoint>, ILoadBalancingRegistrationSite {
     private readonly object _gate = new();
     private HashSet<EndpointId> _ids = new();
     private List<EndpointBuilder> _endpoints = new();
@@ -13,6 +15,10 @@ internal sealed class LoadBalancingPoolBuilder<TEndpoint>(object? serviceKey) : 
     private Snapshot? _snapshot;
 
     public object? ServiceKey { get; } = serviceKey;
+    internal IServiceCollection Services { get; } = services;
+    IServiceCollection ILoadBalancingRegistrationSite.Services => Services;
+    EndpointId? ILoadBalancingRegistrationSite.EndpointId => null;
+    void ILoadBalancingRegistrationSite.ThrowIfFrozen() => CheckOpen();
 
     public ILoadBalancingEndpointBuilder<TEndpoint> AddEndpoint(EndpointId id, TEndpoint endpoint) =>
         AddEndpointCore(id, endpoint, null);
@@ -102,11 +108,14 @@ internal sealed class LoadBalancingPoolBuilder<TEndpoint>(object? serviceKey) : 
         LoadBalancerOptions<TEndpoint> SelectorOptions, Func<IServiceProvider, ILoadBalancingPolicy<TEndpoint>> CreatePolicy);
 
     private sealed class EndpointBuilder(LoadBalancingPoolBuilder<TEndpoint> pool, EndpointDefinition<TEndpoint> definition)
-        : ILoadBalancingEndpointBuilder<TEndpoint> {
+        : ILoadBalancingEndpointBuilder<TEndpoint>, ILoadBalancingRegistrationSite {
         public object? ServiceKey => pool.ServiceKey;
         public EndpointId Id { get; } = definition.Id;
         public TEndpoint Endpoint { get; } = definition.Endpoint;
         internal EndpointDefinition<TEndpoint> Definition { get; private set; } = definition;
+        IServiceCollection ILoadBalancingRegistrationSite.Services => pool.Services;
+        EndpointId? ILoadBalancingRegistrationSite.EndpointId => Id;
+        void ILoadBalancingRegistrationSite.ThrowIfFrozen() => pool.CheckOpen();
 
         public ILoadBalancingEndpointBuilder<TEndpoint> WithWeight(int weight) {
             lock(pool._gate) {
