@@ -11,7 +11,7 @@ namespace Wiaoj.Resilience;
 /// A hold denies new admission; it does not cancel work that was already admitted.
 /// The <see cref="ExecuteAsync{TState, TResult}"/> path records its outcome only while
 /// the scope version still matches the one observed at admission, so a callback from
-/// before an isolate or reset cannot mutate the automatic circuit afterwards.
+/// before an isolate or Resume cannot mutate the automatic circuit afterwards.
 /// </para>
 /// <para>
 /// The bare <see cref="TryAcquireAsync"/> plus <see cref="OnSuccessAsync"/> /
@@ -24,27 +24,27 @@ namespace Wiaoj.Resilience;
 /// same scope twice can deadlock on the scope gate.
 /// </para>
 /// </remarks>
-public sealed class AdministrableCircuitBreaker : ICircuitBreaker {
+public sealed class ManuallyControlledCircuitBreaker : ICircuitBreaker {
     private readonly ICircuitBreaker _inner;
-    private readonly CircuitAdministration _administration;
+    private readonly CircuitBreakerManualControl _manualControl;
     private readonly string _scope;
     private readonly TimeSpan _isolationRetryAfter;
 
     /// <summary>Initializes a hold layer over <paramref name="inner"/>.</summary>
     /// <param name="inner">The circuit breaker that makes the automatic admission decision.</param>
-    /// <param name="administration">The node-local hold record shared by the scopes it manages.</param>
+    /// <param name="manualControl">The node-local hold record shared by the scopes it manages.</param>
     /// <param name="scope">The explicit policy or target scope this instance consults.</param>
     /// <param name="isolationRetryAfter">The advisory delay reported while a hold denies admission.</param>
     /// <exception cref="ArgumentNullException">Thrown when a required argument is null.</exception>
     /// <exception cref="ArgumentException">Thrown when <paramref name="scope"/> is empty or whitespace.</exception>
     /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="isolationRetryAfter"/> is negative.</exception>
-    public AdministrableCircuitBreaker(
+    public ManuallyControlledCircuitBreaker(
         ICircuitBreaker inner,
-        CircuitAdministration administration,
+        CircuitBreakerManualControl manualControl,
         string scope,
         TimeSpan? isolationRetryAfter = null) {
         Preca.ThrowIfNull(inner);
-        Preca.ThrowIfNull(administration);
+        Preca.ThrowIfNull(manualControl);
         Preca.ThrowIfNullOrWhiteSpace(scope);
         TimeSpan retryAfter = isolationRetryAfter ?? TimeSpan.FromSeconds(1);
         if(retryAfter < TimeSpan.Zero) {
@@ -52,7 +52,7 @@ public sealed class AdministrableCircuitBreaker : ICircuitBreaker {
         }
 
         this._inner = inner;
-        this._administration = administration;
+        this._manualControl = manualControl;
         this._scope = scope;
         this._isolationRetryAfter = retryAfter;
     }
@@ -64,10 +64,10 @@ public sealed class AdministrableCircuitBreaker : ICircuitBreaker {
     public async ValueTask<CircuitExecutionDecision> TryAcquireAsync(string key, CancellationToken cancellationToken = default) {
         Preca.ThrowIfNullOrWhiteSpace(key);
         cancellationToken.ThrowIfCancellationRequested();
-        SemaphoreSlim gate = this._administration.GateFor(this._scope);
+        SemaphoreSlim gate = this._manualControl.GateFor(this._scope);
         await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try {
-            if(this._administration.GetSnapshot(this._scope).IsIsolated) {
+            if(this._manualControl.GetSnapshot(this._scope).IsIsolated) {
                 return CircuitExecutionDecision.Denied(this._isolationRetryAfter);
             }
 
@@ -81,7 +81,7 @@ public sealed class AdministrableCircuitBreaker : ICircuitBreaker {
     public async ValueTask<CircuitState> GetStateAsync(string key, CancellationToken cancellationToken = default) {
         Preca.ThrowIfNullOrWhiteSpace(key);
         // An isolated target is not a routing candidate, even before the automatic tier is read.
-        if(this._administration.GetSnapshot(this._scope).IsIsolated) {
+        if(this._manualControl.GetSnapshot(this._scope).IsIsolated) {
             return CircuitState.Open;
         }
 
@@ -163,10 +163,10 @@ public sealed class AdministrableCircuitBreaker : ICircuitBreaker {
     private async ValueTask<long> AcquireFencedAsync(
         string key,
         CancellationToken cancellationToken) {
-        SemaphoreSlim gate = this._administration.GateFor(this._scope);
+        SemaphoreSlim gate = this._manualControl.GateFor(this._scope);
         await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try {
-            CircuitAdministrationSnapshot snapshot = this._administration.GetSnapshot(this._scope);
+            CircuitControlSnapshot snapshot = this._manualControl.GetSnapshot(this._scope);
             if(snapshot.IsIsolated) {
                 throw new CircuitBreakerOpenException(key, this._isolationRetryAfter);
             }
@@ -205,13 +205,13 @@ public sealed class AdministrableCircuitBreaker : ICircuitBreaker {
     }
 
     private async ValueTask RecordAsync(bool success, string key, long observedVersion, CancellationToken cancellationToken) {
-        SemaphoreSlim gate = this._administration.GateFor(this._scope);
+        SemaphoreSlim gate = this._manualControl.GateFor(this._scope);
         await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try {
-            CircuitAdministrationSnapshot current = this._administration.GetSnapshot(this._scope);
+            CircuitControlSnapshot current = this._manualControl.GetSnapshot(this._scope);
             if(current.Version != observedVersion) {
                 // The scope changed after admission, so this outcome belongs to the old generation.
-                this._administration.RecordFencedOutcome(this._scope, observedVersion, current.Version);
+                this._manualControl.RecordFencedOutcome(this._scope, observedVersion, current.Version);
                 return;
             }
 

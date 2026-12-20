@@ -16,22 +16,22 @@ namespace Wiaoj.Resilience;
 /// </para>
 /// <para>
 /// Deferred until a shared authority exists: Redis-backed holds, timed holds with a
-/// backend-authoritative expiry, persisted restart retention, a public administration
+/// backend-authoritative expiry, persisted restart retention, a public manual control
 /// endpoint, and authentication or approval policy. A host that needs those must keep
 /// the hold in its own authoritative admission layer.
 /// </para>
 /// </remarks>
-public sealed class CircuitAdministration {
+public sealed class CircuitBreakerManualControl {
     private readonly TimeProvider _timeProvider;
     private readonly int _historyCapacity;
     private readonly ConcurrentDictionary<string, ScopeState> _scopes = new(StringComparer.Ordinal);
 
-    /// <summary>Initializes a node-local administration record.</summary>
+    /// <summary>Initializes a node-local manual control record.</summary>
     /// <param name="timeProvider">The clock used for audit timestamps.</param>
     /// <param name="historyCapacity">The maximum number of command outcomes and audit entries retained per scope.</param>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="timeProvider"/> is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="historyCapacity"/> is less than one.</exception>
-    public CircuitAdministration(TimeProvider timeProvider, int historyCapacity = 128) {
+    public CircuitBreakerManualControl(TimeProvider timeProvider, int historyCapacity = 128) {
         Preca.ThrowIfNull(timeProvider);
         if(historyCapacity < 1) {
             throw new ArgumentOutOfRangeException(nameof(historyCapacity), "History capacity must be at least one.");
@@ -43,7 +43,7 @@ public sealed class CircuitAdministration {
 
     /// <summary>Reads the current version and hold state of a scope without changing either.</summary>
     /// <param name="scope">The policy or target scope.</param>
-    public CircuitAdministrationSnapshot GetSnapshot(string scope) {
+    public CircuitControlSnapshot GetSnapshot(string scope) {
         Preca.ThrowIfNullOrWhiteSpace(scope);
         ScopeState state = this.GetScope(scope);
         return new(scope, Interlocked.Read(ref state.Version), Volatile.Read(ref state.Isolated) != 0);
@@ -51,7 +51,7 @@ public sealed class CircuitAdministration {
 
     /// <summary>Reads the bounded audit history of a scope, oldest first.</summary>
     /// <param name="scope">The policy or target scope.</param>
-    public IReadOnlyList<CircuitAdministrationAuditEntry> GetAudit(string scope) {
+    public IReadOnlyList<CircuitControlAuditEntry> GetAudit(string scope) {
         Preca.ThrowIfNullOrWhiteSpace(scope);
         ScopeState state = this.GetScope(scope);
         lock(state.Audit) {
@@ -62,18 +62,18 @@ public sealed class CircuitAdministration {
     /// <summary>Places a manual hold on a scope when the observed version still matches.</summary>
     /// <param name="command">The scope, expected version and stable command identity.</param>
     /// <param name="cancellationToken">A token to observe for cancellation requests.</param>
-    public ValueTask<CircuitAdministrationResult> IsolateAsync(
-        CircuitAdministrationCommand command,
+    public ValueTask<CircuitControlResult> IsolateAsync(
+        CircuitControlCommand command,
         CancellationToken cancellationToken = default) =>
-        this.ApplyAsync(CircuitAdministrationAction.Isolate, command, cancellationToken);
+        this.ApplyAsync(CircuitControlAction.Isolate, command, cancellationToken);
 
     /// <summary>Releases a manual hold on a scope when the observed version still matches.</summary>
     /// <param name="command">The scope, expected version and stable command identity.</param>
     /// <param name="cancellationToken">A token to observe for cancellation requests.</param>
-    public ValueTask<CircuitAdministrationResult> ResetAsync(
-        CircuitAdministrationCommand command,
+    public ValueTask<CircuitControlResult> ResumeAsync(
+        CircuitControlCommand command,
         CancellationToken cancellationToken = default) =>
-        this.ApplyAsync(CircuitAdministrationAction.Reset, command, cancellationToken);
+        this.ApplyAsync(CircuitControlAction.Resume, command, cancellationToken);
 
     // The breaker holds this gate across admission and across outcome recording, so a
     // hold change and the version check that fences a callback cannot interleave.
@@ -85,20 +85,20 @@ public sealed class CircuitAdministration {
         ScopeState state = this.GetScope(scope);
         bool isolated = Volatile.Read(ref state.Isolated) != 0;
         this.AddAudit(state, new(
-            CircuitAdministrationAction.FencedOutcome,
+            CircuitControlAction.FencedOutcome,
             scope,
             CommandId: "",
             ExpectedVersion: observedVersion,
             PreviousVersion: observedVersion,
             Version: currentVersion,
             IsIsolated: isolated,
-            CircuitAdministrationOutcome.Fenced,
+            CircuitControlOutcome.Fenced,
             this._timeProvider.GetUtcNow()));
     }
 
-    private async ValueTask<CircuitAdministrationResult> ApplyAsync(
-        CircuitAdministrationAction action,
-        CircuitAdministrationCommand command,
+    private async ValueTask<CircuitControlResult> ApplyAsync(
+        CircuitControlAction action,
+        CircuitControlCommand command,
         CancellationToken cancellationToken) {
         Preca.ThrowIfNullOrWhiteSpace(command.Scope);
         Preca.ThrowIfNullOrWhiteSpace(command.CommandId);
@@ -109,7 +109,7 @@ public sealed class CircuitAdministration {
         ScopeState state = this.GetScope(command.Scope);
         await state.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try {
-            if(state.Commands.TryGetValue(command.CommandId, out CircuitAdministrationResult recorded)) {
+            if(state.Commands.TryGetValue(command.CommandId, out CircuitControlResult recorded)) {
                 long current = Interlocked.Read(ref state.Version);
                 bool currentIsolated = Volatile.Read(ref state.Isolated) != 0;
                 this.AddAudit(state, new(
@@ -120,29 +120,29 @@ public sealed class CircuitAdministration {
                     current,
                     current,
                     currentIsolated,
-                    CircuitAdministrationOutcome.Duplicate,
+                    CircuitControlOutcome.Duplicate,
                     this._timeProvider.GetUtcNow()));
                 // The payload describes the original command; read GetSnapshot for current state.
-                return recorded with { Outcome = CircuitAdministrationOutcome.Duplicate };
+                return recorded with { Outcome = CircuitControlOutcome.Duplicate };
             }
 
             long previous = Interlocked.Read(ref state.Version);
             bool wasIsolated = Volatile.Read(ref state.Isolated) != 0;
-            CircuitAdministrationOutcome outcome;
+            CircuitControlOutcome outcome;
             long version = previous;
             bool isolated = wasIsolated;
 
             if(command.ExpectedVersion != previous) {
-                outcome = CircuitAdministrationOutcome.StaleVersion;
+                outcome = CircuitControlOutcome.StaleVersion;
             } else {
                 version = previous + 1;
-                isolated = action == CircuitAdministrationAction.Isolate;
+                isolated = action == CircuitControlAction.Isolate;
                 Interlocked.Exchange(ref state.Version, version);
                 Volatile.Write(ref state.Isolated, isolated ? 1 : 0);
-                outcome = CircuitAdministrationOutcome.Applied;
+                outcome = CircuitControlOutcome.Applied;
             }
 
-            CircuitAdministrationResult result = new(outcome, command.Scope, command.CommandId, version, isolated);
+            CircuitControlResult result = new(outcome, command.Scope, command.CommandId, version, isolated);
             state.Commands[command.CommandId] = result;
             state.CommandOrder.Enqueue(command.CommandId);
             while(state.CommandOrder.Count > this._historyCapacity) {
@@ -167,7 +167,7 @@ public sealed class CircuitAdministration {
 
     private ScopeState GetScope(string scope) => this._scopes.GetOrAdd(scope, static _ => new ScopeState());
 
-    private void AddAudit(ScopeState state, CircuitAdministrationAuditEntry entry) {
+    private void AddAudit(ScopeState state, CircuitControlAuditEntry entry) {
         lock(state.Audit) {
             state.Audit.Enqueue(entry);
             while(state.Audit.Count > this._historyCapacity) {
@@ -180,8 +180,8 @@ public sealed class CircuitAdministration {
         public SemaphoreSlim Gate { get; } = new(1, 1);
         public long Version;
         public int Isolated;
-        public Dictionary<string, CircuitAdministrationResult> Commands { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, CircuitControlResult> Commands { get; } = new(StringComparer.Ordinal);
         public Queue<string> CommandOrder { get; } = new();
-        public Queue<CircuitAdministrationAuditEntry> Audit { get; } = new();
+        public Queue<CircuitControlAuditEntry> Audit { get; } = new();
     }
 }

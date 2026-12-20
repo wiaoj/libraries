@@ -89,7 +89,7 @@ persisted server restart, or manual expiry.
 
 A node-local vertical slice now exists in `Wiaoj.Resilience`:
 
-- `CircuitAdministration` keeps a per-scope decision version, a manual hold, a
+- `CircuitBreakerManualControl` keeps a per-scope decision version, a manual hold, a
   bounded command-outcome history keyed by command identity, and a bounded audit
   history. Isolate and reset are conditional on the observed version; a duplicate
   returns the original command's payload marked `Duplicate`, and a stale command
