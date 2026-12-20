@@ -56,11 +56,12 @@ switch(check.Status) {
 ```
 
 This is an early answer, not the protection. DNS can answer differently by the time a request is sent, so the connection-time enforcement below is still what stops the request.
-## The three parts
+## The main types
 
 | Type | What it does | Shape |
 | --- | --- | --- |
 | `IPAddressClassifier.Classify(address)` | Returns an `IPAddressScope`: `Public`, `Private`, `Loopback`, `LinkLocal`, `CarrierGradeNat`, `Documentation`, … | Static, pure |
+| `IPAddress.TryParseCanonical(text)` | Parses canonical IPv4/IPv6 text; rejects integer, octal, shortened or zero-padded IPv4, zone IDs and bracketed forms | Static extension, pure |
 | `OutboundNetworkPolicy` | Decides whether an address is allowed | Immutable record, derived with `with` |
 | `UseOutboundNetworkPolicy` / `AddOutboundNetworkPolicy` | Enforces the policy on the connections a `SocketsHttpHandler` opens | Handler / `IHttpClientBuilder` extension |
 

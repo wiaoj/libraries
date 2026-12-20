@@ -35,4 +35,4 @@ As with any snapshot, do not cache the result of `Read()` past a routing decisio
 
 `ServiceEndpoint` is an immutable host/port value. It normalizes case of ASCII DNS names and text representation of IPs; DNS absolute names keep their final dot. URI syntax, noncanonical IPv4 spellings and scoped IPv6 are not accepted. No DNS lookup is performed. Endpoint order is not a priority and must not be used as a routing signal.
 
-The core uses `Wiaoj.Preconditions` for its public guards; it contains no Kubernetes, HTTP transport or load-balancing dependency.
+The core uses `Wiaoj.Preconditions` for its public guards and `Wiaoj.Net` for canonical host/IP text parsing; it contains no Kubernetes, HTTP transport or load-balancing dependency.

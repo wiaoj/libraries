@@ -1,5 +1,5 @@
 using System.Net;
-using System.Net.Sockets;
+using Wiaoj.Net;
 using Wiaoj.Preconditions;
 
 namespace Wiaoj.ServiceDiscovery;
@@ -17,15 +17,9 @@ public sealed record ServiceEndpoint {
     }
 
     private static string NormalizeHost(string host) {
-        // No DNS lookup. Zone IDs and bracketed URI authority syntax are not portable service hosts.
-        if(host.Contains('%') || host.Contains('[') || host.Contains(']'))
-            throw InvalidHost();
-        if(IPAddress.TryParse(host, out var ip)) {
-            string address = ip.ToString();
-            if(ip.AddressFamily == AddressFamily.InterNetwork && host != address)
-                throw InvalidHost(); // reject integer, octal and shortened IPv4 representations
-            return address;
-        }
+        // No DNS lookup. IP text is parsed by Wiaoj.Net; anything else is validated as an ASCII DNS name.
+        if(IPAddress.TryParseCanonical(host, out IPAddress? address))
+            return address.ToString();
 
         // Preserve the final DNS root label: "worker" and "worker." can resolve differently.
         bool absolute = host.EndsWith('.');
