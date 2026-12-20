@@ -22,7 +22,7 @@ admission before the breaker; circuit state alone does not establish a hold.
 - The public success/failure callbacks take a key, not the acquisition
   generation. A success can read an expired trip and unconditionally delete
   it after a concurrent newer trip; a late failure can set a cooldown based
-  on current state. Reusing those writes for isolate/reset would not fence
+  on current state. Reusing those writes for isolate/resume would not fence
   older callbacks. The existing code is not being changed in this decision.
 - [Composition](../../src/Resilience/Wiaoj.Resilience/CircuitBreaker/CompositeCircuitBreaker.cs)
   sequences child acquisitions and can roll back owned reservations. It has
@@ -91,15 +91,15 @@ A node-local vertical slice now exists in `Wiaoj.Resilience`:
 
 - `CircuitBreakerManualControl` keeps a per-scope decision version, a manual hold, a
   bounded command-outcome history keyed by command identity, and a bounded audit
-  history. Isolate and reset are conditional on the observed version; a duplicate
+  history. Isolate and resume are conditional on the observed version; a duplicate
   returns the original command's payload marked `Duplicate`, and a stale command
   changes nothing.
-- `AdministrableCircuitBreaker` checks the hold before admission, places a hold
+- `ManuallyControlledCircuitBreaker` checks the hold before admission, places a hold
   outside fail-open automatic bookkeeping, and records operation outcomes only
   while the scope version still matches the one observed at admission. A child
   hold applies to its own scope; a top-level hold denies before child admission.
-- Evidence: `CircuitAdministrationTests` covers isolate blocking admission, reset
-  restoring it, a stale callback after isolate/reset, duplicate and stale
+- Evidence: `CircuitBreakerManualControlTests` covers isolate blocking admission, reset
+  restoring it, a stale callback after isolate/resume, duplicate and stale
   commands, composite child/top-level scopes, and fail-open interaction.
 
 Still deferred: a shared or durable authority (Redis), timed holds with a
