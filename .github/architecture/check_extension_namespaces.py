@@ -28,6 +28,8 @@ EXTENSION_BLOCK = re.compile(r'extension\s*\(\s*([\w.]+)(?:<[^>]*>)?\??\s+\w+\s*
 FRAMEWORK_NAMESPACES = {
     'IServiceCollection': 'Microsoft.Extensions.DependencyInjection',
     'IHttpClientBuilder': 'Microsoft.Extensions.DependencyInjection',
+    # ASP.NET Core mapping extensions conventionally live next to UseRouting/UseEndpoints.
+    'IEndpointRouteBuilder': 'Microsoft.AspNetCore.Builder',
     'ModelBuilder': 'Microsoft.EntityFrameworkCore',
 }
 
