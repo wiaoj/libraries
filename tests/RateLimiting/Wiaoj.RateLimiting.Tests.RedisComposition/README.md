@@ -73,6 +73,10 @@ the actual server version. Stored counter readbacks use the immediate strategy.
 | Weighted sliding window | Same matrix at a frozen rollover-aligned instant; the separate 50-pair weighted scenario also seeds the prior bucket | Current bucket units; previous bucket contributes a separate weighted estimate |
 | GCRA | Same matrix, exact full-precision value after a competing CAS, confirmed denial is read-only | Theoretical arrival time as UTC ticks, not a request count |
 
+Pinned provider versions: Redis image `redis:7.4-alpine`,
+StackExchange.Redis 2.10.14, Testcontainers.Redis 4.14.0, and the
+`Wiaoj.DistributedCounter` in-memory storage from this checkout.
+
 The algorithm clocks are frozen for determinism. The in-memory backend measures
 expiry with its configured clock; real Redis has its own clock and a
 millisecond TTL. The checks compare positive bounds, not identical durations between providers. Within Redis, a denial preserves the absolute expiration; within memory, the frozen-clock TTL remains unchanged. Fixed window and GCRA each run 50 gated pairs per provider. Losing requests do not overwrite the winning stored value.
