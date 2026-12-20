@@ -368,8 +368,8 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
         CounterKey firstKey = factory.Create(first.PolicyName, first.Key).Key;
         CounterKey sameSlotKey = factory.Create(sameSlot.PolicyName, sameSlot.Key).Key;
         CounterKey crossSlotKey = factory.Create(crossSlot.PolicyName, crossSlot.Key).Key;
-        Assert.Equal(connection.GetHashSlot((RedisKey)firstKey.Value), connection.GetHashSlot((RedisKey)sameSlotKey.Value));
-        Assert.NotEqual(connection.GetHashSlot((RedisKey)firstKey.Value), connection.GetHashSlot((RedisKey)crossSlotKey.Value));
+        Assert.Equal(HashSlot(firstKey.Value), HashSlot(sameSlotKey.Value));
+        Assert.NotEqual(HashSlot(firstKey.Value), HashSlot(crossSlotKey.Value));
 
         await Assert.ThrowsAsync<NotSupportedException>(() =>
             limiter.TryAcquireAtomicFixedWindowTiersAsync([first, sameSlot], 1, ct).AsTask());
@@ -380,6 +380,24 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
         Assert.False(await db.KeyExistsAsync(firstKey.Value).WaitAsync(ct));
         Assert.False(await db.KeyExistsAsync(sameSlotKey.Value).WaitAsync(ct));
         Assert.False(await db.KeyExistsAsync(crossSlotKey.Value).WaitAsync(ct));
+    }
+
+    // Redis Cluster key hash slot: CRC16-XMODEM over the first {...} tag, or the whole key.
+    private static int HashSlot(string key) {
+        ReadOnlySpan<char> tag = key.AsSpan();
+        int open = key.IndexOf('{');
+        if(open >= 0) {
+            int close = key.IndexOf('}', open + 1);
+            if(close > open + 1) tag = key.AsSpan(open + 1, close - open - 1);
+        }
+
+        ushort crc = 0;
+        foreach(char c in tag) {
+            crc ^= (ushort)((byte)c << 8);
+            for(int bit = 0; bit < 8; bit++)
+                crc = (crc & 0x8000) != 0 ? (ushort)((crc << 1) ^ 0x1021) : (ushort)(crc << 1);
+        }
+        return crc % 16384;
     }
 
     [Fact]
