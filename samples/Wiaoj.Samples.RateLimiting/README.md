@@ -71,22 +71,30 @@ dotnet samples/Wiaoj.Samples.RateLimiting/bin/Release/net11.0/Wiaoj.Samples.Rate
 
 The measurement mode uses a frozen clock, one thread, 20,000 warmup calls and
 100,000 measured successful calls per depth with integer selectors. Medians
-from three processes on Windows x64, .NET 11, Ryzen 5 7500F follow.
+from seven Release processes on Windows x64, .NET 11, Ryzen 5 7500F follow.
+Timings move by roughly ten percent between runs; allocation counts are exact.
 
 | Levels below root | ns/call | Additional ns | Allocated B/call |
 | --- | ---: | ---: | ---: |
-| 0 | 109 | — | 0 |
-| 1 | 477 | 368 | 216 |
-| 2 | 803 | 326 | 400 |
-| 3 | 1,098 | 295 | 584 |
+| 0 | 153 | — | 0 |
+| 1 | 557 | 404 | 152 |
+| 2 | 892 | 335 | 304 |
+| 3 | 1,231 | 339 | 456 |
+
+Selectors now write their value directly into the digest frame instead of
+boxing it, and the token-bucket path resolves keys into bounded stack storage.
+Before that change the same probe allocated 216, 400 and 584 B/call at depths
+1-3 and measured 545, 919 and 1,237 ns/call. The remaining allocation is the
+64-character hexadecimal key retained per level. Timings stayed within
+run-to-run variance because SHA-256 and hex conversion dominate the call.
 
 The churn probe submitted 32,768 distinct device paths with caps of 16 tenants,
-512 users and 4,096 devices. It admitted 4,096 and allocated 19,935,392 bytes.
-At peak occupancy the managed heap grew by about 1,260,880 bytes. After advancing
-one full window, pruning all 4,624 entries took 1.451 ms and the heap remained
-about 262,096 bytes above baseline, including reusable dictionary storage.
-These are local smoke measurements. Heap deltas use forced collections and
-include process noise. They do not measure peak RSS or contention.
+512 users and 4,096 devices. It admitted 4,096 and allocated 15,739,464 bytes.
+At peak occupancy the managed heap grew by about 1,260,968 bytes. After advancing
+one full window, pruning all 4,624 entries took 1.2 to 3.0 ms across runs and the
+heap remained about 262,184 bytes above baseline, including reusable dictionary
+storage. These are local smoke measurements. Heap deltas use forced collections
+and include process noise. They do not measure peak RSS or contention.
 
 ## Redis tenant quota
 

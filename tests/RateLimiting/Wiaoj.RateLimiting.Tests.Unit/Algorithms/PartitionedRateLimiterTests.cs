@@ -105,6 +105,27 @@ public sealed class PartitionedRateLimiterTests {
     }
 
     [Fact]
+    public void TypedSelectors_MatchDocumentedChildEncoding() {
+        Request request = new("A", 7, "tr");
+        Guid id = Guid.NewGuid();
+        PartitionRule<Request, object>[] rules = [
+            new(-1, null, new object(), null),
+            new(0, PartitionKey.Selector<Request, string>(x => x.Tenant), new object(), null),
+            new(1, PartitionKey.Selector<Request, int>(x => x.User), new object(), null),
+            new(2, PartitionKey.Selector<Request, long>(x => x.User), new object(), null),
+            new(3, PartitionKey.Selector<Request, Guid>(_ => id), new object(), null),
+            new(4, PartitionKey.Selector<Request, (int, string)>(x => (x.User, x.Locale)), new object(), null),
+        ];
+        string root = PartitionKey.Root("catalog");
+        string?[] keys = PartitionKey.Resolve(root, rules, request);
+        Assert.Equal(PartitionKey.Child(root, 1, "A"), keys[1]);
+        Assert.Equal(PartitionKey.Child(keys[1]!, 2, 7), keys[2]);
+        Assert.Equal(PartitionKey.Child(keys[2]!, 3, 7L), keys[3]);
+        Assert.Equal(PartitionKey.Child(keys[3]!, 4, id), keys[4]);
+        Assert.Equal(PartitionKey.Child(keys[4]!, 5, (7, "tr")), keys[5]);
+    }
+
+    [Fact]
     public async Task LateInvalidSelector_AndCancellation_NeverChargeEarlierScopes() {
         using var provider = Create(root => {
             root.UseTokenBucket(1, Window);

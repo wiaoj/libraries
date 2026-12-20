@@ -5,13 +5,33 @@ using System.Text;
 
 namespace Wiaoj.RateLimiting.Internal;
 
+// Writes the framed partition value for one request. Implemented once per configured
+// selector so the request path never boxes the selected value as object.
+internal interface IPartitionSelector<in TRequest> {
+    int Write(TRequest request, Span<byte> destination);
+}
+
 internal sealed record PartitionRule<TRequest, TSettings>(
-    int Parent, Func<TRequest, object?>? Select, TSettings? Settings, Func<TRequest, bool>? Condition, int SubtreeEnd = 0)
+    int Parent, IPartitionSelector<TRequest>? Select, TSettings? Settings, Func<TRequest, bool>? Condition, int SubtreeEnd = 0)
     where TSettings : class;
+
+// Bounded stack storage for one resolved rule tree. Most policies have few scopes,
+// so the common buffer stays small; a policy has at most 64 scopes.
+[InlineArray(8)]
+internal struct SmallPartitionKeyBuffer {
+    private string? _element;
+}
+
+[InlineArray(PartitionKey.MaxRules)]
+internal struct PartitionKeyBuffer {
+    private string? _element;
+}
 
 // Each digest commits to its parent and preorder index. Only the fixed-size digest survives acquisition.
 internal static class PartitionKey {
+    internal const int MaxRules = 64;
     private const int MaxBytes = 256;
+    private const int MaxChildBytes = 64 + 2 + 2 * (MaxBytes + 3);
     private static readonly UTF8Encoding Utf8 = new(false, true);
 
     internal static int Depth<TRequest, TSettings>(PartitionRule<TRequest, TSettings>[] rules, int index)
@@ -52,11 +72,30 @@ internal static class PartitionKey {
         }
     }
 
+    // Build a non-boxing selector for a validated key type. Pair selectors are created
+    // by reflection once at configuration time; the request path stays fully typed.
+    internal static IPartitionSelector<TRequest> Selector<TRequest, TKey>(Func<TRequest, TKey> selector) {
+        Type type = typeof(TKey);
+        if(type.IsGenericType && type.GetGenericTypeDefinition() == typeof(ValueTuple<,>)) {
+            Type[] components = type.GetGenericArguments();
+            Type pair = typeof(PairSelector<,,>).MakeGenericType(typeof(TRequest), components[0], components[1]);
+            return (IPartitionSelector<TRequest>)Activator.CreateInstance(pair, selector)!;
+        }
+        return new ScalarSelector<TRequest, TKey>(selector);
+    }
+
     // Resolve the entire tree once before any algorithm can commit a charge.
     internal static string?[] Resolve<TRequest, TSettings>(string root, PartitionRule<TRequest, TSettings>[] rules, TRequest request)
         where TSettings : class {
-        // Null slots are inactive. Branches inherit their parent key and own independent state by rule index.
         string?[] keys = new string?[rules.Length];
+        Resolve(root, rules, request, keys);
+        return keys;
+    }
+
+    // Caller-owned bounded storage. No key array is allocated when the caller can keep it on the stack.
+    internal static void Resolve<TRequest, TSettings>(string root, PartitionRule<TRequest, TSettings>[] rules, TRequest request, Span<string?> keys)
+        where TSettings : class {
+        // Null slots are inactive. Branches inherit their parent key and own independent state by rule index.
         keys[0] = root;
         for(int i = 1; i < rules.Length; i++) {
             var rule = rules[i];
@@ -65,9 +104,8 @@ internal static class PartitionKey {
                 continue;
             }
             string parent = keys[rule.Parent]!;
-            keys[i] = rule.Select is null ? parent : Child(parent, i, rule.Select(request));
+            keys[i] = rule.Select is null ? parent : Child(parent, i, rule.Select, request);
         }
-        return keys;
     }
 
     internal static string Root(string name) {
@@ -77,46 +115,98 @@ internal static class PartitionKey {
         return Convert.ToHexString(SHA256.HashData(bytes[..(4 + length)]));
     }
 
-    internal static string Child(string parent, int index, object? value) {
-        Span<byte> bytes = stackalloc byte[64 + 2 + 2 * (MaxBytes + 3)];
-        int offset = Encoding.ASCII.GetBytes(parent, bytes);
+    internal static string Child<TRequest>(string parent, int index, IPartitionSelector<TRequest> select, TRequest request) {
+        Span<byte> bytes = stackalloc byte[MaxChildBytes];
+        int offset = WriteParent(bytes, parent);
+        bytes[offset++] = checked((byte)index);
+        offset += select.Write(request, bytes[offset..]);
+        return Digest(bytes[..offset]);
+    }
+
+    // Test/diagnostic convenience for one already-selected value. Production resolves through IPartitionSelector.
+    internal static string Child<T>(string parent, int index, T value) {
+        Span<byte> bytes = stackalloc byte[MaxChildBytes];
+        int offset = WriteParent(bytes, parent);
         bytes[offset++] = checked((byte)index);
         if(value is ITuple pair) {
             bytes[offset++] = 2;
-            offset += WriteScalar(bytes[offset..], pair[0]);
-            offset += WriteScalar(bytes[offset..], pair[1]);
+            offset += WriteBoxedScalar(bytes[offset..], pair[0]);
+            offset += WriteBoxedScalar(bytes[offset..], pair[1]);
         }
         else {
             bytes[offset++] = 1;
-            offset += WriteScalar(bytes[offset..], value);
+            offset += WriteBoxedScalar(bytes[offset..], value);
         }
+        return Digest(bytes[..offset]);
+    }
+
+    private static int WriteParent(Span<byte> bytes, string parent) => Encoding.ASCII.GetBytes(parent, bytes);
+
+    private static string Digest(ReadOnlySpan<byte> bytes) {
         Span<byte> digest = stackalloc byte[32];
-        SHA256.HashData(bytes[..offset], digest);
+        SHA256.HashData(bytes, digest);
         return Convert.ToHexString(digest);
     }
 
-    private static int WriteScalar(Span<byte> bytes, object? value) {
+    private static int WriteScalar<T>(Span<byte> bytes, T value) {
+        if(typeof(T) == typeof(string)) {
+            string? text = Unsafe.As<T, string?>(ref value);
+            if(text is null) throw new ArgumentException("A partition selector returned a missing or unsupported value.");
+            ValidateText(text);
+            bytes[0] = 1;
+            int length = Utf8.GetBytes(text, bytes[3..]);
+            BinaryPrimitives.WriteUInt16BigEndian(bytes[1..], (ushort)length);
+            return length + 3;
+        }
+        if(typeof(T) == typeof(int)) {
+            bytes[0] = 2;
+            BinaryPrimitives.WriteInt32BigEndian(bytes[1..], Unsafe.As<T, int>(ref value));
+            return 5;
+        }
+        if(typeof(T) == typeof(long)) {
+            bytes[0] = 3;
+            BinaryPrimitives.WriteInt64BigEndian(bytes[1..], Unsafe.As<T, long>(ref value));
+            return 9;
+        }
+        if(typeof(T) == typeof(Guid)) {
+            bytes[0] = 4;
+            Unsafe.As<T, Guid>(ref value).TryWriteBytes(bytes[1..], bigEndian: true, out _);
+            return 17;
+        }
+        throw new ArgumentException("A partition selector returned a missing or unsupported value.");
+    }
+
+    // Only the Child<T>(parent, index, value) convenience uses the boxed path.
+    private static int WriteBoxedScalar(Span<byte> bytes, object? value) {
         switch(value) {
             case string text:
-                ValidateText(text);
-                bytes[0] = 1;
-                int length = Utf8.GetBytes(text, bytes[3..]);
-                BinaryPrimitives.WriteUInt16BigEndian(bytes[1..], (ushort)length);
-                return length + 3;
+                return WriteScalar(bytes, text);
             case int number:
-                bytes[0] = 2;
-                BinaryPrimitives.WriteInt32BigEndian(bytes[1..], number);
-                return 5;
+                return WriteScalar(bytes, number);
             case long number:
-                bytes[0] = 3;
-                BinaryPrimitives.WriteInt64BigEndian(bytes[1..], number);
-                return 9;
+                return WriteScalar(bytes, number);
             case Guid id:
-                bytes[0] = 4;
-                id.TryWriteBytes(bytes[1..], bigEndian: true, out _);
-                return 17;
+                return WriteScalar(bytes, id);
             default:
                 throw new ArgumentException("A partition selector returned a missing or unsupported value.");
+        }
+    }
+
+    private sealed class ScalarSelector<TRequest, TKey>(Func<TRequest, TKey> selector) : IPartitionSelector<TRequest> {
+        public int Write(TRequest request, Span<byte> destination) {
+            destination[0] = 1;
+            return 1 + WriteScalar(destination[1..], selector(request));
+        }
+    }
+
+    private sealed class PairSelector<TRequest, TFirst, TSecond>(Func<TRequest, (TFirst, TSecond)> selector) : IPartitionSelector<TRequest> {
+        public int Write(TRequest request, Span<byte> destination) {
+            (TFirst first, TSecond second) = selector(request);
+            destination[0] = 2;
+            int offset = 1;
+            offset += WriteScalar(destination[offset..], first);
+            offset += WriteScalar(destination[offset..], second);
+            return offset;
         }
     }
 }

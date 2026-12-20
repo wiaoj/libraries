@@ -24,7 +24,18 @@ internal sealed class PartitionedRateLimiter<TRequest>(string name, PartitionRul
             return this._buckets[0]!.Charge(this._root, cost, cancellationToken);
         }
 
-        string?[] keys = PartitionKey.Resolve(this._root, rules, request);
+        // The resolved keys are consumed inside this call and never retained, so the
+        // bounded rule tree can use stack storage instead of a per-request array.
+        if(rules.Length <= 8) {
+            SmallPartitionKeyBuffer small = default;
+            return Charge(small, request, cost, cancellationToken);
+        }
+        PartitionKeyBuffer storage = default;
+        return Charge(storage, request, cost, cancellationToken);
+    }
+
+    private RateLimitDecision Charge(Span<string?> keys, TRequest request, int cost, CancellationToken cancellationToken) {
+        PartitionKey.Resolve(this._root, rules, request, keys);
         cancellationToken.ThrowIfCancellationRequested();
         long remaining = long.MaxValue;
         for(int i = 0; i < rules.Length; i++) {
