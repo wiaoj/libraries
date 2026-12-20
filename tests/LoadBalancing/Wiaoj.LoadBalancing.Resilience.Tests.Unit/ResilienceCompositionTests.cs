@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Microsoft.Extensions.DependencyInjection;
 using Wiaoj.LoadBalancing.Policies;
 using Wiaoj.Resilience;
@@ -30,7 +31,10 @@ public sealed class ResilienceCompositionTests {
     }
 
     [Fact]
-    public async Task Separate_keyed_pools_resolve_separate_executors_and_circuit_scopes() {
+    public void Keyed_pools_resolve_distinct_executor_instances() {
+        // The circuit-key/state half is already covered by
+        // ResilienceExecutorTests.Two_pools_with_the_same_endpoint_id_have_independent_circuit_scopes;
+        // the uncovered claim here is only the keyed DI executor identity.
         var circuit = new ScriptedCircuitBreaker();
         using ServiceProvider provider = Build(services => {
             services.AddWiaojResilience(resilience => resilience.AddPolicy("shared", _ => circuit));
@@ -49,15 +53,6 @@ public sealed class ResilienceCompositionTests {
         Assert.NotSame(
             provider.GetRequiredKeyedService<ILoadBalancingResilientExecutor<string>>("left"),
             provider.GetRequiredKeyedService<ILoadBalancingResilientExecutor<string>>("right"));
-        await ExecuteFailure(provider, "left");
-        await ExecuteSuccess(provider, "right");
-
-        Assert.Equal(2, circuit.Keys.Count);
-        string left = Assert.Single(circuit.Keys, key => key.Contains("left", StringComparison.Ordinal));
-        string right = Assert.Single(circuit.Keys, key => key.Contains("right", StringComparison.Ordinal));
-        Assert.NotEqual(left, right);
-        Assert.Equal(CircuitState.Open, circuit.For(left).State);
-        Assert.Equal(CircuitState.Closed, circuit.For(right).State);
     }
 
     [Fact]
@@ -116,27 +111,34 @@ public sealed class ResilienceCompositionTests {
         var cooled = await executor.ExecuteOnceAsync(default, Attempt(), Timeout, Success);
         Assert.Equal(LoadBalancingExecutionStatus.AdmissionDenied, cooled.Execution.Status);
 
-        clock.Advance(TimeSpan.FromMinutes(1));
+        clock.Advance(TimeSpan.FromMinutes(1) - TimeSpan.FromTicks(1));
+        var stillCooling = await executor.ExecuteOnceAsync(default, Attempt(), Timeout, Success);
+        Assert.Equal(LoadBalancingExecutionStatus.AdmissionDenied, stillCooling.Execution.Status);
+
+        clock.Advance(TimeSpan.FromTicks(1));
         var recovered = await executor.ExecuteOnceAsync(default, Attempt(), Timeout, Success);
         Assert.Equal(LoadBalancingExecutionStatus.Completed, recovered.Execution.Status);
         Assert.Equal(0, pool.Endpoints[0].InFlight);
     }
 
+    // Characterization of the adapter lease path (open #593 criterion): retries inside the bound
+    // pipeline spend one shared budget while the same endpoint lease stays held.
     [Fact]
-    public async Task One_shared_budget_bounds_pipeline_retries_inside_the_adapter() {
+    public async Task Adapter_pipeline_retry_spends_one_shared_budget_while_holding_one_lease() {
         (int unguardedSends, _) = await RunRetryAsync(budget: null, maxRetryAttempts: 5);
         CountingBudget budget = new(RetryBudget.Local(2, TimeSpan.FromMinutes(1), TimeProvider.System));
-        (int guardedSends, _) = await RunRetryAsync(budget, maxRetryAttempts: 5);
+        (int guardedSends, int selections) = await RunRetryAsync(budget, maxRetryAttempts: 5);
 
         Assert.Equal(6, unguardedSends);
         Assert.Equal(3, guardedSends);
+        Assert.Equal(1, selections); // one lease for all retries; reselection is the open criterion.
         Assert.Equal(2, budget.Admissions);
         Assert.Equal(3, budget.Checks);
     }
 
     private static async Task<(int Sends, int Selections)> RunRetryAsync(IRetryBudget? budget, int maxRetryAttempts) {
         var pool = new EndpointPool<string>([new(A, "a") { MaxInFlight = 1 }]);
-        var selector = new LoadBalancer<string>(pool, new RoundRobinPolicy<string>());
+        var selector = new CountingSelector(new LoadBalancer<string>(pool, new RoundRobinPolicy<string>()));
         RetryOptions options = new() {
             MaxRetryAttempts = maxRetryAttempts,
             Delay = TimeSpan.Zero,
@@ -158,7 +160,7 @@ public sealed class ResilienceCompositionTests {
                 return ValueTask.FromException<LoadBalancingWorkResult<string>>(new InvalidOperationException("origin down"));
             }).AsTask());
         Assert.Equal(0, pool.Endpoints[0].InFlight);
-        return (sends, 1);
+        return (sends, selector.Calls);
     }
 
     private static ServiceProvider Build(Action<IServiceCollection> configure) {
@@ -210,6 +212,17 @@ public sealed class ResilienceCompositionTests {
             }
 
             return admitted;
+        }
+    }
+
+    private sealed class CountingSelector(ILoadBalancer<string> inner) : ILoadBalancer<string> {
+        private int _calls;
+        public int Calls => Volatile.Read(ref this._calls);
+        public string PolicyName => inner.PolicyName;
+
+        public bool TryAcquire(in LoadBalancingContext context, [NotNullWhen(true)] out ILoadBalancerLease<string>? lease) {
+            Interlocked.Increment(ref this._calls);
+            return inner.TryAcquire(in context, out lease);
         }
     }
 
