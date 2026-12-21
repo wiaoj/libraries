@@ -22,6 +22,10 @@ internal sealed class ImmediateDistributedCounter(CounterKey key, ICounterStorag
     }
 
     public ValueTask<CounterValue> DecrementAsync(long amount, CounterExpiry expiry, CancellationToken cancellationToken) {
+        if(amount == long.MinValue) {
+            // -long.MinValue is not representable; the wrapped delta would increment instead of decrement.
+            return ValueTask.FromException<CounterValue>(new OverflowException("The decrement amount is not representable as a negated 64-bit delta."));
+        }
         return storage.AtomicIncrementAsync(this.Key, -amount, expiry, cancellationToken);
     }
 

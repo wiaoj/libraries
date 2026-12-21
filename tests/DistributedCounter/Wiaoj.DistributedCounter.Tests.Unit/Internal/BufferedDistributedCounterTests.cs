@@ -51,6 +51,21 @@ public sealed class BufferedDistributedCounterTests {
             // Assert
             Assert.Equal(85, remaining.Value);
         }
+
+        [Fact]
+        public async Task Decrement_ByLongMinValue_ReportsOverflowAndKeepsValue() {
+            // Arrange
+            FakeCounterStorage storage = new();
+            CounterKey key = "buffered:overflow";
+            storage.SetupGetValue(key, new CounterValue(0));
+
+            BufferedDistributedCounter counter = new(key, storage);
+            CancellationToken ct = TestContext.Current.CancellationToken;
+
+            // Act & Assert
+            await Assert.ThrowsAsync<OverflowException>(() => counter.DecrementAsync(long.MinValue, CounterExpiry.Infinite, ct).AsTask());
+            Assert.Equal(0, (await counter.GetValueAsync(ct)).Value);
+        }
     }
 
     public sealed class TheLimitOperationsWithAutoFlush {
