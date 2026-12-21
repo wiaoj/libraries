@@ -1,5 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
+using Wiaoj.DistributedCounter;
 using Wiaoj.LoadBalancing.Resilience.DependencyInjection;
+using Wiaoj.LoadBalancing.Resilience.Internal;
 using Wiaoj.Resilience;
 
 namespace Wiaoj.LoadBalancing.Resilience.Tests.Unit;
@@ -103,6 +105,43 @@ public sealed class ResilienceBindingTests {
 
         Assert.Equal(1, pipeline.Calls);
     }
+
+    [Fact]
+    public async Task Typed_circuit_reference_resolves_its_policy_and_keyed_scopes_stay_independent() {
+        // Named circuit references are covered by Endpoint_binding_overrides_the_pool_binding...;
+        // the strongly-typed circuit reference and its keyed scope isolation were not.
+        using ServiceProvider provider = Build(services => {
+            services.AddDistributedCounter(counter => counter.UseInMemory());
+            services.AddWiaojResilience(resilience => resilience.AddConsecutiveBreaker<TypedCircuit>(options => {
+                options.FailureThreshold = 1;
+                options.BreakDuration = TimeSpan.FromMinutes(1);
+            }));
+            services.AddLoadBalancing(lb => {
+                lb.AddKeyedPool<string>("left", pool => {
+                    pool.AddEndpoint(A, "a");
+                    pool.UseResilience(resilience => resilience.UseCircuitBreaker<TypedCircuit>());
+                });
+                lb.AddKeyedPool<string>("right", pool => {
+                    pool.AddEndpoint(A, "a");
+                    pool.UseResilience(resilience => resilience.UseCircuitBreaker<TypedCircuit>());
+                });
+            });
+        });
+        ICircuitBreaker<TypedCircuit> typed = provider.GetRequiredService<ICircuitBreaker<TypedCircuit>>();
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        await ExecuteFailure(provider, "left");
+
+        Assert.Equal(CircuitState.Open, await typed.GetStateAsync(EndpointKey("left", A), ct));
+        Assert.Equal(CircuitState.Closed, await typed.GetStateAsync(EndpointKey("right", A), ct));
+        await ExecuteSuccess(provider, "right");
+    }
+
+    private static string EndpointKey(string serviceKey, EndpointId endpointId) =>
+        LoadBalancingResilienceScope.EndpointKey(
+            LoadBalancingResilienceScope.ForServiceKey(serviceKey), endpointId);
+
+    private sealed class TypedCircuit { }
 
     [Fact]
     public async Task Named_pipeline_reference_wraps_dispatched_work() {

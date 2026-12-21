@@ -42,6 +42,18 @@ never adds automatic retries, fallback writes, hedging or coalescing of its own.
 A bound pipeline may contain those layers; for a non-idempotent write, bind a
 pipeline that does not retry or hedge.
 
+## Retry budget and fallback
+
+A retry budget is reused by binding a pipeline whose retrying strategy was
+configured with `IRetryBudget`. The adapter owns no retry loop, so it adds no budget
+hook of its own and cannot charge a retry it does not perform.
+
+A fallback is a terminal application policy. The adapter returns a typed execution
+or circuit-refusal result, and the caller decides whether to apply a fallback to it;
+the adapter does not call `ExecuteWithFallbackAsync`. Inline `UseRetryBudget` or
+`UseFallback` builder methods are therefore N/A until a consumer needs them, rather
+than new public API without one.
+
 ## Ownership and accounting
 
 - **Circuit:** owns endpoint admission and recovery for its scope. The scope key
