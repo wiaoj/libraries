@@ -5,28 +5,6 @@ using System.Text;
 
 namespace Wiaoj.RateLimiting.Internal;
 
-// Writes the framed partition value for one request. Implemented once per configured
-// selector so the request path never boxes the selected value as object.
-internal interface IPartitionSelector<in TRequest> {
-    int Write(TRequest request, Span<byte> destination);
-}
-
-internal sealed record PartitionRule<TRequest, TSettings>(
-    int Parent, IPartitionSelector<TRequest>? Select, TSettings? Settings, Func<TRequest, bool>? Condition, int SubtreeEnd = 0)
-    where TSettings : class;
-
-// Bounded stack storage for one resolved rule tree. Most policies have few scopes,
-// so the common buffer stays small; a policy has at most 64 scopes.
-[InlineArray(8)]
-internal struct SmallPartitionKeyBuffer {
-    private string? _element;
-}
-
-[InlineArray(PartitionKey.MaxRules)]
-internal struct PartitionKeyBuffer {
-    private string? _element;
-}
-
 // Each digest commits to its parent and preorder index. Only the fixed-size digest survives acquisition.
 internal static class PartitionKey {
     internal const int MaxRules = 64;
@@ -148,7 +126,7 @@ internal static class PartitionKey {
         return Convert.ToHexString(digest);
     }
 
-    private static int WriteScalar<T>(Span<byte> bytes, T value) {
+    internal static int WriteScalar<T>(Span<byte> bytes, T value) {
         if(typeof(T) == typeof(string)) {
             string? text = Unsafe.As<T, string?>(ref value);
             if(text is null) throw new ArgumentException("A partition selector returned a missing or unsupported value.");
@@ -189,24 +167,6 @@ internal static class PartitionKey {
                 return WriteScalar(bytes, id);
             default:
                 throw new ArgumentException("A partition selector returned a missing or unsupported value.");
-        }
-    }
-
-    private sealed class ScalarSelector<TRequest, TKey>(Func<TRequest, TKey> selector) : IPartitionSelector<TRequest> {
-        public int Write(TRequest request, Span<byte> destination) {
-            destination[0] = 1;
-            return 1 + WriteScalar(destination[1..], selector(request));
-        }
-    }
-
-    private sealed class PairSelector<TRequest, TFirst, TSecond>(Func<TRequest, (TFirst, TSecond)> selector) : IPartitionSelector<TRequest> {
-        public int Write(TRequest request, Span<byte> destination) {
-            (TFirst first, TSecond second) = selector(request);
-            destination[0] = 2;
-            int offset = 1;
-            offset += WriteScalar(destination[offset..], first);
-            offset += WriteScalar(destination[offset..], second);
-            return offset;
         }
     }
 }

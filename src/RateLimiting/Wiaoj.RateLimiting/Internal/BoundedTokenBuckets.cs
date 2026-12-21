@@ -4,13 +4,11 @@ using static Wiaoj.RateLimiting.TokenBucketRateLimiter;
 
 namespace Wiaoj.RateLimiting.Internal;
 
-internal sealed record BucketSettings(int Capacity, TimeSpan Window, int MaxKeys);
-
 // All buckets in a scope have the same window. Last successful charge order is also safe expiry order.
 internal sealed class BoundedTokenBuckets(string policy, BucketSettings settings, TimeProvider clock, string? requestType = null) {
     private readonly Lock _gate = new();
-    private readonly Dictionary<string, LinkedListNode<Entry>> _buckets = new(StringComparer.Ordinal);
-    private readonly LinkedList<Entry> _expiry = [];
+    private readonly Dictionary<string, LinkedListNode<BoundedTokenBucketEntry>> _buckets = new(StringComparer.Ordinal);
+    private readonly LinkedList<BoundedTokenBucketEntry> _expiry = [];
     private readonly double _refillPerSecond = settings.Capacity / settings.Window.TotalSeconds;
 
     internal RateLimitDecision Charge(string key, int cost, CancellationToken cancellationToken = default) {
@@ -30,7 +28,7 @@ internal sealed class BoundedTokenBuckets(string policy, BucketSettings settings
 
     private RateLimitDecision ChargeUnderLock(string key, int cost, MonotonicTimestamp now, out bool saturated) {
         saturated = false;
-        this._buckets.TryGetValue(key, out LinkedListNode<Entry>? node);
+        this._buckets.TryGetValue(key, out LinkedListNode<BoundedTokenBucketEntry>? node);
         var result = TokenBucketRateLimiter.Charge(node?.Value.State, cost, settings.Capacity, this._refillPerSecond, settings.Window, now);
         if(!result.Update) {
             return result.Decision;
@@ -42,7 +40,7 @@ internal sealed class BoundedTokenBuckets(string policy, BucketSettings settings
         }
 
         if(node is null) {
-            this._buckets.Add(key, this._expiry.AddLast(new Entry(key, result.Next)));
+            this._buckets.Add(key, this._expiry.AddLast(new BoundedTokenBucketEntry(key, result.Next)));
         }
         else {
             this._expiry.Remove(node);
@@ -105,6 +103,4 @@ internal sealed class BoundedTokenBuckets(string policy, BucketSettings settings
         }
         return removed;
     }
-
-    private readonly record struct Entry(string Key, BucketState State);
 }

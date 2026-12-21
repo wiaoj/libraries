@@ -7,19 +7,12 @@ using Wiaoj.RateLimiting.Diagnostics;
 
 namespace Wiaoj.RateLimiting.Internal;
 
-internal sealed record FailureSettings(StoreFailureBehavior Behavior, Predicate<Exception> IsStoreFailure);
-internal sealed record WindowSettings(int Limit, TimeSpan Window, bool Sliding);
-internal sealed record AdmissionSettings(ConcurrencySettings? Limit, string? Policy, BucketSettings? Bucket, WindowSettings? Window, FailureSettings? Failure);
-
 internal sealed class AdmissionLimiter<TRequest> : IRequestLimiter<TRequest> where TRequest : notnull {
     private readonly string _name;
     private readonly string _root;
     private readonly PartitionRule<TRequest, AdmissionSettings>[] _rules;
     private readonly ConcurrencyReservations? _reservations;
     private static readonly ConcurrencyAcquisition TimeOnly = new(new NoopPermit());
-    private sealed class NoopPermit : IConcurrencyPermit {
-        public void Dispose() { }
-    }
     private readonly Quota[] _quotas;
 
     internal AdmissionLimiter(string name, PartitionRule<TRequest, AdmissionSettings>[] rules, IServiceProvider provider, string counterName, string metricName) {
@@ -117,6 +110,4 @@ internal sealed class AdmissionLimiter<TRequest> : IRequestLimiter<TRequest> whe
         foreach(var quota in this._quotas) removed += quota.Bucket?.PruneIdle() ?? 0;
         return removed;
     }
-
-    private sealed record Quota(int Index, IRateLimitAlgorithm? Algorithm, BoundedTokenBuckets? Bucket, Func<Exception, RateLimitDecision?>? Fallback);
 }

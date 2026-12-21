@@ -19,9 +19,3 @@ public sealed class RateLimitAdmissionJsonConverter : JsonConverter<RateLimitAdm
     public override void Write(Utf8JsonWriter writer, RateLimitAdmission value, JsonSerializerOptions options) =>
         JsonSerializer.Serialize(writer, new AdmissionJson(value.RemainingQuota?.Value), Context(options).AdmissionJson);
 }
-
-internal readonly record struct AdmissionJson(long? Remaining);
-
-[JsonSerializable(typeof(AdmissionJson))]
-[JsonSerializable(typeof(RejectionJson))]
-internal partial class CaseJsonContext : JsonSerializerContext;

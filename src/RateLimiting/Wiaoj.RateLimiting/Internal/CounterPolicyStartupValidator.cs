@@ -4,9 +4,6 @@ using Wiaoj.DistributedCounter;
 
 namespace Wiaoj.RateLimiting.Internal;
 
-internal sealed class CounterPolicyStartupOptions;
-internal sealed class ExplicitCounterConfiguration;
-
 internal sealed class CounterPolicyStartupValidator(IServiceProvider provider)
     : IValidateOptions<CounterPolicyStartupOptions> {
     public ValidateOptionsResult Validate(string? name, CounterPolicyStartupOptions options) {

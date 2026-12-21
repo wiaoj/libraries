@@ -23,5 +23,3 @@ public sealed class RateLimitRejectionJsonConverter : JsonConverter<RateLimitRej
             new RejectionJson(value.Reason, value.RetryAdvice?.Delay, value.RemainingQuota?.Value),
             Context(options).RejectionJson);
 }
-
-internal readonly record struct RejectionJson(RateLimitRejectionReason Reason, TimeSpan? RetryAfter, long? Remaining);

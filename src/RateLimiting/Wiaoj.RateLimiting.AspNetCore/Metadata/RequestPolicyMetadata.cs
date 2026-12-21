@@ -1,32 +1,17 @@
 using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace Wiaoj.RateLimiting.AspNetCore;
 
+/// <summary>
+/// Endpoint metadata that acquires a typed admission for the current request.
+/// </summary>
 internal abstract class RequestPolicyMetadata {
+    /// <summary>Gets the short kind reported in admission metrics.</summary>
     internal abstract string Kind { get; }
 
+    /// <summary>Acquires the policy represented by this metadata.</summary>
+    /// <param name="context">The current HTTP context.</param>
+    /// <param name="cost">The positive request cost.</param>
+    /// <returns>The admission or rejection.</returns>
     internal abstract ValueTask<ConcurrencyAcquisition> AcquireAsync(HttpContext context, int cost);
 }
-
-internal sealed class MixedRequestPolicyMetadata<TRequest>(Func<HttpContext, TRequest> select) : RequestPolicyMetadata
-    where TRequest : notnull {
-    internal override string Kind => "request";
-
-    internal override ValueTask<ConcurrencyAcquisition> AcquireAsync(HttpContext context, int cost) =>
-        context.RequestServices.GetRequiredService<IRequestLimiter<TRequest>>()
-            .TryAcquireAsync(select(context), cost, context.RequestAborted);
-}
-
-internal sealed class ConcurrencyPolicyMetadata<TRequest>(Func<HttpContext, TRequest> select) : RequestPolicyMetadata
-    where TRequest : notnull {
-    internal override string Kind => "concurrency";
-
-    internal override ValueTask<ConcurrencyAcquisition> AcquireAsync(HttpContext context, int cost) =>
-        ValueTask.FromResult(context.RequestServices.GetRequiredService<IConcurrencyLimiter<TRequest>>()
-            .TryAcquire(select(context), context.RequestAborted));
-}
-
-internal sealed record NamedEndpointPolicy(string Name);
-
-internal sealed class ExplicitRateLimitExemption;
