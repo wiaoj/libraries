@@ -1,4 +1,6 @@
+#pragma warning disable IDE0130 // Namespace does not match folder structure - The public builder contract lives in the package root namespace; only its implementation is grouped under DependencyInjection.
 namespace Wiaoj.RateLimiting;
+#pragma warning restore IDE0130 // Namespace does not match folder structure
 
 /// <summary>Configures one scope of a typed request policy.</summary>
 public interface IRequestPolicyBuilder<TRequest> where TRequest : notnull {

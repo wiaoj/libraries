@@ -1,4 +1,6 @@
+#pragma warning disable IDE0130 // Namespace does not match folder structure - The public builder contract lives in the package root namespace; only its implementation is grouped under DependencyInjection.
 namespace Wiaoj.RateLimiting;
+#pragma warning restore IDE0130 // Namespace does not match folder structure
 
 /// <summary>Configures active-key and in-flight limits for one partition.</summary>
 public interface IConcurrencyPartitionBuilder {

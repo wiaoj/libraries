@@ -7,7 +7,9 @@ using Wiaoj.Primitives;
 using Wiaoj.RateLimiting.Diagnostics;
 using Wiaoj.RateLimiting.Internal;
 
+#pragma warning disable IDE0130 // Namespace does not match folder structure - Public API is intentionally grouped under the package root namespace; folders only organize the implementation.
 namespace Wiaoj.RateLimiting;
+#pragma warning restore IDE0130 // Namespace does not match folder structure
 
 /// <summary>
 /// An in-memory token-bucket <see cref="IRateLimitAlgorithm"/> that allows bursts up to capacity and refills at a steady rate.

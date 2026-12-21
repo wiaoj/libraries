@@ -3,7 +3,9 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Wiaoj.Preconditions;
 using Wiaoj.RateLimiting.Diagnostics;
 
+#pragma warning disable IDE0130 // Namespace does not match folder structure - Public API is intentionally grouped under the package root namespace; folders only organize the implementation.
 namespace Wiaoj.RateLimiting;
+#pragma warning restore IDE0130 // Namespace does not match folder structure
 
 /// <summary>
 /// A composite <see cref="IRateLimitAlgorithm"/> that evaluates a sequence of rate limiting tiers.

@@ -1,8 +1,8 @@
 ﻿using Wiaoj.RateLimiting;
 
-#pragma warning disable IDE0130 // Namespace does not match folder structure
+#pragma warning disable IDE0130 // Namespace does not match folder structure - Extension methods live in the namespace of the type they extend (see CONTRIBUTING.md).
 namespace Microsoft.Extensions.Logging;
-#pragma warning restore IDE0130
+#pragma warning restore IDE0130 // Namespace does not match folder structure
 
 /// <summary>
 /// Source-generated logging extensions for rate limiting operations.

@@ -2,7 +2,9 @@
 using System.Security.Claims;
 using Wiaoj.Preconditions;
 
+#pragma warning disable IDE0130 // Namespace does not match folder structure - Public API is intentionally grouped under the package root namespace; folders only organize the implementation.
 namespace Wiaoj.RateLimiting.AspNetCore;
+#pragma warning restore IDE0130 // Namespace does not match folder structure
 
 /// <summary>
 /// Extracts a rate limiting key based on an authenticated user claim (e.g. Sub, NameIdentifier).
