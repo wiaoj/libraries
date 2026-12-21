@@ -15,7 +15,7 @@ public sealed class ResilientRateLimiter : IRateLimitAlgorithm, IDisposable {
     private readonly IRateLimitAlgorithm _inner;
     private readonly ILogger<ResilientRateLimiter> _logger;
     private readonly string _algorithmName;
-    private bool _disposed;
+    private int _disposed;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="ResilientRateLimiter"/> class.
@@ -70,8 +70,7 @@ public sealed class ResilientRateLimiter : IRateLimitAlgorithm, IDisposable {
 
     /// <summary>Disposes the wrapped algorithm once.</summary>
     public void Dispose() {
-        if(this._disposed) return;
-        this._disposed = true;
+        if(Interlocked.Exchange(ref this._disposed, 1) != 0) return;
         if(this._inner is IDisposable disposable) disposable.Dispose();
     }
 }

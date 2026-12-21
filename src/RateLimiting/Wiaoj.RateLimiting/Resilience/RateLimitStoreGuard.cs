@@ -107,6 +107,8 @@ public sealed class RateLimitStoreGuard {
     }
 
     private sealed class GuardedAlgorithm(RateLimitStoreGuard guard, IRateLimitAlgorithm inner, string policy) : IRateLimitAlgorithm, IDisposable {
+        private int _disposed;
+
         public async ValueTask<RateLimitDecision> TryAcquireAsync(string key, int cost, CancellationToken cancellationToken = default) {
             Preca.ThrowIfNullOrWhiteSpace(key);
             Preca.ThrowIfNegativeOrZero(cost);
@@ -206,10 +208,8 @@ public sealed class RateLimitStoreGuard {
 
         /// <summary>Disposes the guarded algorithm once.</summary>
         public void Dispose() {
-            if(this._disposed) return;
-            this._disposed = true;
+            if(Interlocked.Exchange(ref this._disposed, 1) != 0) return;
             if(inner is IDisposable disposable) disposable.Dispose();
         }
-        private bool _disposed;
     }
 }

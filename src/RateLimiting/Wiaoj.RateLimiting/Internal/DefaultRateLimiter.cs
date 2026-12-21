@@ -23,6 +23,7 @@ internal sealed class DefaultRateLimiter : IRateLimiter, IDisposable {
     private readonly RateLimitingOptions _options;
     private readonly ConcurrentDictionary<string, Lazy<IRateLimitAlgorithm>> _resolvedPolicies = new(StringComparer.Ordinal);
     private readonly Lazy<IRateLimitAlgorithm?> _defaultPolicy;
+    private readonly object _lifecycle = new();
     private int _disposed;
 
     public DefaultRateLimiter(
@@ -55,10 +56,11 @@ internal sealed class DefaultRateLimiter : IRateLimiter, IDisposable {
         string key,
         int cost,
         CancellationToken cancellationToken) {
-        ThrowIfDisposed();
-        IRateLimitAlgorithm? defaultAlgorithm = this._defaultPolicy.Value;
-        if(defaultAlgorithm is null) {
-            throw new InvalidOperationException("No default rate limiting policy is configured. Use UseDefaultPolicy(...) during setup.");
+        IRateLimitAlgorithm defaultAlgorithm;
+        lock(this._lifecycle) {
+            ThrowIfDisposed();
+            defaultAlgorithm = this._defaultPolicy.Value
+                ?? throw new InvalidOperationException("No default rate limiting policy is configured. Use UseDefaultPolicy(...) during setup.");
         }
 
         return TracedAcquireAsync(defaultAlgorithm, RateLimitingTracing.DefaultPolicyName, key, cost, cancellationToken);
@@ -81,24 +83,14 @@ internal sealed class DefaultRateLimiter : IRateLimiter, IDisposable {
 
     public IRateLimitAlgorithm GetPolicy(string policyName) {
         Preca.ThrowIfNullOrWhiteSpace(policyName);
-        ThrowIfDisposed();
 
-        // Lazy keeps a single winning factory: the dictionary may discard losing Lazy instances,
-        // but an unevaluated Lazy has created no timer-owning algorithm to leak.
-        Lazy<IRateLimitAlgorithm> policy = this._resolvedPolicies.GetOrAdd(policyName,
-            static (name, self) => new Lazy<IRateLimitAlgorithm>(() => self.CreatePolicy(name)), this);
-
-        // Dispose may have run between the first check and GetOrAdd. Remove the late entry so it
-        // cannot be evaluated after disposal, and dispose it if another thread already evaluated it.
-        if(this.IsDisposed) {
-            if(this._resolvedPolicies.TryRemove(new KeyValuePair<string, Lazy<IRateLimitAlgorithm>>(policyName, policy))
-                && policy.IsValueCreated) {
-                DisposeAlgorithm(policy.Value);
-            }
+        // Evaluation and disposal share this reentrant gate, so a Lazy cannot be evaluated
+        // between Dispose's snapshot and its teardown.
+        lock(this._lifecycle) {
             ThrowIfDisposed();
+            return this._resolvedPolicies.GetOrAdd(policyName,
+                static (name, self) => new Lazy<IRateLimitAlgorithm>(() => self.CreatePolicy(name)), this).Value;
         }
-
-        return policy.Value;
     }
 
     private IRateLimitAlgorithm CreatePolicy(string name) {
@@ -120,16 +112,19 @@ internal sealed class DefaultRateLimiter : IRateLimiter, IDisposable {
     public void Dispose() {
         if(Interlocked.Exchange(ref this._disposed, 1) != 0) return;
 
-        HashSet<IRateLimitAlgorithm> seen = new(ReferenceEqualityComparer.Instance);
-        if(this._defaultPolicy.IsValueCreated && this._defaultPolicy.Value is { } defaultAlgorithm) {
-            Dispose(defaultAlgorithm);
-        }
-        foreach(Lazy<IRateLimitAlgorithm> policy in this._resolvedPolicies.Values) {
-            if(policy.IsValueCreated) Dispose(policy.Value);
-        }
+        lock(this._lifecycle) {
+            HashSet<IRateLimitAlgorithm> seen = new(ReferenceEqualityComparer.Instance);
+            if(this._defaultPolicy.IsValueCreated && this._defaultPolicy.Value is { } defaultAlgorithm) {
+                Dispose(defaultAlgorithm);
+            }
+            foreach(Lazy<IRateLimitAlgorithm> policy in this._resolvedPolicies.Values) {
+                if(policy.IsValueCreated) Dispose(policy.Value);
+            }
+            this._resolvedPolicies.Clear();
 
-        void Dispose(IRateLimitAlgorithm algorithm) {
-            if(seen.Add(algorithm)) DisposeAlgorithm(algorithm);
+            void Dispose(IRateLimitAlgorithm algorithm) {
+                if(seen.Add(algorithm)) DisposeAlgorithm(algorithm);
+            }
         }
     }
 

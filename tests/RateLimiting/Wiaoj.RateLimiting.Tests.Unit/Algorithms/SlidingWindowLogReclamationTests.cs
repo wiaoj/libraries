@@ -192,21 +192,28 @@ public sealed class SlidingWindowLogReclamationTests {
 
     [Fact]
     public void Concurrent_default_limiter_dispose_is_safe() {
-        ServiceCollection services = new();
-        services.AddWiaojRateLimiting();
-        using ServiceProvider provider = services.BuildServiceProvider();
-        var limiter = Assert.IsType<DefaultRateLimiter>(provider.GetRequiredService<IRateLimiter>());
+        for(int round = 0; round < 50; round++) {
+            CountingTier tier = new();
+            ServiceCollection services = new();
+            services.AddWiaojRateLimiting().AddPolicy("spy", policy => policy.UseAlgorithm(_ => tier));
+            using ServiceProvider provider = services.BuildServiceProvider();
+            var limiter = Assert.IsType<DefaultRateLimiter>(provider.GetRequiredService<IRateLimiter>());
+            Assert.Same(tier, limiter.GetPolicy("spy"));
 
-        Parallel.For(0, 50, _ => limiter.Dispose());
+            Parallel.For(0, 50, _ => limiter.Dispose());
+
+            Assert.Equal(1, tier.DisposeCount);
+        }
     }
 
     private sealed class CountingTier : IRateLimitAlgorithm, IDisposable {
-        public int DisposeCount { get; private set; }
+        private int _disposeCount;
+        public int DisposeCount => Volatile.Read(ref this._disposeCount);
 
         public ValueTask<RateLimitDecision> TryAcquireAsync(string key, int cost, CancellationToken cancellationToken = default) =>
             ValueTask.FromResult(RateLimitDecision.Allowed());
 
-        public void Dispose() => this.DisposeCount++;
+        public void Dispose() => Interlocked.Increment(ref this._disposeCount);
     }
 
     private sealed class GatedClock : TimeProvider {
