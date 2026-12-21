@@ -11,8 +11,10 @@ internal interface IRetryAdapter<in TResult> {
     bool ShouldRetryResult(TResult result);
     TimeSpan GetExceptionDelay(int retryAttempt, Exception exception);
     TimeSpan GetResultDelay(int retryAttempt, TResult result);
-    ValueTask OnExceptionRetryAsync(Activity? activity, int retryAttempt, TimeSpan delay, Exception exception);
-    ValueTask OnResultRetryAsync(Activity? activity, int retryAttempt, TimeSpan delay, TResult result);
+    ValueTask<RetryAttemptContext> OnExceptionRetryAsync(Activity? activity, int retryAttempt, TimeSpan delay, Exception exception);
+    ValueTask<RetryAttemptContext> OnResultRetryAsync(Activity? activity, int retryAttempt, TimeSpan delay, TResult result);
+    void RecordExceptionAttempt(Activity? activity, RetryAttemptContext context);
+    void RecordResultAttempt(Activity? activity, RetryAttemptContext context);
     void CleanupFailedResult(TResult result);
     void OnSuccess(Activity? activity, int retryCount);
     void OnExceptionExhausted(Activity? activity, int retryCount, Exception exception);
@@ -27,7 +29,8 @@ internal interface IRetryVoidAdapter {
     Activity? StartActivity();
     bool CanRetryException(Exception exception);
     TimeSpan GetExceptionDelay(int retryAttempt, Exception exception);
-    ValueTask OnExceptionRetryAsync(Activity? activity, int retryAttempt, TimeSpan delay, Exception exception);
+    ValueTask<RetryAttemptContext> OnExceptionRetryAsync(Activity? activity, int retryAttempt, TimeSpan delay, Exception exception);
+    void RecordExceptionAttempt(Activity? activity, RetryAttemptContext context);
     void OnSuccess(Activity? activity, int retryCount);
     void OnExceptionExhausted(Activity? activity, int retryCount, Exception exception);
     void OnHookFailed(Activity? activity, int retryCount, Exception exception);
@@ -76,10 +79,11 @@ internal static class RetryEngine {
                 int retryAttempt = retryCount + 1;
                 TimeSpan delay = adapter.GetResultDelay(retryAttempt, result);
                 bool preserveResult = false;
+                RetryAttemptContext attemptContext;
 
                 try {
                     try {
-                        await adapter.OnResultRetryAsync(activity, retryAttempt, delay, result).ConfigureAwait(false);
+                        attemptContext = await adapter.OnResultRetryAsync(activity, retryAttempt, delay, result).ConfigureAwait(false);
                     } finally {
                         if(budget is null) {
                             adapter.CleanupFailedResult(result);
@@ -94,6 +98,8 @@ internal static class RetryEngine {
                         adapter.OnResultExhausted(activity, retryCount, result);
                         return result;
                     }
+                    // Telemetry describes an admitted extra attempt, not a denied candidate.
+                    adapter.RecordResultAttempt(activity, attemptContext);
                     retryCount = retryAttempt;
                 } catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested) {
                     adapter.OnCancelled(activity, budget is null ? retryAttempt : retryCount);
@@ -115,9 +121,10 @@ internal static class RetryEngine {
                 int retryAttempt = retryCount + 1;
                 TimeSpan delay = adapter.GetExceptionDelay(retryAttempt, caughtException);
                 bool allowed;
+                RetryAttemptContext attemptContext;
 
                 try {
-                    await adapter.OnExceptionRetryAsync(activity, retryAttempt, delay, caughtException).ConfigureAwait(false);
+                    attemptContext = await adapter.OnExceptionRetryAsync(activity, retryAttempt, delay, caughtException).ConfigureAwait(false);
 
                     if(delay > TimeSpan.Zero) {
                         await Task.Delay(delay, timeProvider, cancellationToken).ConfigureAwait(false);
@@ -135,6 +142,8 @@ internal static class RetryEngine {
                     adapter.OnExceptionExhausted(activity, retryCount, caughtException);
                     ExceptionDispatchInfo.Throw(caughtException);
                 }
+                // Telemetry describes an admitted extra attempt, not a denied candidate.
+                adapter.RecordExceptionAttempt(activity, attemptContext);
                 retryCount = retryAttempt;
             }
         }
@@ -179,9 +188,10 @@ internal static class RetryEngine {
             int retryAttempt = retryCount + 1;
             TimeSpan delay = adapter.GetExceptionDelay(retryAttempt, caughtException);
             bool allowed;
+            RetryAttemptContext attemptContext;
 
             try {
-                await adapter.OnExceptionRetryAsync(activity, retryAttempt, delay, caughtException).ConfigureAwait(false);
+                attemptContext = await adapter.OnExceptionRetryAsync(activity, retryAttempt, delay, caughtException).ConfigureAwait(false);
 
                 if(delay > TimeSpan.Zero) {
                     await Task.Delay(delay, timeProvider, cancellationToken).ConfigureAwait(false);
@@ -199,6 +209,8 @@ internal static class RetryEngine {
                 adapter.OnExceptionExhausted(activity, retryCount, caughtException);
                 ExceptionDispatchInfo.Throw(caughtException);
             }
+            // Telemetry describes an admitted extra attempt, not a denied candidate.
+            adapter.RecordExceptionAttempt(activity, attemptContext);
             retryCount = retryAttempt;
         }
     }

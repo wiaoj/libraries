@@ -190,18 +190,28 @@ public sealed class RetryStrategy : IRetryStrategy {
             return RetryDelayCalculator.Calculate(options, retryAttempt);
         }
 
-        public ValueTask OnExceptionRetryAsync(Activity? activity, int retryAttempt, TimeSpan delay, Exception exception) {
+        public async ValueTask<RetryAttemptContext> OnExceptionRetryAsync(Activity? activity, int retryAttempt, TimeSpan delay, Exception exception) {
             RetryAttemptContext context = new(key, retryAttempt, options.MaxRetryAttempts, delay, exception);
-            RetryDiagnostics.RecordExceptionAttempt(logger, context, exception);
-            RetryTracing.RecordAttempt(activity, context);
-            return options.OnRetry is not null ? options.OnRetry(context) : ValueTask.CompletedTask;
+            if(options.OnRetry is not null)
+                await options.OnRetry(context).ConfigureAwait(false);
+            return context;
         }
 
-        public ValueTask OnResultRetryAsync(Activity? activity, int retryAttempt, TimeSpan delay, TResult result) {
+        public async ValueTask<RetryAttemptContext> OnResultRetryAsync(Activity? activity, int retryAttempt, TimeSpan delay, TResult result) {
             RetryAttemptContext context = new(key, retryAttempt, options.MaxRetryAttempts, delay, result, exception: null);
+            if(options.OnRetry is not null)
+                await options.OnRetry(context).ConfigureAwait(false);
+            return context;
+        }
+
+        public void RecordExceptionAttempt(Activity? activity, RetryAttemptContext context) {
+            RetryDiagnostics.RecordExceptionAttempt(logger, context, context.Exception!);
+            RetryTracing.RecordAttempt(activity, context);
+        }
+
+        public void RecordResultAttempt(Activity? activity, RetryAttemptContext context) {
             RetryDiagnostics.RecordResultAttempt(logger, context);
             RetryTracing.RecordAttempt(activity, context);
-            return options.OnRetry is not null ? options.OnRetry(context) : ValueTask.CompletedTask;
         }
 
         public void CleanupFailedResult(TResult result) { }
@@ -258,11 +268,16 @@ public sealed class RetryStrategy : IRetryStrategy {
             return RetryDelayCalculator.Calculate(options, retryAttempt);
         }
 
-        public ValueTask OnExceptionRetryAsync(Activity? activity, int retryAttempt, TimeSpan delay, Exception exception) {
+        public async ValueTask<RetryAttemptContext> OnExceptionRetryAsync(Activity? activity, int retryAttempt, TimeSpan delay, Exception exception) {
             RetryAttemptContext context = new(key, retryAttempt, options.MaxRetryAttempts, delay, exception);
-            RetryDiagnostics.RecordExceptionAttempt(logger, context, exception);
+            if(options.OnRetry is not null)
+                await options.OnRetry(context).ConfigureAwait(false);
+            return context;
+        }
+
+        public void RecordExceptionAttempt(Activity? activity, RetryAttemptContext context) {
+            RetryDiagnostics.RecordExceptionAttempt(logger, context, context.Exception!);
             RetryTracing.RecordAttempt(activity, context);
-            return options.OnRetry is not null ? options.OnRetry(context) : ValueTask.CompletedTask;
         }
 
         public void OnSuccess(Activity? activity, int retryCount) {
