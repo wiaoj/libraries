@@ -19,7 +19,10 @@ internal sealed class LoadBalancingResiliencePolicySet<TEndpoint> {
 
             return endpoint with {
                 CreatePipeline = endpoint.CreatePipeline ?? _pool.CreatePipeline,
-                CreateCircuit = endpoint.CreateCircuit ?? _pool.CreateCircuit
+                CreateCircuit = endpoint.CreateCircuit ?? _pool.CreateCircuit,
+                // Policy identity, not reference equality of a factory result: only an endpoint's
+                // own binding is an override that runs again inside the attempt.
+                PipelineIsEndpointOverride = endpoint.CreatePipeline is not null
             };
         }
     }

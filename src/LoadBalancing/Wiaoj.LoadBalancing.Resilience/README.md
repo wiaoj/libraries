@@ -70,9 +70,14 @@ are then bounded by the initial send plus the remaining allowance, not by the
 product of each layer's maximum. The pilot measures six sends for five allowed
 retries without a budget and two sends with one shared allowance.
 
-Retry layers that do not share a budget still multiply, and loops in the
+Retry layers that do not share a budget still multiply. A pool-level pipeline and an
+endpoint-level override can each contain retries, so give both the same
+`IRetryBudget` instance when they protect the same dependency. Loops in the
 application, the transport or a redirect handler run outside the bound pipeline and
 cannot be observed or bounded here. Give them their own budget or remove them.
+
+Reselection is best effort: a retried attempt does not add its endpoint to
+`LoadBalancingContext.Excluded`, so the selector may choose the same endpoint again.
 
 ## Known boundary
 
@@ -87,3 +92,13 @@ released before backoff and the next attempt reselects. An **endpoint-level**
 pipeline override still runs inside that endpoint's attempt, so a retry there keeps
 the lease across backoff. Move the retrying policy to the pool binding if that
 matters; the remaining override design is tracked in #831.
+
+An exception from the operation is not a backend observation. The adapter records
+neither circuit nor passive health for it, and a claimed half-open probe is left to
+its configured lease expiry. Only an explicit `EndpointObservation` is recorded.
+
+If an inner layer such as a timeout cancels an attempt while its work is still
+running, the adapter returns a deadline result instead of rethrowing the
+cancellation, so a retry cannot acquire a second endpoint lease for the same work.
+The detached work can still finish later and hold its lease until it does; it is
+not reported as cancelled.

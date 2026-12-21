@@ -192,7 +192,9 @@ public sealed class AdapterPilotTests {
 
     private static async Task RunToCompletionAsync(FakeTimeProvider clock, Func<Task> action) {
         Task pending = action();
-        while(!pending.IsCompleted) {
+        for(int step = 0; !pending.IsCompleted; step++) {
+            Assert.True(step < 2_000,
+                $"The operation did not complete after {step * 20}ms of virtual time; its deadline or a wait is stuck.");
             clock.Advance(TimeSpan.FromMilliseconds(20));
             await Task.Delay(1, TestContext.Current.CancellationToken);
         }
@@ -205,7 +207,7 @@ public sealed class AdapterPilotTests {
         TimeProvider? clock = null) {
         var services = new ServiceCollection();
         if(clock is not null) {
-            services.AddSingleton(clock);
+            services.AddSingleton<TimeProvider>(clock);
         }
         services.AddWiaojResilience(resilience => {
             resilience.AddPolicy("shared", _ => circuit);

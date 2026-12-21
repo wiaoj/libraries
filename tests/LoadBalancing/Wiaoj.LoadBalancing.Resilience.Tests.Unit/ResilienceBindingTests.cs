@@ -67,6 +67,28 @@ public sealed class ResilienceBindingTests {
     }
 
     [Fact]
+    public void Endpoint_pipeline_override_is_marked_by_policy_identity_not_factory_result() {
+        var poolPipeline = new CountingPipeline();
+        var endpointPipeline = new CountingPipeline();
+        using ServiceProvider provider = Build(services => {
+            services.AddWiaojResilience(resilience => {
+                resilience.AddPipelinePolicy("pool", _ => poolPipeline);
+                resilience.AddPipelinePolicy("endpoint", _ => endpointPipeline);
+            });
+            services.AddLoadBalancing(lb => lb.AddKeyedPool<string>("orders", pool => {
+                pool.AddEndpoint(A, "a", endpoint =>
+                    endpoint.UseResilience(resilience => resilience.UsePipeline("endpoint")));
+                pool.UseResilience(resilience => resilience.UsePipeline("pool"));
+            }));
+        });
+
+        var registry = provider.GetRequiredService<LoadBalancingResilienceRegistry<string>>();
+        Assert.True(registry.Get("orders").Resolve(A).PipelineIsEndpointOverride);
+        // An endpoint with no pipeline binding inherits the pool policy and is not an override.
+        Assert.False(registry.Get("orders").Resolve(EndpointId.From("other")).PipelineIsEndpointOverride);
+    }
+
+    [Fact]
     public async Task Named_pipeline_reference_wraps_dispatched_work() {
         var pipeline = new CountingPipeline();
         var circuit = new ScriptedCircuitBreaker();

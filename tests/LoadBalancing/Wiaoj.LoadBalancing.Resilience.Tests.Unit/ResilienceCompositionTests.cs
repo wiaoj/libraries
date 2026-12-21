@@ -171,6 +171,51 @@ public sealed class ResilienceCompositionTests {
         Assert.All(pool.Endpoints, static endpoint => Assert.Equal(0, endpoint.InFlight));
     }
 
+    [Fact]
+    public async Task Each_retried_attempt_reaches_passive_health_once() {
+        var clock = new ManualClock();
+        var pool = new EndpointPool<string>([
+            new(A, "a") { MaxInFlight = 1 },
+            new(B, "b") { MaxInFlight = 1 }
+        ], new EndpointPoolOptions {
+            PassiveHealth = new PassiveHealthOptions {
+                FailureThreshold = 2,
+                FailureWindow = TimeSpan.FromMinutes(1),
+                Cooldown = TimeSpan.FromMinutes(1)
+            },
+            TimeProvider = clock
+        });
+        var selector = new LoadBalancer<string>(pool, new RoundRobinPolicy<string>());
+        var circuit = new ScriptedCircuitBreaker { FailureThreshold = 10 };
+        var pipeline = new ResultRetryPipeline(attempts: 2, retryWhen: static result =>
+            result is LoadBalancingResilienceResult<string> { IsExecution: true } execution
+            && execution.Execution.Value == "failed");
+        var executor = new LoadBalancingResilienceExecutor<string>(
+            selector, new LoadBalancingPoolId("passive"), circuit, pipeline);
+        int sends = 0;
+
+        var result = await executor.ExecuteOnceAsync(default, Attempt(), Timeout, (_, _) => ValueTask.FromResult(
+            ++sends == 1
+                ? new LoadBalancingWorkResult<string>("failed", EndpointObservation.BackendFailure)
+                : new LoadBalancingWorkResult<string>("ok", EndpointObservation.Responded)));
+
+        Assert.Equal("ok", result.Execution.Value);
+        // A recorded exactly one failure. A second one is needed to reach the threshold of two;
+        // a double-counted first attempt would already have cooled A.
+        Assert.True(pool.SetEnabled(B, false));
+        var direct = new LoadBalancingResilienceExecutor<string>(
+            selector, new LoadBalancingPoolId("passive"), circuit);
+        var afterOne = await direct.ExecuteOnceAsync(default, Attempt(), Timeout,
+            static (_, _) => ValueTask.FromResult(new LoadBalancingWorkResult<string>("probe")));
+        Assert.Equal(LoadBalancingExecutionStatus.Completed, afterOne.Execution.Status);
+
+        await direct.ExecuteOnceAsync(default, Attempt(), Timeout, Failure);
+        var cooled = await direct.ExecuteOnceAsync(default, Attempt(), Timeout,
+            static (_, _) => ValueTask.FromResult(new LoadBalancingWorkResult<string>("probe")));
+        Assert.Equal(LoadBalancingExecutionStatus.AdmissionDenied, cooled.Execution.Status);
+        Assert.All(pool.Endpoints, static endpoint => Assert.Equal(0, endpoint.InFlight));
+    }
+
     private sealed record RetryTrace(int Sends, int Selections, int[] InFlightBeforeSend, EndpointId[] Endpoints);
 
     private static async Task<RetryTrace> RunRetryAsync(IRetryBudget? budget, int maxRetryAttempts) {
