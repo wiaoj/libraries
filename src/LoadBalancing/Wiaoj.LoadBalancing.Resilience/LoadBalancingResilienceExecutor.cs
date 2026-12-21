@@ -334,7 +334,7 @@ public sealed class LoadBalancingResilienceExecutor<TEndpoint> : ILoadBalancingR
                 static (endpoint, rejection) => LoadBalancingResilienceResult<TResult>.CircuitDenied(
                     new(endpoint, rejection.State, rejection.RetryAfter)),
                 cancellationToken).ConfigureAwait(false);
-        } catch(OperationCanceledException) when(Volatile.Read(ref hasClaimedProbe) != 0) {
+        } catch(Exception) when (Volatile.Read(ref hasClaimedProbe) != 0) {
             // The work either never started or has settled: no probe can still be running.
             // A detached attempt (started but not settled) releases its probe once it settles.
             if(Volatile.Read(ref workStarted) == 0 || Volatile.Read(ref workSettled) != 0) {

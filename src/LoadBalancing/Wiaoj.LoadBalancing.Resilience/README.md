@@ -104,7 +104,8 @@ rather than racing the exclusion set or holding two endpoint leases.
 ## Known boundary
 
 A half-open probe claimed by the adapter is returned when the attempt settles
-without using it, including a cancellation that the work observed. Expiry still
+without using it, including a cancellation the work observed or an unclassified
+exception. Expiry still
 applies when the breaker does not support revertible admission (a custom breaker or
 `ManuallyControlledCircuitBreaker`; see `CircuitProbeLease.HasReservation`) or when
 dispatched work never settles. The adapter never claims a probe it does not dispatch,

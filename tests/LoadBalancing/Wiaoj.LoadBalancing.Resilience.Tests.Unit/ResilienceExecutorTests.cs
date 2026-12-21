@@ -150,6 +150,22 @@ public sealed class ResilienceExecutorTests {
         Assert.Equal(0, fixture.Pool.Endpoints[0].InFlight);
     }
 
+    [Fact]
+    public async Task Operation_exception_returns_the_claimed_probe_without_recording_a_failure() {
+        Fixture fixture = Create();
+        ScriptedCircuitBreaker.Scope scope = SetHalfOpen(fixture);
+        InvalidOperationException original = new("unclassified");
+
+        Assert.Same(original, await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            fixture.Executor.ExecuteOnceAsync(default, Attempt(), Timeout,
+                (_, _) => ValueTask.FromException<LoadBalancingWorkResult<string>>(original)).AsTask()));
+
+        Assert.Equal(0, scope.Probes);
+        Assert.Equal(0, scope.FailuresRecorded);
+        Assert.Equal(0, scope.Successes);
+        Assert.Equal(0, fixture.Pool.Endpoints[0].InFlight);
+    }
+
     private static ScriptedCircuitBreaker.Scope SetHalfOpen(Fixture fixture) {
         string key = LoadBalancingResilienceScope.EndpointKey(
             LoadBalancingResilienceScope.ForPoolId(new LoadBalancingPoolId(fixture.PoolId)), A);
