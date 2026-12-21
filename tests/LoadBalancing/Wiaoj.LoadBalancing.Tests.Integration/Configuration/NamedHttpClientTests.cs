@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using Wiaoj.LoadBalancing.Http;
 using Wiaoj.LoadBalancing.Policies;
+using Wiaoj.LoadBalancing.RateLimiting;
 using Wiaoj.LoadBalancing.Tests.Integration.Fixtures;
 using Xunit;
 
@@ -362,6 +363,73 @@ public sealed class NamedHttpClientTests {
         Assert.Equal(0, Assert.Single(provider.GetRequiredService<IEndpointPool<Uri>>().Endpoints).InFlight);
     }
 
+    [Fact]
+    public async Task AsyncAdmissionResolvesTheRequestUriAgainstTheSelectedBackend() {
+        var transport = new CountingTransport();
+        using var provider = BuildAsyncClient("uri-pool", transport, new LoadBalancedHttpOptions(), out var client);
+        using(client) {
+            using var response = await client.GetAsync("/items?filter=1", Cancellation);
+
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal("http://first.invalid/items?filter=1",
+                Assert.Single(transport.RequestUris).AbsoluteUri);
+        }
+    }
+
+    [Fact]
+    public async Task RetryPathAcquiresAndReleasesOneLeasePerAttempt() {
+        var transport = new CountingTransport(HttpStatusCode.TooManyRequests, HttpStatusCode.OK);
+        var authority = new CountingAuthority();
+        var retry = new LoadBalancingRetryPolicy<HttpResponseMessage>(2, TimeSpan.Zero,
+            static (result, _) => result.Value.StatusCode == HttpStatusCode.TooManyRequests);
+        using var provider = BuildAsyncClient("lease-count-pool", transport,
+            new LoadBalancedHttpOptions { RetryPolicy = retry }, out var client, authority: authority);
+        using(client) {
+            using var response = await client.GetAsync("/items", Cancellation);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
+
+        Assert.Equal(2, transport.Calls);
+        Assert.Equal(2, authority.Grants);
+        Assert.Equal(2, authority.Releases);
+        Assert.Equal(0, authority.Active);
+        Assert.All(provider.GetRequiredKeyedService<EndpointPool<Uri>>("lease-count-pool").Endpoints,
+            endpoint => Assert.Equal(0, endpoint.InFlight));
+    }
+
+    [Fact]
+    public async Task TwoNamedQuotaPoolsWithOverlappingEndpointIdsKeepLoopbackIsolation() {
+        await using var leftBackend = await LoopbackBackend.StartAsync(context =>
+            context.Response.WriteAsync("left", context.RequestAborted));
+        await using var rightBackend = await LoopbackBackend.StartAsync(context =>
+            context.Response.WriteAsync("right", context.RequestAborted));
+        var shared = EndpointId.From("shared");
+        var services = new ServiceCollection();
+        services.AddLoadBalancing(lb => {
+            lb.AddKeyedPool<Uri>("left", [new(shared, leftBackend.Address)], _ => new RoundRobinPolicy<Uri>());
+            lb.AddKeyedPool<Uri>("right", [new(shared, rightBackend.Address)], _ => new RoundRobinPolicy<Uri>());
+            lb.AddKeyedEndpointRateLimiting<Uri>("left", 1, TimeSpan.FromHours(1));
+            lb.AddKeyedEndpointRateLimiting<Uri>("right", 1, TimeSpan.FromHours(1));
+        });
+        using var provider = services.BuildServiceProvider();
+        var leftQuota = provider.GetRequiredKeyedService<IEndpointRateLimitedLoadBalancer<Uri>>("left");
+        var rightQuota = provider.GetRequiredKeyedService<IEndpointRateLimitedLoadBalancer<Uri>>("right");
+        using var transport = new HttpClient();
+
+        using(var left = (await leftQuota.AcquireAsync(default, Cancellation)).Lease)
+            Assert.Equal("left", await transport.GetStringAsync(left!.Endpoint, Cancellation));
+        var denied = await leftQuota.AcquireAsync(default, Cancellation);
+        Assert.Equal(EndpointQuotaOutcome.QuotaDenied, denied.Outcome);
+        Assert.Null(denied.Lease);
+        using(var right = (await rightQuota.AcquireAsync(default, Cancellation)).Lease)
+            Assert.Equal("right", await transport.GetStringAsync(right!.Endpoint, Cancellation));
+
+        Assert.All(provider.GetRequiredKeyedService<EndpointPool<Uri>>("left").Endpoints,
+            endpoint => Assert.Equal(0, endpoint.InFlight));
+        Assert.All(provider.GetRequiredKeyedService<EndpointPool<Uri>>("right").Endpoints,
+            endpoint => Assert.Equal(0, endpoint.InFlight));
+    }
+
     private static ServiceProvider BuildAsyncClient(string key, HttpMessageHandler transport,
         LoadBalancedHttpOptions options, out HttpClient client, TimeProvider? clock = null,
         ILoadBalancingCapacityProvider? authority = null) {
@@ -413,17 +481,23 @@ public sealed class NamedHttpClientTests {
 
     private sealed class CountingAuthority : ILoadBalancingCapacityProvider {
         private int _active;
+        private int _grants;
+        private int _releases;
         public int Active => Volatile.Read(ref _active);
+        public int Grants => Volatile.Read(ref _grants);
+        public int Releases => Volatile.Read(ref _releases);
         public ValueTask<LoadBalancingCapacityResult> ReserveAsync(LoadBalancingCapacityRequest request,
             CancellationToken cancellationToken = default) {
             cancellationToken.ThrowIfCancellationRequested();
             Interlocked.Increment(ref _active);
+            Interlocked.Increment(ref _grants);
             return ValueTask.FromResult(LoadBalancingCapacityResult.Granted(new Permit(this)));
         }
 
         private sealed class Permit(CountingAuthority owner) : IAsyncDisposable {
             public ValueTask DisposeAsync() {
                 Interlocked.Decrement(ref owner._active);
+                Interlocked.Increment(ref owner._releases);
                 return ValueTask.CompletedTask;
             }
         }
@@ -432,10 +506,12 @@ public sealed class NamedHttpClientTests {
     private sealed class CountingTransport(params HttpStatusCode[] statuses) : HttpMessageHandler {
         private int _index;
         public int Calls { get; private set; }
+        public List<Uri> RequestUris { get; } = [];
 
         protected override Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request, CancellationToken cancellationToken) {
             Calls++;
+            RequestUris.Add(request.RequestUri!);
             HttpStatusCode status = statuses.Length == 0
                 ? HttpStatusCode.OK
                 : statuses[Math.Min(_index++, statuses.Length - 1)];
