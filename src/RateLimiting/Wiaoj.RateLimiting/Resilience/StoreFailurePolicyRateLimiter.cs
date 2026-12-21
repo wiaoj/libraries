@@ -3,7 +3,7 @@ namespace Wiaoj.RateLimiting;
 #pragma warning restore IDE0130 // Namespace does not match folder structure
 
 internal class StoreFailurePolicyRateLimiter(
-    IStoreBackedRateLimitAlgorithm algorithm, Func<Exception, RateLimitDecision?> resolveFailure) : IRateLimitAlgorithm {
+    IStoreBackedRateLimitAlgorithm algorithm, Func<Exception, RateLimitDecision?> resolveFailure) : IRateLimitAlgorithm, IDisposable {
     internal static IRateLimitAlgorithm Create(IRateLimitAlgorithm algorithm, string policyName,
         Func<Exception, RateLimitDecision?> resolveFailure) {
         if(algorithm is not IStoreBackedRateLimitAlgorithm store)
@@ -21,6 +21,13 @@ internal class StoreFailurePolicyRateLimiter(
         cancellationToken.ThrowIfCancellationRequested();
         return decision;
     }
+
+    /// <summary>Disposes the wrapped algorithm once.</summary>
+    public void Dispose() {
+        if(Interlocked.Exchange(ref this._disposed, 1) != 0) return;
+        if(algorithm is IDisposable disposable) disposable.Dispose();
+    }
+    private int _disposed;
 
     private sealed class WithHeadroom(IStoreBackedRateLimitAlgorithm algorithm,
         Func<Exception, RateLimitDecision?> resolveFailure, IRateLimitHeadroom headroom)

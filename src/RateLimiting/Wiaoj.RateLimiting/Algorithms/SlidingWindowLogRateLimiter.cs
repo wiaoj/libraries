@@ -13,7 +13,13 @@ namespace Wiaoj.RateLimiting;
 /// An exact sliding-window log <see cref="IRateLimitAlgorithm"/> that tracks individual request timestamps.
 /// Idle logs are removed in bounded batches as their last timestamps expire.
 /// </summary>
-public sealed class SlidingWindowLogRateLimiter : IRateLimitAlgorithm, IRateLimitHeadroom {
+/// <remarks>
+/// The instance owns a maintenance timer and implements <see cref="IDisposable"/>. Dispose it when the
+/// limiter is no longer used; the built-in <see cref="IRateLimiter"/> disposes the algorithms it resolves
+/// when its service provider is disposed. After disposal the limiter still answers, but idle keys are
+/// reclaimed only when touched or on <see cref="Reset"/>.
+/// </remarks>
+public sealed class SlidingWindowLogRateLimiter : IRateLimitAlgorithm, IRateLimitHeadroom, IDisposable {
     private const string AlgorithmName = "SlidingWindowLog";
     private readonly int _limit;
     private readonly TimeSpan _window;
@@ -194,6 +200,9 @@ public sealed class SlidingWindowLogRateLimiter : IRateLimitAlgorithm, IRateLimi
     public void Reset() {
         this._maintenance.Reset(this._state);
     }
+
+    /// <summary>Stops and releases the maintenance timer and its sweep cursor.</summary>
+    public void Dispose() => this._maintenance.Dispose();
 
     private void RecordDecision(int cost, RateLimitDecision decision) {
         if(this._keyCapacity is { } capacity)

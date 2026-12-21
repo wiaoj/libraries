@@ -270,6 +270,18 @@ public sealed class CounterRegistrationTests {
         Assert.Equal(1, error.Message.Split("the default policy", StringSplitOptions.None).Length - 1);
     }
 
+    [Fact]
+    public void ReplacingDefaultPolicyDirectlyClearsTheCounterRequirement() {
+        ServiceCollection services = new();
+        services.AddWiaojRateLimiting().ValidateCounterPoliciesOnStart()
+            .UseDefaultPolicy(p => p.UseFixedWindow(1, TimeSpan.FromMinutes(1)));
+        services.Configure<RateLimitingOptions>(options =>
+            options.DefaultPolicy = _ => new TokenBucketRateLimiter(1, TimeSpan.FromMinutes(1)));
+        using ServiceProvider provider = services.BuildServiceProvider();
+
+        ValidateStartup(provider);
+    }
+
     private static void ValidateStartup(ServiceProvider provider) =>
         _ = provider.GetRequiredService<IOptions<CounterPolicyStartupOptions>>().Value;
 }

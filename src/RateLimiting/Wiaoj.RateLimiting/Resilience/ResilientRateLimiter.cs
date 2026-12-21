@@ -11,10 +11,11 @@ namespace Wiaoj.RateLimiting;
 /// A resilient decorator for <see cref="IRateLimitAlgorithm"/> that provides Fail-Open semantics.
 /// If the underlying distributed store fails or throws an exception, requests are allowed through.
 /// </summary>
-public sealed class ResilientRateLimiter : IRateLimitAlgorithm {
+public sealed class ResilientRateLimiter : IRateLimitAlgorithm, IDisposable {
     private readonly IRateLimitAlgorithm _inner;
     private readonly ILogger<ResilientRateLimiter> _logger;
     private readonly string _algorithmName;
+    private int _disposed;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="ResilientRateLimiter"/> class.
@@ -65,5 +66,11 @@ public sealed class ResilientRateLimiter : IRateLimitAlgorithm {
 
         cancellationToken.ThrowIfCancellationRequested();
         return decision;
+    }
+
+    /// <summary>Disposes the wrapped algorithm once.</summary>
+    public void Dispose() {
+        if(Interlocked.Exchange(ref this._disposed, 1) != 0) return;
+        if(this._inner is IDisposable disposable) disposable.Dispose();
     }
 }

@@ -14,6 +14,7 @@ public static class RateLimitConstants {
         public const string RetryAfter = "Retry-After";
 
         /// <summary>IETF Draft: Maximum request quota limit within the current window.</summary>
+        [Obsolete("Not emitted by this package. Use RateLimitRemaining and RateLimitReset.")]
         public const string RateLimitLimit = "RateLimit-Limit";
 
         /// <summary>IETF Draft: Number of remaining quota units in the current window.</summary>
@@ -23,6 +24,7 @@ public static class RateLimitConstants {
         public const string RateLimitReset = "RateLimit-Reset";
 
         /// <summary>IETF Draft: Name or definition of the matching rate limiting policy.</summary>
+        [Obsolete("Not emitted by this package.")]
         public const string RateLimitPolicy = "RateLimit-Policy";
 
         /// <summary>Default API key header name.</summary>
@@ -45,6 +47,7 @@ public static class RateLimitConstants {
         public const string ProblemJson = "application/problem+json";
 
         /// <summary>Plain text fallback content type.</summary>
+        [Obsolete("Not used by this package.")]
         public const string PlainText = "text/plain";
     }
 }

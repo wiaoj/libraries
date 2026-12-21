@@ -125,7 +125,7 @@ public sealed class BoundedSlidingWindowLogTests(ITestOutputHelper output) {
 
         async Task<(int Live, int Idle, long Allocated, double CleanupMs)> Measure(int? limit) {
             FakeTimeProvider clock = new();
-            var limiter = limit is int max ? new SlidingWindowLogRateLimiter(1, Window, max, clock)
+            using var limiter = limit is int max ? new SlidingWindowLogRateLimiter(1, Window, max, clock)
                 : new SlidingWindowLogRateLimiter(1, Window, clock);
             long before = GC.GetAllocatedBytesForCurrentThread();
             foreach(string key in keys) await limiter.TryAcquireAsync(key, 1, Ct);
