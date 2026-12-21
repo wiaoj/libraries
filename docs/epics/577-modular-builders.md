@@ -38,3 +38,85 @@ A refresh preserves review notes only when their row facts are unchanged. For
 a changed row, compare the old notes in Git and record what remains true; code
 changes inside existing candidate files can require review even if the checker
 finds no structural drift. Commit matrix and any catalog changes together.
+
+## Round 12 inventory decisions
+
+Three rows carried a potential/defer/future note. Each is now an explicit
+decision in the inventory:
+
+- **`Wiaoj.Ddd.EntityFrameworkCore`** - not applicable now. `AddEntityFrameworkCore`
+  already exposes `Action<DddEfCoreOptionsBuilder>`; the concrete builder is the
+  published callback contract, so a new interface would be breaking API churn
+  without a consumer.
+- **`Wiaoj.Idempotency.StackExchangeRedis`** - not applicable. The provider
+  intentionally references idempotency contracts only. A typed builder bridge
+  would require a core or moved-contract dependency and reverse the optional
+  adapter direction. Keep the direct `IServiceCollection` options callback.
+- **`Wiaoj.LoadBalancing.HealthChecks`** - not applicable for #577. The readiness
+  monitor is a hosted service over an already-registered keyed pool, so
+  `ILoadBalancingBuilder` is the correct parent. A nested pool callback would not
+  change identity or lifetime and could invite duplicate monitoring.
+
+## Item 9: family DI and registration evidence
+
+This maps each family to the test projects that exist. "Not evidenced" is a
+recorded gap, not a claim that the behavior is broken. Scope validation means a
+provider built with `ValidateScopes`/`ValidateOnBuild`.
+
+| Family | DI/registration test project(s) | Scope validation | Missing optional package |
+| --- | --- | --- | --- |
+| BloomFilter | `tests/BloomFilter/Wiaoj.BloomFilter.Tests.Unit`, `Wiaoj.BloomFilter.StackExchangeRedis.Tests.Unit` | Not evidenced | Redis provider integration exists; missing-package behavior not separately recorded |
+| DistributedCounter | `tests/DistributedCounter/Wiaoj.DistributedCounter.Tests.Unit`, `Wiaoj.DistributedCounter.StackExchangeRedis.Tests.Integration` | Not evidenced | Not evidenced |
+| Ddd | `tests/Ddd/Wiaoj.Ddd.Tests.Unit`, `Wiaoj.Ddd.EntityFrameworkCore.Tests.Integration` | Covered: `ContextRegistrationMatrixTests` | Not evidenced |
+| Extensions / Security / DependencyInjection | `tests/Extensions/Wiaoj.Extensions.Tests.Unit`, `tests/Security/Wiaoj.Security.Tests.Unit`, `tests/DependencyInjection/Wiaoj.Extensions.DependencyInjection.Tests.Unit` | Not evidenced | Not evidenced |
+| Http | `tests/Http/Wiaoj.Http.Tests.Unit`, `Wiaoj.Http.AspNetCore.Tests.Unit`, `Wiaoj.Http.AspNetCore.Tests.Integration` | Not evidenced | Not evidenced |
+| Idempotency | `tests/Idempotency/Wiaoj.Idempotency.Tests.Unit`, `Wiaoj.Idempotency.StackExchangeRedis.Tests.Integration` | Not evidenced | Not evidenced |
+| Identifiers | `tests/Identifiers/Wiaoj.Identifiers.Tests.Unit`, `Wiaoj.Identifiers.Security.Tests.Unit`, `Wiaoj.Identifiers.EntityFrameworkCore.Tests.Integration`, `Wiaoj.Identifiers.OpenApi.Tests.Integration` | Not evidenced | Not evidenced |
+| LoadBalancing | `tests/LoadBalancing/Wiaoj.LoadBalancing.Tests.Unit`, `Tests.Integration`, `Resilience.Tests.Unit`, `ServiceDiscovery.Tests.Unit`, `Testing.Tests.Unit` | Covered: `SingletonScopeOwnershipTests`, `ModularPoolRegistrationTests`, `FactoryRegistrationTests` | Covered: missing pool key, keyed fallback and missing named policy in `NamedHttpClientTests`/`ModularPoolRegistrationTests` |
+| Mediator / Modulith | `tests/Mediator/Wiaoj.Mediator.Tests.Unit`, `tests/Modulith/Wiaoj.Modulith.Tests.Unit` | Not evidenced | Not evidenced |
+| Net / Preconditions / Primitives / Concurrency | `tests/Net`, `tests/Preconditions`, `tests/Primitives`, `tests/Concurrency` unit projects | N/A: no builder registration in these value-oriented packages | N/A: no optional package dependency |
+| Pagination | `tests/Pagination/Wiaoj.Pagination.Tests.Unit`, `.Client`, `.Signing`, `.OpenApi`, `.EntityFrameworkCore.Tests.Integration`, `.AspNetCore` | Not evidenced | Not evidenced |
+| Polling | `tests/Polling/Wiaoj.Polling.Tests.Unit`, `Tests.Integration`, `Npgsql.Tests.Integration`, `Tyto.Redis.Tests.Integration` | Not evidenced; `ItemPollerBuilderExtensions` registers scoped pollers | Not evidenced |
+| Querying | `tests/Querying/Wiaoj.Querying.Tests.Unit`, `Tests.Integration`, `AspNetCore.Tests.Unit`, `OpenApi.Tests.Unit`, `Pagination.EntityFrameworkCore.Tests.Integration` | Not evidenced | Not evidenced |
+| RateLimiting | `tests/RateLimiting/Wiaoj.RateLimiting.Tests.Unit`, `Tests.RedisComposition` | Not evidenced | Redis composition exists; missing-package behavior not separately recorded |
+| Resilience | `tests/Resilience/Wiaoj.Resilience.Tests.Unit` | Not evidenced | Not evidenced |
+| Results | `tests/Results/Wiaoj.Results.Tests.Unit`, `Wiaoj.Results.AspNetCore.Tests.Unit` | Not evidenced | Not evidenced |
+| Serialization | `tests/Serialization/Wiaoj.Serialization.Tests.Unit`, `Wiaoj.Serialization.DependencyInjection.Tests.Unit` | Not evidenced | Not evidenced |
+| ServiceDiscovery | `tests/ServiceDiscovery/Wiaoj.ServiceDiscovery.Tests.Unit`, `.Configuration.Tests.Unit`, `.Configuration.Tests.Integration`, `.Kubernetes.Tests.Unit`, `.Kubernetes.Tests.Integration` | Not evidenced | Not evidenced |
+| Webhooks | `tests/Webhooks/Wiaoj.Webhooks.Tests.Unit`, `.Publishing.Tests.Unit`, `.Signing.Asymmetric.Tests.Unit`, `.Tests.Integration`, `.EntityFrameworkCore.Tests.Integration` | Covered: `InboundBuilderRegistrationTests`, `StoreTestBase` | Not evidenced |
+| WellKnown | `tests/WellKnown/Wiaoj.WellKnown.Discovery.Tests.Unit`, `Wiaoj.WellKnown.Tests.Integration` | Not evidenced | Not evidenced |
+| experiments | No DI test project; excluded experiments | N/A: no registration surface | N/A: experimental and excluded |
+
+Reading: three families have a real scope-validation test, one family has a
+missing-optional-package test, and the rest are recorded gaps. No tests were
+invented here.
+
+## Item 10: packed consumers, API validation and trimming/AOT
+
+API validation runs for every release package through the `Wiaoj.Publish.slnf`
+pack job in `.github/workflows/library-regression.yml`. The columns below record
+only the additional independent-consumer and AOT/trimming evidence.
+
+| Family | Packed consumer | Trimming / Native AOT | Disposition |
+| --- | --- | --- | --- |
+| Extensions.DependencyInjection | `.github/package-smoke/di-registration` | `di-registration-native-aot.yml` | Covered |
+| Http / Pagination / WellKnown | `.github/package-smoke/http` | N/A: ASP.NET Core adapters make no AOT claim | Covered for packed consumption |
+| Identifiers | `.github/package-smoke/identifiers`, `identifier-openapi` | `identifier-native-aot.yml` | Covered |
+| Results | `.github/package-smoke/results` | `results-native-aot.yml` | Covered |
+| Serialization | `.github/package-smoke/serialization`, `serialization-baseline`, `serialization-security` | `serialization-native-aot.yml` | Covered |
+| LoadBalancing | `.github/package-smoke/load-balancing` (5 profiles) | N/A: no AOT claim | Covered for packed consumption |
+| BloomFilter | Not recorded | N/A: Redis-backed adapter, no AOT claim | Tracked by #847 |
+| DistributedCounter | Not recorded | N/A: Redis-backed adapter, no AOT claim | Tracked by #847 |
+| Idempotency | Not recorded | N/A: Redis/EF adapters, no AOT claim | Tracked by #847 |
+| Querying | Not recorded | N/A: ASP.NET Core/EF adapters, no AOT claim | Tracked by #847 |
+| RateLimiting | Not recorded | N/A: no AOT claim recorded | Tracked by #847 |
+| Resilience | Not recorded | N/A: no AOT claim recorded | Tracked by #847 |
+| Security | Not recorded | N/A: EF-backed rotation path, no AOT claim | Tracked by #847 |
+| Webhooks | Not recorded | N/A: ASP.NET Core/EF adapters, no AOT claim | Tracked by #847 |
+| ServiceDiscovery | Not recorded | N/A: Kubernetes/configuration host integration, no AOT claim | Release-excluded; rationale recorded |
+| Polling | Not recorded | N/A: Npgsql/Redis providers, no AOT claim | Rationale recorded |
+| experiments | N/A | N/A | Excluded experiments |
+| Value-only packages | N/A: no package-level consumer scenario beyond unit tests | N/A: no DI or AOT surface | No action |
+
+Issue [#847](https://github.com/wiaoj/libraries/issues/847) tracks the remaining
+packed-consumer work. No workflow was added in this round.
