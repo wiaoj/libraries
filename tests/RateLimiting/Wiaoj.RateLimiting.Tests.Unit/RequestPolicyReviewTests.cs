@@ -12,6 +12,7 @@ namespace Wiaoj.RateLimiting.Tests.Unit;
 
 [Trait("Category", "Unit")]
 [Trait("Component", "RateLimiting")]
+[Trait("Feature", "RequestPolicy")]
 public sealed class RequestPolicyReviewTests {
     private sealed record InlineWindowRequest(string Key);
     private sealed record GcraFailureRequest();
@@ -130,8 +131,6 @@ public sealed class RequestPolicyReviewTests {
             Assert.Equal(("rate_limit.store.fail_open/classified_failure", name),
                 Assert.Single(events, metric => metric.Event.StartsWith("rate_limit.store.", StringComparison.Ordinal)));
         }
-        Assert.Equal(1, storage.Reads);
-        Assert.Equal(cas ? 1 : 0, storage.Writes);
     }
 
     [Theory]

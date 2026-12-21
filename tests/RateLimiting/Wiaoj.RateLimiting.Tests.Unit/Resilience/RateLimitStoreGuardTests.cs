@@ -3,6 +3,9 @@ using Microsoft.Extensions.Time.Testing;
 
 namespace Wiaoj.RateLimiting.Tests.Unit.Resilience;
 
+[Trait("Category", "Unit")]
+[Trait("Component", "Resilience")]
+[Trait("Feature", "StoreGuard")]
 public sealed class RateLimitStoreGuardTests {
     private static readonly TimeSpan Timeout = TimeSpan.FromMilliseconds(250);
     private static readonly TimeSpan Cooldown = TimeSpan.FromSeconds(5);
@@ -200,11 +203,11 @@ public sealed class RateLimitStoreGuardTests {
         if(callerCanceled) actual.SetResult(RateLimitDecision.Allowed(5));
         else actual.SetException(new TimeoutException());
 
-        // The observer can release asynchronously after backend completion, without a wall-clock
-        // sleep. A real-time safety limit is only a cap on a broken observer, not the cooldown clock.
-        using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(TimeSpan.FromSeconds(5));
-        while((await next.TryAcquireAsync("other", 1, deadline.Token)).IsAllowed) {
+        // The observer releases asynchronously after backend completion. Spin on the observable
+        // guard behavior with a fixed iteration bound instead of a wall-clock deadline.
+        int spins = 0;
+        while((await next.TryAcquireAsync("other", 1, ct)).IsAllowed) {
+            Assert.True(++spins < 10_000, "The probe slot was not released after backend completion.");
             await Task.Yield();
         }
         Assert.Equal(1, recovered.Calls);

@@ -8,10 +8,19 @@ namespace Wiaoj.RateLimiting.Tests.Unit.Resilience;
 public sealed class NegativeCacheStressTests {
     private static readonly DateTimeOffset Epoch = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
+    private static async Task Repeat(int times, Func<Task> test) {
+        for(int iteration = 0; iteration < times; iteration++) {
+            await test();
+        }
+    }
+
     public sealed class TheColdStartStampede {
 
         [Fact]
-        public async Task ColdStart_100ParallelRequestsOnEmptyCache_ThreadSafelyCachesAndDeflectsSubsequentStorm() {
+        public Task ColdStart_100ParallelRequestsOnEmptyCache_ThreadSafelyCachesAndDeflectsSubsequentStorm() =>
+            Repeat(50, ColdStart_100ParallelRequestsOnEmptyCache_ThreadSafelyCachesAndDeflectsSubsequentStorm_Once);
+
+        private async Task ColdStart_100ParallelRequestsOnEmptyCache_ThreadSafelyCachesAndDeflectsSubsequentStorm_Once() {
             // Arrange: 100 parallel requests arriving at the exact same millisecond on an empty cache
             FakeTimeProvider time = new(Epoch);
             AtomicCountingAlgorithm inner = new(RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, TimeSpan.FromSeconds(5), remaining: 0));
@@ -47,7 +56,10 @@ public sealed class NegativeCacheStressTests {
     public sealed class TheExpirationSeamRace {
 
         [Fact]
-        public async Task ExpirationBoundary_ParallelRequestsAtExactExpirationMoment_CleanlyRefreshesCache() {
+        public Task ExpirationBoundary_ParallelRequestsAtExactExpirationMoment_CleanlyRefreshesCache() =>
+            Repeat(50, ExpirationBoundary_ParallelRequestsAtExactExpirationMoment_CleanlyRefreshesCache_Once);
+
+        private async Task ExpirationBoundary_ParallelRequestsAtExactExpirationMoment_CleanlyRefreshesCache_Once() {
             // Arrange
             FakeTimeProvider time = new(Epoch);
             AtomicCountingAlgorithm inner = new(RateLimitDecision.Denied(RateLimitRejectionReason.QuotaExceeded, TimeSpan.FromSeconds(3), remaining: 0));
@@ -84,7 +96,10 @@ public sealed class NegativeCacheStressTests {
     public sealed class TheMultiKeyHighContention {
 
         [Fact]
-        public async Task MixedTraffic_BlockedSpammersAndLegitimateUsers_OperateConcurrentlyWithoutCrossContamination() {
+        public Task MixedTraffic_BlockedSpammersAndLegitimateUsers_OperateConcurrentlyWithoutCrossContamination() =>
+            Repeat(50, MixedTraffic_BlockedSpammersAndLegitimateUsers_OperateConcurrentlyWithoutCrossContamination_Once);
+
+        private async Task MixedTraffic_BlockedSpammersAndLegitimateUsers_OperateConcurrentlyWithoutCrossContamination_Once() {
             // Arrange: 5 spammer IPs (denied) and 5 legitimate IPs (allowed)
             FakeTimeProvider time = new(Epoch);
             ConfigurableOutcomeAlgorithm inner = new();

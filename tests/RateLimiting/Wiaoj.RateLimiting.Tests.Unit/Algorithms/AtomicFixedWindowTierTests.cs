@@ -4,6 +4,9 @@ using Wiaoj.DistributedCounter;
 
 namespace Wiaoj.RateLimiting.Tests.Unit.Algorithms;
 
+[Trait("Category", "Unit")]
+[Trait("Component", "Algorithms")]
+[Trait("Feature", "AtomicFixedWindowTiers")]
 public sealed class AtomicFixedWindowTierTests {
     private const string Root = "root";
     private const string Tenant = "tenant";

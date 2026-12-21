@@ -1,5 +1,8 @@
 namespace Wiaoj.RateLimiting.Tests.Unit;
 
+[Trait("Category", "Unit")]
+[Trait("Component", "Concurrency")]
+[Trait("Feature", "LocalConcurrency")]
 public sealed class LocalConcurrencyLimiterTests {
     [Fact]
     public void TryAcquire_DistinguishesKeyAndPermitLimits() {

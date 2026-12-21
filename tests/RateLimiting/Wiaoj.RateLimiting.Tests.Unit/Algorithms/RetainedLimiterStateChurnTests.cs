@@ -2,6 +2,9 @@ using Microsoft.Extensions.Time.Testing;
 
 namespace Wiaoj.RateLimiting.Tests.Unit.Algorithms;
 
+[Trait("Category", "Unit")]
+[Trait("Component", "Algorithms")]
+[Trait("Feature", "RetainedStateChurn")]
 public sealed class RetainedLimiterStateChurnTests(ITestOutputHelper output) {
     private const int KeysPerWave = 2048;
     private const int TrackingLimit = 96;
@@ -17,9 +20,18 @@ public sealed class RetainedLimiterStateChurnTests(ITestOutputHelper output) {
         var legacy = await Exercise(useQueue, bounded: false);
 
         for(int wave = 0; wave < Waves; wave++) {
-            Assert.Equal(new Wave(TrackingLimit, 0, TrackingLimit, useQueue ? 2 : 1, bounded[wave].RetainedBytes), bounded[wave]);
+            Assert.Equal(TrackingLimit, bounded[wave].Live);
+            Assert.Equal(0, bounded[wave].Idle);
+            Assert.Equal(TrackingLimit, bounded[wave].Reclaimed);
+            Assert.Equal(useQueue ? 2 : 1, bounded[wave].NonemptyPasses);
+            Assert.True(bounded[wave].RetainedBytes < legacy[wave].RetainedBytes,
+                $"wave {wave + 1}: bounded {bounded[wave].RetainedBytes} B should retain less than legacy {legacy[wave].RetainedBytes} B");
+
             int totalLegacyKeys = (wave + 1) * KeysPerWave;
-            Assert.Equal(new Wave(totalLegacyKeys, totalLegacyKeys, 0, 0, legacy[wave].RetainedBytes), legacy[wave]);
+            Assert.Equal(totalLegacyKeys, legacy[wave].Live);
+            Assert.Equal(totalLegacyKeys, legacy[wave].Idle);
+            Assert.Equal(0, legacy[wave].Reclaimed);
+            Assert.Equal(0, legacy[wave].NonemptyPasses);
         }
 
         string mode = useQueue ? "LeakyQueue" : "TokenBucket";
@@ -93,7 +105,10 @@ public sealed class RetainedLimiterStateChurnTests(ITestOutputHelper output) {
     }
 
     [Fact]
-    public async Task DetachedQueueOccupancyTracksMixedSettlementsThroughColdKeyChurn() {
+    public Task DetachedQueueOccupancyTracksMixedSettlementsThroughColdKeyChurn() =>
+        Repeat(50, DetachedQueueOccupancyTracksMixedSettlementsThroughColdKeyChurn_Once);
+
+    private async Task DetachedQueueOccupancyTracksMixedSettlementsThroughColdKeyChurn_Once() {
         FakeTimeProvider clock = new();
         LeakyBucketQueueRateLimiter queue = new(2, Unit + Unit, TrackingLimit, clock);
         using CancellationTokenSource canceled = CancellationTokenSource.CreateLinkedTokenSource(Ct);
@@ -119,7 +134,7 @@ public sealed class RetainedLimiterStateChurnTests(ITestOutputHelper output) {
 
         canceled.Cancel();
         foreach(var task in pending.Take(half)) {
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task.WaitAsync(TimeSpan.FromSeconds(5), Ct));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task.WaitAsync(Ct));
         }
         Assert.Equal(half, queue.RetainedEntryCount);
 
@@ -132,7 +147,7 @@ public sealed class RetainedLimiterStateChurnTests(ITestOutputHelper output) {
         Assert.Equal(half, queue.RetainedEntryCount);
 
         clock.Advance(Unit);
-        var completed = await Task.WhenAll(pending.Skip(half)).WaitAsync(TimeSpan.FromSeconds(5), Ct);
+        var completed = await Task.WhenAll(pending.Skip(half)).WaitAsync(Ct);
         Assert.All(completed, decision => Assert.True(decision.IsAllowed));
         Assert.Equal(0, queue.RetainedEntryCount);
         Assert.Equal(0, queue.PruneIdle());
@@ -141,4 +156,10 @@ public sealed class RetainedLimiterStateChurnTests(ITestOutputHelper output) {
 
     private sealed record Mode(IRateLimitAlgorithm Algorithm, Func<int> Count, Func<int> Prune);
     private readonly record struct Wave(int Live, int Idle, int Reclaimed, int NonemptyPasses, long RetainedBytes);
+
+    private static async Task Repeat(int times, Func<Task> test) {
+        for(int iteration = 0; iteration < times; iteration++) {
+            await test();
+        }
+    }
 }

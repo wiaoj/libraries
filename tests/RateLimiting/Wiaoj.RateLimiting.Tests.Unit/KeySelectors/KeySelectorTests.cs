@@ -5,6 +5,9 @@ using Wiaoj.RateLimiting.AspNetCore;
 
 namespace Wiaoj.RateLimiting.Tests.Unit.KeySelectors;
 
+[Trait("Category", "Unit")]
+[Trait("Component", "KeySelectors")]
+[Trait("Feature", "KeySelection")]
 public sealed class KeySelectorTests {
     [Fact]
     public void ClientIpKeySelector_WithRemoteIp_FormatsCorrectKey() {

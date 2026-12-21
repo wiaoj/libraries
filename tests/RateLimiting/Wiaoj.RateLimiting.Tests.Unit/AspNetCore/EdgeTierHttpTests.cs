@@ -6,6 +6,9 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Wiaoj.RateLimiting.Tests.Unit.AspNetCore;
 
+[Trait("Category", "Unit")]
+[Trait("Component", "AspNetCore")]
+[Trait("Feature", "EdgeTiers")]
 public sealed class EdgeTierHttpTests {
     [Fact]
     public async Task Client_denial_does_not_spend_the_organization_budget_over_real_http() {

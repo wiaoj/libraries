@@ -1,5 +1,8 @@
 namespace Wiaoj.RateLimiting.Tests.Unit.Algorithms;
 
+[Trait("Category", "Unit")]
+[Trait("Component", "Algorithms")]
+[Trait("Feature", "Tiers")]
 public sealed class RateLimitTierExtensionsTests {
     private static readonly RateLimitTier[] Tiers = [
         new("client", "a"), new("organization", "b"), new("global", "c")

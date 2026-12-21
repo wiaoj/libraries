@@ -9,6 +9,7 @@ namespace Wiaoj.RateLimiting.Tests.Unit;
 
 [Trait("Category", "Unit")]
 [Trait("Component", "RateLimiting")]
+[Trait("Feature", "PolicyRegistration")]
 public sealed class PolicyRegistrationTests {
     private sealed record Upload(string Tenant);
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
