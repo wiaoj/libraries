@@ -241,7 +241,7 @@ public sealed class LeakyBucketQueueRateLimiterTests {
                 Assert.True(next.IsCompletedSuccessfully);
                 Assert.Empty(clock.ScheduledDelays);
             }
-            Assert.True((await next.AsTask().WaitAsync(TimeSpan.FromSeconds(5), ct)).IsAllowed);
+            Assert.True((await next.AsTask().WaitAsync(ct)).IsAllowed);
         }
 
         [Theory]
@@ -267,10 +267,10 @@ public sealed class LeakyBucketQueueRateLimiterTests {
             Assert.Equal(survivorStart + TimeSpan.FromSeconds(1), clock.ScheduledDelays[2]);
 
             clock.Advance(survivorStart);
-            Assert.True((await survivor.WaitAsync(TimeSpan.FromSeconds(5), ct)).IsAllowed);
+            Assert.True((await survivor.WaitAsync(ct)).IsAllowed);
             Assert.False(next.IsCompleted);
             clock.Advance(TimeSpan.FromSeconds(1));
-            Assert.True((await next.WaitAsync(TimeSpan.FromSeconds(5), ct)).IsAllowed);
+            Assert.True((await next.WaitAsync(ct)).IsAllowed);
         }
 
         [Fact]
@@ -294,10 +294,10 @@ public sealed class LeakyBucketQueueRateLimiterTests {
             Assert.Equal(TimeSpan.FromSeconds(2), clock.ScheduledDelays[2]);
 
             clock.Advance(TimeSpan.FromSeconds(1));
-            Assert.True((await newTail.WaitAsync(TimeSpan.FromSeconds(5), ct)).IsAllowed);
+            Assert.True((await newTail.WaitAsync(ct)).IsAllowed);
             Assert.False(next.IsCompleted);
             clock.Advance(TimeSpan.FromSeconds(1));
-            Assert.True((await next.WaitAsync(TimeSpan.FromSeconds(5), ct)).IsAllowed);
+            Assert.True((await next.WaitAsync(ct)).IsAllowed);
         }
 
         [Fact]
@@ -311,14 +311,14 @@ public sealed class LeakyBucketQueueRateLimiterTests {
             Assert.True((await limiter.TryAcquireAsync(key, cost: 1, ct)).IsAllowed);
             Task<RateLimitDecision> tail = limiter.TryAcquireAsync(key, cost: 1, canceled.Token).AsTask();
             clock.Advance(TimeSpan.FromSeconds(1));
-            Assert.True((await tail.WaitAsync(TimeSpan.FromSeconds(5), ct)).IsAllowed);
+            Assert.True((await tail.WaitAsync(ct)).IsAllowed);
             canceled.Cancel();
 
             Task<RateLimitDecision> next = limiter.TryAcquireAsync(key, cost: 1, ct).AsTask();
             Assert.Equal(TimeSpan.FromSeconds(1), clock.ScheduledDelays[1]);
             Assert.False(next.IsCompleted);
             clock.Advance(TimeSpan.FromSeconds(1));
-            Assert.True((await next.WaitAsync(TimeSpan.FromSeconds(5), ct)).IsAllowed);
+            Assert.True((await next.WaitAsync(ct)).IsAllowed);
         }
 
     }

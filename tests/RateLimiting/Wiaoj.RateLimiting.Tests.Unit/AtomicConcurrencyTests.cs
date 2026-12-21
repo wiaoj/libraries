@@ -152,14 +152,14 @@ public sealed class AtomicConcurrencyTests {
             var pending = Task.Factory.StartNew(() => limiter.TryAcquire(new("B", 1, Pause: true), ct),
                 ct, TaskCreationOptions.LongRunning, TaskScheduler.Default);
             try {
-                await entered.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+                await entered.Task.WaitAsync(ct);
                 Assert.False(pending.IsCompleted);
                 using var competitor = Grant(limiter.TryAcquire(new("B", 2), ct));
             }
             finally {
                 resume.Set();
             }
-            Refused(await pending.WaitAsync(TimeSpan.FromSeconds(10), Ct));
+            Refused(await pending.WaitAsync(Ct));
             using var after = Grant(limiter.TryAcquire(new("B", 2), Ct));
         }
     }

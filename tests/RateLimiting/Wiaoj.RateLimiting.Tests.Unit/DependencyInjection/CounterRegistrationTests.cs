@@ -6,6 +6,9 @@ using Wiaoj.DistributedCounter;
 
 namespace Wiaoj.RateLimiting.Tests.Unit.DependencyInjection;
 
+[Trait("Category", "Unit")]
+[Trait("Component", "DependencyInjection")]
+[Trait("Feature", "CounterRegistration")]
 public sealed class CounterRegistrationTests {
     [Fact]
     public void Startup_names_named_and_default_policies_missing_a_factory() {

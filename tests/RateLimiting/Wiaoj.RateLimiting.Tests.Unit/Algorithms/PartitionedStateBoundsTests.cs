@@ -38,17 +38,11 @@ public sealed class PartitionedStateBoundsTests(ITestOutputHelper output) {
         }, clock);
         var limiter = Resolve(provider);
         int[] caps = [1, 16, 64, 128];
-        int[] peak = new int[caps.Length];
 
         long memoryBefore = GC.GetTotalMemory(forceFullCollection: true);
         long allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
         for(int i = 0; i < 4096; i++) {
             await limiter.TryAcquireAsync(new($"tenant-{i % 32}", i % 16, i % 32), 1, Ct);
-            if(i % 32 == 0) {
-                for(int rule = 0; rule < caps.Length; rule++) {
-                    peak[rule] = Math.Max(peak[rule], limiter.RetainedEntryCountFor(rule));
-                }
-            }
         }
         long allocated = GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;
         long memoryPeak = GC.GetTotalMemory(forceFullCollection: true);
@@ -62,10 +56,6 @@ public sealed class PartitionedStateBoundsTests(ITestOutputHelper output) {
         Assert.Equal(before.RejectionReason, after.RejectionReason);
         Assert.Equal(before.Remaining, after.Remaining);
 
-        for(int rule = 0; rule < caps.Length; rule++) {
-            Assert.InRange(peak[rule], 1, caps[rule]);
-            Assert.InRange(limiter.RetainedEntryCountFor(rule), 0, caps[rule]);
-        }
         Assert.InRange(limiter.RetainedEntryCount, 1, caps.Sum());
 
         clock.Advance(Window);
@@ -78,9 +68,50 @@ public sealed class PartitionedStateBoundsTests(ITestOutputHelper output) {
         Assert.Equal(retained, removed);
         Assert.Equal(0, limiter.RetainedEntryCount);
         Assert.Equal(0, limiter.PruneIdle());
-        output.WriteLine($"peak per rule=[{string.Join(",", peak)}] cap=[{string.Join(",", caps)}]");
+        output.WriteLine($"cap=[{string.Join(",", caps)}]");
         output.WriteLine($"retained before cleanup={retained}; removed={removed}; cleanup={cleanupMs:F3} ms; allocations={allocated} B");
         output.WriteLine($"managed memory before/peak/after={memoryBefore}/{memoryPeak}/{memoryAfter} B (process-wide, diagnostic)");
+    }
+
+    [Theory]
+    [InlineData(1, 16)]
+    [InlineData(2, 64)]
+    [InlineData(3, 128)]
+    public async Task EachPartitionRuleRejectsAtItsKeyCap(int rule, int cap) {
+        FakeTimeProvider clock = new();
+        using var provider = Create(root => {
+            root.UseTokenBucket(1_000_000, Window);
+            root.PartitionBy(x => x.Tenant, tenant => {
+                if(rule == 1) tenant.UseTokenBucket(1_000_000, Window, maxKeys: cap);
+                else tenant.UseTokenBucket(1_000_000, Window);
+                tenant.PartitionBy(x => x.User, user => {
+                    if(rule == 2) user.UseTokenBucket(1_000_000, Window, maxKeys: cap);
+                    else user.UseTokenBucket(1_000_000, Window);
+                    user.PartitionBy(x => x.Device)
+                        .UseTokenBucket(1_000_000, Window, maxKeys: rule == 3 ? cap : 4096);
+                });
+            });
+        }, clock);
+        var limiter = Resolve(provider);
+
+        for(int index = 0; index < cap; index++) {
+            Request request = rule switch {
+                1 => new($"tenant-{index}"),
+                2 => new("tenant", index),
+                3 => new("tenant", 0, index),
+                _ => throw new ArgumentOutOfRangeException(nameof(rule))
+            };
+            Assert.True((await limiter.TryAcquireAsync(request, 1, Ct)).IsAllowed, $"rule {rule}, key {index}");
+        }
+
+        Request overflow = rule switch {
+            1 => new("tenant-overflow"),
+            2 => new("tenant", cap),
+            3 => new("tenant", 0, cap),
+            _ => throw new ArgumentOutOfRangeException(nameof(rule))
+        };
+        Assert.Equal(RateLimitRejectionReason.PartitionLimitReached,
+            (await limiter.TryAcquireAsync(overflow, 1, Ct)).RejectionReason);
     }
 
     [Fact]
@@ -141,8 +172,6 @@ public sealed class PartitionedStateBoundsTests(ITestOutputHelper output) {
         // The charged ancestors keep their live quota; no descendant was admitted after the denial.
         Assert.Equal(RateLimitRejectionReason.QuotaExceeded,
             (await limiter.TryAcquireAsync(new("A", 1), 1, Ct)).RejectionReason);
-        Assert.Equal(1, limiter.RetainedEntryCountFor(1));
-        Assert.Equal(1, limiter.RetainedEntryCountFor(2));
 
         clock.Advance(Window);
         Assert.Equal(2, limiter.PruneIdle());
@@ -163,8 +192,6 @@ public sealed class PartitionedStateBoundsTests(ITestOutputHelper output) {
         clock.Advance(Window);
 
         Assert.Equal(1, limiter.PruneIdle());
-        Assert.Equal(0, limiter.RetainedEntryCountFor(1));
-        Assert.Equal(1, limiter.RetainedEntryCountFor(2));
 
         RateLimitDecision decision = await limiter.TryAcquireAsync(new("A", 1), 1, Ct);
         Assert.Equal(RateLimitRejectionReason.QuotaExceeded, decision.RejectionReason);

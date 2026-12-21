@@ -11,6 +11,9 @@ using Wiaoj.DistributedCounter.Testing;
 
 namespace Wiaoj.RateLimiting.Tests.Unit.AspNetCore;
 
+[Trait("Category", "Unit")]
+[Trait("Component", "AspNetCore")]
+[Trait("Feature", "StoreFailure")]
 public sealed class NamedStoreFailureHttpTests {
     private const string Strict = "fixture-strict";
     private const string Permissive = "fixture-permissive";

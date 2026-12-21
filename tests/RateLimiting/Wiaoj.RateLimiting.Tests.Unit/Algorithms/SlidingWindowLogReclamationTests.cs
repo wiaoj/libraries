@@ -2,6 +2,9 @@ using Microsoft.Extensions.Time.Testing;
 
 namespace Wiaoj.RateLimiting.Tests.Unit.Algorithms;
 
+[Trait("Category", "Unit")]
+[Trait("Component", "Algorithms")]
+[Trait("Feature", "SlidingWindowLogReclamation")]
 public sealed class SlidingWindowLogReclamationTests {
     private static readonly TimeSpan Window = TimeSpan.FromSeconds(10);
 
@@ -67,7 +70,7 @@ public sealed class SlidingWindowLogReclamationTests {
             }, ct);
 
             try {
-                await clock.Paused.WaitAsync(TimeSpan.FromSeconds(5), ct);
+                await clock.Paused.WaitAsync(ct);
                 clock.Advance(TimeSpan.FromSeconds(3));
                 Assert.Equal(0, limiter.TrackedKeyCount);
                 Assert.True((await limiter.TryAcquireAsync("race", 1, ct)).IsAllowed);
@@ -79,7 +82,7 @@ public sealed class SlidingWindowLogReclamationTests {
                 clock.Resume();
             }
 
-            RateLimitDecision afterRetire = await delayed.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            RateLimitDecision afterRetire = await delayed.WaitAsync(ct);
             Assert.False(afterRetire.IsAllowed);
             Assert.Equal(Window, afterRetire.RetryAfter);
             Assert.Equal(1, limiter.TrackedKeyCount);
@@ -116,7 +119,7 @@ public sealed class SlidingWindowLogReclamationTests {
             if(this._pauseNext.Value) {
                 this._pauseNext.Value = false;
                 this._paused.TrySetResult();
-                this._resume.Task.WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+                this._resume.Task.GetAwaiter().GetResult();
             }
             return time;
         }

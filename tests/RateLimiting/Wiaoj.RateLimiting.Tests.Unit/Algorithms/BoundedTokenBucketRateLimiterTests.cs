@@ -2,6 +2,9 @@ using Microsoft.Extensions.Time.Testing;
 
 namespace Wiaoj.RateLimiting.Tests.Unit.Algorithms;
 
+[Trait("Category", "Unit")]
+[Trait("Component", "Algorithms")]
+[Trait("Feature", "BoundedTokenBucket")]
 public sealed class BoundedTokenBucketRateLimiterTests {
     private static readonly TimeSpan Window = TimeSpan.FromMilliseconds(102);
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -80,11 +83,11 @@ public sealed class BoundedTokenBucketRateLimiterTests {
             Task<RateLimitDecision>[] attempts;
             try {
                 // The pruner holds the bounded gate after it samples time but before it removes the prior entry.
-                await clock.Paused.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+                await clock.Paused.WaitAsync(Ct);
                 TaskCompletionSource bothStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 int started = 0;
                 attempts = [Acquire("old"), Acquire("other")];
-                await bothStarted.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+                await bothStarted.Task.WaitAsync(ct);
                 Assert.All(attempts, attempt => Assert.False(attempt.IsCompleted));
 
                 Task<RateLimitDecision> Acquire(string key) => Task.Factory.StartNew(() => {
@@ -96,8 +99,8 @@ public sealed class BoundedTokenBucketRateLimiterTests {
                 clock.Resume();
             }
 
-            Assert.Equal(1, await prune.WaitAsync(TimeSpan.FromSeconds(10), Ct));
-            var results = await Task.WhenAll(attempts).WaitAsync(TimeSpan.FromSeconds(10), Ct);
+            Assert.Equal(1, await prune.WaitAsync(Ct));
+            var results = await Task.WhenAll(attempts).WaitAsync(Ct);
             Assert.Single(results, decision => decision.IsAllowed);
             Assert.Single(results, decision => decision.RejectionReason == RateLimitRejectionReason.PartitionLimitReached);
             Assert.Equal(1, limiter.RetainedEntryCount);
@@ -124,7 +127,7 @@ public sealed class BoundedTokenBucketRateLimiterTests {
             if(this._pauseNext.Value) {
                 this._pauseNext.Value = false;
                 this._paused.TrySetResult();
-                this._resume.Task.WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
+                this._resume.Task.GetAwaiter().GetResult();
             }
             return value;
         }

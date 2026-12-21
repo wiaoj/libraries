@@ -5,6 +5,9 @@ using System.Diagnostics.Metrics;
 
 namespace Wiaoj.RateLimiting.Tests.Unit.Algorithms;
 
+[Trait("Category", "Unit")]
+[Trait("Component", "Algorithms")]
+[Trait("Feature", "BoundedLeakyBucket")]
 public sealed class BoundedLeakyBucketQueueRateLimiterTests {
     private static readonly TimeSpan Second = TimeSpan.FromSeconds(1);
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -57,11 +60,11 @@ public sealed class BoundedLeakyBucketQueueRateLimiterTests {
 
         if(cancel) {
             canceled.Cancel();
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending.WaitAsync(TimeSpan.FromSeconds(5), Ct));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending.WaitAsync(Ct));
         }
         clock.ReleaseTimers();
         if(!cancel) {
-            Assert.True((await pending.WaitAsync(TimeSpan.FromSeconds(5), Ct)).IsAllowed);
+            Assert.True((await pending.WaitAsync(Ct)).IsAllowed);
         }
 
         Assert.Equal(0, queue.RetainedEntryCount);
@@ -118,8 +121,8 @@ public sealed class BoundedLeakyBucketQueueRateLimiterTests {
             Task<RateLimitDecision> old = Acquire("old"), other = Acquire("other");
             Task<int> sweep = Sweep();
             start.SetResult();
-            var results = await Task.WhenAll(old, other).WaitAsync(TimeSpan.FromSeconds(5), Ct);
-            Assert.InRange(await sweep.WaitAsync(TimeSpan.FromSeconds(5), Ct), 0, 1);
+            var results = await Task.WhenAll(old, other).WaitAsync(Ct);
+            Assert.InRange(await sweep.WaitAsync(Ct), 0, 1);
             Assert.Single(results, x => x.IsAllowed);
             AssertSaturated(Assert.Single(results, x => !x.IsAllowed));
             Assert.Equal(1, queue.RetainedEntryCount);

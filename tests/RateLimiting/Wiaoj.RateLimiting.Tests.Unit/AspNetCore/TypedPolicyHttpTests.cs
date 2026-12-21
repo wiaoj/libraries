@@ -18,6 +18,9 @@ using Wiaoj.RateLimiting.AspNetCore;
 
 namespace Wiaoj.RateLimiting.Tests.Unit.AspNetCore;
 
+[Trait("Category", "Unit")]
+[Trait("Component", "AspNetCore")]
+[Trait("Feature", "TypedPolicy")]
 public sealed class TypedPolicyHttpTests {
     private sealed record Work(string Tenant);
     private sealed record Outage(string Tenant);

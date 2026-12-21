@@ -5,6 +5,9 @@ using Wiaoj.DistributedCounter;
 
 namespace Wiaoj.RateLimiting.Tests.Unit.Diagnostics;
 
+[Trait("Category", "Unit")]
+[Trait("Component", "Diagnostics")]
+[Trait("Feature", "PartitionTelemetry")]
 public sealed class PartitionTelemetryTests {
     private const string SensitivePartition = "fixture:user@example.test/tenant-opaque";
 

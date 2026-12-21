@@ -3,6 +3,9 @@ using Wiaoj.Primitives;
 
 namespace Wiaoj.RateLimiting.Tests.Unit.Algorithms;
 
+[Trait("Category", "Unit")]
+[Trait("Component", "Algorithms")]
+[Trait("Feature", "TypedBucketCancellation")]
 public sealed class TypedBucketCancellationTests {
     private static readonly TimeSpan Window = TimeSpan.FromMinutes(1);
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

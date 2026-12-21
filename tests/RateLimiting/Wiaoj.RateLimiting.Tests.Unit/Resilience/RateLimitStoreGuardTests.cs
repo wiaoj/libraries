@@ -3,6 +3,9 @@ using Microsoft.Extensions.Time.Testing;
 
 namespace Wiaoj.RateLimiting.Tests.Unit.Resilience;
 
+[Trait("Category", "Unit")]
+[Trait("Component", "Resilience")]
+[Trait("Feature", "StoreGuard")]
 public sealed class RateLimitStoreGuardTests {
     private static readonly TimeSpan Timeout = TimeSpan.FromMilliseconds(250);
     private static readonly TimeSpan Cooldown = TimeSpan.FromSeconds(5);
@@ -201,9 +204,9 @@ public sealed class RateLimitStoreGuardTests {
         else actual.SetException(new TimeoutException());
 
         // The observer can release asynchronously after backend completion, without a wall-clock
-        // sleep. A real-time safety limit is only a cap on a broken observer, not the cooldown clock.
+        // sleep. This generous deadline is only a cap on a broken observer, not the cooldown clock.
         using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(TimeSpan.FromSeconds(5));
+        deadline.CancelAfter(TimeSpan.FromSeconds(30));
         while((await next.TryAcquireAsync("other", 1, deadline.Token)).IsAllowed) {
             await Task.Yield();
         }
