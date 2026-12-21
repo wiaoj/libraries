@@ -96,11 +96,28 @@ heap remained about 262,184 bytes above baseline, including reusable dictionary
 storage. These are local smoke measurements. Heap deltas use forced collections
 and include process noise. They do not measure peak RSS or contention.
 
-A non-consuming headroom read on the local token bucket measured 70 ns/op and
-0 B/op (median of five Release processes, 20,000 warmup reads and 100,000
-measured reads). The named token bucket exposes `IRateLimitHeadroom`; the
-RateLimiting README lists which algorithms support a reading and which are
-deliberately unsupported. A reading is a snapshot and never grants admission.
+A non-consuming headroom read was measured for every local algorithm that
+exposes `IRateLimitHeadroom`, using the in-memory counter provider, one thread,
+20,000 warmup reads and 100,000 measured reads. The harness prints one value per
+process; the values below are medians taken across ten manual Release runs, and
+allocated bytes were identical in every run. The clock stays frozen, only one
+warmed key is read, and allocation is per-thread
+(`GC.GetAllocatedBytesForCurrentThread`), so continuations that run on another
+thread are not attributed to the read.
+
+| Algorithm | ns/read | B/read |
+| --- | ---: | ---: |
+| Token bucket | 73 | 0 |
+| Weighted sliding window | 467 | 544 |
+| Exact sliding log | 75 | 0 |
+| GCRA | 205 | 184 |
+
+Timing varies between runs. The counter-backed sliding window and GCRA allocate
+on every read; the token bucket and sliding log do not. The Redis token bucket
+is **N/A** here: it needs a live Redis primary, and its read cost is measured by
+the Redis composition test when that suite runs. The RateLimiting README lists
+which algorithms support a reading and which are deliberately unsupported. A
+reading is a snapshot and never grants admission.
 
 ## Redis tenant quota
 
