@@ -79,6 +79,53 @@ internal sealed class TypedLogicalQuotaBinding<TEndpoint, TRequest>(
         throw new InvalidOperationException("A logical typed policy cannot evaluate an endpoint.");
 }
 
+/// <summary>A pre-selection workload permit or time quota. It reuses the RateLimiting rule tree.</summary>
+internal abstract class WorkloadBinding<TEndpoint> {
+    internal abstract bool SameAs(WorkloadBinding<TEndpoint> other);
+
+    internal abstract ValueTask<QuotaAcquisition> AcquireAsync(IServiceProvider provider,
+        LoadBalancingContext context, CancellationToken cancellationToken);
+}
+
+internal sealed class TypedConcurrencyWorkloadBinding<TEndpoint, TRequest>(
+    Func<LoadBalancingContext, TRequest> selectRequest) : WorkloadBinding<TEndpoint> where TRequest : notnull {
+    internal Func<LoadBalancingContext, TRequest> SelectRequest { get; } = selectRequest;
+
+    internal override bool SameAs(WorkloadBinding<TEndpoint> other) =>
+        other is TypedConcurrencyWorkloadBinding<TEndpoint, TRequest> typed &&
+        ReferenceEquals(typed.SelectRequest, SelectRequest);
+
+    internal override ValueTask<QuotaAcquisition> AcquireAsync(IServiceProvider provider,
+        LoadBalancingContext context, CancellationToken cancellationToken) {
+        var limiter = provider.GetRequiredService<IConcurrencyLimiter<TRequest>>();
+        ConcurrencyAcquisition acquisition = limiter.TryAcquire(SelectRequest(context), cancellationToken);
+        if(acquisition.TryGetValue(out IConcurrencyPermit? permit))
+            return ValueTask.FromResult(QuotaAcquisition.Allowed(permit));
+        acquisition.TryGetValue(out RateLimitRejection rejection);
+        return ValueTask.FromResult(QuotaAcquisition.Denied(rejection));
+    }
+}
+
+internal sealed class TypedRequestWorkloadBinding<TEndpoint, TRequest>(
+    Func<LoadBalancingContext, TRequest> selectRequest) : WorkloadBinding<TEndpoint> where TRequest : notnull {
+    internal Func<LoadBalancingContext, TRequest> SelectRequest { get; } = selectRequest;
+
+    internal override bool SameAs(WorkloadBinding<TEndpoint> other) =>
+        other is TypedRequestWorkloadBinding<TEndpoint, TRequest> typed &&
+        ReferenceEquals(typed.SelectRequest, SelectRequest);
+
+    internal override async ValueTask<QuotaAcquisition> AcquireAsync(IServiceProvider provider,
+        LoadBalancingContext context, CancellationToken cancellationToken) {
+        var limiter = provider.GetRequiredService<IRequestLimiter<TRequest>>();
+        ConcurrencyAcquisition acquisition = await limiter.TryAcquireAsync(SelectRequest(context), 1, cancellationToken)
+            .ConfigureAwait(false);
+        if(acquisition.TryGetValue(out IConcurrencyPermit? permit))
+            return QuotaAcquisition.Allowed(permit);
+        acquisition.TryGetValue(out RateLimitRejection rejection);
+        return QuotaAcquisition.Denied(rejection);
+    }
+}
+
 internal sealed class TypedEndpointQuotaBinding<TEndpoint, TRequest>(
     Func<TEndpoint, EndpointId, TRequest> selectRequest) : QuotaBinding<TEndpoint> where TRequest : notnull {
     internal Func<TEndpoint, EndpointId, TRequest> SelectRequest { get; } = selectRequest;
@@ -112,6 +159,7 @@ internal sealed class LoadBalancingRateLimitingRegistration<TEndpoint> {
     private readonly Dictionary<EndpointId, QuotaBinding<TEndpoint>> _endpointOverrides = [];
     private QuotaBinding<TEndpoint>? _logical;
     private QuotaBinding<TEndpoint>? _endpoint;
+    private WorkloadBinding<TEndpoint>? _workload;
 
     internal LoadBalancingRateLimitingRegistration() : this(Guid.NewGuid().ToString("N")) { }
 
@@ -128,11 +176,16 @@ internal sealed class LoadBalancingRateLimitingRegistration<TEndpoint> {
         get { lock(_gate) return _endpoint; }
     }
 
+    internal WorkloadBinding<TEndpoint>? Workload {
+        get { lock(_gate) return _workload; }
+    }
+
     internal LoadBalancingRateLimitingRegistration<TEndpoint> Clone() {
         lock(_gate) {
             var copy = new LoadBalancingRateLimitingRegistration<TEndpoint>(KeyPrefix) {
                 _logical = _logical,
-                _endpoint = _endpoint
+                _endpoint = _endpoint,
+                _workload = _workload
             };
             foreach(var pair in _endpointOverrides)
                 copy._endpointOverrides.Add(pair.Key, pair.Value);
@@ -148,6 +201,17 @@ internal sealed class LoadBalancingRateLimitingRegistration<TEndpoint> {
             }
             if(!_logical.SameAs(binding))
                 throw Conflict("logical");
+        }
+    }
+
+    internal void SetWorkload(WorkloadBinding<TEndpoint> binding) {
+        lock(_gate) {
+            if(_workload is null) {
+                _workload = binding;
+                return;
+            }
+            if(!_workload.SameAs(binding))
+                throw Conflict("workload");
         }
     }
 
@@ -185,6 +249,8 @@ internal sealed class LoadBalancingRateLimitingRegistration<TEndpoint> {
                 throw Conflict("logical");
             if(staged._endpoint is { } endpoint && _endpoint is { } currentEndpoint && !currentEndpoint.SameAs(endpoint))
                 throw Conflict("endpoint");
+            if(staged._workload is { } workload && _workload is { } currentWorkload && !currentWorkload.SameAs(workload))
+                throw Conflict("workload");
             foreach(var pair in staged._endpointOverrides) {
                 if(_endpointOverrides.TryGetValue(pair.Key, out var current) && !current.SameAs(pair.Value))
                     throw Conflict($"endpoint '{pair.Key}'");
@@ -192,6 +258,7 @@ internal sealed class LoadBalancingRateLimitingRegistration<TEndpoint> {
 
             _logical ??= staged._logical;
             _endpoint ??= staged._endpoint;
+            _workload ??= staged._workload;
             foreach(var pair in staged._endpointOverrides)
                 _endpointOverrides.TryAdd(pair.Key, pair.Value);
         }
