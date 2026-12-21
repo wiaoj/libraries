@@ -78,6 +78,71 @@ public sealed class RetryObservabilityTests {
         Assert.Equal(2, activity.Events.Count(e => e.Name == RetryTracing.AttemptEventName));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CoreRetry_WhenBudgetDenies_ShouldEmitNoAttemptEventOrMetric(bool resultOverload) {
+        // CoreRetry_ShouldEmitRetryMetricsAndTraceEvents covers an admitted retry only.
+        string key = $"obs-denied-{Guid.NewGuid():N}";
+        long attempts = 0;
+        List<Activity> capturedActivities = [];
+
+        using MeterListener meterListener = new();
+        meterListener.InstrumentPublished = (instrument, listener) => {
+            if(instrument.Meter.Name == RetryMetrics.MeterName) {
+                listener.EnableMeasurementEvents(instrument);
+            }
+        };
+        meterListener.SetMeasurementEventCallback<long>((instrument, measurement, tags, _) => {
+            if(instrument.Name == "retry.attempts") {
+                Interlocked.Add(ref attempts, measurement);
+            }
+        });
+        meterListener.Start();
+
+        using ActivityListener activityListener = new() {
+            ShouldListenTo = source => source.Name == RetryTracing.SourceName,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = activity => {
+                if(Equals(activity.GetTagItem("resilience.key"), key)) {
+                    lock(capturedActivities) {
+                        capturedActivities.Add(activity);
+                    }
+                }
+            }
+        };
+        ActivitySource.AddActivityListener(activityListener);
+
+        RetryOptions options = new() { MaxRetryAttempts = 3, Delay = TimeSpan.Zero, Jitter = Percentage.Zero };
+        options.UseRetryBudget(new DenyingBudget());
+        RetryStrategy strategy = new(options, new FakeTimeProvider());
+        InvalidOperationException original = new("transient");
+        int calls = 0;
+
+        if(resultOverload) {
+            int result = await strategy.ExecuteAsync(key, _ => {
+                calls++;
+                return ValueTask.FromResult(7);
+            }, _ => true);
+            Assert.Equal(7, result);
+        } else {
+            Assert.Same(original, await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                strategy.ExecuteAsync(key, _ => {
+                    calls++;
+                    return ValueTask.FromException<int>(original);
+                }).AsTask()));
+        }
+
+        Assert.Equal(1, calls);
+        Assert.Equal(0, attempts);
+        Activity activity = Assert.Single(capturedActivities);
+        Assert.DoesNotContain(activity.Events, e => e.Name == RetryTracing.AttemptEventName);
+    }
+
+    private sealed class DenyingBudget : IRetryBudget {
+        public ValueTask<bool> TrySpendAsync(CancellationToken cancellationToken) => ValueTask.FromResult(false);
+    }
+
     [Fact]
     public async Task HttpRetry_ShouldEmitHttpMetricsAndExhaustedTrace() {
         string key = $"obs-http-{Guid.NewGuid():N}";

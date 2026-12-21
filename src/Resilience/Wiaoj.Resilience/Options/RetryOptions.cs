@@ -115,8 +115,14 @@ public sealed class RetryOptions : IDeepCloneable<RetryOptions>, IMergeable<Retr
     }
 
     /// <summary>
-    /// Gets or sets an optional asynchronous hook invoked before delaying for each retry attempt.
+    /// Gets or sets an optional asynchronous hook invoked for each retry candidate before its delay.
     /// </summary>
+    /// <remarks>
+    /// The hook describes a candidate, not an admitted attempt: it runs before retry-budget
+    /// admission and may still run for a candidate the budget later denies. Attempt telemetry
+    /// (the <c>retry.attempt</c> event and <c>retry.attempts</c> metric) is recorded only after
+    /// admission.
+    /// </remarks>
     public Func<RetryAttemptContext, ValueTask>? OnRetry {
         get => this._onRetry;
         set {

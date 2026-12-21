@@ -151,7 +151,7 @@ Metrics are emitted on the `Wiaoj.Resilience.Retry` meter and spans on the `Wiao
 
 | Instrument | Kind | Description |
 | --- | --- | --- |
-| `retry.attempts` | Counter | Retry attempts scheduled, tagged by strategy, key, and attempt number. |
+| `retry.attempts` | Counter | Admitted retry attempts (after retry-budget admission), tagged by strategy, key, and attempt number. |
 | `retry.recoveries` | Counter | Operations that succeeded after one or more retries. |
 | `retry.exhausted` | Counter | Operations that failed after exhausting retries or hitting a non-retryable exception. |
 
@@ -160,7 +160,7 @@ Spans are emitted on the `Wiaoj.Resilience.Retry` activity source for `ExecuteAs
 | Span / Event | Emitted by | Tags |
 | --- | --- | --- |
 | `retry.execute` | `ExecuteAsync` | `resilience.key`, `resilience.max_retry_attempts`, `resilience.retry_attempts`, `resilience.outcome` |
-| `retry.attempt` *(event)* | Each scheduled retry | `resilience.attempt`, `resilience.retry_delay_ms`, `exception.type`, `exception.message` |
+| `retry.attempt` *(event)* | Each admitted retry | `resilience.attempt`, `resilience.retry_delay_ms`, `exception.type`, `exception.message` |
 
 `resilience.outcome` is one of `success`, `recovered`, `failure`, or `cancelled`; `failure` sets an `Error` status and records the terminal exception. `StartActivity` returns `null` when no listener is subscribed, keeping the hot path zero-overhead.
 

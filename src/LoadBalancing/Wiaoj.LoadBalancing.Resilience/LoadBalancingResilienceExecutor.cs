@@ -305,7 +305,7 @@ public sealed class LoadBalancingResilienceExecutor<TEndpoint> : ILoadBalancingR
         return remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero;
     }
 
-    private ValueTask<LoadBalancingResilienceResult<TResult>> ExecuteAttemptAsync<TResult>(
+    private async ValueTask<LoadBalancingResilienceResult<TResult>> ExecuteAttemptAsync<TResult>(
         LoadBalancingContext context,
         LoadBalancingAttemptId attemptId,
         TimeSpan timeout,
@@ -315,17 +315,36 @@ public sealed class LoadBalancingResilienceExecutor<TEndpoint> : ILoadBalancingR
         // These are per-attempt closures, never shared by concurrent attempts.
         EndpointId selected = default;
         bool hasSelection = false;
+        CircuitProbeLease claimedProbe = default;
+        // Written by the attempt and read by the cancellation continuation, possibly on another
+        // thread: every cross-continuation flag is volatile-published after its payload.
+        int hasClaimedProbe = 0;
+        int workStarted = 0;
+        int workSettled = 0;
+        TaskCompletionSource workSettledSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        return this._executor.ExecuteOnceWithEndpointCheckAsync<TResult, CircuitRejection, LoadBalancingResilienceResult<TResult>>(
-            context,
-            attemptId,
-            timeout,
-            CheckAsync,
-            RunAsync,
-            static execution => LoadBalancingResilienceResult<TResult>.FromExecution(execution),
-            static (endpoint, rejection) => LoadBalancingResilienceResult<TResult>.CircuitDenied(
-                new(endpoint, rejection.State, rejection.RetryAfter)),
-            cancellationToken);
+        try {
+            return await this._executor.ExecuteOnceWithEndpointCheckAsync<TResult, CircuitRejection, LoadBalancingResilienceResult<TResult>>(
+                context,
+                attemptId,
+                timeout,
+                CheckAsync,
+                RunAsync,
+                static execution => LoadBalancingResilienceResult<TResult>.FromExecution(execution),
+                static (endpoint, rejection) => LoadBalancingResilienceResult<TResult>.CircuitDenied(
+                    new(endpoint, rejection.State, rejection.RetryAfter)),
+                cancellationToken).ConfigureAwait(false);
+        } catch(OperationCanceledException) when(Volatile.Read(ref hasClaimedProbe) != 0) {
+            // The work either never started or has settled: no probe can still be running.
+            // A detached attempt (started but not settled) releases its probe once it settles.
+            if(Volatile.Read(ref workStarted) == 0 || Volatile.Read(ref workSettled) != 0) {
+                await claimedProbe.ReleaseAsync().ConfigureAwait(false);
+            } else {
+                _ = ReleaseWhenSettledAsync(claimedProbe, workSettledSignal.Task);
+            }
+
+            throw;
+        }
 
         async ValueTask<EndpointCheckDecision<CircuitRejection>> CheckAsync(EndpointId endpointId, CancellationToken token) {
             // The endpoint was admitted by the pool, so a later retry must not pick it again.
@@ -337,7 +356,9 @@ public sealed class LoadBalancingResilienceExecutor<TEndpoint> : ILoadBalancingR
                 // Advisory only: a stale Closed hint cannot bypass the final decision, and a stale Open
                 // hint cannot suppress a legitimate half-open probe.
                 _ = await circuit.GetStateAsync(key, token).ConfigureAwait(false);
-                CircuitExecutionDecision decision = await circuit.TryAcquireAsync(key, token).ConfigureAwait(false);
+                claimedProbe = await circuit.TryAcquireProbeAsync(key, token).ConfigureAwait(false);
+                Volatile.Write(ref hasClaimedProbe, 1);
+                CircuitExecutionDecision decision = claimedProbe.Decision;
                 if(!decision.IsAllowed)
                     return new EndpointCheckRejected<CircuitRejection>(new(decision.State, decision.RetryAfter));
             }
@@ -351,23 +372,39 @@ public sealed class LoadBalancingResilienceExecutor<TEndpoint> : ILoadBalancingR
             if(!hasSelection)
                 throw new InvalidOperationException("The endpoint check did not complete before work started.");
 
-            EndpointId endpointId = selected;
-            ResiliencePolicyBinding? binding = this._resolve(endpointId);
-            string key = binding?.KeyFor(endpointId) ?? endpointId.Value;
+            Volatile.Write(ref workStarted, 1);
+            try {
+                EndpointId endpointId = selected;
+                ResiliencePolicyBinding? binding = this._resolve(endpointId);
+                string key = binding?.KeyFor(endpointId) ?? endpointId.Value;
 
-            // Cancellation and unclassified exceptions propagate: only an explicit observation
-            // reports a backend fault, so nothing here is recorded as one.
-            LoadBalancingWorkResult<TResult> outcome = await operation(endpoint, token).ConfigureAwait(false);
+                // Cancellation and unclassified exceptions propagate: only an explicit observation
+                // reports a backend fault, so nothing here is recorded as one.
+                LoadBalancingWorkResult<TResult> outcome = await operation(endpoint, token).ConfigureAwait(false);
 
-            if(binding?.CreateCircuit is { } resolveCircuit) {
-                ICircuitBreaker circuit = resolveCircuit(this._provider!);
-                if(outcome.Observation == EndpointObservation.BackendFailure)
-                    await RecordAsync(circuit, key, succeeded: false).ConfigureAwait(false);
-                else if(outcome.Observation == EndpointObservation.Responded)
-                    await RecordAsync(circuit, key, succeeded: true).ConfigureAwait(false);
+                if(binding?.CreateCircuit is { } resolveCircuit) {
+                    ICircuitBreaker circuit = resolveCircuit(this._provider!);
+                    if(outcome.Observation == EndpointObservation.BackendFailure)
+                        await RecordAsync(circuit, key, succeeded: false).ConfigureAwait(false);
+                    else if(outcome.Observation == EndpointObservation.Responded)
+                        await RecordAsync(circuit, key, succeeded: true).ConfigureAwait(false);
+                }
+
+                return outcome;
+            } finally {
+                Volatile.Write(ref workSettled, 1);
+                workSettledSignal.TrySetResult();
             }
+        }
+    }
 
-            return outcome;
+    // The owner comparison in the release makes this safe even if a newer probe replaced this one.
+    private static async Task ReleaseWhenSettledAsync(CircuitProbeLease probe, Task settled) {
+        try {
+            await settled.ConfigureAwait(false);
+            await probe.ReleaseAsync().ConfigureAwait(false);
+        } catch {
+            // A failed release is bounded by the probe lease expiry.
         }
     }
 
