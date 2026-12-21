@@ -609,8 +609,15 @@ builder.Services.AddWiaojRateLimiting(limiter => {
 Choose counter storage explicitly when the policy uses a counter-backed algorithm:
 
 ```csharp
+// In-memory: one process, no shared quota across replicas.
 services.AddWiaojRateLimiting()
     .ConfigureCounters(counters => counters.UseInMemory())
+    .AddPolicy("login", policy => policy.UseFixedWindow(10, TimeSpan.FromMinutes(1)));
+
+// Or Redis: the host registers and owns the IConnectionMultiplexer
+// (Wiaoj.DistributedCounter.StackExchangeRedis). Pick one entry point, not both.
+services.AddWiaojRateLimiting()
+    .ConfigureCounters(counters => counters.UseRedisConnection(connection))
     .AddPolicy("login", policy => policy.UseFixedWindow(10, TimeSpan.FromMinutes(1)));
 ```
 
