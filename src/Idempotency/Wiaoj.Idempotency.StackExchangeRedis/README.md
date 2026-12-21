@@ -20,22 +20,24 @@ dotnet add package Wiaoj.Idempotency.StackExchangeRedis
 
 ## Usage
 
+The host owns the connection: register `IConnectionMultiplexer` (or a keyed one) yourself, then wire the store through the idempotency builder.
+
 ```csharp
-using Wiaoj.Idempotency.StackExchangeRedis;
+using Wiaoj.Idempotency;
+
+builder.Services.AddSingleton<IConnectionMultiplexer>(connection);
+
 // Uses the IConnectionMultiplexer already registered, sharing one connection.
-builder.Services.AddRedisIdempotencyStore();
+builder.Services.AddWiaojIdempotency(idempotency => idempotency.UseRedis());
 
-// Or connect from here:
-builder.Services.AddRedisIdempotencyStore("localhost:6379,abortConnect=false");
-
-// Or with full control, including the key prefix:
-builder.Services.AddRedisIdempotencyStore(options => {
+// With configuration, including the key prefix:
+builder.Services.AddWiaojIdempotency(idempotency => idempotency.UseRedis(options => {
     options.KeyPrefix = "orders:idemp:";   // default: "wiaoj:idemp:"
     options.Database = 3;
-});
+}));
 
 // Several Redis connections in one application:
-builder.Services.AddKeyedRedisIdempotencyStore("claims-cluster");
+builder.Services.AddWiaojIdempotency(idempotency => idempotency.UseKeyedRedis("claims-cluster"));
 ```
 
 ## How a claim is stored
