@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Runtime.ExceptionServices;
 using Microsoft.Extensions.DependencyInjection;
 using Wiaoj.LoadBalancing.Internal;
 using Wiaoj.LoadBalancing.Resilience.DependencyInjection;
@@ -42,6 +43,7 @@ public sealed class LoadBalancingResilienceExecutor<TEndpoint> : ILoadBalancingR
     private readonly Func<EndpointId, ResiliencePolicyBinding?> _resolve;
     private readonly IServiceProvider? _provider;
     private readonly ILoadBalancerDiagnostics<TEndpoint>? _diagnostics;
+    private readonly IEndpointPool<TEndpoint>? _pool;
     private readonly bool _mayHaveEndpointOverrides;
     private readonly string _poolScope;
     private readonly TimeProvider _clock;
@@ -52,7 +54,8 @@ public sealed class LoadBalancingResilienceExecutor<TEndpoint> : ILoadBalancingR
         LoadBalancingPoolId poolId,
         ICircuitBreaker circuitBreaker,
         IResiliencePipeline? pipeline = null,
-        TimeProvider? timeProvider = null) {
+        TimeProvider? timeProvider = null,
+        IEndpointPool<TEndpoint>? pool = null) {
         Preca.ThrowIfNull(loadBalancer);
         Preca.ThrowIfNull(poolId);
         Preca.ThrowIfNull(circuitBreaker);
@@ -64,6 +67,7 @@ public sealed class LoadBalancingResilienceExecutor<TEndpoint> : ILoadBalancingR
         _resolve = _ => binding;
         _selector = loadBalancer;
         _diagnostics = loadBalancer as ILoadBalancerDiagnostics<TEndpoint>;
+        _pool = pool;
         _mayHaveEndpointOverrides = false;
         _poolScope = binding.ScopePrefix;
         _clock = timeProvider ?? TimeProvider.System;
@@ -86,6 +90,9 @@ public sealed class LoadBalancingResilienceExecutor<TEndpoint> : ILoadBalancingR
         _diagnostics = serviceKey is null
             ? provider.GetService<ILoadBalancerDiagnostics<TEndpoint>>()
             : provider.GetKeyedService<ILoadBalancerDiagnostics<TEndpoint>>(serviceKey);
+        _pool = serviceKey is null
+            ? provider.GetService<IEndpointPool<TEndpoint>>()
+            : provider.GetKeyedService<IEndpointPool<TEndpoint>>(serviceKey);
         _mayHaveEndpointOverrides = registry.Get(serviceKey).HasEndpointPipelineOverrides;
         _poolScope = LoadBalancingResilienceScope.ForServiceKey(serviceKey);
         _clock = timeProvider ?? provider.GetService<TimeProvider>() ?? TimeProvider.System;
@@ -105,6 +112,10 @@ public sealed class LoadBalancingResilienceExecutor<TEndpoint> : ILoadBalancingR
         Func<TEndpoint, CancellationToken, ValueTask<LoadBalancingWorkResult<TResult>>> operation,
         CancellationToken cancellationToken = default) {
         Preca.ThrowIfNull(operation);
+        if(timeout < TimeSpan.FromMilliseconds(1) || timeout.TotalMilliseconds > uint.MaxValue - 1) {
+            throw new ArgumentOutOfRangeException(nameof(timeout), "The timeout must fit a positive timer delay.");
+        }
+
         return ExecuteUnderPipelineAsync(context, attemptId, timeout, operation, cancellationToken);
     }
 
@@ -114,19 +125,15 @@ public sealed class LoadBalancingResilienceExecutor<TEndpoint> : ILoadBalancingR
         TimeSpan timeout,
         Func<TEndpoint, CancellationToken, ValueTask<LoadBalancingWorkResult<TResult>>> operation,
         CancellationToken cancellationToken) {
-        PipelineChoice? choice = this.ResolvePipeline(context);
-        if(choice is null) {
-            return await this.ExecuteAttemptAsync(context, attemptId, timeout, operation, attempted: null, cancellationToken)
-                .ConfigureAwait(false);
-        }
-
+        // The deadline starts before policy resolution so a slow factory is charged to it. The
+        // synchronous prefix of resolution still cannot be preempted, as the deadline docs say.
         long started = this._clock.GetTimestamp();
         try {
             // The same wait-with-deadline pattern as ResiliencePipelineDeadlineExtensions: the caller
             // stops waiting at the deadline instead of awaiting a non-cooperating pipeline forever.
             return await ResiliencePipeline.Empty.ExecuteWithinAsync(
-                choice.Value.Key,
-                stageToken => this.RunChosenPipelineAsync(context, attemptId, started, timeout, operation, choice.Value, stageToken),
+                this._poolScope,
+                stageToken => this.RunUnderDeadlineAsync(context, attemptId, started, timeout, operation, stageToken),
                 timeout,
                 this._clock,
                 cancellationToken).ConfigureAwait(false);
@@ -137,14 +144,32 @@ public sealed class LoadBalancingResilienceExecutor<TEndpoint> : ILoadBalancingR
         }
     }
 
-    // The endpoint chosen for the override is advisory: Preview reserves nothing, and a probe lease is
-    // returned immediately. A real attempt may select a different endpoint, but the resolved policy
-    // still owns the whole operation.
+    private ValueTask<LoadBalancingResilienceResult<TResult>> RunUnderDeadlineAsync<TResult>(
+        LoadBalancingContext context,
+        LoadBalancingAttemptId attemptId,
+        long started,
+        TimeSpan timeout,
+        Func<TEndpoint, CancellationToken, ValueTask<LoadBalancingWorkResult<TResult>>> operation,
+        CancellationToken stageToken) {
+        PipelineChoice? choice = this.ResolvePipeline(context);
+        if(choice is null) {
+            TimeSpan remaining = this.Remaining(started, timeout);
+            return remaining < TimeSpan.FromMilliseconds(1)
+                ? ValueTask.FromResult(
+                    LoadBalancingResilienceResult<TResult>.FromExecution(LoadBalancingExecutionResult<TResult>.DeadlineExceeded))
+                : this.ExecuteAttemptAsync(context, attemptId, remaining, operation, attempted: null, stageToken);
+        }
+
+        return this.RunChosenPipelineAsync(context, attemptId, started, timeout, operation, choice.Value, stageToken);
+    }
+
     private PipelineChoice? ResolvePipeline(LoadBalancingContext context) {
         if(this._mayHaveEndpointOverrides && (this.PreviewEndpoint(context) ?? this.ProbeEndpoint(context)) is { } endpointId) {
             ResiliencePolicyBinding? endpointBinding = this._resolve(endpointId);
             if(endpointBinding is { PipelineIsEndpointOverride: true, CreatePipeline: { } endpointFactory }) {
-                return new(endpointFactory(this._provider!), endpointBinding.KeyFor(endpointId));
+                // Pin the first attempt to the endpoint whose override was resolved, so the pipeline
+                // key and the circuit/passive accounting describe the same endpoint.
+                return new(endpointFactory(this._provider!), endpointBinding.KeyFor(endpointId), endpointId);
             }
         }
 
@@ -186,21 +211,71 @@ public sealed class LoadBalancingResilienceExecutor<TEndpoint> : ILoadBalancingR
         PipelineChoice choice,
         CancellationToken stageToken) {
         HashSet<EndpointId> attempted = [];
-        return choice.Pipeline.ExecuteAsync(choice.Key, attemptToken => {
-            // Re-read the deadline per attempt: a retry may have spent time in backoff.
-            TimeSpan remaining = this.Remaining(started, timeout);
-            if(remaining < TimeSpan.FromMilliseconds(1)) {
-                return ValueTask.FromResult(
-                    LoadBalancingResilienceResult<TResult>.FromExecution(LoadBalancingExecutionResult<TResult>.DeadlineExceeded));
+        bool firstAttempt = true;
+        int activeCallbacks = 0;
+        ExceptionDispatchInfo? lastFailure = null;
+
+        return choice.Pipeline.ExecuteAsync(choice.Key, async attemptToken => {
+            // One attempt at a time: the exclusion set and the pin below are not concurrent structures.
+            if(Interlocked.Increment(ref activeCallbacks) != 1) {
+                Interlocked.Decrement(ref activeCallbacks);
+                throw new InvalidOperationException(
+                    "A bound Resilience pipeline must invoke its attempts sequentially; concurrent attempts are not supported.");
             }
 
-            LoadBalancingContext attemptContext = attempted.Count == 0
-                ? context
-                : context with {
-                    Excluded = (context.Excluded ?? ImmutableHashSet<EndpointId>.Empty).Union(attempted)
-                };
-            return this.RunAttemptSafelyAsync(attemptContext, attemptId, remaining, operation, attempted, attemptToken, stageToken);
+            try {
+                // Re-read the deadline per attempt: a retry may have spent time in backoff.
+                TimeSpan remaining = this.Remaining(started, timeout);
+                if(remaining < TimeSpan.FromMilliseconds(1)) {
+                    lastFailure = null;
+                    return LoadBalancingResilienceResult<TResult>.FromExecution(LoadBalancingExecutionResult<TResult>.DeadlineExceeded);
+                }
+
+                LoadBalancingContext attemptContext;
+                if(firstAttempt) {
+                    firstAttempt = false;
+                    attemptContext = this.PinnedContext(context, choice.PinnedFirstAttempt);
+                } else {
+                    attemptContext = attempted.Count == 0
+                        ? context
+                        : context with {
+                            Excluded = (context.Excluded ?? ImmutableHashSet<EndpointId>.Empty).Union(attempted)
+                        };
+                }
+
+                try {
+                    LoadBalancingResilienceResult<TResult> result = await this.RunAttemptSafelyAsync(
+                        attemptContext, attemptId, remaining, operation, attempted, attemptToken, stageToken).ConfigureAwait(false);
+                    // Route exhaustion returns a normal admission-denial result. Without this, the retry
+                    // engine would treat it as a successful callback and swallow the exception it retried.
+                    if(lastFailure is not null && result.IsExecution
+                        && result.Execution.Status == LoadBalancingExecutionStatus.AdmissionDenied) {
+                        lastFailure.Throw();
+                    }
+
+                    lastFailure = null;
+                    return result;
+                } catch(Exception error) {
+                    lastFailure = ExceptionDispatchInfo.Capture(error);
+                    throw;
+                }
+            } finally {
+                Interlocked.Decrement(ref activeCallbacks);
+            }
         }, stageToken);
+    }
+
+    // Forces the first attempt onto the endpoint whose override was resolved. The probe already
+    // advanced the selector, so without this pin the pipeline key and the attempted endpoint differ.
+    private LoadBalancingContext PinnedContext(LoadBalancingContext context, EndpointId? pinned) {
+        if(pinned is not { } endpoint || this._pool is null) {
+            return context;
+        }
+
+        ImmutableHashSet<EndpointId> others = [.. this._pool.Endpoints.Select(static state => state.Id).Where(id => id != endpoint)];
+        return others.IsEmpty
+            ? context
+            : context with { Excluded = (context.Excluded ?? ImmutableHashSet<EndpointId>.Empty).Union(others) };
     }
 
     // An inner layer (for example a timeout) can cancel the attempt token while its work is still
@@ -305,6 +380,6 @@ public sealed class LoadBalancingResilienceExecutor<TEndpoint> : ILoadBalancingR
         }
     }
 
-    private readonly record struct PipelineChoice(IResiliencePipeline Pipeline, string Key);
+    private readonly record struct PipelineChoice(IResiliencePipeline Pipeline, string Key, EndpointId? PinnedFirstAttempt = null);
     private readonly record struct CircuitRejection(CircuitState State, TimeSpan? RetryAfter);
 }

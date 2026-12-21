@@ -47,8 +47,8 @@ pipeline that does not retry or hedge.
 - **Circuit:** owns endpoint admission and recovery for its scope. The scope key
   contains the pool registration identity and the endpoint ID, so two pools with
   the same endpoint IDs have independent circuits.
-- **Pool passive health:** still owns cooldown and latency. It receives the
-  operation's real `EndpointObservation` exactly once through the ordinary lease.
+- **Pool passive health:** still owns cooldown and latency. Each attempt's real
+  `EndpointObservation` is recorded exactly once through that attempt's lease.
 - A circuit refusal is returned as `LoadBalancingResilienceRejection`. It is not
   turned into a backend failure, so one event cannot punish both layers.
 - `GetStateAsync` is only a hint. `TryAcquireAsync` is always the final decision,
@@ -56,8 +56,10 @@ pipeline that does not retry or hedge.
 - Caller cancellation, quota refusal, capacity pressure, readiness exclusion and
   provider outage do not call `OnFailureAsync`. Only an explicit
   `EndpointObservation.BackendFailure` from the operation does.
-- Every endpoint lease is released on completion, refusal, failure, cancellation
-  and deadline expiry.
+- Each attempt's endpoint lease is released on completion, refusal, failure,
+  cancellation and deadline expiry, before any pipeline backoff.
+- A settled attempt (`CircuitAttemptSettledException`) is neutral: it is neither a
+  retryable result nor a circuit failure.
 
 ## Retry ownership and amplification
 
@@ -72,11 +74,16 @@ maximum. The adapter unit test measures six sends for five allowed retries witho
 budget and three with an allowance of two; the pilot measures two real sends with an
 allowance of one.
 
-Retry layers that do not share a budget still multiply. A pool-level pipeline and an
-endpoint override can each contain retries, so give both the same `IRetryBudget`
-instance when they protect the same dependency. Loops in the application, the
-transport or a redirect handler run outside the bound pipeline and cannot be
-observed or bounded here. Give them their own budget or remove them.
+Retry layers that do not share a budget still multiply. One executor runs one bound
+pipeline (the pool binding or an endpoint override, never both), but another
+executor, an outer retry or a hedge can still retry the same dependency: give them
+the same `IRetryBudget` instance. Loops in the application, the transport or a
+redirect handler run outside the bound pipeline and cannot be observed or bounded
+here. Give them their own budget or remove them.
+
+Attempts are sequential. A bound pipeline that invokes its callback concurrently
+(a hedge-like custom pipeline) is rejected with an `InvalidOperationException`
+rather than racing the exclusion set or holding two endpoint leases.
 
 ## Known boundary
 
@@ -87,10 +94,11 @@ the probe is granted but during dispatched work leaves the probe to its
 configured lease expiry; the adapter never claims a probe it does not dispatch.
 
 Both pool-level and endpoint-override retries wrap the attempts outside the lease,
-so a retry does not hold capacity during backoff. The endpoint used to resolve an
-override is advisory: a preview reserves nothing, and the probe fallback returns its
-lease immediately, so the first attempt may run on a different endpoint than the one
-whose override was resolved. A pool with no endpoint override skips the probe.
+so a retry does not hold capacity during backoff. An endpoint override is resolved
+from a preview (no reservation) or from a probe lease that is returned immediately.
+The first attempt is pinned to that endpoint, so the pipeline key, the circuit scope
+and the passive-health accounting describe the same endpoint. A pool with no endpoint
+override skips the probe.
 
 An exception from the operation is not a backend observation. The adapter records
 neither circuit nor passive health for it, and a claimed half-open probe is left to

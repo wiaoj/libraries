@@ -107,7 +107,8 @@ public static class CircuitBreakerExecutionExtensions {
                 throw;
             }
             catch(Exception exception) {
-                await RecordFailureAsync(circuitBreaker, key, activity, exception, cancellationToken).ConfigureAwait(false);
+                if(exception is not CircuitAttemptSettledException)
+                    await RecordFailureAsync(circuitBreaker, key, activity, exception, cancellationToken).ConfigureAwait(false);
                 throw;
             }
 
@@ -201,7 +202,8 @@ public static class CircuitBreakerExecutionExtensions {
                 throw;
             }
             catch(Exception exception) {
-                await RecordFailureAsync(circuitBreaker, key, activity, exception, cancellationToken).ConfigureAwait(false);
+                if(exception is not CircuitAttemptSettledException)
+                    await RecordFailureAsync(circuitBreaker, key, activity, exception, cancellationToken).ConfigureAwait(false);
                 throw;
             }
 
