@@ -81,7 +81,8 @@ public sealed class ResilienceAttemptOwnershipTests {
             Task execution = executor.ExecuteOnceAsync(default, Attempt(), Timeout, async (_, _) => {
                 entered.TrySetResult();
                 await release.Task; // Deliberately ignores the token.
-                return new LoadBalancingWorkResult<string>("done", EndpointObservation.Responded);
+                // No observation: the deferred release, not a circuit outcome, must return the probe.
+                return new LoadBalancingWorkResult<string>("done");
             }, caller.Token).AsTask();
             await entered.Task.WaitAsync(TimeSpan.FromSeconds(5), Ct);
             await caller.CancelAsync();
@@ -97,6 +98,9 @@ public sealed class ResilienceAttemptOwnershipTests {
                 // The caller already left; the lease release is what matters.
             }
 
+            // No OnSuccess/OnFailure ran (the result has no observation), so the circuit is still
+            // half-open and only ReleaseWhenSettledAsync can have freed the probe.
+            Assert.Equal(CircuitState.HalfOpen, await breaker.GetStateAsync(circuitKey, Ct));
             CircuitProbeLease after = await WaitForProbeAsync(breaker, circuitKey);
             await after.ReleaseAsync();
         }
