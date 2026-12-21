@@ -4,7 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from check_api_boundaries import compare, is_test_tooling, scan
+from check_api_boundaries import compare, is_test_tooling, parse_allowlist, scan
 
 FIXTURES = Path(__file__).resolve().parent / 'fixtures' / 'api-boundaries'
 
@@ -17,12 +17,20 @@ class ApiBoundaryCheckTests(unittest.TestCase):
         entries = [entry for entry in scan(FIXTURES / 'fail') if entry.startswith('internal-namespace\t')]
 
         self.assertEqual(
-            ['internal-namespace\tInternal/Leaked.cs\tFixture.Fail.Internal\tLeaked',
-             'internal-namespace\tInternal/Leaked.cs\tFixture.Fail.Internal\tNested',
-             'internal-namespace\tInternal/Leaked.cs\tFixture.Fail.Internal.Block\tBlockLeaked'],
+            ['internal-namespace\tInternal/BlockLeaked.cs\tFixture.Fail.Internal.Block\tBlockLeaked',
+             'internal-namespace\tInternal/Leaked.cs\tFixture.Fail.Internal\tLeaked',
+             'internal-namespace\tInternal/Leaked.cs\tFixture.Fail.Internal\tNested'],
             entries)
         # A public type nested in an internal type is not exported.
         self.assertNotIn('Hidden', '\n'.join(entries))
+
+    def test_block_comments_do_not_create_types_namespaces_or_friends(self):
+        entries = scan(FIXTURES / 'fail')
+
+        joined = '\n'.join(entries)
+        self.assertNotIn('Ghost', joined)
+        self.assertNotIn('CommentedFriend', joined)
+        self.assertNotIn('Fixture.Fail.Internal.Commented', joined)
 
     def test_builder_interface_must_live_in_the_package_root(self):
         entries = [entry for entry in scan(FIXTURES / 'fail') if entry.startswith('builder-interface-')]
@@ -38,6 +46,20 @@ class ApiBoundaryCheckTests(unittest.TestCase):
         self.assertIn('builder-implementation-visibility\tWidgetBuilder.cs\tWidgetBuilder\tpublic', entries)
         self.assertIn('builder-implementation-namespace\tWidgetBuilder.cs\tWidgetBuilder\t'
                       'Fixture.Fail\tFixture.Fail.DependencyInjection', entries)
+
+    def test_generic_arguments_and_constraints_are_not_builder_implementations(self):
+        entries = [entry for entry in scan(FIXTURES / 'builder-shapes')
+                   if entry.startswith('builder-implementation-')]
+
+        self.assertEqual([], entries)
+
+    def test_partial_public_interface_is_accepted_and_hidden_interface_is_reported(self):
+        entries = [entry for entry in scan(FIXTURES / 'builder-shapes')
+                   if entry.startswith('builder-interface-')]
+
+        self.assertEqual(
+            ['builder-interface-visibility\tBuilders.cs\tIHiddenBuilder\tFixture.Shapes\tinternal'],
+            entries)
 
     def test_production_internals_visible_to_is_reported(self):
         entries = [entry for entry in scan(FIXTURES / 'fail') if entry.startswith('internals-visible-to\t')]
@@ -55,6 +77,15 @@ class ApiBoundaryCheckTests(unittest.TestCase):
 
         self.assertEqual(['b'], new)
         self.assertEqual(['c'], stale)
+
+    def test_allowlist_entries_require_an_owner_and_rationale(self):
+        entries, problems = parse_allowlist(
+            'Wiaoj.Reviewed  # owner: narrow reason\n'
+            'Wiaoj.Unreviewed\n'
+            'Wiaoj.Empty  #\n')
+
+        self.assertEqual({'Wiaoj.Reviewed'}, entries)
+        self.assertEqual(2, len(problems))
 
 
 if __name__ == '__main__':

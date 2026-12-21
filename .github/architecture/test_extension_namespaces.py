@@ -50,6 +50,16 @@ class ExtensionNamespaceCheckTests(unittest.TestCase):
         self.assertNotIn('IWidget', receivers)
         self.assertNotIn('IUnique', receivers)
 
+    def test_array_pointer_and_tuple_receivers_are_not_silently_skipped(self):
+        _, unresolved = scan(FIXTURES / 'receiver-shapes')
+
+        joined = '\n'.join(unresolved)
+        self.assertIn('cannot resolve receiver shape IWidget[]', joined)
+        self.assertIn('cannot resolve receiver shape IWidget*', joined)
+        self.assertIn('cannot parse receiver', joined)
+        # A nullable annotation is normalized, not treated as an unsupported shape.
+        self.assertNotIn('IWidget?', joined)
+
 
 if __name__ == '__main__':
     unittest.main()

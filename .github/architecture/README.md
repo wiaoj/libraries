@@ -32,12 +32,15 @@ resolve arbitrary framework types or unconstrained type parameters.
   nullable annotations and one level of constructed generics are normalized
   before resolution. A qualified receiver disambiguates a type name declared in
   more than one namespace.
-- Any other receiver is printed as `unresolved` and does not fail the check. This
-  is deliberate for BCL types such as `ILogger`, `Task` or `RedisValue`: forcing
-  their extensions into a framework namespace pollutes it and only moves the
-  mismatch behind an `IDE0130` pragma. Package-owned diagnostics namespaces are
-  the better home. An `unresolved` receiver that belongs to this repository or to
-  the framework map is always a failure, never a note.
+- Any other receiver is printed as `unresolved` for review and does not fail the
+  check. This is deliberate for BCL types such as `ILogger`, `Task` or
+  `RedisValue`: forcing their extensions into a framework namespace pollutes it
+  and only moves the mismatch behind an `IDE0130` pragma. Package-owned
+  diagnostics namespaces are the better home. Comments and literals are masked
+  before matching, and the scan never silently skips a `this` parameter: array,
+  pointer and tuple shapes it cannot normalize are reported as unresolved too.
+  A repository or framework receiver that can be resolved goes through the same
+  comparison; an ambiguous or unconstrained one is reported, not guessed.
 
 ## Baseline
 
@@ -75,8 +78,8 @@ projects (CS8795); that is recorded on #624 for a generator-level fix.
   benchmark assemblies (`Wiaoj.Benchmarks.*`) or the mocking proxy
   `DynamicProxyGenAssembly2` are allowed. Every other production friend is
   reported. Approved exceptions go in `internals-visible-to.allowlist`, one
-  assembly per line with an `# owner: narrow rationale` comment; an allowlist
-  entry that no longer appears is stale.
+  assembly per line with an `# owner: narrow rationale` comment; an entry without
+  that comment fails the check, and an entry that no longer appears is stale.
 
 ## Baseline
 

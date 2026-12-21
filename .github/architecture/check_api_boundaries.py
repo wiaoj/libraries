@@ -16,11 +16,10 @@ from __future__ import annotations
 
 import re
 import sys
-import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
 
-from source_scan import mask, namespace_at, read, source_files
+from source_scan import mask, namespace_at, read, source_files, strip_comments
 
 TYPE_DECL = re.compile(
     r'(?m)^(?P<indent>[ \t]*)'
@@ -32,16 +31,13 @@ IVT_ASSEMBLY_ATTRIBUTE = re.compile(
     r'<AssemblyAttribute\s+Include\s*=\s*"[^"]*InternalsVisibleTo[^"]*"\s*>(.*?)</AssemblyAttribute>',
     re.DOTALL)
 IVT_PARAMETER = re.compile(r'<_Parameter1>\s*([^<\s]+)\s*</_Parameter1>')
+XML_COMMENT = re.compile(r'<!--.*?-->', re.DOTALL)
 
 # Assemblies that may see internals because they only host tests, benchmarks or
 # a mocking proxy. Everything else is a production friend and needs review.
 TEST_TOOLING = {'DynamicProxyGenAssembly2'}
 TEST_SEGMENTS = {'Tests'}
 BENCHMARK_PREFIX = 'Wiaoj.Benchmarks.'
-ALLOWLIST_HEADER = (
-    '# Approved production InternalsVisibleTo friends. One assembly per line, optionally\n'
-    '# followed by "  # owner: narrow rationale". A listed friend that no longer appears\n'
-    '# is reported as stale, like a baseline entry.\n')
 
 
 @dataclass(frozen=True)
@@ -63,10 +59,46 @@ def declared_exported(mods: str) -> bool:
     return 'protected' in words and 'private' not in words
 
 
+def split_top_level(text: str) -> list[str]:
+    """Splits on commas that are not inside generic, tuple or array brackets."""
+    parts: list[str] = []
+    current: list[str] = []
+    depth = 0
+    for char in text:
+        if char in '<([':
+            depth += 1
+        elif char in '>)]':
+            depth = max(0, depth - 1)
+        if char == ',' and depth == 0:
+            parts.append(''.join(current))
+            current = []
+        else:
+            current.append(char)
+    parts.append(''.join(current))
+    return parts
+
+
+def builder_bases(tail: str) -> list[str]:
+    """I*Builder names in the base list, not in generic arguments or constraints."""
+    declaration = re.split(r'\bwhere\b', tail, maxsplit=1)[0]
+    colon = declaration.find(':')
+    if colon < 0:
+        return []
+    names: list[str] = []
+    for entry in split_top_level(declaration[colon + 1:]):
+        match = re.match(r'\s*(?:global::)?([\w.]+)', entry)
+        if match is None:
+            continue
+        name = match.group(1).split('.')[-1]
+        if re.fullmatch(r'I(?!Builder$|AsyncBuilder$)\w*Builder', name):
+            names.append(name)
+    return names
+
+
 def parse_types(path: Path, text: str) -> list[TypeDecl]:
     """Type declarations with nesting-aware exported visibility."""
     masked = mask(text)
-    matches = list(TYPE_DECL.finditer(text))
+    matches = list(TYPE_DECL.finditer(masked))
     by_pos = {match.start(): match for match in matches}
     declarations: list[TypeDecl] = []
     stack: list[bool | None] = []  # exported flag for open type frames, None for other blocks
@@ -142,13 +174,14 @@ def scan_types(root: Path) -> tuple[list[str], list[str], list[str]]:
                 internal_exports.append(
                     f'internal-namespace\t{relative}\t{declaration.namespace}\t{declaration.name}')
             if declaration.kind == 'interface' and re.fullmatch(r'I\w*Builder', declaration.name):
-                if declaration.mods != 'public':
+                modifiers = declaration.mods.split()
+                if 'public' not in modifiers or {'internal', 'private', 'protected'} & set(modifiers):
                     builder_interfaces.append(
                         f'builder-interface-visibility\t{relative}\t{declaration.name}\t{declaration.namespace}\t{declaration.mods}')
                 elif package_root and not in_contract_namespace(declaration.namespace, package_root):
                     builder_interfaces.append(
                         f'builder-interface-namespace\t{relative}\t{declaration.name}\t{declaration.namespace}\t{package_root}')
-            bases = re.findall(r'\bI(?!Builder\b|AsyncBuilder\b)\w*Builder\b', declaration.tail)
+            bases = builder_bases(declaration.tail)
             if declaration.kind != 'interface' and bases:
                 expected = expected_implementation_namespace(package_root)
                 if 'internal' not in declaration.mods.split() or 'sealed' not in declaration.mods.split():
@@ -207,7 +240,10 @@ def scan_internals_visible_to(root: Path) -> list[str]:
             continue
         if {'bin', 'obj'} & set(path.relative_to(root).parts[:-1]):
             continue
-        text = read(path)
+        raw = read(path)
+        # A commented-out attribute is not an attribute, but an IVT argument is a
+        # string literal, so strip comments only.
+        text = strip_comments(raw) if path.suffix == '.cs' else XML_COMMENT.sub('', raw)
         relative = path.relative_to(root).as_posix()
         found = set(IVT_ATTRIBUTE.findall(text)) | set(IVT_ELEMENT.findall(text))
         for block in IVT_ASSEMBLY_ATTRIBUTE.findall(text):
@@ -241,15 +277,26 @@ def write_baseline(path: Path, entries: set[str]) -> None:
     path.write_text(header + ''.join(f'{entry}\n' for entry in sorted(entries)), encoding='utf-8')
 
 
-def load_allowlist(path: Path) -> set[str]:
+def parse_allowlist(text: str) -> tuple[set[str], list[str]]:
+    """Entries must carry the documented '# owner: narrow rationale' comment."""
+    entries: set[str] = set()
+    problems: list[str] = []
+    for number, line in enumerate(text.splitlines(), 1):
+        content, separator, comment = line.partition('#')
+        entry = content.strip()
+        if not entry:
+            continue
+        if not separator or not comment.strip():
+            problems.append(f'line {number}: {entry}: missing "# owner: narrow rationale"')
+            continue
+        entries.add(entry)
+    return entries, problems
+
+
+def load_allowlist(path: Path) -> tuple[set[str], list[str]]:
     if not path.exists():
-        return set()
-    entries = set()
-    for line in path.read_text(encoding='utf-8').splitlines():
-        content = line.split('#', 1)[0].strip()
-        if content:
-            entries.add(content)
-    return entries
+        return set(), []
+    return parse_allowlist(path.read_text(encoding='utf-8'))
 
 
 def main(argv: list[str]) -> int:
@@ -260,7 +307,7 @@ def main(argv: list[str]) -> int:
     allowlist_path = (Path(args[2]) if len(args) > 2
                       else Path(__file__).resolve().parent / 'internals-visible-to.allowlist')
 
-    allowlist = load_allowlist(allowlist_path)
+    allowlist, allowlist_problems = load_allowlist(allowlist_path)
     scanned = set(scan(root))
     ivt = {entry.split('\t', 2)[2] for entry in scanned if entry.startswith('internals-visible-to\t')}
     entries = {entry for entry in scanned
@@ -280,9 +327,12 @@ def main(argv: list[str]) -> int:
         print(f'stale baseline entry (fixed or moved?): {entry}')
     for entry in stale_allowlist:
         print(f'stale allowlist entry (friend removed?): {entry}')
+    for problem in allowlist_problems:
+        print(f'allowlist: {problem}')
     print(f'{root}: {len(new)} new violation(s), {len(stale)} stale baseline entry/entries, '
-          f'{len(stale_allowlist)} stale allowlist entry/entries')
-    return 1 if new or stale or stale_allowlist else 0
+          f'{len(stale_allowlist)} stale allowlist entry/entries, '
+          f'{len(allowlist_problems)} allowlist problem(s)')
+    return 1 if new or stale or stale_allowlist or allowlist_problems else 0
 
 
 if __name__ == '__main__':

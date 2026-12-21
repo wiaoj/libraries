@@ -9,6 +9,8 @@ on:
       - '.github/workflows/release-input-regression.yml'
       - 'src/**/*.cs'
       - 'src/**/*.csproj'
+      - 'src/**/*.props'
+      - 'src/**/*.targets'
       - 'src/**/*Builder.cs'
       - 'src/**/*Builder.*.cs'
       - 'src/**/*BuilderExtensions.cs'

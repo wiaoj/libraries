@@ -25,7 +25,9 @@ TYPE_DECL = re.compile(
 # An extension parameter only follows '(' or ',', so `this.field` is never matched.
 EXTENSION_PARAM = re.compile(
     r'[(,]\s*this\s+(?:(?:ref|in|out|scoped)\s+)*'
-    r'((?:global::)?[\w.]+)(?:<[^<>]*(?:<[^<>]*>[^<>]*)*>)?\??\s+\w+')
+    r'(?P<receiver>(?:global::)?[\w.]+)(?:<[^<>]*(?:<[^<>]*>[^<>]*)*>)?'
+    r'(?P<shape>(?:\s*\[\s*,*\s*\])*(?:\s*\*)?\s*\??)\s+\w+')
+EXTENSION_THIS = re.compile(r'[(,]\s*this\s+')
 EXTENSION_BLOCK = re.compile(
     r'extension\s*\(\s*((?:global::)?[\w.]+)(?:<[^<>]*(?:<[^<>]*>[^<>]*)*>)?\??\s+\w+\s*\)')
 USING_ALIAS = re.compile(r'(?m)^using\s+(\w+)\s*=\s*([\w.]+)\s*;')
@@ -80,9 +82,20 @@ def scan(root: Path) -> tuple[list[Violation], list[str]]:
         text = read(path)
         masked = mask(text)
         aliases = {match.group(1): match.group(2) for match in USING_ALIAS.finditer(masked)}
-        receivers = [(match.start(), match.group(1)) for match in EXTENSION_PARAM.finditer(masked)]
-        receivers += [(match.start(), match.group(1)) for match in EXTENSION_BLOCK.finditer(masked)]
-        for position, receiver in sorted(receivers):
+        parsed = set()
+        receivers = []
+        for match in EXTENSION_PARAM.finditer(masked):
+            parsed.add(match.start())
+            receivers.append((match.start(), match.group('receiver'), match.group('shape').strip()))
+        receivers += [(match.start(), match.group(1), '')
+                      for match in EXTENSION_BLOCK.finditer(masked)]
+        for match in EXTENSION_THIS.finditer(masked):
+            if match.start() not in parsed:
+                unresolved.add(f'{path}: cannot parse receiver at offset {match.start()}')
+        for position, receiver, shape in sorted(receivers):
+            if '[' in shape or '*' in shape:
+                unresolved.add(f'{path}: cannot resolve receiver shape {receiver}{shape}')
+                continue
             declared = namespace_at(text, position)
             if declared is None:
                 continue
