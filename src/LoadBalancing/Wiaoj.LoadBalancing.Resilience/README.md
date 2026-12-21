@@ -61,13 +61,14 @@ pipeline that does not retry or hedge.
 
 ## Retry ownership and amplification
 
-The adapter owns no retry loop. If the bound pipeline contains retry layers, they
-are the only source of extra sends; the adapter never adds a second one. Pass one
-`IRetryBudget` instance to every retry or hedge layer that protects the same
-dependency: the physical sends are then bounded by the initial send plus the
-remaining allowance, not by the product of each layer's maximum. The pilot measures
-six sends for five allowed retries without a budget and two sends with one shared
-allowance.
+The adapter owns no retry loop. If the pool-level pipeline contains retry layers,
+they are the only source of extra sends; the adapter never adds a second one. The
+pipeline wraps the attempts, not one endpoint lease: a retry releases its endpoint
+before backoff and the next attempt selects again. Pass one `IRetryBudget` instance
+to every retry or hedge layer that protects the same dependency: the physical sends
+are then bounded by the initial send plus the remaining allowance, not by the
+product of each layer's maximum. The pilot measures six sends for five allowed
+retries without a budget and two sends with one shared allowance.
 
 Retry layers that do not share a budget still multiply, and loops in the
 application, the transport or a redirect handler run outside the bound pipeline and
@@ -81,8 +82,8 @@ work, and that work's explicit outcome resolves it. A caller that cancels after
 the probe is granted but during dispatched work leaves the probe to its
 configured lease expiry; the adapter never claims a probe it does not dispatch.
 
-A retry inside the bound pipeline also runs while the endpoint lease is still held,
-including its backoff, so it does not release the completed attempt and reselect.
-A local red run with two loopback endpoints observed the send sequence `[a, a]`
-where reselection would produce `[a, b]`. The repro is tracked in #831; fixing it
-requires the adapter, not the pipeline, to own the retry loop.
+A **pool-level** pipeline retry no longer spans the endpoint lease: the lease is
+released before backoff and the next attempt reselects. An **endpoint-level**
+pipeline override still runs inside that endpoint's attempt, so a retry there keeps
+the lease across backoff. Move the retrying policy to the pool binding if that
+matters; the remaining override design is tracked in #831.
