@@ -105,6 +105,23 @@ public sealed class HttpRetryOwnershipTests {
         Assert.True(transport.WasDisposed);
     }
 
+    [Fact]
+    public async Task Same_full_name_owner_from_another_assembly_is_not_trusted() {
+        var transport = UnavailableTransport();
+        var services = new ServiceCollection();
+        AddClient(services, "foreign-owner", transport)
+            .AddHttpMessageHandler(() => new ForeignRetryOwnerHandler())
+            .AddWiaojRetryHandler(ConfigureOneRetry)
+            .RequireSingleWiaojRetryOwner();
+        using ServiceProvider provider = services.BuildServiceProvider();
+        using HttpClient client = provider.GetRequiredService<IHttpClientFactory>().CreateClient("foreign-owner");
+        using HttpResponseMessage response = await client.GetAsync("/status", TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        // The real HTTP retry owner is the only trusted owner; the same-named foreign interface is ignored.
+        Assert.Equal(2, transport.CallCount);
+    }
+
     private sealed class LateRetryFilter : IHttpMessageHandlerBuilderFilter {
         public Action<HttpMessageHandlerBuilder> Configure(Action<HttpMessageHandlerBuilder> next) => builder => {
             next(builder);

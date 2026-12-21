@@ -7,10 +7,12 @@ using Wiaoj.Preconditions;
 namespace Wiaoj.LoadBalancing.Http;
 
 /// <summary>Routes requests to configured HTTP backends; leases end at headers by default.</summary>
-public sealed class LoadBalancedHttpMessageHandler : DelegatingHandler {
-    private readonly ILoadBalancer<Uri> _loadBalancer;
+public sealed class LoadBalancedHttpMessageHandler : DelegatingHandler, ILoadBalancingHttpRetryOwner {
+    private readonly ILoadBalancer<Uri>? _loadBalancer;
+    private readonly IAsyncLoadBalancer<Uri>? _asyncLoadBalancer;
     private readonly LoadBalancedHttpOptions _options;
     private readonly ILogger _logger;
+    private readonly TimeProvider _clock;
 
     public LoadBalancedHttpMessageHandler(ILoadBalancer<Uri> loadBalancer)
         : this(loadBalancer, LoadBalancedHttpOptions.Default) {
@@ -19,13 +21,24 @@ public sealed class LoadBalancedHttpMessageHandler : DelegatingHandler {
     public LoadBalancedHttpMessageHandler(
         ILoadBalancer<Uri> loadBalancer,
         LoadBalancedHttpOptions options)
-        : this(loadBalancer, options, NullLogger.Instance) {
+        : this(loadBalancer, options, NullLogger.Instance, TimeProvider.System) {
     }
 
     /// <summary>Creates a handler that emits bounded diagnostic logs through the supplied factory.</summary>
     public LoadBalancedHttpMessageHandler(ILoadBalancer<Uri> loadBalancer, LoadBalancedHttpOptions options,
         ILoggerFactory loggerFactory)
-        : this(loadBalancer, options, GetLogger(loggerFactory)) {
+        : this(loadBalancer, options, GetLogger(loggerFactory), TimeProvider.System) {
+    }
+
+    /// <summary>Creates a handler that admits each request through the asynchronous capacity path.</summary>
+    /// <remarks>
+    /// The optional retry policy is the single LoadBalancing retry owner for this pipeline. Only GET,
+    /// HEAD and OPTIONS results are replay-safe. The lease ends when the operation returns, so
+    /// <see cref="LoadBalancedHttpOptions.HoldLeaseThroughResponseBody"/> is not supported here.
+    /// </remarks>
+    public LoadBalancedHttpMessageHandler(IAsyncLoadBalancer<Uri> loadBalancer, LoadBalancedHttpOptions options,
+        ILoggerFactory loggerFactory, TimeProvider? timeProvider = null)
+        : this(loadBalancer, options, GetLogger(loggerFactory), timeProvider ?? TimeProvider.System) {
     }
 
     private static ILogger GetLogger(ILoggerFactory loggerFactory) {
@@ -33,14 +46,32 @@ public sealed class LoadBalancedHttpMessageHandler : DelegatingHandler {
         return LoadBalancedHttpTelemetry.Logger(loggerFactory);
     }
 
-    private LoadBalancedHttpMessageHandler(ILoadBalancer<Uri> loadBalancer, LoadBalancedHttpOptions options, ILogger logger) {
+    private LoadBalancedHttpMessageHandler(ILoadBalancer<Uri> loadBalancer, LoadBalancedHttpOptions options,
+        ILogger logger, TimeProvider clock) {
         Preca.ThrowIfNull(loadBalancer);
         Preca.ThrowIfNull(options);
+        Preca.ThrowIf(options.RetryPolicy is not null,
+            static () => new ArgumentException("RetryPolicy requires the asynchronous admission path.", nameof(options)));
 
         _loadBalancer = loadBalancer;
         _options = options;
         _logger = logger;
+        _clock = clock;
     }
+
+    private LoadBalancedHttpMessageHandler(IAsyncLoadBalancer<Uri> loadBalancer, LoadBalancedHttpOptions options,
+        ILogger logger, TimeProvider clock) {
+        Preca.ThrowIfNull(loadBalancer);
+        Preca.ThrowIfNull(options);
+
+        _asyncLoadBalancer = loadBalancer;
+        _options = options;
+        _logger = logger;
+        _clock = clock;
+    }
+
+    int ILoadBalancingHttpRetryOwner.RetryOwnerCount =>
+        _asyncLoadBalancer is not null && _options.RetryPolicy is { MaxAttempts: > 1 } ? 1 : 0;
 
     protected override HttpResponseMessage Send(HttpRequestMessage request, CancellationToken cancellationToken) {
         throw new NotSupportedException("Load-balanced HTTP requests must use SendAsync.");
@@ -50,7 +81,12 @@ public sealed class LoadBalancedHttpMessageHandler : DelegatingHandler {
         HttpRequestMessage request,
         CancellationToken cancellationToken) {
         Preca.ThrowIfNull(request);
+        if(_asyncLoadBalancer is not null)
+            return await SendAdmittedAsync(request, cancellationToken).ConfigureAwait(false);
+
         HttpTelemetryOutcome telemetry = HttpTelemetryOutcome.LocalFailure;
+        ILoadBalancer<Uri> loadBalancer = _loadBalancer ??
+            throw new InvalidOperationException("The synchronous admission path has no selector.");
         try {
             // A pre-canceled invocation is still a new attempt, not the previous request's route.
             LoadBalancedHttpRequestExtensions.ClearSelectedEndpoint(request);
@@ -58,11 +94,11 @@ public sealed class LoadBalancedHttpMessageHandler : DelegatingHandler {
 
             LoadBalancingContext context = _options.ContextFactory?.Invoke(request) ?? default;
             cancellationToken.ThrowIfCancellationRequested();
-            if(!_loadBalancer.TryAcquire(in context, out ILoadBalancerLease<Uri>? lease)) {
+            if(!loadBalancer.TryAcquire(in context, out ILoadBalancerLease<Uri>? lease)) {
                 cancellationToken.ThrowIfCancellationRequested();
                 telemetry = HttpTelemetryOutcome.PolicyDenied;
                 throw new HttpRequestException(
-                    $"No eligible endpoints available in load balancer '{_loadBalancer.PolicyName}'.");
+                    $"No eligible endpoints available in load balancer '{loadBalancer.PolicyName}'.");
             }
 
             HttpResponseMessage? response = null;
@@ -112,6 +148,119 @@ public sealed class LoadBalancedHttpMessageHandler : DelegatingHandler {
         } finally {
             LoadBalancedHttpTelemetry.Report(_logger, cancellationToken.IsCancellationRequested
                 ? HttpTelemetryOutcome.Canceled : telemetry);
+        }
+    }
+
+    private async Task<HttpResponseMessage> SendAdmittedAsync(HttpRequestMessage request, CancellationToken cancellationToken) {
+        if(_options.HoldLeaseThroughResponseBody)
+            throw new NotSupportedException("Holding the lease through the response body requires the synchronous-selector path.");
+        HttpTelemetryOutcome telemetry = HttpTelemetryOutcome.LocalFailure;
+        try {
+            LoadBalancedHttpRequestExtensions.ClearSelectedEndpoint(request);
+            cancellationToken.ThrowIfCancellationRequested();
+            LoadBalancingContext context = _options.ContextFactory?.Invoke(request) ?? default;
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var recording = new RecordingAsyncLoadBalancer(_asyncLoadBalancer!);
+            var executor = new LoadBalancingExecutor<Uri>(recording, _clock);
+            var attemptId = new LoadBalancingAttemptId($"http-{Guid.NewGuid():N}");
+            Uri? originalUri = request.RequestUri;
+            int attempt = 0;
+            LoadBalancingExecutionResult<HttpResponseMessage> result;
+            if(_options.RetryPolicy is { } retryPolicy) {
+                result = await executor.ExecuteOwnedOnceAsync(context, attemptId, _options.ExecutionTimeout,
+                    (endpoint, token) => SendAdmittedOnceAsync(endpoint, recording,
+                        ++attempt == 1 ? request : CloneRequest(request), request, originalUri, token),
+                    static response => {
+                        response.Dispose();
+                        return ValueTask.CompletedTask;
+                    }, retryPolicy, cancellationToken).ConfigureAwait(false);
+            } else {
+                result = await executor.ExecuteOwnedOnceAsync(context, attemptId, _options.ExecutionTimeout,
+                    (endpoint, token) => SendAdmittedOnceAsync(endpoint, recording, request, request,
+                        originalUri, token),
+                    static response => {
+                        response.Dispose();
+                        return ValueTask.CompletedTask;
+                    }, cancellationToken).ConfigureAwait(false);
+            }
+
+            if(result.Status == LoadBalancingExecutionStatus.DeadlineExceeded) {
+                telemetry = HttpTelemetryOutcome.DeadlineExceeded;
+                throw new LoadBalancingHttpExecutionException(result.Status, admissionDenial: null,
+                    "The load-balanced HTTP operation exceeded its total deadline.");
+            }
+            if(result.Status != LoadBalancingExecutionStatus.Completed) {
+                telemetry = HttpTelemetryOutcome.AdmissionDenied;
+                throw new LoadBalancingHttpExecutionException(result.Status, result.AdmissionDenial,
+                    $"Load-balanced HTTP admission was denied: {result.AdmissionDenial}.");
+            }
+
+            telemetry = ClassifyTelemetry(result.Value.StatusCode);
+            return result.Value;
+        } finally {
+            LoadBalancedHttpTelemetry.Report(_logger, cancellationToken.IsCancellationRequested
+                ? HttpTelemetryOutcome.Canceled : telemetry);
+        }
+    }
+
+    private async ValueTask<LoadBalancingWorkResult<HttpResponseMessage>> SendAdmittedOnceAsync(
+        Uri endpoint, RecordingAsyncLoadBalancer recording, HttpRequestMessage outgoing,
+        HttpRequestMessage callerRequest, Uri? originalUri, CancellationToken cancellationToken) {
+        cancellationToken.ThrowIfCancellationRequested();
+        outgoing.RequestUri = ResolveTargetUri(endpoint, originalUri);
+        LoadBalancedHttpRequestExtensions.SetSelectedEndpoint(outgoing, recording.EndpointId);
+        if(!ReferenceEquals(outgoing, callerRequest))
+            LoadBalancedHttpRequestExtensions.SetSelectedEndpoint(callerRequest, recording.EndpointId);
+        HttpResponseMessage response;
+        try {
+            cancellationToken.ThrowIfCancellationRequested();
+            response = await base.SendAsync(outgoing, cancellationToken).ConfigureAwait(false);
+        } finally {
+            outgoing.RequestUri = originalUri;
+        }
+
+        EndpointObservation? observation = ClassifyResponseObservation(response.StatusCode);
+        LoadBalancingReplaySafety replaySafety =
+            outgoing.Content is null &&
+            (callerRequest.Method == HttpMethod.Get || callerRequest.Method == HttpMethod.Head ||
+             callerRequest.Method == HttpMethod.Options)
+                ? LoadBalancingReplaySafety.ReplaySafe
+                : LoadBalancingReplaySafety.NotReplayable;
+        return new LoadBalancingWorkResult<HttpResponseMessage>(response, observation, replaySafety);
+    }
+
+    private static HttpRequestMessage CloneRequest(HttpRequestMessage request) {
+        var clone = new HttpRequestMessage(request.Method, request.RequestUri) {
+            Version = request.Version,
+            VersionPolicy = request.VersionPolicy,
+            Content = request.Content
+        };
+        foreach(var header in request.Headers)
+            clone.Headers.TryAddWithoutValidation(header.Key, header.Value);
+        foreach(var option in request.Options)
+            clone.Options.Set(new HttpRequestOptionsKey<object?>(option.Key), option.Value);
+        return clone;
+    }
+
+    private static HttpTelemetryOutcome ClassifyTelemetry(HttpStatusCode status) =>
+        status == HttpStatusCode.TooManyRequests ? HttpTelemetryOutcome.RateLimited :
+        status is HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout
+            ? HttpTelemetryOutcome.BackendFailure
+            : status < HttpStatusCode.InternalServerError ? HttpTelemetryOutcome.Responded :
+            HttpTelemetryOutcome.UnobservedResponse;
+
+    private sealed class RecordingAsyncLoadBalancer(IAsyncLoadBalancer<Uri> inner) : IAsyncLoadBalancer<Uri> {
+        public EndpointId EndpointId { get; private set; }
+
+        public async ValueTask<EndpointLeaseResult<Uri>> AcquireAsync(
+            LoadBalancingContext context, LoadBalancingAttemptId attemptId,
+            CancellationToken cancellationToken = default) {
+            EndpointLeaseResult<Uri> result =
+                await inner.AcquireAsync(context, attemptId, cancellationToken).ConfigureAwait(false);
+            if(result.Value is EndpointLeaseGranted<Uri> granted)
+                EndpointId = granted.Lease.EndpointId;
+            return result;
         }
     }
 

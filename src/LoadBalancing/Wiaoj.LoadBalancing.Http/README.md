@@ -12,10 +12,54 @@ resumable body read failure or cancellation does not by itself release
 capacity; resume the stream or dispose the response.
 
 Configure the real HTTP transport explicitly: the adapter is not an egress
-or TLS policy, and underlying redirects can change routing. It does not add
-retries or quotas. See the [family HTTP recipe](../README.md#use-the-http-adapter)
+or TLS policy, and underlying redirects can change routing. The synchronous
+path adds no retries or quotas; the executor path retries only through an
+explicit policy. See the [family HTTP recipe](../README.md#use-the-http-adapter)
 and [local two-backend example](../README.md#two-owned-backends-opt-in-integration-recipe).
 This project is outside the release train.
+
+## Admission paths
+
+`AddLoadBalancedHandler` uses the synchronous selector. `AddLoadBalancedAsyncHandler`
+uses the asynchronous capacity path and the `LoadBalancingExecutor`, so a pool that
+requires external capacity can be consumed through HTTP.
+
+```csharp
+services.AddLoadBalancing(lb =>
+    lb.AddKeyedPool<Uri>("orders", pool =>
+        pool.AddEndpoint("primary", new Uri("https://orders.example"))));
+services.AddKeyedSingleton<IAsyncLoadBalancer<Uri>>("orders", (provider, key) =>
+    new AsyncLoadBalancer<Uri>(provider.GetRequiredKeyedService<EndpointPool<Uri>>(key),
+        new RoundRobinPolicy<Uri>(), new LoadBalancingPoolId("orders"), capacityAuthority));
+services.AddHttpClient("orders").AddLoadBalancedAsyncHandler("orders", options);
+```
+
+`AddLoadBalancing` registers `ILoadBalancer<T>`, not `IAsyncLoadBalancer<T>`; the
+host registers the asynchronous selector at the same key. It is not derived from
+the pool key automatically.
+
+The executor path supports `LoadBalancedHttpOptions.ExecutionTimeout` and
+`RetryPolicy`. `ExecutionTimeout` is the total admission-plus-work deadline and
+is independent of `HttpClient.Timeout`; set the client timeout to infinite or
+larger than it. It must be positive and fit the timer range. The retry policy is
+the single LoadBalancing retry owner for that client. Only content-free GET, HEAD
+and OPTIONS results are replay-safe, so a policy cannot retry a write or a
+content-bearing request with an unknown outcome. `MaxAttempts` includes the
+first attempt; one attempt disables retrying.
+
+`HoldLeaseThroughResponseBody` remains a synchronous-path option because the
+executor releases its lease when the operation returns. The synchronous path
+also rejects `RetryPolicy` and ignores `ExecutionTimeout`.
+
+When `RequireSingleWiaojRetryOwner` is enabled, the Resilience HTTP guard counts
+both its own retry layers and the LoadBalancing handler's declared owner count.
+Composing both owners is rejected before dispatch.
+
+If a retryable response is followed by an admission denial, the executor reports
+the denial through `LoadBalancingHttpExecutionException`; the earlier response
+has already been released and is not returned. A connection-level failure on the
+executor path propagates without an endpoint observation, unlike the synchronous
+path, which records `BackendFailure`.
 
 ## One unkeyed backend pool
 

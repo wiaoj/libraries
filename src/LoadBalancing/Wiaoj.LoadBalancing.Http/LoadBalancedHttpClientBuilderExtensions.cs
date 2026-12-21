@@ -41,8 +41,43 @@ public static class LoadBalancedHttpClientBuilderExtensions {
         return AddHandler(builder, provider => provider.GetRequiredKeyedService<ILoadBalancer<Uri>>(poolKey), options);
     }
 
+    /// <summary>Adds executor admission using the unkeyed asynchronous URI selector.</summary>
+    /// <param name="builder">The HTTP client builder.</param>
+    /// <param name="options">The adapter options for this client.</param>
+    /// <returns>The same builder.</returns>
+    public static IHttpClientBuilder AddLoadBalancedAsyncHandler(
+        this IHttpClientBuilder builder, LoadBalancedHttpOptions options) {
+        Preca.ThrowIfNull(builder);
+        Preca.ThrowIfNull(options);
+
+        return AddAsyncHandler(builder, static provider => provider.GetRequiredService<IAsyncLoadBalancer<Uri>>(), options);
+    }
+
+    /// <summary>Adds executor admission using the keyed asynchronous URI selector.</summary>
+    /// <param name="builder">The HTTP client builder.</param>
+    /// <param name="poolKey">The service key used to register the URI pool. Register an
+    /// <see cref="IAsyncLoadBalancer{Uri}"/> separately at the same key; AddLoadBalancing alone
+    /// registers only the synchronous selector.</param>
+    /// <param name="options">The adapter options for this client.</param>
+    /// <returns>The same builder.</returns>
+    public static IHttpClientBuilder AddLoadBalancedAsyncHandler(
+        this IHttpClientBuilder builder, object poolKey, LoadBalancedHttpOptions options) {
+        Preca.ThrowIfNull(builder);
+        Preca.ThrowIfNull(poolKey);
+        Preca.ThrowIfNull(options);
+
+        return AddAsyncHandler(builder,
+            provider => provider.GetRequiredKeyedService<IAsyncLoadBalancer<Uri>>(poolKey), options);
+    }
+
     private static IHttpClientBuilder AddHandler(IHttpClientBuilder builder,
         Func<IServiceProvider, ILoadBalancer<Uri>> resolvePool, LoadBalancedHttpOptions options) =>
         builder.AddHttpMessageHandler(provider => new LoadBalancedHttpMessageHandler(
             resolvePool(provider), options, provider.GetRequiredService<ILoggerFactory>()));
+
+    private static IHttpClientBuilder AddAsyncHandler(IHttpClientBuilder builder,
+        Func<IServiceProvider, IAsyncLoadBalancer<Uri>> resolvePool, LoadBalancedHttpOptions options) =>
+        builder.AddHttpMessageHandler(provider => new LoadBalancedHttpMessageHandler(
+            resolvePool(provider), options, provider.GetRequiredService<ILoggerFactory>(),
+            provider.GetService<TimeProvider>()));
 }
