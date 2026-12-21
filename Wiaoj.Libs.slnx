@@ -146,7 +146,6 @@
   </Folder>
   <Folder Name="/src/RateLimiting/">
     <File Path="src/RateLimiting/README.md" />
-    <File Path="src/RateLimiting/_build.md" />
     <Project Path="src/RateLimiting/Wiaoj.RateLimiting.Abstractions/Wiaoj.RateLimiting.Abstractions.csproj" Id="ce9067d2-256a-43c5-ac1c-f4375053ec75" />
     <Project Path="src/RateLimiting/Wiaoj.RateLimiting.AspNetCore/Wiaoj.RateLimiting.AspNetCore.csproj" Id="d2a0feb2-7acb-4406-a778-a78f711486eb" />
     <Project Path="src/RateLimiting/Wiaoj.RateLimiting.StackExchangeRedis/Wiaoj.RateLimiting.StackExchangeRedis.csproj" />
