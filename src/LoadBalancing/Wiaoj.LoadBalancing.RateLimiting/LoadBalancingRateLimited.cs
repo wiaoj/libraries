@@ -110,8 +110,9 @@ internal sealed class LoadBalancingRateLimited<TEndpoint>(
 }
 
 /// <summary>
-/// Transfers the endpoint lease together with any permits acquired for it. Disposing it
-/// releases the endpoint lease first, then the endpoint and logical permits.
+/// Transfers the endpoint lease together with every permit acquired for it. Disposing it
+/// releases the endpoint lease first, then the endpoint, logical and workload permits.
+/// A permit is released once even when disposal is repeated.
 /// </summary>
 internal sealed class RateLimitedLease<TEndpoint>(
     ILoadBalancerLease<TEndpoint> inner,

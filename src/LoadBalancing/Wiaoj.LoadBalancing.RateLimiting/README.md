@@ -196,10 +196,15 @@ their request from the trusted `LoadBalancingContext` through the supplied
 selector. The RateLimiting package owns all `PartitionBy` and `When`
 evaluation; this adapter only invokes the resolved limiter.
 
-The returned lease owns the workload permit, together with any logical and
-endpoint permits. A workload refusal returns `WorkloadDenied` without
-selecting an endpoint. If logical admission or the endpoint quota later
-refuses, the workload permit is released with the other permits. The workload
-policy is never reacquired per endpoint attempt, so switching endpoints or
-reselecting cannot bypass it. Endpoint-level workload callbacks are rejected:
-workload admission belongs to the pool registration.
+The returned lease owns the workload concurrency permit, together with any
+logical and endpoint permits. A workload refusal returns `WorkloadDenied`
+without selecting an endpoint. If logical admission or the endpoint quota later
+refuses, the workload permit is released with the other permits, but a time
+debit already committed by the mixed workload policy is not refunded. The
+workload policy is never reacquired per endpoint attempt, so switching
+endpoints or reselecting cannot bypass it. Endpoint-level workload callbacks
+are rejected: workload admission belongs to the pool registration. The workload
+methods are additive members of `ILoadBalancingRateLimitingBuilder`; a custom
+implementation of that interface must implement them. `WorkloadDenied` was
+appended to the outcome enum so the existing `EndpointDenied` ordinal is
+unchanged.

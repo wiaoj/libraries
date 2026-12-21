@@ -170,14 +170,45 @@ public sealed class RateLimitingPolicyBindingTests {
         Assert.Equal(new[] { A }, picks.Picks);
 
         first.Lease!.Dispose();
+        first.Lease.Dispose();
         var afterRelease = await quota.AcquireAsync(context, Cancellation);
         Assert.Equal(LoadBalancingRateLimitOutcome.Acquired, afterRelease.Outcome);
         afterRelease.Lease!.Dispose();
     }
 
     [Fact]
-    public async Task WorkloadTenantQuotasStayIndependentAcrossPoolsWithOverlappingEndpointIds() {
+    public async Task LogicalDenialReleasesTheWorkloadPermit() {
+        // WorkloadDenialSelectsNoEndpointAndLeaseDisposalReleasesThePermit covers workload denial,
+        // not workload release when the later logical policy refuses.
+        var services = new ServiceCollection();
+        services.AddWiaojRateLimiting(rate => {
+            rate.AddPolicy("logical-release", policy => policy.UseTokenBucket(1, Window));
+            rate.AddConcurrencyPolicy<WorkloadRequest>(policy => policy.PartitionBy(x => x.Tenant).MaxConcurrency(1));
+        });
+        services.AddLoadBalancing(lb => lb.AddPool<string>(pool => {
+            pool.AddEndpoint(A, "only");
+            pool.UsePolicy(_ => new FirstPolicy());
+            pool.UseRateLimiting(limits => limits
+                .UseLogicalPolicy("logical-release")
+                .UseConcurrencyPolicy<WorkloadRequest>(context => new((string)context.State!)));
+        }));
+        using var provider = services.BuildServiceProvider();
+        var limiter = provider.GetRequiredService<IRateLimiter>();
+        var quota = provider.GetRequiredService<ILoadBalancingRateLimited<string>>();
+        var context = new LoadBalancingContext { State = "tenant" };
+        Assert.True((await limiter.TryAcquireAsync("logical-release", "tenant", 1, Cancellation)).IsAllowed);
+
+        Assert.Equal(LoadBalancingRateLimitOutcome.LogicalDenied,
+            (await quota.AcquireAsync("tenant", context, Cancellation)).Outcome);
+        // If the workload permit leaked on the logical refusal, this would be WorkloadDenied.
+        Assert.Equal(LoadBalancingRateLimitOutcome.LogicalDenied,
+            (await quota.AcquireAsync("tenant", context, Cancellation)).Outcome);
+    }
+
+    [Fact]
+    public async Task WorkloadTenantPartitionIsSharedAcrossPoolsWhileOtherTenantsRemainIndependent() {
         // Existing TwoUriPoolsKeepIndependentQuotasForTheSameEndpointIdAndPolicyName covers endpoint quotas, not workload tenant partitions.
+        // The workload limiter is one typed policy: a tenant is shared across pools, while different tenants stay independent.
         var services = new ServiceCollection();
         services.AddWiaojRateLimiting(rate =>
             rate.AddConcurrencyPolicy<WorkloadRequest>(policy => policy.PartitionBy(x => x.Tenant).MaxConcurrency(1)));
@@ -214,13 +245,14 @@ public sealed class RateLimitingPolicyBindingTests {
 
     [Fact]
     public async Task MixedWorkloadPolicyComposesWithEndpointQuotaAndReleasesPermitsOnDenial() {
-        // Existing TypedLogicalAndEndpointPolicyReferencesUseTheirOwnRequestTypes covers a logical mixed policy, not permit release after endpoint denial.
+        // AcquireAsyncPath_EndpointDenialReleasesTheLogicalConcurrencyPermit covers the logical permit;
+        // this covers the workload permit and the non-refundable time debit of a mixed policy.
         bool deny = true;
         var endpoint = new RecordingAlgorithm(_ => deny);
         var services = new ServiceCollection();
         services.AddWiaojRateLimiting(rate => {
             rate.AddPolicy<MixedRequest>(policy => policy
-                .PartitionBy(x => x.Tenant).MaxConcurrency(1).UseTokenBucket(10, Window));
+                .PartitionBy(x => x.Tenant).MaxConcurrency(1).UseTokenBucket(2, Window));
             rate.AddPolicy("mixed-endpoint", policy => policy.UseAlgorithm(_ => endpoint));
         });
         services.AddLoadBalancing(lb => lb.AddPool<string>(pool => {
@@ -241,7 +273,16 @@ public sealed class RateLimitingPolicyBindingTests {
         deny = false;
         var acquired = await quota.AcquireAsync(context, Cancellation);
         Assert.Equal(LoadBalancingRateLimitOutcome.Acquired, acquired.Outcome);
+        // The acquired lease holds the workload permit: a concurrent request cannot enter.
+        var concurrent = await quota.AcquireAsync(context, Cancellation);
+        Assert.Equal(LoadBalancingRateLimitOutcome.WorkloadDenied, concurrent.Outcome);
+        Assert.Equal(RateLimitRejectionReason.ConcurrencyLimitReached, concurrent.WorkloadRejection?.Reason);
         acquired.Lease!.Dispose();
+
+        // Both admitted attempts spent one time token, including the endpoint-denied first attempt.
+        var exhausted = await quota.AcquireAsync(context, Cancellation);
+        Assert.Equal(LoadBalancingRateLimitOutcome.WorkloadDenied, exhausted.Outcome);
+        Assert.Equal(RateLimitRejectionReason.QuotaExceeded, exhausted.WorkloadRejection?.Reason);
     }
 
     [Fact]
@@ -525,8 +566,9 @@ public sealed class RateLimitingPolicyBindingTests {
             Assert.Throws<InvalidOperationException>(() =>
                 pool.UseRateLimiting(limits => limits.UseConcurrencyPolicy<LogicalRequest>(_ => new("other"))));
             Assert.Equal(before, services.ToArray());
-            Assert.Throws<InvalidOperationException>(() =>
+            var endpointWorkload = Assert.Throws<InvalidOperationException>(() =>
                 endpointBuilder!.UseRateLimiting(limits => limits.UseConcurrencyPolicy(workload)));
+            Assert.Contains("workload concurrency", endpointWorkload.Message, StringComparison.OrdinalIgnoreCase);
             Assert.Equal(before, services.ToArray());
 
             // Repeating the exact reference is a no-op.

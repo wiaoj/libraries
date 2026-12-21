@@ -8,7 +8,7 @@ internal sealed class LoadBalancingRateLimitingBuilder<TEndpoint>(
     public EndpointId? EndpointId { get; } = endpointId;
 
     public ILoadBalancingRateLimitingBuilder<TEndpoint> UseLogicalPolicy(string policyName) {
-        EnsurePoolLevel();
+        EnsurePoolLevel("logical");
         ArgumentException.ThrowIfNullOrWhiteSpace(policyName);
         staged.SetLogical(new NamedQuotaBinding<TEndpoint>(policyName));
         return this;
@@ -22,7 +22,7 @@ internal sealed class LoadBalancingRateLimitingBuilder<TEndpoint>(
 
     public ILoadBalancingRateLimitingBuilder<TEndpoint> UseLogicalPolicy<TRequest>(
         Func<LoadBalancingContext, TRequest> selectRequest) where TRequest : notnull {
-        EnsurePoolLevel();
+        EnsurePoolLevel("logical");
         ArgumentNullException.ThrowIfNull(selectRequest);
         staged.SetLogical(new TypedLogicalQuotaBinding<TEndpoint, TRequest>(selectRequest));
         return this;
@@ -37,7 +37,7 @@ internal sealed class LoadBalancingRateLimitingBuilder<TEndpoint>(
 
     public ILoadBalancingRateLimitingBuilder<TEndpoint> UseConcurrencyPolicy<TRequest>(
         Func<LoadBalancingContext, TRequest> selectRequest) where TRequest : notnull {
-        EnsurePoolLevel();
+        EnsurePoolLevel("workload concurrency");
         ArgumentNullException.ThrowIfNull(selectRequest);
         staged.SetWorkload(new TypedConcurrencyWorkloadBinding<TEndpoint, TRequest>(selectRequest));
         return this;
@@ -45,14 +45,14 @@ internal sealed class LoadBalancingRateLimitingBuilder<TEndpoint>(
 
     public ILoadBalancingRateLimitingBuilder<TEndpoint> UseWorkloadPolicy<TRequest>(
         Func<LoadBalancingContext, TRequest> selectRequest) where TRequest : notnull {
-        EnsurePoolLevel();
+        EnsurePoolLevel("workload");
         ArgumentNullException.ThrowIfNull(selectRequest);
         staged.SetWorkload(new TypedRequestWorkloadBinding<TEndpoint, TRequest>(selectRequest));
         return this;
     }
 
-    private void EnsurePoolLevel() {
+    private void EnsurePoolLevel(string slot) {
         if(EndpointId is not null)
-            throw new InvalidOperationException("A logical policy belongs to the pool registration, not a single endpoint.");
+            throw new InvalidOperationException($"A {slot} policy belongs to the pool registration, not a single endpoint.");
     }
 }
