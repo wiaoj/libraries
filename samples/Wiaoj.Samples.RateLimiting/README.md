@@ -98,8 +98,12 @@ and include process noise. They do not measure peak RSS or contention.
 
 A non-consuming headroom read was measured for every local algorithm that
 exposes `IRateLimitHeadroom`, using the in-memory counter provider, one thread,
-20,000 warmup reads and 100,000 measured reads. Values are medians of ten
-Release processes; allocated bytes were identical in every run.
+20,000 warmup reads and 100,000 measured reads. The harness prints one value per
+process; the values below are medians taken across ten manual Release runs, and
+allocated bytes were identical in every run. The clock stays frozen, only one
+warmed key is read, and allocation is per-thread
+(`GC.GetAllocatedBytesForCurrentThread`), so continuations that run on another
+thread are not attributed to the read.
 
 | Algorithm | ns/read | B/read |
 | --- | ---: | ---: |

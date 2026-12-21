@@ -20,7 +20,7 @@ own trusted context.
 | --- | --- | --- |
 | Per-class ceilings | Partitioned policies keyed by tenant, user, or another trusted value | A shared ceiling across classes |
 | Per-class minimum service | A dedicated partition with its own bucket | A guarantee when the class has no traffic or is starved by another class |
-| Waiting | Leaky-bucket queue with a bounded tracked identity set | Priority order, aging, or preemption |
+| Waiting | Leaky-bucket queue, optionally bounded via `maxTrackedKeys` | Priority order, aging, or preemption |
 | Cancellation | `CancellationToken` on acquisition and queue waits | A promise that a cancelled waiter frees capacity before its lease settles |
 | Observability | Decisions, costs, partition events | Wait-time distributions or per-class starvation metrics |
 

@@ -9,14 +9,16 @@ if a future host supplies the signals and a workload that proves a benefit.
 The candidate consumer is one HTTP API whose tenant partition uses a fixed
 token bucket or fixed window. The baseline is the same policy with a static
 limit and window. The package owns only the admission decision. It does not own
-latency, queue depth, request outcomes, or a runtime policy update surface.
+latency or request outcomes, it does not expose queue depth as a controller
+signal even though it implements a leaky-bucket queue, and it has no runtime
+policy update surface.
 
 Signals available without inventing a new transport contract:
 
 | Signal | Source | Bounded use |
 | --- | --- | --- |
 | Admitted and denied decisions | RateLimiting metrics and decisions | Denial ratio per bounded policy scope, never per raw key |
-| Retry advice | `RateLimitRejection.RetryAdvice` | Positive delay only; absence means unknown |
+| Retry advice | `RateLimitRejection.RetryAdvice` | Non-negative delay; absence means unknown |
 | Partition saturation / cleanup | `rate_limit.partition.events` | Indicates tracking pressure, not service load |
 | Store availability | `StoreUnavailable` rejection | Freeze adaptation; never raise the rate on a storage fault |
 | Service latency and errors | Host-owned HTTP/telemetry | Must be supplied by the consumer; the package cannot infer them |
