@@ -52,10 +52,11 @@ decision in the inventory:
   intentionally references idempotency contracts only. A typed builder bridge
   would require a core or moved-contract dependency and reverse the optional
   adapter direction. Keep the direct `IServiceCollection` options callback.
-- **`Wiaoj.LoadBalancing.HealthChecks`** - not applicable for #577. The readiness
-  monitor is a hosted service over an already-registered keyed pool, so
-  `ILoadBalancingBuilder` is the correct parent. A nested pool callback would not
-  change identity or lifetime and could invite duplicate monitoring.
+- **`Wiaoj.LoadBalancing.HealthChecks`** - accepted deferral. The monitor already
+  has duplicate-registration protection, so a nested pool callback is an
+  ergonomic improvement rather than a correctness fix: it would remove the
+  repeated pool key but add public surface. Keep the root-level keyed extension
+  and revisit when a consumer needs pool-scoped configuration.
 
 ## Item 9: family DI and registration evidence
 
@@ -121,7 +122,7 @@ only the additional independent-consumer and AOT/trimming evidence.
 | ServiceDiscovery | Not recorded | N/A: no `IsAotCompatible` claim | Release-excluded; rationale recorded |
 | Polling | Not recorded | N/A: no `IsAotCompatible` claim | Rationale recorded |
 | experiments | N/A | N/A | Excluded experiments |
-| Value-only packages | N/A: no package-level consumer scenario beyond unit tests | `Wiaoj.Net`, `Wiaoj.Preconditions`, `Wiaoj.Primitives`, `Wiaoj.Abstractions` and `Wiaoj.Extensions` claim AOT; the first three are exercised transitively by existing AOT consumers, the last two are tracked by #847 | Mixed: transitive rationale for Net/Preconditions/Primitives; #847 for Abstractions/Extensions |
+| Value-only packages | N/A: no package-level consumer scenario beyond unit tests | `Wiaoj.Net`, `Wiaoj.Preconditions`, `Wiaoj.Primitives`, `Wiaoj.Abstractions` and `Wiaoj.Extensions` claim AOT; Preconditions and Primitives are exercised transitively by existing AOT consumers, while Net, Abstractions and Extensions are tracked by #847 | Mixed: transitive rationale for Preconditions/Primitives; #847 for Net/Abstractions/Extensions |
 
 An "AOT claim" above means the project literally sets `IsAotCompatible=true`; it is not inferred from the provider or package type. A family AOT workflow is evidence only for the packages it actually builds. A claimed-but-unchecked package is tracked by #847 rather than described as having no claim.
 
