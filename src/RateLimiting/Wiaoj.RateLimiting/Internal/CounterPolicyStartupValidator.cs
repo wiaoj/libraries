@@ -25,7 +25,7 @@ internal sealed class CounterPolicyStartupValidator(IServiceProvider provider)
         var services = provider.GetService<IServiceProviderIsService>();
         if(services is null) return ValidateOptionsResult.Success;
 
-        string labels = string.Join(", ", counterPolicies.Select(static policy => policy.Label));
+        string labels = string.Join(", ", counterPolicies.Select(static policy => policy.Label).Distinct(StringComparer.Ordinal));
         if(!services.IsService(typeof(IDistributedCounterFactory)))
             return ValidateOptionsResult.Fail($"Rate limiting requires IDistributedCounterFactory for {labels}. " +
                 "Use ConfigureCounters(...) or register your own counter services.");

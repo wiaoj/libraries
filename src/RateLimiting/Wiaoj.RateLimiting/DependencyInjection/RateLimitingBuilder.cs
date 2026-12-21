@@ -24,12 +24,7 @@ internal sealed class RateLimitingBuilder : IRateLimitingBuilder {
             if(policyBuilder.RequiresNonComposablePolicy) options.NonComposablePolicies.Add(policyName);
             else options.NonComposablePolicies.Remove(policyName);
 
-            string tierPrefix = policyName + ":tier_";
-            foreach(string stale in options.CounterPolicies
-                .Where(name => name == policyName || name.StartsWith(tierPrefix, StringComparison.Ordinal)).ToArray()) {
-                options.CounterPolicies.Remove(stale);
-            }
-            options.CounterPolicies.UnionWith(policyBuilder.CounterNames);
+            options.ReplaceCounterContributions(policyName, policyBuilder.CounterNames);
         });
 
         return this;

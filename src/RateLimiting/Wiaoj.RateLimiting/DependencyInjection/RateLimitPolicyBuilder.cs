@@ -30,6 +30,7 @@ internal sealed class RateLimitPolicyBuilder : IRateLimitPolicyBuilder, INonComp
         Preca.ThrowIfNull(factory);
         this.RequiresCounterFactory = false;
         this.RequiresNonComposablePolicy = false;
+        this.CounterNames.Clear();
         this._algorithmFactory = factory;
         return this;
     }

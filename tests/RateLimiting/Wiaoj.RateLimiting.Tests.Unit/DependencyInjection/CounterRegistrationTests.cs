@@ -232,6 +232,41 @@ public sealed class CounterRegistrationTests {
         Assert.Equal("earlier-storage", registration.StorageKey);
     }
 
+    [Fact]
+    public void ReplacingCounterAlgorithmWithinOneCallbackDropsTheCounterRequirement() {
+        ServiceCollection services = new();
+        services.AddWiaojRateLimiting().ValidateCounterPoliciesOnStart()
+            .AddPolicy("x", p => p.UseFixedWindow(1, TimeSpan.FromMinutes(1)).UseTokenBucket(1, TimeSpan.FromMinutes(1)));
+        using ServiceProvider provider = services.BuildServiceProvider();
+
+        ValidateStartup(provider);
+    }
+
+    [Fact]
+    public void ReRegisteringPolicyDoesNotRemoveSeparateTierLikePolicy() {
+        ServiceCollection services = new();
+        IRateLimitingBuilder builder = services.AddWiaojRateLimiting().ValidateCounterPoliciesOnStart();
+        builder.AddPolicy("x:tier_1", p => p.UseFixedWindow(1, TimeSpan.FromMinutes(1)));
+        builder.AddPolicy("x", p => p.UseFixedWindow(1, TimeSpan.FromMinutes(1)));
+        builder.AddPolicy("x", p => p.UseTokenBucket(1, TimeSpan.FromMinutes(1)));
+        using ServiceProvider provider = services.BuildServiceProvider();
+
+        var error = Assert.Throws<OptionsValidationException>(() => ValidateStartup(provider));
+        Assert.Contains("'x:tier_1'", error.Message);
+    }
+
+    [Fact]
+    public void CompositeDefaultPolicyListsItsLabelOnce() {
+        ServiceCollection services = new();
+        services.AddWiaojRateLimiting().ValidateCounterPoliciesOnStart().UseDefaultPolicy(p => p.UseComposite(
+            first => first.UseFixedWindow(1, TimeSpan.FromMinutes(1)),
+            second => second.UseFixedWindow(1, TimeSpan.FromMinutes(1))));
+        using ServiceProvider provider = services.BuildServiceProvider();
+
+        var error = Assert.Throws<OptionsValidationException>(() => ValidateStartup(provider));
+        Assert.Equal(1, error.Message.Split("the default policy", StringSplitOptions.None).Length - 1);
+    }
+
     private static void ValidateStartup(ServiceProvider provider) =>
         _ = provider.GetRequiredService<IOptions<CounterPolicyStartupOptions>>().Value;
 }
