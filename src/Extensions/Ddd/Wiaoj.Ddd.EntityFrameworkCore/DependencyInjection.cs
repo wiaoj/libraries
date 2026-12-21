@@ -34,7 +34,7 @@ public static class DddEfCoreBuilderExtensions {
         /// <param name="configure">A builder action to configure <see cref="OutboxOptions"/> and the serializer.</param>
         /// <returns>The <see cref="IDddBuilder"/> instance for chaining.</returns>
         /// <exception cref="ArgumentNullException">Thrown if <paramref name="configure"/> is null.</exception>
-        public IDddBuilder AddEntityFrameworkCore<TContext>(Action<DddEfCoreOptionsBuilder> configure)
+        public IDddBuilder AddEntityFrameworkCore<TContext>(Action<IDddEfCoreOptionsBuilder> configure)
             where TContext : DbContext {
             Preca.ThrowIfNull(configure);
 

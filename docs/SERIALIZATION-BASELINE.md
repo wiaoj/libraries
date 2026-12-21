@@ -19,7 +19,7 @@ about every version published to NuGet. No shipping APIs or codecs change in thi
 - **DDD EF outbox:** default STJ is registered under a separate key and can be replaced explicitly.
   The interceptor persists runtime-type **text** in existing rows; the worker reads that text by
   runtime event type. Its concrete storage boundary is not a byte-only abstraction. See
-  [EF registration](../src/Extensions/Ddd/Wiaoj.Ddd.EntityFrameworkCore/DddEfCoreOptionsBuilder.cs),
+  [EF registration](../src/Extensions/Ddd/Wiaoj.Ddd.EntityFrameworkCore/Internal/DddEfCoreOptionsBuilder.cs),
   [write](../src/Extensions/Ddd/Wiaoj.Ddd.EntityFrameworkCore/Internal/DomainEventDispatcherInterceptor.cs),
   and [read](../src/Extensions/Ddd/Wiaoj.Ddd.EntityFrameworkCore/Outbox/OutboxProcessor.cs).
 - These are the two direct production anchors outside this family in this repository, based on

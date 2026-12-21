@@ -8,61 +8,34 @@ using Wiaoj.Primitives;
 using Wiaoj.Serialization;
 using Wiaoj.Serialization.SystemTextJson;
 
-namespace Wiaoj.Ddd.EntityFrameworkCore;
-/// <summary>
-/// A builder for configuring EF Core DDD integration options, including Outbox settings and serialization.
-/// </summary>
-public sealed class DddEfCoreOptionsBuilder(IServiceCollection services) {
+namespace Wiaoj.Ddd.EntityFrameworkCore.Internal;
+
+internal sealed class DddEfCoreOptionsBuilder(IServiceCollection services) : IDddEfCoreOptionsBuilder {
     private readonly OutboxOptions _outboxOptions = new();
-    private bool _isSerializerConfigured; 
+    private bool _isSerializerConfigured;
     private string _instanceId = $"{Environment.MachineName}_{NanoId.NewId(8)}";
     private bool _enableOutboxProcessor = true;
 
-    /// <summary>
-    /// Gets whether the background <c>OutboxProcessor</c> hosted service will be registered for this context.
-    /// </summary>
     public bool IsOutboxProcessorEnabled => this._enableOutboxProcessor;
 
-    /// <summary>
-    /// Disables the background <c>OutboxProcessor</c> hosted service for this context.
-    /// Useful when this DbContext does not need to poll or process outbox messages.
-    /// </summary>
-    public DddEfCoreOptionsBuilder DisableOutboxProcessor() {
+    public IDddEfCoreOptionsBuilder DisableOutboxProcessor() {
         this._enableOutboxProcessor = false;
         return this;
     }
 
-    /// <summary>
-    /// Configures the Outbox settings (polling interval, batch size, locking, etc.).
-    /// </summary>
-    public DddEfCoreOptionsBuilder ConfigureOutbox(Action<OutboxOptions> configure) {
+    public IDddEfCoreOptionsBuilder ConfigureOutbox(Action<OutboxOptions> configure) {
         Preca.ThrowIfNull(configure);
         configure(this._outboxOptions);
         return this;
     }
 
-    /// <summary>
-    /// Configures a custom identifier for this processor instance.
-    /// Useful for identifying which pod or machine processed the message (e.g. Environment.MachineName).
-    /// </summary>
-    public DddEfCoreOptionsBuilder UseInstanceId(string instanceId) {
+    public IDddEfCoreOptionsBuilder UseInstanceId(string instanceId) {
         Preca.ThrowIfNullOrWhiteSpace(instanceId);
         this._instanceId = instanceId;
         return this;
     }
 
-    /// <summary>
-    /// Uses System.Text.Json as the serializer for Outbox messages with default options.
-    /// </summary>
-    public DddEfCoreOptionsBuilder UseSystemTextJson() {
-        return UseSystemTextJson(_ => { });
-    }
-
-    /// <summary>
-    /// Uses System.Text.Json as the serializer for Outbox messages with custom options.
-    /// </summary>
-    /// <param name="configure">An action to configure <see cref="JsonSerializerOptions"/>.</param>
-    public DddEfCoreOptionsBuilder UseSystemTextJson(Action<JsonSerializerOptions> configure) {
+    public IDddEfCoreOptionsBuilder UseSystemTextJson(Action<JsonSerializerOptions> configure) {
         Preca.ThrowIfNull(configure);
 
         JsonSerializerOptions options = new();
@@ -76,11 +49,7 @@ public sealed class DddEfCoreOptionsBuilder(IServiceCollection services) {
         return this;
     }
 
-    /// <summary>
-    /// Uses a custom serializer for Outbox messages.
-    /// </summary>
-    /// <param name="factory">A factory that creates the serializer instance.</param>
-    public DddEfCoreOptionsBuilder UseSerializer(
+    public IDddEfCoreOptionsBuilder UseSerializer(
         Func<IServiceProvider, ISerializer<DddEfCoreOutboxSerializerKey>> factory) {
         Preca.ThrowIfNull(factory);
 
@@ -105,7 +74,7 @@ public sealed class DddEfCoreOptionsBuilder(IServiceCollection services) {
         });
 
         if(!this._isSerializerConfigured) {
-            UseSystemTextJson();
+            UseSystemTextJson(_ => { });
         }
 
         services.TryAddSingleton(new OutboxInstanceInfo(this._instanceId));
