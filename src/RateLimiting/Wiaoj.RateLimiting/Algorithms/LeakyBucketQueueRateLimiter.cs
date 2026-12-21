@@ -93,7 +93,7 @@ public sealed partial class LeakyBucketQueueRateLimiter : IRateLimitAlgorithm {
         this._logger = logger;
         this._policyName = policyName ?? RateLimitingTracing.DefaultPolicyName;
         if(maxTrackedKeys is int max) {
-            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(max, nameof(maxTrackedKeys));
+            Preca.ThrowIfNegativeOrZero(max, nameof(maxTrackedKeys));
             this._tracking = new BoundedTracking(this._state, max);
         }
     }

@@ -1,5 +1,6 @@
 using Wiaoj.RateLimiting.Internal;
 
+using Wiaoj.Preconditions;
 namespace Wiaoj.RateLimiting.DependencyInjection;
 
 internal sealed class RequestPolicyBuilder<TRequest>(int depth = 0) : IRequestPolicyBuilder<TRequest> where TRequest : notnull {
@@ -13,8 +14,8 @@ internal sealed class RequestPolicyBuilder<TRequest>(int depth = 0) : IRequestPo
 
     public IRequestPolicyBuilder<TRequest> MaxConcurrency(int permits, int maxActiveKeys = 4096) {
         EnsureMutable();
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(permits);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxActiveKeys);
+        Preca.ThrowIfNegativeOrZero(permits);
+        Preca.ThrowIfNegativeOrZero(maxActiveKeys);
         if(this._limit is not null) throw new InvalidOperationException("Only one concurrency limit is allowed per scope.");
         this._limit = new(permits, depth == 0 ? 1 : maxActiveKeys);
         return this;
@@ -22,7 +23,7 @@ internal sealed class RequestPolicyBuilder<TRequest>(int depth = 0) : IRequestPo
 
     public IRequestPolicyBuilder<TRequest> UsePolicy(string policyName) {
         EnsureQuotaAvailable();
-        ArgumentException.ThrowIfNullOrWhiteSpace(policyName);
+        Preca.ThrowIfNullOrWhiteSpace(policyName);
         this._policy = policyName;
         return this;
     }
@@ -35,24 +36,24 @@ internal sealed class RequestPolicyBuilder<TRequest>(int depth = 0) : IRequestPo
 
     private IRequestPolicyBuilder<TRequest> SetWindow(int limit, TimeSpan window, bool sliding) {
         EnsureQuotaAvailable();
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
-        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(window, TimeSpan.Zero);
+        Preca.ThrowIfNegativeOrZero(limit);
+        Preca.ThrowIfNegativeOrZero(window);
         this._window = new(limit, window, sliding);
         return this;
     }
 
     public IRequestPolicyBuilder<TRequest> UseTokenBucket(int capacity, TimeSpan window, int maxKeys = 4096) {
         EnsureQuotaAvailable();
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(capacity);
-        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(window, TimeSpan.Zero);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxKeys);
+        Preca.ThrowIfNegativeOrZero(capacity);
+        Preca.ThrowIfNegativeOrZero(window);
+        Preca.ThrowIfNegativeOrZero(maxKeys);
         this._bucket = new(capacity, window, depth == 0 ? 1 : maxKeys);
         return this;
     }
 
     public IRequestPolicyBuilder<TRequest> OnStoreFailure(StoreFailureBehavior behavior, Predicate<Exception> isStoreFailure) {
         EnsureMutable();
-        ArgumentNullException.ThrowIfNull(isStoreFailure);
+        Preca.ThrowIfNull(isStoreFailure);
         if(!Enum.IsDefined(behavior)) throw new ArgumentOutOfRangeException(nameof(behavior));
         if(this._failure is not null) throw new InvalidOperationException("Only one failure behavior is allowed per scope.");
         this._failure = new(behavior, isStoreFailure);
@@ -60,20 +61,20 @@ internal sealed class RequestPolicyBuilder<TRequest>(int depth = 0) : IRequestPo
     }
 
     public IRequestPolicyBuilder<TRequest> PartitionBy<TKey>(Func<TRequest, TKey> selector) {
-        ArgumentNullException.ThrowIfNull(selector);
+        Preca.ThrowIfNull(selector);
         PartitionKey.ValidateType(typeof(TKey));
         return AddChild(PartitionKey.Selector(selector), null);
     }
 
     public IRequestPolicyBuilder<TRequest> PartitionBy<TKey>(Func<TRequest, TKey> selector, Action<IRequestPolicyBuilder<TRequest>> configure) {
-        ArgumentNullException.ThrowIfNull(configure);
+        Preca.ThrowIfNull(configure);
         configure(PartitionBy(selector));
         return this;
     }
 
     public IRequestPolicyBuilder<TRequest> When(Func<TRequest, bool> predicate, Action<IRequestPolicyBuilder<TRequest>> configure) {
-        ArgumentNullException.ThrowIfNull(predicate);
-        ArgumentNullException.ThrowIfNull(configure);
+        Preca.ThrowIfNull(predicate);
+        Preca.ThrowIfNull(configure);
         configure(AddChild(null, predicate));
         return this;
     }

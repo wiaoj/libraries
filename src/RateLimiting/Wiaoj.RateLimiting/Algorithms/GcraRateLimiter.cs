@@ -13,10 +13,16 @@ namespace Wiaoj.RateLimiting;
 /// A Generic Cell Rate Algorithm (GCRA) <see cref="IRateLimitAlgorithm"/> implemented on top of
 /// <see cref="IDistributedCounterFactory"/> using optimistic concurrency (Compare-And-Swap).
 /// </summary>
+/// <remarks>
+/// Counter identity lives in <c>_counterName</c> like the other distributed algorithms. It defaults
+/// to the policy name, so existing stored values keep working; a typed request path can supply
+/// <c>rq1_...</c> through the internal constructor without changing the algorithm.
+/// </remarks>
 public sealed class GcraRateLimiter : IStoreBackedRateLimitAlgorithm, IRateLimitHeadroom {
     private const string AlgorithmName = "Gcra";
     private readonly IDistributedCounterFactory _counterFactory;
     private readonly string _policyName;
+    private readonly string _counterName;
     private readonly int _limit;
     private readonly TimeSpan _period;
     private readonly long _emissionIntervalTicks;
@@ -91,6 +97,7 @@ public sealed class GcraRateLimiter : IStoreBackedRateLimitAlgorithm, IRateLimit
 
         this._counterFactory = counterFactory;
         this._policyName = policyName;
+        this._counterName = policyName;
         this._limit = limit;
         this._period = period;
         this._emissionIntervalTicks = period.Ticks / limit;
@@ -121,7 +128,7 @@ public sealed class GcraRateLimiter : IStoreBackedRateLimitAlgorithm, IRateLimit
         }
 
         long incrementTicks = this._emissionIntervalTicks * cost;
-        IDistributedCounter counter = this._counterFactory.Create(this._policyName, key);
+        IDistributedCounter counter = this._counterFactory.Create(this._counterName, key);
         CounterExpiry expiry = CounterExpiry.From(this._period * 2);
 
         while(!cancellationToken.IsCancellationRequested) {
@@ -183,7 +190,7 @@ public sealed class GcraRateLimiter : IStoreBackedRateLimitAlgorithm, IRateLimit
         Preca.ThrowIfNullOrEmpty(key);
         cancellationToken.ThrowIfCancellationRequested();
 
-        IDistributedCounter counter = this._counterFactory.Create(this._policyName, key);
+        IDistributedCounter counter = this._counterFactory.Create(this._counterName, key);
         CounterValue current = await counter.GetValueAsync(cancellationToken).ConfigureAwait(false);
         DateTimeOffset now = this._timeProvider.GetUtcNow();
         DateTimeOffset tat = new(current.Value, TimeSpan.Zero);

@@ -111,7 +111,7 @@ public sealed class AtomicFixedWindowTierTests {
         var factory = provider.GetRequiredService<IDistributedCounterFactory>();
         CounterKey root = factory.Create(Root, Identity).Key;
         Assert.Equal(root, factory.Create(Tenant, "different-identity").Key);
-        await Assert.ThrowsAsync<ArgumentException>(() => limiter.TryAcquireAtomicFixedWindowTiersAsync(
+        await Assert.ThrowsAnyAsync<ArgumentException>(() => limiter.TryAcquireAtomicFixedWindowTiersAsync(
             [Tiers[0], new(Tenant, "different-identity")], 1, Ct).AsTask());
         Assert.Equal(0, (await provider.GetRequiredService<ICounterStorage>().GetAsync(root, Ct)).Value);
     }

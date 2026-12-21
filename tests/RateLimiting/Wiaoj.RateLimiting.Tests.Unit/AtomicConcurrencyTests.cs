@@ -87,7 +87,7 @@ public sealed class AtomicConcurrencyTests {
         Assert.Throws<OperationCanceledException>(() => limiter.TryAcquire(new("A", 1), new(true)));
         Assert.Equal(0, calls);
         Assert.Throws<FormatException>(() => limiter.TryAcquire(new("A", 1, "throw"), Ct));
-        Assert.Throws<ArgumentException>(() => limiter.TryAcquire(new("A", 1, " "), Ct));
+        Assert.ThrowsAny<ArgumentException>(() => limiter.TryAcquire(new("A", 1, " "), Ct));
         Assert.Throws<OperationCanceledException>(() => limiter.TryAcquire(new("A", 1, "cancel"), canceled.Token));
         using CancellationTokenSource granted = new();
         Assert.Throws<FormatException>((Action)(() => {

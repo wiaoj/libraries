@@ -416,7 +416,7 @@ Inspect `decision.RejectionReason` or match the decision directly with `decision
 | `AcquisitionCanceled` | A token bucket, leaky bucket or GCRA update loop returned a denial on cancellation before committing. Cancellation exceptions still propagate on throwing paths |
 | `Unspecified` | Legacy or unclassified denial |
 
-All six built-in algorithms omit retry advice for oversized costs. Fixed window,
+All seven built-in algorithms omit retry advice for oversized costs. Fixed window,
 sliding window, sliding log and GCRA skip storage in this case and report an unknown balance.
 The local concurrency overload `TryAcquire(key, out lease, out decision, cancellationToken)`
 reports permit and active-key limits separately. Dispose every acquired lease.
@@ -728,9 +728,6 @@ Source-generated structured log messages are emitted under the `Wiaoj.RateLimiti
 
 ---
 
-## License
-
-This project is licensed under the MIT License.
 ### Sliding-window log retention
 
 The in-process sliding-window log prunes idle keys automatically, including keys that only received denied requests.
@@ -820,3 +817,9 @@ and must not be treated as a no-write denial or retried automatically.
 The atomic path does not emit scalar per-tier acquire diagnostics. Ordinary
 single-policy and `TryAcquireTiersAsync` calls keep their existing semantics,
 including earlier debits if a later sequential tier is rejected.
+
+---
+
+## License
+
+This project is licensed under the MIT License.

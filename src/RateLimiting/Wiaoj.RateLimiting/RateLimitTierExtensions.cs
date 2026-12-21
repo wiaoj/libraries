@@ -15,13 +15,11 @@ public static class RateLimitTierExtensions {
     /// <param name="cancellationToken">Cancels the current acquisition and stops subsequent tiers.</param>
     /// <returns>The deciding rate limit decision and any rejected policy name.</returns>
     public static async ValueTask<RateLimitTierDecision> TryAcquireTiersAsync(
-        this IRateLimiter limiter, IReadOnlyList<RateLimitTier> tiers, int cost, CancellationToken cancellationToken) {
+        this IRateLimiter limiter, IReadOnlyList<RateLimitTier> tiers, int cost, CancellationToken cancellationToken = default) {
         Preca.ThrowIfNull(limiter);
         Preca.ThrowIfNull(tiers);
         Preca.ThrowIfNegativeOrZero(cost);
-        if(tiers.Count == 0) {
-            throw new ArgumentException("At least one rate limit tier is required.", nameof(tiers));
-        }
+        Preca.ThrowIf(tiers.Count == 0, () => new ArgumentException("At least one rate limit tier is required.", nameof(tiers)));
 
         // Validate the request shape before any tier spends quota.
         foreach(RateLimitTier tier in tiers) {

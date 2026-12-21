@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 
+using Wiaoj.Preconditions;
 namespace Wiaoj.RateLimiting.Internal;
 
 // Each digest commits to its parent and preorder index. Only the fixed-size digest survives acquisition.
@@ -23,7 +24,7 @@ internal static class PartitionKey {
     }
 
     internal static void ValidateName(string name) {
-        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        Preca.ThrowIfNullOrWhiteSpace(name);
         ValidateText(name);
     }
 

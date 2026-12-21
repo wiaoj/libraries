@@ -7,8 +7,6 @@ namespace Wiaoj.RateLimiting;
 /// </summary>
 public static class RateLimitingExtensions {
 
-    // --- IRateLimitAlgorithm Extensions ---
-
     /// <summary>Evaluates an acquisition with a cost of 1.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static ValueTask<RateLimitDecision> TryAcquireAsync(
@@ -17,8 +15,6 @@ public static class RateLimitingExtensions {
         CancellationToken cancellationToken = default) {
         return algorithm.TryAcquireAsync(key, 1, cancellationToken);
     }
-
-    // --- IRateLimiter Extensions (Named Policy) ---
 
     /// <summary>Evaluates an acquisition against a specific named policy with a cost of 1.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -29,8 +25,6 @@ public static class RateLimitingExtensions {
         CancellationToken cancellationToken = default) {
         return limiter.TryAcquireAsync(policyName, key, 1, cancellationToken);
     }
-
-    // --- IRateLimiter Extensions (Default Policy) ---
 
     /// <summary>Evaluates an acquisition against the default policy with a cost of 1.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

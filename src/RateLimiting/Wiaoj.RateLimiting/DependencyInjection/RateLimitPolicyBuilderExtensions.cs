@@ -37,8 +37,8 @@ public static class RateLimitPolicyBuilderExtensions {
     /// decorators that do not expose its store boundary. Does not retry a debit or use a local quota.</remarks>
     public static IRateLimitPolicyBuilder OnStoreFailure(this IRateLimitPolicyBuilder builder,
         StoreFailureBehavior behavior, Predicate<Exception> isStoreFailure) {
-        ArgumentNullException.ThrowIfNull(builder);
-        ArgumentNullException.ThrowIfNull(isStoreFailure);
+        Preca.ThrowIfNull(builder);
+        Preca.ThrowIfNull(isStoreFailure);
         if(behavior == StoreFailureBehavior.Propagate) return builder;
         if(behavior is not (StoreFailureBehavior.FailOpen or StoreFailureBehavior.FailClosed))
             throw new ArgumentOutOfRangeException(nameof(behavior));
@@ -51,6 +51,8 @@ public static class RateLimitPolicyBuilderExtensions {
     /// <summary>
     /// Enables Fail-Open resilience on this policy. If the underlying storage fails, requests are allowed through.
     /// </summary>
+    /// <param name="builder">The policy builder.</param>
+    /// <returns>The policy builder instance for chaining.</returns>
     public static IRateLimitPolicyBuilder WithFailOpen(this IRateLimitPolicyBuilder builder) {
         Preca.ThrowIfNull(builder);
         return builder.AddDecorator(static (sp, inner) => {
@@ -61,6 +63,9 @@ public static class RateLimitPolicyBuilderExtensions {
     }
 
     /// <summary>Bounds asynchronous store waits and allows requests during a shared store cooldown.</summary>
+    /// <param name="builder">The policy builder.</param>
+    /// <param name="guard">The shared guard that classifies store failures.</param>
+    /// <returns>The policy builder instance for chaining.</returns>
     public static IRateLimitPolicyBuilder WithStoreFailureGuard(
         this IRateLimitPolicyBuilder builder, RateLimitStoreGuard guard) {
         Preca.ThrowIfNull(builder);
@@ -72,13 +77,18 @@ public static class RateLimitPolicyBuilderExtensions {
     /// <summary>
     /// Enables in-memory L1 negative caching to short-circuit denied requests without querying remote storage.
     /// </summary>
+    /// <param name="builder">The policy builder.</param>
+    /// <returns>The policy builder instance for chaining.</returns>
     public static IRateLimitPolicyBuilder WithNegativeCaching(this IRateLimitPolicyBuilder builder) =>
         builder.WithNegativeCaching(NegativeCacheRateLimiter.DefaultMaxEntries);
 
     /// <summary>Enables L1 denial caching with a fixed maximum number of entries per limiter.</summary>
+    /// <param name="builder">The policy builder.</param>
+    /// <param name="maxEntries">Positive maximum number of cached denials.</param>
+    /// <returns>The policy builder instance for chaining.</returns>
     public static IRateLimitPolicyBuilder WithNegativeCaching(this IRateLimitPolicyBuilder builder, int maxEntries) {
         Preca.ThrowIfNull(builder);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxEntries);
+        Preca.ThrowIfNegativeOrZero(maxEntries);
         return builder.AddDecorator((sp, inner) => {
             TimeProvider timeProvider = sp.GetRequiredService<TimeProvider>();
             ILogger<NegativeCacheRateLimiter> logger = sp.GetService<ILogger<NegativeCacheRateLimiter>>()
@@ -186,7 +196,7 @@ public static class RateLimitPolicyBuilderExtensions {
     public static IRateLimitPolicyBuilder UseSlidingWindowLog(this IRateLimitPolicyBuilder builder, int limit,
         TimeSpan window, int maxTrackedKeys) {
         Preca.ThrowIfNull(builder);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxTrackedKeys);
+        Preca.ThrowIfNegativeOrZero(maxTrackedKeys);
         return builder.UseAlgorithm(sp => {
             var timeProvider = sp.GetRequiredService<TimeProvider>();
             var logger = sp.GetService<ILogger<SlidingWindowLogRateLimiter>>() ?? NullLogger<SlidingWindowLogRateLimiter>.Instance;
@@ -220,7 +230,7 @@ public static class RateLimitPolicyBuilderExtensions {
     public static IRateLimitPolicyBuilder UseLeakyBucketQueue(this IRateLimitPolicyBuilder builder, int capacity,
         TimeSpan period, int maxTrackedKeys) {
         Preca.ThrowIfNull(builder);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxTrackedKeys);
+        Preca.ThrowIfNegativeOrZero(maxTrackedKeys);
         return builder.UseAlgorithm(sp => {
             var timeProvider = sp.GetRequiredService<TimeProvider>();
             var logger = sp.GetService<ILogger<LeakyBucketQueueRateLimiter>>() ?? NullLogger<LeakyBucketQueueRateLimiter>.Instance;

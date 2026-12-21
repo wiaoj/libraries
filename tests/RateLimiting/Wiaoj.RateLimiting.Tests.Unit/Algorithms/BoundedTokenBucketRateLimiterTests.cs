@@ -13,7 +13,7 @@ public sealed class BoundedTokenBucketRateLimiterTests {
     [InlineData(0)]
     [InlineData(-1)]
     public void RetainedKeyLimitMustBePositive(int max) {
-        Assert.Throws<ArgumentOutOfRangeException>(() => new TokenBucketRateLimiter(7, Window, max));
+        Assert.ThrowsAny<ArgumentOutOfRangeException>(() => new TokenBucketRateLimiter(7, Window, max));
     }
 
     [Fact]

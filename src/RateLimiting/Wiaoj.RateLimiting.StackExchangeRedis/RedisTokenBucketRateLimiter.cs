@@ -1,5 +1,6 @@
 using StackExchange.Redis;
 
+using Wiaoj.Preconditions;
 namespace Wiaoj.RateLimiting.StackExchangeRedis;
 
 internal sealed class RedisTokenBucketRateLimiter(IDatabase database, string scope, string policy, int capacity, long periodMs)
@@ -8,7 +9,7 @@ internal sealed class RedisTokenBucketRateLimiter(IDatabase database, string sco
     private static readonly RateLimitDecision Unconfirmed = RateLimitDecision.Denied(RateLimitRejectionReason.StoreUnavailable);
 
     public async ValueTask<RateLimitDecision> TryAcquireAsync(string key, int cost, CancellationToken cancellationToken = default) {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(cost);
+        Preca.ThrowIfNegativeOrZero(cost);
         cancellationToken.ThrowIfCancellationRequested();
         RedisKey stateKey = RedisTokenBucketKey.Create(scope, policy, key);
         if(cost > capacity)

@@ -1,15 +1,14 @@
-using System.Reflection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Net.Http.Headers;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using System.Globalization;
-using System.Diagnostics.Metrics;
 using System.Text.Json;
 using Wiaoj.Http;
 using Wiaoj.Http.AspNetCore;
 using Wiaoj.Preconditions;
+using Wiaoj.RateLimiting.AspNetCore.Diagnostics;
 
 namespace Wiaoj.RateLimiting.AspNetCore.Middleware;
 
@@ -17,11 +16,6 @@ namespace Wiaoj.RateLimiting.AspNetCore.Middleware;
 /// ASP.NET Core middleware that enforces rate limiting using endpoint metadata, named policies, and RFC standards.
 /// </summary>
 internal sealed class RateLimitingMiddleware {
-    private static readonly string Version =
-        typeof(RateLimitingMiddleware).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
-        ?? typeof(RateLimitingMiddleware).Assembly.GetName().Version?.ToString() ?? "1.0.0";
-    private static readonly Meter Meter = new("Wiaoj.RateLimiting.AspNetCore", Version);
-    private static readonly Counter<long> TypedAdmissions = Meter.CreateCounter<long>("rate_limit.http.typed_admissions");
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly RequestDelegate _next;
     private readonly IRateLimiter _rateLimiter;
@@ -132,9 +126,7 @@ internal sealed class RateLimitingMiddleware {
     }
 
     private static void RecordAdmission(string kind, string outcome, int? depth = null) =>
-        TypedAdmissions.Add(1, new KeyValuePair<string, object?>("rule.kind", kind),
-            new KeyValuePair<string, object?>("outcome", outcome),
-            new KeyValuePair<string, object?>("rule.depth", depth is >= 0 and <= 8 ? depth : null));
+        RateLimitingAspNetCoreMetrics.RecordTypedAdmission(kind, outcome, depth);
 
     private static async Task RejectAsync(HttpContext context, RateLimiterAspNetCoreOptions options,
         RateLimitDecision decision, int statusCode, bool serviceUnavailable = false) {

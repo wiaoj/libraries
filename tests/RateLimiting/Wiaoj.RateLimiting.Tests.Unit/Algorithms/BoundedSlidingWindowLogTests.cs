@@ -18,7 +18,7 @@ public sealed class BoundedSlidingWindowLogTests(ITestOutputHelper output) {
     [InlineData(0)]
     [InlineData(-1)]
     public void BoundMustBePositive(int bound) {
-        Assert.Throws<ArgumentOutOfRangeException>(() => new SlidingWindowLogRateLimiter(1, Window, bound));
+        Assert.ThrowsAny<ArgumentOutOfRangeException>(() => new SlidingWindowLogRateLimiter(1, Window, bound));
     }
 
     [Fact]

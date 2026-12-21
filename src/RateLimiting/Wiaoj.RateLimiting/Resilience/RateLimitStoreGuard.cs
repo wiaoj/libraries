@@ -21,7 +21,7 @@ public sealed class RateLimitStoreGuard {
     private readonly TimeSpan _timeout;
     private readonly TimeSpan _cooldown;
     private readonly Predicate<Exception> _isStoreFailure;
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
     private long? _failedAt;
     private long _generation;
     private bool _probeActive;

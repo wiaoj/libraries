@@ -3,6 +3,7 @@ using StackExchange.Redis;
 using Wiaoj.RateLimiting.StackExchangeRedis;
 
 #pragma warning disable IDE0130 // Namespace follows the policy builder receiver.
+using Wiaoj.Preconditions;
 namespace Wiaoj.RateLimiting;
 #pragma warning restore IDE0130
 
@@ -20,16 +21,16 @@ public static class StackExchangeRedisRateLimitPolicyBuilderExtensions {
     /// when an outcome cannot be confirmed.</remarks>
     public static IRateLimitPolicyBuilder UseStackExchangeRedisTokenBucket(this IRateLimitPolicyBuilder builder,
         string scope, int capacity, TimeSpan refillPeriod, int database = -1) {
-        ArgumentNullException.ThrowIfNull(builder);
+        Preca.ThrowIfNull(builder);
         RedisTokenBucketKey.ValidateText(scope, nameof(scope));
         string policy = builder.PolicyName;
         RedisTokenBucketKey.ValidateText(policy, nameof(builder));
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(capacity);
+        Preca.ThrowIfNegativeOrZero(capacity);
         if(capacity > 1_000_000 || refillPeriod.Ticks % TimeSpan.TicksPerMillisecond != 0 ||
            refillPeriod <= TimeSpan.Zero || refillPeriod > TimeSpan.FromDays(1) ||
            capacity * (refillPeriod.Ticks / TimeSpan.TicksPerMillisecond) > (1L << 40))
             throw new ArgumentOutOfRangeException(nameof(refillPeriod), "Capacity and whole-millisecond period exceed the Redis bucket envelope.");
-        ArgumentOutOfRangeException.ThrowIfLessThan(database, -1);
+        Preca.ThrowIfLessThan(database, -1);
         long periodMilliseconds = refillPeriod.Ticks / TimeSpan.TicksPerMillisecond;
 
         return builder.UseNonComposableAlgorithm(services => new RedisTokenBucketRateLimiter(

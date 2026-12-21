@@ -11,6 +11,13 @@ Keep the existing project and assembly names when moving files. Update project
 references, solution entries, test filters and documented commands as applicable.
 Use `Wiaoj.Libs.slnx` rather than adding a solution for each family.
 
+## Argument guards
+
+Use `Preca.ThrowIf*` for argument guards in library code, including the standard null, range and
+blank-string checks. It keeps the exception type and parameter name in one place, and it is what the
+RateLimiting family follows. Do not mix it with the BCL `ArgumentNullException.ThrowIfNull` family in
+the same package.
+
 ## Running tests
 
 Run the whole test suite from the repository root without selecting sample or

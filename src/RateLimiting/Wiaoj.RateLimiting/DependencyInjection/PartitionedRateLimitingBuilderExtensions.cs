@@ -2,6 +2,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Wiaoj.RateLimiting.DependencyInjection;
 using Wiaoj.RateLimiting.Internal;
 
+using Wiaoj.Preconditions;
+
 #pragma warning disable IDE0130 // Namespace does not match folder structure - The public builder contract lives in the package root namespace; only its implementation is grouped under DependencyInjection.
 namespace Wiaoj.RateLimiting;
 #pragma warning restore IDE0130 // Namespace does not match folder structure
@@ -16,7 +18,7 @@ public static class PartitionedRateLimitingBuilderExtensions {
     /// <summary>Configures and validates the default policy immediately.</summary>
     public static IRateLimitingBuilder AddPartitionedPolicy<TRequest>(
         this IRateLimitingBuilder builder, Action<IPartitionedRateLimitPolicyBuilder<TRequest>> configure) where TRequest : notnull {
-        ArgumentNullException.ThrowIfNull(configure);
+        Preca.ThrowIfNull(configure);
         Start(builder, configure);
         return builder;
     }
@@ -25,7 +27,7 @@ public static class PartitionedRateLimitingBuilderExtensions {
     public static IRateLimitingBuilder AddPartitionedPolicy<TRequest>(
         this IRateLimitingBuilder builder, Action<IServiceProvider, IPartitionedRateLimitPolicyBuilder<TRequest>> configure)
         where TRequest : notnull {
-        ArgumentNullException.ThrowIfNull(configure);
+        Preca.ThrowIfNull(configure);
         return Configure(builder, configure);
     }
 

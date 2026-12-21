@@ -1,5 +1,6 @@
 using Wiaoj.RateLimiting.Internal;
 
+using Wiaoj.Preconditions;
 namespace Wiaoj.RateLimiting.DependencyInjection;
 
 internal sealed class ConcurrencyPolicyBuilder<TRequest>(int depth = 0, Func<TRequest, bool>? condition = null)
@@ -23,29 +24,29 @@ internal sealed class ConcurrencyPolicyBuilder<TRequest>(int depth = 0, Func<TRe
 
     private void SetLimit(int permits, int maxActiveKeys) {
         EnsureMutable();
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(permits);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxActiveKeys);
+        Preca.ThrowIfNegativeOrZero(permits);
+        Preca.ThrowIfNegativeOrZero(maxActiveKeys);
         if(this._limit is not null) throw new InvalidOperationException("Only one limit is allowed per scope.");
         this._limit = new(permits, maxActiveKeys);
     }
 
     public IConcurrencyPolicyBuilder<TRequest> When(
         Func<TRequest, bool> predicate, Action<IConcurrencyPolicyBuilder<TRequest>> configure) {
-        ArgumentNullException.ThrowIfNull(configure);
+        Preca.ThrowIfNull(configure);
         configure(AddCondition(predicate));
         return this;
     }
 
     IConcurrencyPartitionBuilder<TRequest> IConcurrencyPartitionBuilder<TRequest>.When(
         Func<TRequest, bool> predicate, Action<IConcurrencyPartitionBuilder<TRequest>> configure) {
-        ArgumentNullException.ThrowIfNull(configure);
+        Preca.ThrowIfNull(configure);
         configure(AddCondition(predicate));
         return this;
     }
 
     private ConcurrencyPolicyBuilder<TRequest> AddCondition(Func<TRequest, bool> predicate) {
         EnsureMutable();
-        ArgumentNullException.ThrowIfNull(predicate);
+        Preca.ThrowIfNull(predicate);
         if(depth >= 8) throw new InvalidOperationException("At most eight partition or condition levels are supported.");
         ConcurrencyPolicyBuilder<TRequest> branch = new(depth + 1, predicate);
         this._children.Add((null, branch));
@@ -54,7 +55,7 @@ internal sealed class ConcurrencyPolicyBuilder<TRequest>(int depth = 0, Func<TRe
 
     public IConcurrencyPartitionBuilder<TRequest> PartitionBy<TKey>(Func<TRequest, TKey> selector) {
         EnsureMutable();
-        ArgumentNullException.ThrowIfNull(selector);
+        Preca.ThrowIfNull(selector);
         PartitionKey.ValidateType(typeof(TKey));
         if(depth >= 8) throw new InvalidOperationException("At most eight partition or condition levels are supported.");
         ConcurrencyPolicyBuilder<TRequest> child = new(depth + 1);
@@ -64,7 +65,7 @@ internal sealed class ConcurrencyPolicyBuilder<TRequest>(int depth = 0, Func<TRe
 
     public IConcurrencyPolicyBuilder<TRequest> PartitionBy<TKey>(
         Func<TRequest, TKey> selector, Action<IConcurrencyPartitionBuilder<TRequest>> configure) {
-        ArgumentNullException.ThrowIfNull(configure);
+        Preca.ThrowIfNull(configure);
         configure(PartitionBy(selector));
         return this;
     }

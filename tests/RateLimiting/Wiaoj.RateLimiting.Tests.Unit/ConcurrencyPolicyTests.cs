@@ -96,7 +96,7 @@ public sealed class ConcurrencyPolicyTests {
     public void TupleKeysValidateBeforeGrantAndExceptionsReleaseTheSlot() {
         using var provider = Create(p => p.PartitionBy(r => (r.Catalog, r.Locale)).MaxConcurrency(1, 2));
         var limiter = Resolve(provider);
-        Assert.Throws<ArgumentNullException>(() => limiter.TryAcquire(null!, Ct));
+        Assert.ThrowsAny<ArgumentNullException>(() => limiter.TryAcquire(null!, Ct));
         Assert.ThrowsAny<ArgumentException>(() => limiter.TryAcquire(new("A", 1, " "), Ct));
         Assert.ThrowsAny<ArgumentException>(() => limiter.TryAcquire(new("A", 1, new string('x', 257)), Ct));
         using var en = Granted(limiter.TryAcquire(new("A"), Ct));
@@ -136,9 +136,9 @@ public sealed class ConcurrencyPolicyTests {
         void Add(Action<IConcurrencyPolicyBuilder<Request>> configure) => rate.AddConcurrencyPolicy(configure);
         Assert.Throws<InvalidOperationException>(() => Add(_ => { }));
         Assert.Throws<InvalidOperationException>(() => Add(p => p.PartitionBy(r => r.Tenant)));
-        Assert.Throws<ArgumentException>(() => Add(p => p.PartitionBy(r => r)));
-        Assert.Throws<ArgumentOutOfRangeException>(() => Add(p => p.MaxConcurrency(0)));
-        Assert.Throws<ArgumentOutOfRangeException>(() => Add(p => p.PartitionBy(r => r.Tenant).MaxConcurrency(1, 0)));
+        Assert.ThrowsAny<ArgumentException>(() => Add(p => p.PartitionBy(r => r)));
+        Assert.ThrowsAny<ArgumentOutOfRangeException>(() => Add(p => p.MaxConcurrency(0)));
+        Assert.ThrowsAny<ArgumentOutOfRangeException>(() => Add(p => p.PartitionBy(r => r.Tenant).MaxConcurrency(1, 0)));
         Assert.Throws<InvalidOperationException>(() => Add(p => p.MaxConcurrency(1).PartitionBy(r => r.Tenant)));
         Assert.Throws<InvalidOperationException>(() => Add(p => p.MaxConcurrency(1).MaxConcurrency(2)));
         Assert.Throws<InvalidOperationException>(() => Add(p => p.PartitionBy(r => r.Tenant).MaxConcurrency(1).MaxConcurrency(2)));
