@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
+using Wiaoj.RateLimiting.Tests.Unit.Support;
 
 namespace Wiaoj.RateLimiting.Tests.Unit.Algorithms;
 
@@ -12,12 +13,6 @@ namespace Wiaoj.RateLimiting.Tests.Unit.Algorithms;
 public sealed class BoundedSlidingWindowLogTests(ITestOutputHelper output) {
     private static readonly TimeSpan Window = TimeSpan.FromSeconds(10);
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
-
-    private static async Task Repeat(int times, Func<Task> test) {
-        for(int iteration = 0; iteration < times; iteration++) {
-            await test();
-        }
-    }
 
     [Theory]
     [InlineData(0)]
@@ -54,7 +49,7 @@ public sealed class BoundedSlidingWindowLogTests(ITestOutputHelper output) {
 
     [Fact]
     public Task ConcurrentIdentityChurnCannotOutrunTheKeyBound() =>
-        Repeat(50, ConcurrentIdentityChurnCannotOutrunTheKeyBound_Once);
+        Repeat.Times(50, ConcurrentIdentityChurnCannotOutrunTheKeyBound_Once);
 
     private async Task ConcurrentIdentityChurnCannotOutrunTheKeyBound_Once() {
         const int bound = 32;
@@ -111,8 +106,8 @@ public sealed class BoundedSlidingWindowLogTests(ITestOutputHelper output) {
         Assert.Equal(RateLimitRejectionReason.PartitionLimitReached, (await algorithm.TryAcquireAsync(refused, 1, Ct)).RejectionReason);
         clock.Advance(Window + TimeSpan.FromSeconds(3));
 
-        Assert.Contains(("saturated", 1L), observed);
-        Assert.Contains(("pruned", 1L), observed);
+        (string, long)[] expected = [("saturated", 1L), ("pruned", 1L)];
+        Assert.Equal(expected.Order(), observed.Order());
     }
 
     [Fact]

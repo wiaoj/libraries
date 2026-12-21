@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Time.Testing;
+using Wiaoj.RateLimiting.Tests.Unit.Support;
 
 namespace Wiaoj.RateLimiting.Tests.Unit.Algorithms;
 
@@ -106,7 +107,7 @@ public sealed class RetainedLimiterStateChurnTests(ITestOutputHelper output) {
 
     [Fact]
     public Task DetachedQueueOccupancyTracksMixedSettlementsThroughColdKeyChurn() =>
-        Repeat(50, DetachedQueueOccupancyTracksMixedSettlementsThroughColdKeyChurn_Once);
+        Repeat.Times(50, DetachedQueueOccupancyTracksMixedSettlementsThroughColdKeyChurn_Once);
 
     private async Task DetachedQueueOccupancyTracksMixedSettlementsThroughColdKeyChurn_Once() {
         FakeTimeProvider clock = new();
@@ -156,10 +157,4 @@ public sealed class RetainedLimiterStateChurnTests(ITestOutputHelper output) {
 
     private sealed record Mode(IRateLimitAlgorithm Algorithm, Func<int> Count, Func<int> Prune);
     private readonly record struct Wave(int Live, int Idle, int Reclaimed, int NonemptyPasses, long RetainedBytes);
-
-    private static async Task Repeat(int times, Func<Task> test) {
-        for(int iteration = 0; iteration < times; iteration++) {
-            await test();
-        }
-    }
 }

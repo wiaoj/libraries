@@ -24,14 +24,15 @@ public sealed class HeadroomTests {
         Gcra
     }
 
-    private static HeadroomCase Create(HeadroomKind kind, int limit = 10) {
+    private static HeadroomCase Create(HeadroomKind kind, int limit = 10, TimeSpan? window = null) {
         FakeTimeProvider clock = new(new DateTimeOffset(2026, 1, 1, 12, 0, 0, TimeSpan.Zero));
         DistributedCounterTestContext counters = new(clock);
+        TimeSpan duration = window ?? Window;
         IRateLimitAlgorithm algorithm = kind switch {
-            HeadroomKind.TokenBucket => new TokenBucketRateLimiter(limit, Window, clock),
-            HeadroomKind.SlidingWindow => new SlidingWindowRateLimiter(counters.Factory, "headroom", limit, Window, clock),
-            HeadroomKind.SlidingWindowLog => new SlidingWindowLogRateLimiter(limit, Window, clock),
-            HeadroomKind.Gcra => new GcraRateLimiter(counters.Factory, "headroom", limit, Window, clock),
+            HeadroomKind.TokenBucket => new TokenBucketRateLimiter(limit, duration, clock),
+            HeadroomKind.SlidingWindow => new SlidingWindowRateLimiter(counters.Factory, "headroom", limit, duration, clock),
+            HeadroomKind.SlidingWindowLog => new SlidingWindowLogRateLimiter(limit, duration, clock),
+            HeadroomKind.Gcra => new GcraRateLimiter(counters.Factory, "headroom", limit, duration, clock),
             _ => throw new ArgumentOutOfRangeException(nameof(kind))
         };
         return new(algorithm, clock);
@@ -47,6 +48,9 @@ public sealed class HeadroomTests {
         }
     }
 
+    [Trait("Category", "Unit")]
+    [Trait("Component", "RateLimiting")]
+    [Trait("Feature", "Headroom")]
     public sealed class TheSharedPeekContract {
 
         [Theory]
@@ -62,7 +66,9 @@ public sealed class HeadroomTests {
                 Assert.Equal(1, (await quota.Headroom.PeekAsync("k", Ct)).Remaining);
             }
 
-            Assert.True((await quota.Algorithm.TryAcquireAsync("k", 1, Ct)).IsAllowed);
+            RateLimitDecision last = await quota.Algorithm.TryAcquireAsync("k", 1, Ct);
+            Assert.True(last.IsAllowed);
+            Assert.Equal(0, last.Remaining);
         }
 
         [Theory]
@@ -75,6 +81,7 @@ public sealed class HeadroomTests {
 
             await quota.Algorithm.TryAcquireAsync("x", 2, Ct);
 
+            Assert.False((await quota.Algorithm.TryAcquireAsync("x", 1, Ct)).IsAllowed);
             Assert.Equal(0, (await quota.Headroom.PeekAsync("x", Ct)).Remaining);
         }
 
@@ -94,6 +101,9 @@ public sealed class HeadroomTests {
         }
     }
 
+    [Trait("Category", "Unit")]
+    [Trait("Component", "RateLimiting")]
+    [Trait("Feature", "Headroom")]
     public sealed class TheCapabilityMatrix {
         private sealed record Request(string Tenant);
 
@@ -146,6 +156,9 @@ public sealed class HeadroomTests {
         }
     }
 
+    [Trait("Category", "Unit")]
+    [Trait("Component", "RateLimiting")]
+    [Trait("Feature", "Headroom")]
     public sealed class TheTokenBucket {
         [Fact]
         public async Task NamedTokenBucketReportsRefillWithoutSpendingOrPublishingDecisions() {
@@ -243,6 +256,9 @@ public sealed class HeadroomTests {
         }
     }
 
+    [Trait("Category", "Unit")]
+    [Trait("Component", "RateLimiting")]
+    [Trait("Feature", "Headroom")]
     public sealed class TheSlidingWindow {
         [Fact]
         public async Task AKeyNobodySpent_HasTheWholeLimit_UntilTheWindowCloses() {
@@ -254,23 +270,28 @@ public sealed class HeadroomTests {
             Assert.Equal(new RateLimitHeadroom(10, 10, TimeSpan.FromSeconds(5)), headroom);
         }
 
-        [Fact]
-        public async Task ItReadsTheSameWeightedEstimate_AnAcquireIsRefusedBy() {
-            using HeadroomCase quota = Create(HeadroomKind.SlidingWindow);
-            TimeSpan window = Window;
+        [Theory]
+        [InlineData(60, 75, 3, 45)]
+        [InlineData(10, 15, 5, 5)]
+        public async Task ItReadsTheSameWeightedEstimate_AnAcquireIsRefusedBy(
+            int windowSeconds, int advanceSeconds, int remaining, int resetSeconds) {
+            using HeadroomCase quota = Create(HeadroomKind.SlidingWindow, window: TimeSpan.FromSeconds(windowSeconds));
 
             await quota.Algorithm.TryAcquireAsync("w", 8, Ct);
-            quota.Clock.Advance(window + window / 2); // the next window, half in: 8 × 0.5 = 4 carried over
+            quota.Clock.Advance(TimeSpan.FromSeconds(advanceSeconds));
             await quota.Algorithm.TryAcquireAsync("w", 1, Ct);
 
             RateLimitHeadroom headroom = await quota.Headroom.PeekAsync("w", Ct);
 
-            Assert.Equal(5, headroom.Remaining);
-            Assert.Equal(TimeSpan.FromSeconds(5), headroom.ResetAfter);
+            Assert.Equal(remaining, headroom.Remaining);
+            Assert.Equal(TimeSpan.FromSeconds(resetSeconds), headroom.ResetAfter);
             Assert.Equal(headroom.Remaining, (await quota.Algorithm.TryAcquireAsync("w", 1, Ct)).Remaining + 1);
         }
     }
 
+    [Trait("Category", "Unit")]
+    [Trait("Component", "RateLimiting")]
+    [Trait("Feature", "Headroom")]
     public sealed class TheSlidingWindowLog {
         [Fact]
         public async Task RepeatedReadsDoNotConsumeAndKeepTheInclusiveWeightedBoundary() {
@@ -408,6 +429,9 @@ public sealed class HeadroomTests {
         }
     }
 
+    [Trait("Category", "Unit")]
+    [Trait("Component", "RateLimiting")]
+    [Trait("Feature", "Headroom")]
     public sealed class TheGcra {
         [Fact]
         public async Task AFreshKey_HasTheWholeLimit() {
@@ -421,7 +445,7 @@ public sealed class HeadroomTests {
         [Fact]
         public async Task RemainingAndResetAfterFollowTheStoredTat() {
             using HeadroomCase quota = Create(HeadroomKind.Gcra, limit: 4);
-            // 60s period over 4 permits -> 15s emission interval; one unit pushes the TAT 15s ahead.
+            // 10s period over 4 permits -> 2.5s emission interval; one unit pushes the TAT 2.5s ahead.
             await quota.Algorithm.TryAcquireAsync("k", 1, Ct);
 
             RateLimitHeadroom headroom = await quota.Headroom.PeekAsync("k", Ct);

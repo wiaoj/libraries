@@ -203,11 +203,11 @@ public sealed class RateLimitStoreGuardTests {
         if(callerCanceled) actual.SetResult(RateLimitDecision.Allowed(5));
         else actual.SetException(new TimeoutException());
 
-        // The observer releases asynchronously after backend completion. Spin on the observable
-        // guard behavior with a fixed iteration bound instead of a wall-clock deadline.
-        int spins = 0;
-        while((await next.TryAcquireAsync("other", 1, ct)).IsAllowed) {
-            Assert.True(++spins < 10_000, "The probe slot was not released after backend completion.");
+        // The observer can release asynchronously after backend completion, without a wall-clock
+        // sleep. This generous deadline is only a cap on a broken observer, not the cooldown clock.
+        using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(30));
+        while((await next.TryAcquireAsync("other", 1, deadline.Token)).IsAllowed) {
             await Task.Yield();
         }
         Assert.Equal(1, recovered.Calls);

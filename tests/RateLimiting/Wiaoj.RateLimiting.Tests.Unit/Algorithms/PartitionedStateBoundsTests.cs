@@ -73,6 +73,47 @@ public sealed class PartitionedStateBoundsTests(ITestOutputHelper output) {
         output.WriteLine($"managed memory before/peak/after={memoryBefore}/{memoryPeak}/{memoryAfter} B (process-wide, diagnostic)");
     }
 
+    [Theory]
+    [InlineData(1, 16)]
+    [InlineData(2, 64)]
+    [InlineData(3, 128)]
+    public async Task EachPartitionRuleRejectsAtItsKeyCap(int rule, int cap) {
+        FakeTimeProvider clock = new();
+        using var provider = Create(root => {
+            root.UseTokenBucket(1_000_000, Window);
+            root.PartitionBy(x => x.Tenant, tenant => {
+                if(rule == 1) tenant.UseTokenBucket(1_000_000, Window, maxKeys: cap);
+                else tenant.UseTokenBucket(1_000_000, Window);
+                tenant.PartitionBy(x => x.User, user => {
+                    if(rule == 2) user.UseTokenBucket(1_000_000, Window, maxKeys: cap);
+                    else user.UseTokenBucket(1_000_000, Window);
+                    user.PartitionBy(x => x.Device)
+                        .UseTokenBucket(1_000_000, Window, maxKeys: rule == 3 ? cap : 4096);
+                });
+            });
+        }, clock);
+        var limiter = Resolve(provider);
+
+        for(int index = 0; index < cap; index++) {
+            Request request = rule switch {
+                1 => new($"tenant-{index}"),
+                2 => new("tenant", index),
+                3 => new("tenant", 0, index),
+                _ => throw new ArgumentOutOfRangeException(nameof(rule))
+            };
+            Assert.True((await limiter.TryAcquireAsync(request, 1, Ct)).IsAllowed, $"rule {rule}, key {index}");
+        }
+
+        Request overflow = rule switch {
+            1 => new("tenant-overflow"),
+            2 => new("tenant", cap),
+            3 => new("tenant", 0, cap),
+            _ => throw new ArgumentOutOfRangeException(nameof(rule))
+        };
+        Assert.Equal(RateLimitRejectionReason.PartitionLimitReached,
+            (await limiter.TryAcquireAsync(overflow, 1, Ct)).RejectionReason);
+    }
+
     [Fact]
     public async Task ConcurrentExpiryAndReacquisition_KeepsRetainedKeysBoundedAndLiveQuotaUnchanged() {
         FakeTimeProvider clock = new();
