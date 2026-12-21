@@ -2,8 +2,8 @@ using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
-
 using Wiaoj.Preconditions;
+
 namespace Wiaoj.RateLimiting.Internal;
 
 // Each digest commits to its parent and preorder index. Only the fixed-size digest survives acquisition.

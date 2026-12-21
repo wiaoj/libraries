@@ -93,6 +93,7 @@ public sealed class TypedPolicyHttpTests {
         Assert.Equal(100, measurements.Count(m => m is ("request", "rejected", 1)));
         Assert.Equal(new[] { "outcome", "rule.depth", "rule.kind" },
             dimensions.Select(d => d.Key).Distinct().Order(StringComparer.Ordinal));
+        Assert.DoesNotContain(dimensions, d => d.Key == "rule.depth" && d.Value is null);
         Assert.DoesNotContain(dimensions, d => d.Value is "private-a" or "private-b");
     }
 

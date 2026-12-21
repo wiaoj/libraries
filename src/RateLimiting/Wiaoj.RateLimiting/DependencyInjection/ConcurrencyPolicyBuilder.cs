@@ -1,6 +1,6 @@
 using Wiaoj.RateLimiting.Internal;
-
 using Wiaoj.Preconditions;
+
 namespace Wiaoj.RateLimiting.DependencyInjection;
 
 internal sealed class ConcurrencyPolicyBuilder<TRequest>(int depth = 0, Func<TRequest, bool>? condition = null)

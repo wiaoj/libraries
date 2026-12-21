@@ -149,7 +149,7 @@ public static class RateLimitPolicyBuilderExtensions {
             TimeProvider timeProvider = sp.GetRequiredService<TimeProvider>();
             ILogger<GcraRateLimiter> logger = sp.GetService<ILogger<GcraRateLimiter>>()
                 ?? NullLogger<GcraRateLimiter>.Instance;
-            return new GcraRateLimiter(factory, builder.PolicyName, limit, period, timeProvider, logger);
+            return new GcraRateLimiter(factory, builder.PolicyName, builder.PolicyName, limit, period, timeProvider, logger);
         });
     }
 

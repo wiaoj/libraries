@@ -87,9 +87,30 @@ public sealed class GcraRateLimiter : IStoreBackedRateLimitAlgorithm, IRateLimit
         int limit,
         TimeSpan period,
         TimeProvider timeProvider,
+        ILogger<GcraRateLimiter> logger)
+        : this(counterFactory, policyName, policyName, limit, period, timeProvider, logger) { }
+
+    /// <summary>
+    /// Initializes a new instance with a counter identity separate from the policy name.
+    /// </summary>
+    /// <param name="counterFactory">The counter factory used to resolve backing storage counters.</param>
+    /// <param name="policyName">The name of the rate limiting policy.</param>
+    /// <param name="counterName">The counter identity, for example <c>rq1_...</c> on a typed request path.</param>
+    /// <param name="limit">The burst capacity limit.</param>
+    /// <param name="period">The period required to drain full burst capacity.</param>
+    /// <param name="timeProvider">The time provider instance.</param>
+    /// <param name="logger">The logger instance.</param>
+    internal GcraRateLimiter(
+        IDistributedCounterFactory counterFactory,
+        string policyName,
+        string counterName,
+        int limit,
+        TimeSpan period,
+        TimeProvider timeProvider,
         ILogger<GcraRateLimiter> logger) {
         Preca.ThrowIfNull(counterFactory);
         Preca.ThrowIfNullOrWhiteSpace(policyName);
+        Preca.ThrowIfNullOrWhiteSpace(counterName);
         Preca.ThrowIfNegativeOrZero(limit);
         Preca.ThrowIfNegativeOrZero(period);
         Preca.ThrowIfNull(timeProvider);
@@ -97,7 +118,7 @@ public sealed class GcraRateLimiter : IStoreBackedRateLimitAlgorithm, IRateLimit
 
         this._counterFactory = counterFactory;
         this._policyName = policyName;
-        this._counterName = policyName;
+        this._counterName = counterName;
         this._limit = limit;
         this._period = period;
         this._emissionIntervalTicks = period.Ticks / limit;

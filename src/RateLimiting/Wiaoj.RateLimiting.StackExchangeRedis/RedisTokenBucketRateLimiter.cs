@@ -1,6 +1,6 @@
 using StackExchange.Redis;
-
 using Wiaoj.Preconditions;
+
 namespace Wiaoj.RateLimiting.StackExchangeRedis;
 
 internal sealed class RedisTokenBucketRateLimiter(IDatabase database, string scope, string policy, int capacity, long periodMs)

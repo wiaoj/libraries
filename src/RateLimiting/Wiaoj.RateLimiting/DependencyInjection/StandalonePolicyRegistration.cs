@@ -1,6 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
-
 using Wiaoj.Preconditions;
+
 namespace Wiaoj.RateLimiting.DependencyInjection;
 
 internal static class StandalonePolicyRegistration<TService> where TService : class {

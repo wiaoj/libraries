@@ -35,7 +35,7 @@ public sealed class RateLimitTierExtensionsTests {
         RecordingLimiter limiter = new(static _ => RateLimitDecision.Allowed());
         CancellationToken ct = TestContext.Current.CancellationToken;
 
-        await Assert.ThrowsAnyAsync<ArgumentException>(async () => await limiter.TryAcquireTiersAsync([], 1, ct));
+        await Assert.ThrowsAsync<ArgumentException>(async () => await limiter.TryAcquireTiersAsync([], 1, ct));
         await Assert.ThrowsAnyAsync<ArgumentException>(async () => await limiter.TryAcquireTiersAsync([Tiers[0], default], 1, ct));
         await Assert.ThrowsAnyAsync<ArgumentException>(async () => await limiter.TryAcquireTiersAsync(Tiers, 0, ct));
         Assert.Empty(limiter.Calls);

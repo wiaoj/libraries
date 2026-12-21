@@ -4,8 +4,8 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Wiaoj.DistributedCounter;
 using Wiaoj.RateLimiting.Diagnostics;
-
 using Wiaoj.Preconditions;
+
 namespace Wiaoj.RateLimiting.Internal;
 
 internal sealed class AdmissionLimiter<TRequest> : IRequestLimiter<TRequest> where TRequest : notnull {

@@ -2,8 +2,8 @@ using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
 using StackExchange.Redis;
-
 using Wiaoj.Preconditions;
+
 namespace Wiaoj.RateLimiting.StackExchangeRedis;
 
 internal static class RedisTokenBucketKey {
