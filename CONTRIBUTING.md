@@ -123,6 +123,10 @@ namespace Microsoft.Extensions.DependencyInjection;
 #pragma warning restore IDE0130 // Namespace does not match folder structure
 ```
 
+The namespace, builder-placement and `InternalsVisibleTo` rules above are checked by
+`.github/architecture/`; run `python .github/architecture/check_extension_namespaces.py`
+and `python .github/architecture/check_api_boundaries.py` from the repository root.
+
 ## Unions and result types
 
 - Model a result as a closed union of case types. Each case carries only the payload that is valid for it; do not add a `reason` enum plus optional fields that only some reasons may set.

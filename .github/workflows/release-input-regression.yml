@@ -9,6 +9,8 @@ on:
       - '.github/workflows/release-input-regression.yml'
       - 'src/**/*.cs'
       - 'src/**/*.csproj'
+      - 'src/**/*.props'
+      - 'src/**/*.targets'
       - 'src/**/*Builder.cs'
       - 'src/**/*Builder.*.cs'
       - 'src/**/*BuilderExtensions.cs'
@@ -47,3 +49,7 @@ jobs:
         run: |
           python3 .github/architecture/test_extension_namespaces.py
           python3 .github/architecture/check_extension_namespaces.py
+      - name: Check public API boundaries
+        run: |
+          python3 .github/architecture/test_api_boundaries.py
+          python3 .github/architecture/check_api_boundaries.py

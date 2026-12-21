@@ -6,7 +6,7 @@ using Wiaoj.Extensions.DependencyInjection;
 
 namespace Wiaoj.Extensions.DependencyInjection.Registration;
 
-internal class AssemblyScanBuilder : IAssemblyScanBuilder {
+internal sealed class AssemblyScanBuilder : IAssemblyScanBuilder {
     private readonly IServiceCollection _services;
     private readonly List<Assembly> _assemblies = [];
     private Func<Type, bool> _predicate = _ => true;
