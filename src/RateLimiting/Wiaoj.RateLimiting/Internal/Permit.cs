@@ -10,6 +10,6 @@ internal sealed class Permit(ConcurrencyReservations owner, string?[] keys) : IC
     public void Dispose() {
         var current = Interlocked.Exchange(ref this._owner, null);
         if(current is null) return;
-        lock(current.Gate) current.ReleaseUnderLock(keys, current.ScopeCount);
+        current.Release(keys);
     }
 }

@@ -53,8 +53,8 @@ internal sealed class SweepMaintenance(SlidingWindowLogRateLimiter owner) {
 
         int pruned = 0;
         try {
-            MonotonicTimestamp windowStart = limiter._timeProvider.GetMonotonicTimestamp() - limiter._window;
-            this._cursor ??= limiter._state.GetEnumerator();
+            MonotonicTimestamp windowStart = limiter.TimeProvider.GetMonotonicTimestamp() - limiter.Window;
+            this._cursor ??= limiter.State.GetEnumerator();
             for(int count = 0; count < EntriesPerTick; count++) {
                 if(!this._cursor.MoveNext()) {
                     this.DisposeCursor();
@@ -62,13 +62,13 @@ internal sealed class SweepMaintenance(SlidingWindowLogRateLimiter owner) {
                 }
 
                 KeyValuePair<string, KeyLog> entry = this._cursor.Current;
-                if(entry.Value.TryRetire(windowStart, limiter._state, entry)) pruned++;
+                if(entry.Value.TryRetire(windowStart, limiter.State, entry)) pruned++;
             }
         } finally {
             this._gate.Exit();
         }
 
-        if(pruned != 0 && limiter._keyCapacity is { } capacity) {
+        if(pruned != 0 && limiter.KeyCapacity is { } capacity) {
             try {
                 RateLimitingMetrics.RecordPartitions(capacity.PolicyName, pruned, saturated: false);
             }

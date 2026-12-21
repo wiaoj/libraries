@@ -14,17 +14,21 @@ namespace Wiaoj.RateLimiting;
 public sealed class SlidingWindowLogRateLimiter : IRateLimitAlgorithm, IRateLimitHeadroom {
     private const string AlgorithmName = "SlidingWindowLog";
     private readonly int _limit;
-    internal readonly TimeSpan _window;
-    internal readonly TimeProvider _timeProvider;
+    private readonly TimeSpan _window;
+    private readonly TimeProvider _timeProvider;
     private readonly ILogger<SlidingWindowLogRateLimiter> _logger;
-    internal readonly ConcurrentDictionary<string, KeyLog> _state = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, KeyLog> _state = new(StringComparer.Ordinal);
     private readonly SweepMaintenance _maintenance;
-    internal readonly KeyCapacity? _keyCapacity;
+    private readonly KeyCapacity? _keyCapacity;
 
     private static readonly TimeSpan MinimumSweepInterval = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan MaximumSweepInterval = TimeSpan.FromSeconds(30);
 
     internal int TrackedKeyCount => this._state.Count;
+    internal TimeSpan Window => this._window;
+    internal TimeProvider TimeProvider => this._timeProvider;
+    internal ConcurrentDictionary<string, KeyLog> State => this._state;
+    internal KeyCapacity? KeyCapacity => this._keyCapacity;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SlidingWindowLogRateLimiter"/> class.
