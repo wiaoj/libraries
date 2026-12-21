@@ -33,12 +33,12 @@ public sealed class ResilienceAttemptOwnershipTests {
         }
     }
 
-    // The result-retrying row is a characterization of the documented limitation: settlement
-    // stops an exception-only retry, but a result predicate can still retry the deadline result.
+    // Both retry kinds must stop: the settled attempt is reported through a distinguished
+    // exception, so a result predicate never receives a retryable result.
     [Theory]
     [InlineData(false, 1, 1)]
-    [InlineData(true, 2, 2)]
-    public async Task Inner_timeout_attempt_settlement_depends_on_the_retry_kind(
+    [InlineData(true, 1, 1)]
+    public async Task Inner_timeout_attempt_is_not_retried_by_exception_or_result_strategies(
         bool resultRetrying, int expectedSends, int expectedMaxInFlight) {
         FakeTimeProvider clock = new();
         var pool = new EndpointPool<string>([new(A, "a") { MaxInFlight = 4 }]);

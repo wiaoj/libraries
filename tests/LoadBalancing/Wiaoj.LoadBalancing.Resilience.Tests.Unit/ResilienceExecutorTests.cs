@@ -182,6 +182,39 @@ public sealed class ResilienceExecutorTests {
         return ValueTask.FromResult(new LoadBalancingWorkResult<string>("failed", EndpointObservation.BackendFailure));
     }
 
+    [Fact]
+    public async Task Operation_exception_records_no_circuit_or_passive_health_observation() {
+        // An unclassified exception can be caller cancellation, a local bug or a backend fault. The
+        // adapter has no lease-aware sink to report passive health, and guessing would double-punish
+        // the transport layer that owns status classification. It records nothing instead.
+        var pool = new EndpointPool<string>([new(A, "a") { MaxInFlight = 1 }], new EndpointPoolOptions {
+            PassiveHealth = new PassiveHealthOptions {
+                FailureThreshold = 1,
+                FailureWindow = TimeSpan.FromMinutes(1),
+                Cooldown = TimeSpan.FromMinutes(1)
+            },
+            TimeProvider = TimeProvider.System
+        });
+        var selector = new LoadBalancer<string>(pool, new RoundRobinPolicy<string>());
+        var circuit = new ScriptedCircuitBreaker { FailureThreshold = 10 };
+        var executor = new LoadBalancingResilienceExecutor<string>(
+            selector, new LoadBalancingPoolId("exceptions"), circuit);
+        InvalidOperationException original = new("unclassified");
+
+        Assert.Same(original, await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            executor.ExecuteOnceAsync(default, Attempt(), Timeout,
+                (_, _) => ValueTask.FromException<LoadBalancingWorkResult<string>>(original)).AsTask()));
+        ScriptedCircuitBreaker.Scope scope = Assert.Single(circuit.Keys.Select(circuit.For));
+        Assert.Equal(0, scope.FailuresRecorded);
+        Assert.Equal(0, scope.Successes);
+
+        // A passive-health failure with threshold one would have cooled the endpoint and denied this.
+        var probe = await executor.ExecuteOnceAsync(default, Attempt(), Timeout,
+            static (_, _) => ValueTask.FromResult(new LoadBalancingWorkResult<string>("probe")));
+        Assert.Equal(LoadBalancingExecutionStatus.Completed, probe.Execution.Status);
+        Assert.Equal(0, pool.Endpoints[0].InFlight);
+    }
+
     private sealed record Fixture(
         string PoolId, EndpointPool<string> Pool, ScriptedCircuitBreaker Circuit,
         LoadBalancingResilienceExecutor<string> Executor);

@@ -134,8 +134,7 @@ public sealed class ResilienceCompositionTests {
         // Each send selected again; only its own lease is in flight (no earlier attempt retained).
         Assert.Equal(guarded.Sends, guarded.Selections);
         Assert.All(guarded.InFlightBeforeSend, static inFlight => Assert.Equal(1, inFlight));
-        Assert.Contains(A, guarded.Endpoints);
-        Assert.Contains(B, guarded.Endpoints);
+        Assert.Equal(guarded.Sends, guarded.Endpoints.Distinct().Count());
         Assert.Equal(2, budget.Admissions);
         Assert.Equal(3, budget.Checks);
     }
@@ -216,10 +215,58 @@ public sealed class ResilienceCompositionTests {
         Assert.All(pool.Endpoints, static endpoint => Assert.Equal(0, endpoint.InFlight));
     }
 
+    [Fact]
+    public async Task Endpoint_override_pipeline_wraps_each_attempt_outside_the_lease() {
+        var circuit = new ScriptedCircuitBreaker { FailureThreshold = 10 };
+        var pipeline = new ResultRetryPipeline(attempts: 2, retryWhen: static result =>
+            result is LoadBalancingResilienceResult<string> { IsExecution: true } execution
+            && execution.Execution.Value == "failed");
+        using ServiceProvider provider = Build(services => {
+            services.AddWiaojResilience(resilience => {
+                resilience.AddPolicy("shared", _ => circuit);
+                resilience.AddPipelinePolicy("endpoint-work", _ => pipeline);
+            });
+            services.AddLoadBalancing(lb => lb.AddKeyedPool<string>("orders", pool => {
+                pool.AddEndpoint(A, "a", endpoint =>
+                    endpoint.UseResilience(resilience => resilience.UsePipeline("endpoint-work")));
+                pool.AddEndpoint(B, "b");
+                pool.UseResilience(resilience => resilience.UseCircuitBreaker("shared"));
+            }));
+        });
+        var executor = provider.GetRequiredKeyedService<ILoadBalancingResilientExecutor<string>>("orders");
+        var pool = provider.GetRequiredKeyedService<IEndpointPool<string>>("orders");
+        List<EndpointId> endpoints = [];
+        List<int> firstEndpointInFlight = [];
+        int sends = 0;
+
+        var result = await executor.ExecuteOnceAsync(default, Attempt(), Timeout, (endpoint, _) => {
+            sends++;
+            endpoints.Add(endpoint == "a" ? A : B);
+            firstEndpointInFlight.Add(pool.Endpoints[0].InFlight);
+            return ValueTask.FromResult(sends == 1
+                ? new LoadBalancingWorkResult<string>("failed", EndpointObservation.BackendFailure)
+                : new LoadBalancingWorkResult<string>("ok", EndpointObservation.Responded));
+        });
+
+        Assert.Equal("ok", result.Execution.Value);
+        Assert.Equal(2, sends);
+        Assert.Equal(2, endpoints.Distinct().Count());
+        // The probe that resolved the override returned its lease; only the current attempt is in flight.
+        Assert.Equal([0, 1], firstEndpointInFlight);
+        Assert.Equal(1, circuit.For(KeyForRegistration("orders", endpoints[0])).FailuresRecorded);
+        Assert.Equal(1, circuit.For(KeyForRegistration("orders", endpoints[1])).Successes);
+    }
+
+    private static string KeyForRegistration(object? serviceKey, EndpointId endpointId) =>
+        LoadBalancingResilienceScope.EndpointKey(
+            LoadBalancingResilienceScope.ForServiceKey(serviceKey), endpointId);
+
     private sealed record RetryTrace(int Sends, int Selections, int[] InFlightBeforeSend, EndpointId[] Endpoints);
 
     private static async Task<RetryTrace> RunRetryAsync(IRetryBudget? budget, int maxRetryAttempts) {
-        var pool = new EndpointPool<string>([new(A, "a") { MaxInFlight = 1 }, new(B, "b") { MaxInFlight = 1 }]);
+        // Enough endpoints that the shared budget, not route exhaustion, is what stops the retries.
+        var pool = new EndpointPool<string>([.. Enumerable.Range(0, 6).Select(i =>
+            new EndpointDefinition<string>(EndpointId.From($"e{i}"), $"e{i}") { MaxInFlight = 1 })]);
         var selector = new CountingSelector(new LoadBalancer<string>(pool, new RoundRobinPolicy<string>()));
         RetryOptions options = new() {
             MaxRetryAttempts = maxRetryAttempts,
@@ -240,7 +287,7 @@ public sealed class ResilienceCompositionTests {
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             executor.ExecuteOnceAsync(default, Attempt(), Timeout, (endpoint, _) => {
                 inFlight.Add(pool.Endpoints.Sum(static candidate => candidate.InFlight));
-                endpoints.Add(endpoint == "a" ? A : B);
+                endpoints.Add(EndpointId.From(endpoint));
                 return ValueTask.FromException<LoadBalancingWorkResult<string>>(new InvalidOperationException("origin down"));
             }).AsTask());
         Assert.All(pool.Endpoints, static endpoint => Assert.Equal(0, endpoint.InFlight));

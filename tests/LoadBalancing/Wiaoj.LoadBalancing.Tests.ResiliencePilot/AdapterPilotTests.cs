@@ -101,11 +101,11 @@ public sealed class AdapterPilotTests {
         await using var first = await LoopbackBackend.StartAsync(context => Respond(context, 503, includeAdvice: false));
         await using var second = await LoopbackBackend.StartAsync(context => Respond(context, 503, includeAdvice: false));
 
-        (int unguarded, _) = await SendWithRetryAsync(first, second, budget: null, maxRetryAttempts: 5);
+        // The unguarded 6-vs-3 comparison lives in the adapter unit test, where the pool has enough
+        // endpoints not to run out of routes first.
         (int guarded, int leases) = await SendWithRetryAsync(
             first, second, RetryBudget.Local(1, TimeSpan.FromMinutes(1), TimeProvider.System), maxRetryAttempts: 5);
 
-        Assert.Equal(6, unguarded);
         Assert.Equal(2, guarded); // one shared allowance: the initial send plus one extra.
         Assert.Equal(0, leases);
     }
