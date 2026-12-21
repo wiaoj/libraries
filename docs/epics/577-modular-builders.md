@@ -70,6 +70,7 @@ provider built with `ValidateScopes`/`ValidateOnBuild`.
 | Ddd | `tests/Ddd/Wiaoj.Ddd.Tests.Unit`, `Wiaoj.Ddd.EntityFrameworkCore.Tests.Integration` | Covered: `ContextRegistrationMatrixTests` | Not evidenced |
 | Extensions / Security / DependencyInjection | `tests/Extensions/Wiaoj.Extensions.Tests.Unit`, `tests/Security/Wiaoj.Security.Tests.Unit`, `tests/DependencyInjection/Wiaoj.Extensions.DependencyInjection.Tests.Unit` | Not evidenced | Not evidenced |
 | Http | `tests/Http/Wiaoj.Http.Tests.Unit`, `Wiaoj.Http.AspNetCore.Tests.Unit`, `Wiaoj.Http.AspNetCore.Tests.Integration` | Not evidenced | Not evidenced |
+| Endpoints | `tests/Endpoints/Wiaoj.Endpoints.Tests.Unit` | N/A: registration is on `IEndpointRouteBuilder`, not a service builder | N/A: no optional package dependency |
 | Idempotency | `tests/Idempotency/Wiaoj.Idempotency.Tests.Unit`, `Wiaoj.Idempotency.StackExchangeRedis.Tests.Integration` | Not evidenced | Not evidenced |
 | Identifiers | `tests/Identifiers/Wiaoj.Identifiers.Tests.Unit`, `Wiaoj.Identifiers.Security.Tests.Unit`, `Wiaoj.Identifiers.EntityFrameworkCore.Tests.Integration`, `Wiaoj.Identifiers.OpenApi.Tests.Integration` | Not evidenced | Not evidenced |
 | LoadBalancing | `tests/LoadBalancing/Wiaoj.LoadBalancing.Tests.Unit`, `Tests.Integration`, `Resilience.Tests.Unit`, `ServiceDiscovery.Tests.Unit`, `Testing.Tests.Unit` | Covered: `SingletonScopeOwnershipTests`, `ModularPoolRegistrationTests`, `FactoryRegistrationTests` | Covered: missing pool key, keyed fallback and missing named policy in `NamedHttpClientTests`/`ModularPoolRegistrationTests` |
@@ -100,23 +101,29 @@ only the additional independent-consumer and AOT/trimming evidence.
 | Family | Packed consumer | Trimming / Native AOT | Disposition |
 | --- | --- | --- | --- |
 | Extensions.DependencyInjection | `.github/package-smoke/di-registration` | `di-registration-native-aot.yml` | Covered |
-| Http / Pagination / WellKnown | `.github/package-smoke/http` | N/A: ASP.NET Core adapters make no AOT claim | Covered for packed consumption |
+| Http | `.github/package-smoke/http` | N/A: no `IsAotCompatible` claim in the Http projects | Covered for packed consumption |
+| Pagination | `.github/package-smoke/http` | `Wiaoj.Pagination.Client` claims AOT; no dedicated AOT workflow | Packed consumer covered; AOT gap tracked by #847 |
+| WellKnown | `.github/package-smoke/http` | `Wiaoj.WellKnown`, `.AspNetCore` and `.Discovery` claim AOT; no dedicated AOT workflow | Packed consumer covered; AOT gap tracked by #847 |
 | Identifiers | `.github/package-smoke/identifiers`, `identifier-openapi` | `identifier-native-aot.yml` | Covered |
 | Results | `.github/package-smoke/results` | `results-native-aot.yml` | Covered |
 | Serialization | `.github/package-smoke/serialization`, `serialization-baseline`, `serialization-security` | `serialization-native-aot.yml` | Covered |
-| LoadBalancing | `.github/package-smoke/load-balancing` (5 profiles) | N/A: no AOT claim | Covered for packed consumption |
-| BloomFilter | Not recorded | N/A: Redis-backed adapter, no AOT claim | Tracked by #847 |
-| DistributedCounter | Not recorded | N/A: Redis-backed adapter, no AOT claim | Tracked by #847 |
-| Idempotency | Not recorded | N/A: Redis/EF adapters, no AOT claim | Tracked by #847 |
-| Querying | Not recorded | N/A: ASP.NET Core/EF adapters, no AOT claim | Tracked by #847 |
-| RateLimiting | Not recorded | N/A: no AOT claim recorded | Tracked by #847 |
-| Resilience | Not recorded | N/A: no AOT claim recorded | Tracked by #847 |
-| Security | Not recorded | N/A: EF-backed rotation path, no AOT claim | Tracked by #847 |
-| Webhooks | Not recorded | N/A: ASP.NET Core/EF adapters, no AOT claim | Tracked by #847 |
-| ServiceDiscovery | Not recorded | N/A: Kubernetes/configuration host integration, no AOT claim | Release-excluded; rationale recorded |
-| Polling | Not recorded | N/A: Npgsql/Redis providers, no AOT claim | Rationale recorded |
+| LoadBalancing | `.github/package-smoke/load-balancing` (5 profiles) | N/A: no `IsAotCompatible` claim | Covered for packed consumption |
+| Ddd | Not recorded | `Wiaoj.Ddd.Abstractions` claims AOT; no dedicated AOT workflow | Tracked by #847 |
+| BloomFilter | Not recorded | `Wiaoj.BloomFilter.Abstractions` claims AOT; Redis adapter does not | Tracked by #847 |
+| DistributedCounter | Not recorded | `Wiaoj.DistributedCounter.Abstractions` claims AOT; Redis adapter does not | Tracked by #847 |
+| Idempotency | Not recorded | `Wiaoj.Idempotency` and `.Abstractions` claim AOT; no dedicated AOT workflow | Tracked by #847 |
+| Querying | Not recorded | `Wiaoj.Querying`, `.Abstractions` and `.AspNetCore` claim AOT; no dedicated AOT workflow | Tracked by #847 |
+| RateLimiting | Not recorded | `Wiaoj.RateLimiting.Abstractions` claims AOT; no dedicated AOT workflow | Tracked by #847 |
+| Resilience | Not recorded | N/A: no `IsAotCompatible` claim | Tracked by #847 for packed consumption |
+| Security | Not recorded | `Wiaoj.Security` (Release), `.Abstractions`, `.DependencyInjection` and `.Rotation` claim AOT; no dedicated AOT workflow | Tracked by #847 |
+| Webhooks | Not recorded | N/A: no `IsAotCompatible` claim | Tracked by #847 |
+| Mediator / Modulith / Endpoints | N/A: not in `Wiaoj.Publish.slnf` | N/A: release-excluded; no AOT evidence required | Release excluded |
+| ServiceDiscovery | Not recorded | N/A: no `IsAotCompatible` claim | Release-excluded; rationale recorded |
+| Polling | Not recorded | N/A: no `IsAotCompatible` claim | Rationale recorded |
 | experiments | N/A | N/A | Excluded experiments |
-| Value-only packages | N/A: no package-level consumer scenario beyond unit tests | N/A: no DI or AOT surface | No action |
+| Value-only packages | N/A: no package-level consumer scenario beyond unit tests | `Wiaoj.Net`, `Wiaoj.Preconditions`, `Wiaoj.Primitives`, `Wiaoj.Abstractions` and `Wiaoj.Extensions` claim AOT; the first three are exercised transitively by existing AOT consumers, the last two are tracked by #847 | Mixed: transitive rationale for Net/Preconditions/Primitives; #847 for Abstractions/Extensions |
+
+An "AOT claim" above means the project literally sets `IsAotCompatible=true`; it is not inferred from the provider or package type. A family AOT workflow is evidence only for the packages it actually builds. A claimed-but-unchecked package is tracked by #847 rather than described as having no claim.
 
 Issue [#847](https://github.com/wiaoj/libraries/issues/847) tracks the remaining
-packed-consumer work. No workflow was added in this round.
+packed-consumer and claimed-AOT work. No workflow was added in this round.
