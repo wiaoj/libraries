@@ -7,8 +7,9 @@ public interface ILoadBalancingResilientExecutor<TEndpoint> {
     /// </summary>
     /// <remarks>
     /// The endpoint lease is released on every path. A circuit refusal is returned as a typed result, not
-    /// as a backend failure. This method never retries, reselects, hedges, coalesces or performs a fallback
-    /// write of its own.
+    /// as a backend failure. The executor adds no retry, hedge, coalescing or fallback write of its own. A
+    /// pool-level pipeline may add them: its retries wrap the attempts, so each attempt releases its lease
+    /// before backoff and the next attempt selects an endpoint again.
     /// </remarks>
     ValueTask<LoadBalancingResilienceResult<TResult>> ExecuteOnceAsync<TResult>(
         LoadBalancingContext context,

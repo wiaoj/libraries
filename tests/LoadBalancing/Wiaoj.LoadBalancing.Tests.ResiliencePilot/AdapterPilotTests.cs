@@ -1,6 +1,7 @@
 using System.Net;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
 using Wiaoj.LoadBalancing.Policies;
 using Wiaoj.LoadBalancing.Resilience;
 using Wiaoj.LoadBalancing.Tests.Integration.Fixtures;
@@ -14,7 +15,9 @@ namespace Wiaoj.LoadBalancing.Tests.ResiliencePilot;
 // Exercises the opt-in adapter against two owned loopback origins, not the manual pilot composition.
 public sealed class AdapterPilotTests {
     private static readonly EndpointId A = EndpointId.From("a"), B = EndpointId.From("b");
-    private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(10);
+    // Virtual time advances 20 ms per loop step, so leave room for slow CI where real HTTP
+    // outlasts several steps.
+    private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(30);
 
     [Fact]
     public async Task Two_owned_endpoints_are_reached_and_no_endpoint_lease_leaks() {
@@ -138,9 +141,76 @@ public sealed class AdapterPilotTests {
         throw new HttpRequestException("retryable", null, response.StatusCode);
     }
 
+    [Fact]
+    public async Task Retrying_pipeline_reacquires_before_backoff_and_leaves_no_lease() {
+        int firstHits = 0, secondHits = 0;
+        await using var first = await LoopbackBackend.StartAsync(context => {
+            Interlocked.Increment(ref firstHits);
+            return Respond(context, 503, includeAdvice: false);
+        });
+        await using var second = await LoopbackBackend.StartAsync(context => {
+            Interlocked.Increment(ref secondHits);
+            return Respond(context, 200, includeAdvice: false);
+        });
+        FakeTimeProvider clock = new();
+        var circuit = new CountingCircuit();
+        int inFlightAtBackoff = -1;
+        IEndpointPool<Uri>? pool = null;
+        RetryOptions options = new() {
+            MaxRetryAttempts = 1,
+            Delay = TimeSpan.FromMilliseconds(100),
+            Jitter = Wiaoj.Primitives.Percentage.Zero
+        };
+        options.OnRetry = _ => {
+            inFlightAtBackoff = pool!.Endpoints.Sum(endpoint => endpoint.InFlight);
+            return ValueTask.CompletedTask;
+        };
+        IResiliencePipeline pipeline = ResiliencePipeline.Builder.AddRetry(new RetryStrategy(options, clock)).Build();
+        using ServiceProvider provider = BuildProvider(first, second, circuit, pipeline, clock);
+        var executor = provider.GetRequiredKeyedService<ILoadBalancingResilientExecutor<Uri>>("owned");
+        using HttpClient client = provider.GetRequiredService<IHttpClientFactory>().CreateClient("owned-get");
+        pool = provider.GetRequiredKeyedService<IEndpointPool<Uri>>("owned");
+
+        await RunToCompletionAsync(clock, () => executor.ExecuteOnceAsync(default, Attempt(), Deadline,
+            async (endpoint, token) => {
+                using HttpResponseMessage response = await client.GetAsync(new Uri(endpoint, "work"), token);
+                if(response.StatusCode == HttpStatusCode.ServiceUnavailable) {
+                    throw new HttpRequestException("retryable", null, response.StatusCode);
+                }
+
+                return new LoadBalancingWorkResult<Reply>(
+                    new Reply(response.StatusCode, RetryAfter.GetDelay(response.Headers, clock)),
+                    EndpointObservation.Responded);
+            }).AsTask());
+
+        Assert.Equal(1, firstHits);
+        Assert.Equal(1, secondHits);
+        Assert.Equal(0, inFlightAtBackoff);
+        Assert.Equal(2, circuit.Acquires);
+        Assert.Equal(0, circuit.Failures);
+        Assert.Equal(1, circuit.Successes);
+        Assert.All(pool.Endpoints, endpoint => Assert.Equal(0, endpoint.InFlight));
+    }
+
+    private static async Task RunToCompletionAsync(FakeTimeProvider clock, Func<Task> action) {
+        Task pending = action();
+        for(int step = 0; !pending.IsCompleted; step++) {
+            Assert.True(step < 2_000,
+                $"The operation did not complete after {step * 20}ms of virtual time; its deadline or a wait is stuck.");
+            clock.Advance(TimeSpan.FromMilliseconds(20));
+            await Task.Delay(1, TestContext.Current.CancellationToken);
+        }
+
+        await pending;
+    }
+
     private static ServiceProvider BuildProvider(
-        LoopbackBackend first, LoopbackBackend second, CountingCircuit circuit, IResiliencePipeline pipeline) {
+        LoopbackBackend first, LoopbackBackend second, CountingCircuit circuit, IResiliencePipeline pipeline,
+        TimeProvider? clock = null) {
         var services = new ServiceCollection();
+        if(clock is not null) {
+            services.AddSingleton<TimeProvider>(clock);
+        }
         services.AddWiaojResilience(resilience => {
             resilience.AddPolicy("shared", _ => circuit);
             resilience.AddPipelinePolicy("work", _ => pipeline);
