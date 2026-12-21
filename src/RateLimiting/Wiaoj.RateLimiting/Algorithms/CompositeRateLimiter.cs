@@ -11,10 +11,15 @@ namespace Wiaoj.RateLimiting;
 /// A composite <see cref="IRateLimitAlgorithm"/> that evaluates a sequence of rate limiting tiers.
 /// All tiers must allow the acquisition for the request to proceed.
 /// </summary>
+/// <remarks>
+/// The composite takes ownership of the tier instances passed to it: <see cref="Dispose"/> disposes
+/// each distinct tier once. Callers must not reuse a tier after handing it to a composite.
+/// </remarks>
 public sealed class CompositeRateLimiter : IRateLimitAlgorithm, IDisposable {
     private const string AlgorithmName = "Composite";
     private readonly IReadOnlyList<IRateLimitAlgorithm> _algorithms;
     private readonly ILogger<CompositeRateLimiter> _logger;
+    private bool _disposed;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="CompositeRateLimiter"/> class.
@@ -74,8 +79,11 @@ public sealed class CompositeRateLimiter : IRateLimitAlgorithm, IDisposable {
         return allowedDecision;
     }
 
-    /// <summary>Disposes each distinct tier that owns resources.</summary>
+    /// <summary>Disposes each distinct tier that owns resources. Repeated calls do nothing.</summary>
     public void Dispose() {
+        if(this._disposed) return;
+        this._disposed = true;
+
         HashSet<IRateLimitAlgorithm> seen = new(ReferenceEqualityComparer.Instance);
         foreach(IRateLimitAlgorithm algorithm in this._algorithms) {
             if(algorithm is IDisposable disposable && seen.Add(algorithm)) {

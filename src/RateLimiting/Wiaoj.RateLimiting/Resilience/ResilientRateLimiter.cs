@@ -67,7 +67,7 @@ public sealed class ResilientRateLimiter : IRateLimitAlgorithm, IDisposable {
         return decision;
     }
 
-    /// <summary>Disposes the guarded algorithm.</summary>
+    /// <summary>Disposes the wrapped algorithm.</summary>
     public void Dispose() {
         if(this._inner is IDisposable disposable) disposable.Dispose();
     }

@@ -1,4 +1,6 @@
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
+using Wiaoj.DistributedCounter;
 
 namespace Wiaoj.RateLimiting.Tests.Unit.Algorithms;
 
@@ -103,6 +105,64 @@ public sealed class SlidingWindowLogReclamationTests {
         // The timer is stopped, so nothing reclaimed the idle log behind the limiter's back.
         Assert.Equal(1, limiter.TrackedKeyCount);
         limiter.Dispose(); // Idempotent with the composite-owned disposal above.
+    }
+
+    [Fact]
+    public async Task Provider_disposes_a_resolved_maintenance_timer() {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        FakeTimeProvider clock = new();
+        ServiceCollection services = new();
+        services.AddSingleton<TimeProvider>(clock);
+        services.AddDistributedCounter(counters => counters.UseInMemory());
+        services.AddWiaojRateLimiting(rate => rate.AddPolicy("log", policy => policy.UseSlidingWindowLog(1, Window)));
+        ServiceProvider provider = services.BuildServiceProvider();
+        var limiter = Assert.IsType<SlidingWindowLogRateLimiter>(
+            provider.GetRequiredService<IRateLimiter>().GetPolicy("log"));
+        Assert.True((await limiter.TryAcquireAsync("old", 1, ct)).IsAllowed);
+
+        provider.Dispose();
+        clock.Advance(Window + TimeSpan.FromSeconds(3));
+
+        Assert.Equal(1, limiter.TrackedKeyCount);
+    }
+
+    [Fact]
+    public async Task Decorator_forwards_disposal_to_its_inner_algorithm() {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        FakeTimeProvider clock = new();
+        SlidingWindowLogRateLimiter inner = new(1, Window, clock);
+        ResilientRateLimiter decorator = new(inner);
+        Assert.True((await decorator.TryAcquireAsync("old", 1, ct)).IsAllowed);
+
+        decorator.Dispose();
+        clock.Advance(Window + TimeSpan.FromSeconds(3));
+
+        Assert.Equal(1, inner.TrackedKeyCount);
+    }
+
+    [Fact]
+    public void Double_dispose_is_idempotent() {
+        SlidingWindowLogRateLimiter limiter = new(1, Window, new FakeTimeProvider());
+        CompositeRateLimiter composite = new(limiter);
+
+        composite.Dispose();
+        composite.Dispose();
+        limiter.Dispose();
+    }
+
+    [Fact]
+    public async Task Concurrent_dispose_and_timer_tick_are_safe() {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        for(int round = 0; round < 50; round++) {
+            FakeTimeProvider clock = new();
+            SlidingWindowLogRateLimiter limiter = new(1, Window, clock);
+            Assert.True((await limiter.TryAcquireAsync("old", 1, ct)).IsAllowed);
+
+            Task tick = Task.Run(() => clock.Advance(Window + TimeSpan.FromSeconds(3)), ct);
+            Task dispose = Task.Run(limiter.Dispose, ct);
+            await Task.WhenAll(tick, dispose).WaitAsync(ct);
+            limiter.Dispose();
+        }
     }
 
     private sealed class GatedClock : TimeProvider {

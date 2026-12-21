@@ -13,11 +13,19 @@ public static class RateLimitConstants {
         /// <summary>RFC 9110: Standard retry-after header in delta-seconds.</summary>
         public const string RetryAfter = "Retry-After";
 
+        /// <summary>IETF Draft: Maximum request quota limit within the current window.</summary>
+        [Obsolete("Not emitted by this package. Use RateLimitRemaining and RateLimitReset.")]
+        public const string RateLimitLimit = "RateLimit-Limit";
+
         /// <summary>IETF Draft: Number of remaining quota units in the current window.</summary>
         public const string RateLimitRemaining = "RateLimit-Remaining";
 
         /// <summary>IETF Draft: Number of seconds until the rate limit window resets.</summary>
         public const string RateLimitReset = "RateLimit-Reset";
+
+        /// <summary>IETF Draft: Name or definition of the matching rate limiting policy.</summary>
+        [Obsolete("Not emitted by this package.")]
+        public const string RateLimitPolicy = "RateLimit-Policy";
 
         /// <summary>Default API key header name.</summary>
         public const string DefaultApiKey = "X-Api-Key";
@@ -37,5 +45,9 @@ public static class RateLimitConstants {
     public static class ContentTypes {
         /// <summary>RFC 7807/9457 ProblemDetails JSON content type.</summary>
         public const string ProblemJson = "application/problem+json";
+
+        /// <summary>Plain text fallback content type.</summary>
+        [Obsolete("Not used by this package.")]
+        public const string PlainText = "text/plain";
     }
 }

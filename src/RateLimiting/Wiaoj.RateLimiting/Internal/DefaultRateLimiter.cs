@@ -1,4 +1,5 @@
-﻿using Microsoft.Extensions.Options;
+﻿using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using Wiaoj.Preconditions;
@@ -8,10 +9,11 @@ namespace Wiaoj.RateLimiting.Internal;
 
 internal sealed class DefaultRateLimiter : IRateLimiter, IDisposable {
     private readonly IServiceProvider _serviceProvider;
+    private readonly IServiceProviderIsService? _serviceProviderIsService;
     private readonly RateLimitingOptions _options;
-    private readonly ConcurrentDictionary<string, IRateLimitAlgorithm> _resolvedPolicies = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, Lazy<IRateLimitAlgorithm>> _resolvedPolicies = new(StringComparer.Ordinal);
     private readonly Lazy<IRateLimitAlgorithm?> _defaultPolicy;
-    private bool _disposed;
+    private volatile bool _disposed;
 
     public DefaultRateLimiter(
         IServiceProvider serviceProvider,
@@ -20,6 +22,7 @@ internal sealed class DefaultRateLimiter : IRateLimiter, IDisposable {
         Preca.ThrowIfNull(options);
 
         this._serviceProvider = serviceProvider;
+        this._serviceProviderIsService = serviceProvider.GetService<IServiceProviderIsService>();
         this._options = options.Value;
 
         this._defaultPolicy = new Lazy<IRateLimitAlgorithm?>(() => {
@@ -42,6 +45,7 @@ internal sealed class DefaultRateLimiter : IRateLimiter, IDisposable {
         string key,
         int cost,
         CancellationToken cancellationToken) {
+        ThrowIfDisposed();
         IRateLimitAlgorithm? defaultAlgorithm = this._defaultPolicy.Value;
         if(defaultAlgorithm is null) {
             throw new InvalidOperationException("No default rate limiting policy is configured. Use UseDefaultPolicy(...) during setup.");
@@ -67,17 +71,28 @@ internal sealed class DefaultRateLimiter : IRateLimiter, IDisposable {
 
     public IRateLimitAlgorithm GetPolicy(string policyName) {
         Preca.ThrowIfNullOrWhiteSpace(policyName);
+        ThrowIfDisposed();
 
-        return this._resolvedPolicies.GetOrAdd(policyName, name => {
-            if(this._options.Policies.TryGetValue(name, out Func<IServiceProvider, IRateLimitAlgorithm>? factory)) {
-                return factory(this._serviceProvider);
-            }
-
-            throw new KeyNotFoundException($"Rate limiting policy '{name}' was not found. Register a named algorithm via AddPolicy(\"{name}\", ...).");
-        });
+        // Lazy keeps a single winning factory: the dictionary may discard losing Lazy instances,
+        // but an unevaluated Lazy has created no timer-owning algorithm to leak.
+        return this._resolvedPolicies.GetOrAdd(policyName,
+            static (name, self) => new Lazy<IRateLimitAlgorithm>(() => self.CreatePolicy(name)), this).Value;
     }
 
-    /// <summary>Disposes every distinct algorithm this limiter resolved.</summary>
+    private IRateLimitAlgorithm CreatePolicy(string name) {
+        if(this._options.Policies.TryGetValue(name, out Func<IServiceProvider, IRateLimitAlgorithm>? factory)) {
+            return factory(this._serviceProvider);
+        }
+
+        throw new KeyNotFoundException($"Rate limiting policy '{name}' was not found. Register a named algorithm via AddPolicy(\"{name}\", ...).");
+    }
+
+    private void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(this._disposed, this);
+
+    /// <summary>
+    /// Disposes every distinct algorithm this limiter created. Instances registered in the
+    /// container are left to the container. Repeated calls do nothing.
+    /// </summary>
     public void Dispose() {
         if(this._disposed) return;
         this._disposed = true;
@@ -86,14 +101,15 @@ internal sealed class DefaultRateLimiter : IRateLimiter, IDisposable {
         if(this._defaultPolicy.IsValueCreated && this._defaultPolicy.Value is { } defaultAlgorithm) {
             Dispose(defaultAlgorithm);
         }
-        foreach(IRateLimitAlgorithm algorithm in this._resolvedPolicies.Values) {
-            Dispose(algorithm);
+        foreach(Lazy<IRateLimitAlgorithm> policy in this._resolvedPolicies.Values) {
+            if(policy.IsValueCreated) Dispose(policy.Value);
         }
 
         void Dispose(IRateLimitAlgorithm algorithm) {
-            if(algorithm is IDisposable disposable && seen.Add(algorithm)) {
-                disposable.Dispose();
-            }
+            if(algorithm is not IDisposable disposable || !seen.Add(algorithm)) return;
+            // ActivatorUtilities.GetServiceOrCreateInstance can return a container-owned singleton.
+            if(this._serviceProviderIsService?.IsService(algorithm.GetType()) == true) return;
+            disposable.Dispose();
         }
     }
 }
