@@ -316,9 +316,11 @@ public sealed class LoadBalancingResilienceExecutor<TEndpoint> : ILoadBalancingR
         EndpointId selected = default;
         bool hasSelection = false;
         CircuitProbeLease claimedProbe = default;
-        bool hasClaimedProbe = false;
-        bool workStarted = false;
-        bool workSettled = false;
+        // Written by the attempt and read by the cancellation continuation, possibly on another
+        // thread: every cross-continuation flag is volatile-published after its payload.
+        int hasClaimedProbe = 0;
+        int workStarted = 0;
+        int workSettled = 0;
         TaskCompletionSource workSettledSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         try {
@@ -332,10 +334,10 @@ public sealed class LoadBalancingResilienceExecutor<TEndpoint> : ILoadBalancingR
                 static (endpoint, rejection) => LoadBalancingResilienceResult<TResult>.CircuitDenied(
                     new(endpoint, rejection.State, rejection.RetryAfter)),
                 cancellationToken).ConfigureAwait(false);
-        } catch(OperationCanceledException) when(hasClaimedProbe) {
+        } catch(OperationCanceledException) when(Volatile.Read(ref hasClaimedProbe) != 0) {
             // The work either never started or has settled: no probe can still be running.
             // A detached attempt (started but not settled) releases its probe once it settles.
-            if(!workStarted || workSettled) {
+            if(Volatile.Read(ref workStarted) == 0 || Volatile.Read(ref workSettled) != 0) {
                 await claimedProbe.ReleaseAsync().ConfigureAwait(false);
             } else {
                 _ = ReleaseWhenSettledAsync(claimedProbe, workSettledSignal.Task);
@@ -355,7 +357,7 @@ public sealed class LoadBalancingResilienceExecutor<TEndpoint> : ILoadBalancingR
                 // hint cannot suppress a legitimate half-open probe.
                 _ = await circuit.GetStateAsync(key, token).ConfigureAwait(false);
                 claimedProbe = await circuit.TryAcquireProbeAsync(key, token).ConfigureAwait(false);
-                hasClaimedProbe = true;
+                Volatile.Write(ref hasClaimedProbe, 1);
                 CircuitExecutionDecision decision = claimedProbe.Decision;
                 if(!decision.IsAllowed)
                     return new EndpointCheckRejected<CircuitRejection>(new(decision.State, decision.RetryAfter));
@@ -370,7 +372,7 @@ public sealed class LoadBalancingResilienceExecutor<TEndpoint> : ILoadBalancingR
             if(!hasSelection)
                 throw new InvalidOperationException("The endpoint check did not complete before work started.");
 
-            workStarted = true;
+            Volatile.Write(ref workStarted, 1);
             try {
                 EndpointId endpointId = selected;
                 ResiliencePolicyBinding? binding = this._resolve(endpointId);
@@ -390,7 +392,7 @@ public sealed class LoadBalancingResilienceExecutor<TEndpoint> : ILoadBalancingR
 
                 return outcome;
             } finally {
-                workSettled = true;
+                Volatile.Write(ref workSettled, 1);
                 workSettledSignal.TrySetResult();
             }
         }

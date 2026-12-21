@@ -21,8 +21,21 @@ public readonly struct CircuitProbeLease {
     /// <summary>Gets the admission decision that claimed this probe.</summary>
     public CircuitExecutionDecision Decision => this._admission.Decision;
 
+    /// <summary>
+    /// Gets whether this lease actually holds a probe reservation.
+    /// </summary>
+    /// <remarks>
+    /// Breakers that do not participate in revertible admission (for example a custom
+    /// <see cref="ICircuitBreaker"/> or <see cref="ManuallyControlledCircuitBreaker"/>) report false;
+    /// their probe, if any, is owned by the breaker and cannot be returned here.
+    /// </remarks>
+    public bool HasReservation => this._admission.Reservation is not null;
+
     /// <summary>Returns this exact unused probe. Disposing without calling this leaves it to its lease expiry.</summary>
-    public ValueTask ReleaseAsync() => this._key is null
+    /// <remarks>
+    /// A no-op when <see cref="HasReservation"/> is false: there is no owner token to compare and release.
+    /// </remarks>
+    public ValueTask ReleaseAsync() => this._key is null || !this.HasReservation
         ? ValueTask.CompletedTask
         : this._admission.ReleaseUnusedAsync(this._key);
 }

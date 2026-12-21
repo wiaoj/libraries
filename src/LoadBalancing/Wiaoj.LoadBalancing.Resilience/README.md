@@ -100,11 +100,12 @@ rather than racing the exclusion set or holding two endpoint leases.
 
 ## Known boundary
 
-The public `ICircuitBreaker` contract has no neutral probe release. A half-open
-probe is claimed by `TryAcquireAsync` only when the adapter then dispatches
-work, and that work's explicit outcome resolves it. A caller that cancels after
-the probe is granted but during dispatched work leaves the probe to its
-configured lease expiry; the adapter never claims a probe it does not dispatch.
+A half-open probe claimed by the adapter is returned when the attempt settles
+without using it, including a cancellation that the work observed. Expiry still
+applies when the breaker does not support revertible admission (a custom breaker or
+`ManuallyControlledCircuitBreaker`; see `CircuitProbeLease.HasReservation`) or when
+dispatched work never settles. The adapter never claims a probe it does not dispatch,
+and it never releases a probe while its work is still running.
 
 Both pool-level and endpoint-override retries wrap the attempts outside the lease,
 so a retry does not hold capacity during backoff. An endpoint override is resolved

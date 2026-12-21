@@ -78,8 +78,10 @@ public sealed class RetryObservabilityTests {
         Assert.Equal(2, activity.Events.Count(e => e.Name == RetryTracing.AttemptEventName));
     }
 
-    [Fact]
-    public async Task CoreRetry_WhenBudgetDenies_ShouldEmitNoAttemptEventOrMetric() {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CoreRetry_WhenBudgetDenies_ShouldEmitNoAttemptEventOrMetric(bool resultOverload) {
         // CoreRetry_ShouldEmitRetryMetricsAndTraceEvents covers an admitted retry only.
         string key = $"obs-denied-{Guid.NewGuid():N}";
         long attempts = 0;
@@ -117,11 +119,19 @@ public sealed class RetryObservabilityTests {
         InvalidOperationException original = new("transient");
         int calls = 0;
 
-        Assert.Same(original, await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            strategy.ExecuteAsync(key, _ => {
+        if(resultOverload) {
+            int result = await strategy.ExecuteAsync(key, _ => {
                 calls++;
-                return ValueTask.FromException<int>(original);
-            }).AsTask()));
+                return ValueTask.FromResult(7);
+            }, _ => true);
+            Assert.Equal(7, result);
+        } else {
+            Assert.Same(original, await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                strategy.ExecuteAsync(key, _ => {
+                    calls++;
+                    return ValueTask.FromException<int>(original);
+                }).AsTask()));
+        }
 
         Assert.Equal(1, calls);
         Assert.Equal(0, attempts);

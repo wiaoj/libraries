@@ -17,7 +17,7 @@ internal static class RetryMetrics {
     private static readonly Counter<long> AttemptsCounter = Meter.CreateCounter<long>(
         name: "retry.attempts",
         unit: "{attempt}",
-        description: "Total number of retry attempts scheduled.");
+        description: "Total number of retry attempts admitted after budget admission.");
 
     private static readonly Counter<long> RecoveriesCounter = Meter.CreateCounter<long>(
         name: "retry.recoveries",
