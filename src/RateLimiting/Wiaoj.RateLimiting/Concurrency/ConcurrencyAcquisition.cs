@@ -1,7 +1,9 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 
+#pragma warning disable IDE0130 // Namespace does not match folder structure - Public API is intentionally grouped under the package root namespace; folders only organize the implementation.
 namespace Wiaoj.RateLimiting;
+#pragma warning restore IDE0130 // Namespace does not match folder structure
 
 /// <summary>Returns an owned permit or a rejection. A default result is an unspecified rejection.</summary>
 /// <remarks>Rejection equality includes the scope. Compare the extracted rejection alone to ignore scope.</remarks>

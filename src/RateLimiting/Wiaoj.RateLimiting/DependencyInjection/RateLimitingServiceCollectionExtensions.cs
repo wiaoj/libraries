@@ -4,9 +4,9 @@ using Wiaoj.RateLimiting;
 using Wiaoj.RateLimiting.DependencyInjection;
 using Wiaoj.RateLimiting.Internal;
 
-#pragma warning disable IDE0130
+#pragma warning disable IDE0130 // Namespace does not match folder structure - Extension methods live in the namespace of the type they extend (see CONTRIBUTING.md).
 namespace Microsoft.Extensions.DependencyInjection;
-#pragma warning restore IDE0130
+#pragma warning restore IDE0130 // Namespace does not match folder structure
 
 /// <summary>
 /// Extension methods for setting up rate limiting services in an <see cref="IServiceCollection"/>.

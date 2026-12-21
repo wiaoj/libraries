@@ -3,7 +3,9 @@ using Microsoft.Extensions.DependencyInjection;
 using Wiaoj.Preconditions;
 using Wiaoj.RateLimiting.AspNetCore;
 
+#pragma warning disable IDE0130 // Namespace does not match folder structure - Extends IRateLimitingBuilder from Wiaoj.RateLimiting, so it lives in that builder's namespace (see CONTRIBUTING.md).
 namespace Wiaoj.RateLimiting;
+#pragma warning restore IDE0130 // Namespace does not match folder structure
 
 /// <summary>
 /// ASP.NET Core extension methods for <see cref="IRateLimitingBuilder"/>.

@@ -3,7 +3,9 @@ using Wiaoj.DistributedCounter;
 using Wiaoj.RateLimiting.DependencyInjection;
 using Wiaoj.RateLimiting.Internal;
 
+#pragma warning disable IDE0130 // Namespace does not match folder structure - The public builder contract lives in the package root namespace; only its implementation is grouped under DependencyInjection.
 namespace Wiaoj.RateLimiting;
+#pragma warning restore IDE0130 // Namespace does not match folder structure
 
 /// <summary>Registers request policies with time quotas, local concurrency limits or both.</summary>
 public static class RequestPolicyBuilderExtensions {
