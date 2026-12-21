@@ -216,7 +216,7 @@ public sealed class ResilienceCompositionTests {
     }
 
     [Fact]
-    public async Task Endpoint_override_pipeline_wraps_each_attempt_outside_the_lease() {
+    public async Task Endpoint_override_is_anchored_at_the_first_endpoint_while_attempts_reselect() {
         var circuit = new ScriptedCircuitBreaker { FailureThreshold = 10 };
         var pipeline = new ResultRetryPipeline(attempts: 2, retryWhen: static result =>
             result is LoadBalancingResilienceResult<string> { IsExecution: true } execution
@@ -252,8 +252,9 @@ public sealed class ResilienceCompositionTests {
         Assert.Equal(2, sends);
         // The probe is pinned into the first attempt, so the pipeline key names the endpoint that ran.
         Assert.Equal([A, B], endpoints);
+        // The override is a logical-operation policy: the second send ran on B but the key stays A's.
         Assert.NotNull(pipeline.LastKey);
-        Assert.Contains(A.Value, pipeline.LastKey, StringComparison.Ordinal);
+        Assert.Contains($":endpoint:{A.Value.Length}:{A.Value}", pipeline.LastKey, StringComparison.Ordinal);
         // Only the current attempt's lease is in flight before each send.
         Assert.Equal([1, 1], totalInFlight);
         Assert.Equal(1, circuit.For(KeyForRegistration("orders", A)).FailuresRecorded);
@@ -272,6 +273,37 @@ public sealed class ResilienceCompositionTests {
             pool.UseResilience(resilience => resilience.UseCircuitBreaker("shared"));
         })).AddWiaojResilience(resilience => resilience.AddPolicy("shared", _ => circuit)));
         var executor = provider.GetRequiredKeyedService<ILoadBalancingResilientExecutor<string>>("solo");
+        InvalidOperationException original = new("origin down");
+
+        Assert.Same(original, await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            executor.ExecuteOnceAsync(default, Attempt(), Timeout,
+                (_, _) => ValueTask.FromException<LoadBalancingWorkResult<string>>(original)).AsTask()));
+    }
+
+    [Fact]
+    public async Task ACircuitRefusalOnRetryRethrowsTheExceptionItRetried() {
+        var circuit = new ScriptedCircuitBreaker { FailureThreshold = 10 };
+        IResiliencePipeline pipeline = new ResiliencePipelineBuilder()
+            .AddRetry(new RetryStrategy(new RetryOptions {
+                MaxRetryAttempts = 1,
+                Delay = TimeSpan.Zero,
+                Jitter = Wiaoj.Primitives.Percentage.Zero
+            }))
+            .Build();
+        using ServiceProvider provider = Build(services => {
+            services.AddWiaojResilience(resilience => {
+                resilience.AddPolicy("shared", _ => circuit);
+                resilience.AddPipelinePolicy("work", _ => pipeline);
+            });
+            services.AddLoadBalancing(lb => lb.AddKeyedPool<string>("orders", pool => {
+                pool.AddEndpoint(A, "a");
+                pool.AddEndpoint(B, "b");
+                pool.UseResilience(resilience => resilience.UsePipeline("work").UseCircuitBreaker("shared"));
+            }));
+        });
+        // The retry's next endpoint is refused by its own open circuit.
+        circuit.For(KeyForRegistration("orders", B)).State = CircuitState.Open;
+        var executor = provider.GetRequiredKeyedService<ILoadBalancingResilientExecutor<string>>("orders");
         InvalidOperationException original = new("origin down");
 
         Assert.Same(original, await Assert.ThrowsAsync<InvalidOperationException>(() =>

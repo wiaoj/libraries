@@ -134,8 +134,9 @@ public sealed class ManuallyControlledCircuitBreaker : ICircuitBreaker {
             result = await operation(state, cancellationToken).ConfigureAwait(false);
         } catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested) {
             throw;
-        } catch(Exception) {
-            await this.RecordPreservingFailureAsync(success: false, key, observedVersion, cancellationToken).ConfigureAwait(false);
+        } catch(Exception error) {
+            if(error is not CircuitAttemptSettledException)
+                await this.RecordPreservingFailureAsync(success: false, key, observedVersion, cancellationToken).ConfigureAwait(false);
             throw;
         }
 
@@ -165,8 +166,9 @@ public sealed class ManuallyControlledCircuitBreaker : ICircuitBreaker {
             await operation(state, cancellationToken).ConfigureAwait(false);
         } catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested) {
             throw;
-        } catch(Exception) {
-            await this.RecordPreservingFailureAsync(success: false, key, observedVersion, cancellationToken).ConfigureAwait(false);
+        } catch(Exception error) {
+            if(error is not CircuitAttemptSettledException)
+                await this.RecordPreservingFailureAsync(success: false, key, observedVersion, cancellationToken).ConfigureAwait(false);
             throw;
         }
 

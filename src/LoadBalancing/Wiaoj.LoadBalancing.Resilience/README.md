@@ -56,8 +56,9 @@ pipeline that does not retry or hedge.
 - Caller cancellation, quota refusal, capacity pressure, readiness exclusion and
   provider outage do not call `OnFailureAsync`. Only an explicit
   `EndpointObservation.BackendFailure` from the operation does.
-- Each attempt's endpoint lease is released on completion, refusal, failure,
-  cancellation and deadline expiry, before any pipeline backoff.
+- Each attempt's endpoint lease is released when that attempt settles, before any
+  pipeline backoff. A detached attempt keeps its lease until its work actually
+  settles, even after the deadline has already returned to the caller.
 - A settled attempt (`CircuitAttemptSettledException`) is neutral: it is neither a
   retryable result nor a circuit failure.
 
@@ -99,6 +100,16 @@ from a preview (no reservation) or from a probe lease that is returned immediate
 The first attempt is pinned to that endpoint, so the pipeline key, the circuit scope
 and the passive-health accounting describe the same endpoint. A pool with no endpoint
 override skips the probe.
+
+An endpoint override is a logical-operation policy anchored at the first endpoint:
+later attempts may run on other endpoints, and the pipeline key stays the first
+endpoint's key. Pin only the first attempt, because pinning every attempt would
+defeat reselection.
+
+The probe lease is returned before the pinned attempt. If the pinned endpoint becomes
+saturated in that window, the attempt is denied while the other endpoints are
+excluded. Reserving the probe for the attempt needs a pre-acquired-lease contract in
+the core executor.
 
 An exception from the operation is not a backend observation. The adapter records
 neither circuit nor passive health for it, and a claimed half-open probe is left to

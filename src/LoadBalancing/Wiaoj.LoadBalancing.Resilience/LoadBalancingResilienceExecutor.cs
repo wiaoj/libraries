@@ -54,8 +54,7 @@ public sealed class LoadBalancingResilienceExecutor<TEndpoint> : ILoadBalancingR
         LoadBalancingPoolId poolId,
         ICircuitBreaker circuitBreaker,
         IResiliencePipeline? pipeline = null,
-        TimeProvider? timeProvider = null,
-        IEndpointPool<TEndpoint>? pool = null) {
+        TimeProvider? timeProvider = null) {
         Preca.ThrowIfNull(loadBalancer);
         Preca.ThrowIfNull(poolId);
         Preca.ThrowIfNull(circuitBreaker);
@@ -67,7 +66,7 @@ public sealed class LoadBalancingResilienceExecutor<TEndpoint> : ILoadBalancingR
         _resolve = _ => binding;
         _selector = loadBalancer;
         _diagnostics = loadBalancer as ILoadBalancerDiagnostics<TEndpoint>;
-        _pool = pool;
+        _pool = null; // No endpoint-specific bindings on the direct path, so nothing to pin.
         _mayHaveEndpointOverrides = false;
         _poolScope = binding.ScopePrefix;
         _clock = timeProvider ?? TimeProvider.System;
@@ -246,10 +245,13 @@ public sealed class LoadBalancingResilienceExecutor<TEndpoint> : ILoadBalancingR
                 try {
                     LoadBalancingResilienceResult<TResult> result = await this.RunAttemptSafelyAsync(
                         attemptContext, attemptId, remaining, operation, attempted, attemptToken, stageToken).ConfigureAwait(false);
-                    // Route exhaustion returns a normal admission-denial result. Without this, the retry
-                    // engine would treat it as a successful callback and swallow the exception it retried.
-                    if(lastFailure is not null && result.IsExecution
-                        && result.Execution.Status == LoadBalancingExecutionStatus.AdmissionDenied) {
+                    // A refusal or route exhaustion is returned as a normal result. Without this, the
+                    // retry engine would treat it as a successful callback and swallow the exception it
+                    // retried. A deadline result is the one terminal value that may replace it.
+                    bool exhausted = result.IsCircuitDenied
+                        || (result.IsExecution && result.Execution.Status is not (
+                            LoadBalancingExecutionStatus.Completed or LoadBalancingExecutionStatus.DeadlineExceeded));
+                    if(lastFailure is not null && exhausted) {
                         lastFailure.Throw();
                     }
 
