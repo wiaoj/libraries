@@ -19,13 +19,16 @@ public sealed class LoadBalancedHttpOptions {
     public bool HoldLeaseThroughResponseBody { get; init; }
 
     /// <summary>
-    /// The total deadline for executor admission and work. Defaults to the HttpClient default of
-    /// 100 seconds and applies only to the executor-admission path.
+    /// The total executor deadline for admission and work. It is independent of
+    /// <see cref="HttpClient.Timeout"/>; set the client timeout to infinite or larger than this
+    /// value when the executor path owns the deadline. Defaults to 100 seconds.
     /// </summary>
-    public TimeSpan AdmissionTimeout {
+    public TimeSpan ExecutionTimeout {
         get;
         init {
             ArgumentOutOfRangeException.ThrowIfLessThan(value, TimeSpan.FromMilliseconds(1));
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(value,
+                TimeSpan.FromMilliseconds(uint.MaxValue - 1));
             field = value;
         }
     } = TimeSpan.FromSeconds(100);

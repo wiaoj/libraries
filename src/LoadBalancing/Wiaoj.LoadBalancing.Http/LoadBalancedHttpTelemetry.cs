@@ -41,5 +41,6 @@ internal static partial class LoadBalancedHttpTelemetry {
 }
 
 internal enum HttpTelemetryOutcome {
-    Responded, RateLimited, BackendFailure, UnobservedResponse, Canceled, PolicyDenied, LocalFailure
+    Responded, RateLimited, BackendFailure, UnobservedResponse, Canceled, PolicyDenied,
+    AdmissionDenied, DeadlineExceeded, LocalFailure
 }

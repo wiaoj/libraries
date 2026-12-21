@@ -242,7 +242,17 @@ public sealed class LoadBalancingExecutor<TEndpoint> {
             var endpointId = lease.EndpointId;
             var outcome = await RunGrantedWorkAsync(lease, operation, cleanupAbandonedResult, budget)
                 .ConfigureAwait(false);
-            if(retryPolicy is null || !retryPolicy.ShouldRetry(outcome, attempt))
+            if(retryPolicy is null)
+                return LoadBalancingExecutionResult<TResult>.Completed(outcome.Value);
+            bool retry;
+            try {
+                retry = retryPolicy.ShouldRetry(outcome, attempt);
+            } catch {
+                // A throwing application predicate must not abandon the produced value.
+                await CleanupAbandonedAsync(outcome.Value, cleanupAbandonedResult).ConfigureAwait(false);
+                throw;
+            }
+            if(!retry)
                 return LoadBalancingExecutionResult<TResult>.Completed(outcome.Value);
 
             // The lease is already released. Owned values from a discarded attempt are cleaned before backoff.

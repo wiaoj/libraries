@@ -55,7 +55,9 @@ public static class LoadBalancedHttpClientBuilderExtensions {
 
     /// <summary>Adds executor admission using the keyed asynchronous URI selector.</summary>
     /// <param name="builder">The HTTP client builder.</param>
-    /// <param name="poolKey">The service key used to register the URI pool and its asynchronous selector.</param>
+    /// <param name="poolKey">The service key used to register the URI pool. Register an
+    /// <see cref="IAsyncLoadBalancer{Uri}"/> separately at the same key; AddLoadBalancing alone
+    /// registers only the synchronous selector.</param>
     /// <param name="options">The adapter options for this client.</param>
     /// <returns>The same builder.</returns>
     public static IHttpClientBuilder AddLoadBalancedAsyncHandler(

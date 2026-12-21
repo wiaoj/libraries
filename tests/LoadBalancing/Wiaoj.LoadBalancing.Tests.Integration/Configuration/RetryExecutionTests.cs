@@ -184,6 +184,30 @@ public sealed class RetryExecutionTests {
     }
 
     [Fact]
+    public async Task ThrowingRetryPredicateCleansTheProducedValueAndPropagates() {
+        ConcurrentQueue<string> events = new();
+        var clock = new TraceClock(events, RetryDelay);
+        var lease = new Lease(events, "a", EndpointId.From("a"));
+        var selector = new Selector((_, _, _) => Grant(lease));
+        var executor = new LoadBalancingExecutor<string>(selector, clock);
+        var cleaned = new List<string>();
+        var error = new InvalidOperationException("predicate");
+        var actual = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            executor.ExecuteOwnedOnceAsync<string>(default, Attempt, Deadline, (_, _) =>
+                ValueTask.FromResult(new LoadBalancingWorkResult<string>("value",
+                    replaySafety: LoadBalancingReplaySafety.ReplaySafe)), value => {
+                    cleaned.Add(value);
+                    return ValueTask.CompletedTask;
+                }, new LoadBalancingRetryPolicy<string>(2, RetryDelay, (_, _) => throw error),
+                Cancellation).AsTask());
+
+        Assert.Same(error, actual);
+        Assert.Equal(["value"], cleaned);
+        Assert.Equal(1, lease.Releases);
+        Assert.DoesNotContain("backoff", events);
+    }
+
+    [Fact]
     public async Task WithoutARetryPolicyAReplaySafeResultStillRunsOnce() {
         ConcurrentQueue<string> events = new();
         var clock = new TraceClock(events, RetryDelay);

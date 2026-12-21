@@ -50,6 +50,8 @@ public sealed class LoadBalancedHttpMessageHandler : DelegatingHandler, ILoadBal
         ILogger logger, TimeProvider clock) {
         Preca.ThrowIfNull(loadBalancer);
         Preca.ThrowIfNull(options);
+        Preca.ThrowIf(options.RetryPolicy is not null,
+            static () => new ArgumentException("RetryPolicy requires the asynchronous admission path.", nameof(options)));
 
         _loadBalancer = loadBalancer;
         _options = options;
@@ -83,6 +85,8 @@ public sealed class LoadBalancedHttpMessageHandler : DelegatingHandler, ILoadBal
             return await SendAdmittedAsync(request, cancellationToken).ConfigureAwait(false);
 
         HttpTelemetryOutcome telemetry = HttpTelemetryOutcome.LocalFailure;
+        ILoadBalancer<Uri> loadBalancer = _loadBalancer ??
+            throw new InvalidOperationException("The synchronous admission path has no selector.");
         try {
             // A pre-canceled invocation is still a new attempt, not the previous request's route.
             LoadBalancedHttpRequestExtensions.ClearSelectedEndpoint(request);
@@ -90,11 +94,11 @@ public sealed class LoadBalancedHttpMessageHandler : DelegatingHandler, ILoadBal
 
             LoadBalancingContext context = _options.ContextFactory?.Invoke(request) ?? default;
             cancellationToken.ThrowIfCancellationRequested();
-            if(!_loadBalancer!.TryAcquire(in context, out ILoadBalancerLease<Uri>? lease)) {
+            if(!loadBalancer.TryAcquire(in context, out ILoadBalancerLease<Uri>? lease)) {
                 cancellationToken.ThrowIfCancellationRequested();
                 telemetry = HttpTelemetryOutcome.PolicyDenied;
                 throw new HttpRequestException(
-                    $"No eligible endpoints available in load balancer '{_loadBalancer.PolicyName}'.");
+                    $"No eligible endpoints available in load balancer '{loadBalancer.PolicyName}'.");
             }
 
             HttpResponseMessage? response = null;
@@ -164,23 +168,32 @@ public sealed class LoadBalancedHttpMessageHandler : DelegatingHandler, ILoadBal
             int attempt = 0;
             LoadBalancingExecutionResult<HttpResponseMessage> result;
             if(_options.RetryPolicy is { } retryPolicy) {
-                result = await executor.ExecuteOwnedOnceAsync(context, attemptId, _options.AdmissionTimeout,
+                result = await executor.ExecuteOwnedOnceAsync(context, attemptId, _options.ExecutionTimeout,
                     (endpoint, token) => SendAdmittedOnceAsync(endpoint, recording,
-                        ++attempt == 1 ? request : CloneRequest(request), request, originalUri, token),                    static response => {
+                        ++attempt == 1 ? request : CloneRequest(request), request, originalUri, token),
+                    static response => {
                         response.Dispose();
                         return ValueTask.CompletedTask;
                     }, retryPolicy, cancellationToken).ConfigureAwait(false);
             } else {
-                result = await executor.ExecuteOnceAsync(context, attemptId, _options.AdmissionTimeout,
+                result = await executor.ExecuteOwnedOnceAsync(context, attemptId, _options.ExecutionTimeout,
                     (endpoint, token) => SendAdmittedOnceAsync(endpoint, recording, request, request,
                         originalUri, token),
-                    cancellationToken).ConfigureAwait(false);
+                    static response => {
+                        response.Dispose();
+                        return ValueTask.CompletedTask;
+                    }, cancellationToken).ConfigureAwait(false);
             }
 
+            if(result.Status == LoadBalancingExecutionStatus.DeadlineExceeded) {
+                telemetry = HttpTelemetryOutcome.DeadlineExceeded;
+                throw new LoadBalancingHttpExecutionException(result.Status, admissionDenial: null,
+                    "The load-balanced HTTP operation exceeded its total deadline.");
+            }
             if(result.Status != LoadBalancingExecutionStatus.Completed) {
-                telemetry = HttpTelemetryOutcome.PolicyDenied;
-                throw new HttpRequestException(
-                    $"No eligible endpoints available in load balancer after {result.Status} admission.");
+                telemetry = HttpTelemetryOutcome.AdmissionDenied;
+                throw new LoadBalancingHttpExecutionException(result.Status, result.AdmissionDenial,
+                    $"Load-balanced HTTP admission was denied: {result.AdmissionDenial}.");
             }
 
             telemetry = ClassifyTelemetry(result.Value.StatusCode);
@@ -209,8 +222,9 @@ public sealed class LoadBalancedHttpMessageHandler : DelegatingHandler, ILoadBal
 
         EndpointObservation? observation = ClassifyResponseObservation(response.StatusCode);
         LoadBalancingReplaySafety replaySafety =
-            callerRequest.Method == HttpMethod.Get || callerRequest.Method == HttpMethod.Head ||
-            callerRequest.Method == HttpMethod.Options
+            outgoing.Content is null &&
+            (callerRequest.Method == HttpMethod.Get || callerRequest.Method == HttpMethod.Head ||
+             callerRequest.Method == HttpMethod.Options)
                 ? LoadBalancingReplaySafety.ReplaySafe
                 : LoadBalancingReplaySafety.NotReplayable;
         return new LoadBalancingWorkResult<HttpResponseMessage>(response, observation, replaySafety);
@@ -224,6 +238,8 @@ public sealed class LoadBalancedHttpMessageHandler : DelegatingHandler, ILoadBal
         };
         foreach(var header in request.Headers)
             clone.Headers.TryAddWithoutValidation(header.Key, header.Value);
+        foreach(var option in request.Options)
+            clone.Options.Set(new HttpRequestOptionsKey<object?>(option.Key), option.Value);
         return clone;
     }
 
