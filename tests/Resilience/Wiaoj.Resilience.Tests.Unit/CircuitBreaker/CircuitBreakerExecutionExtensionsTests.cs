@@ -151,6 +151,28 @@ public sealed class CircuitBreakerExecutionExtensionsTests {
             Assert.True(decision.IsAllowed);
             Assert.Equal(CircuitState.Closed, decision.State);
         }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task ExecuteAsync_WhenSettledByInnerCancellation_DoesNotRecordFailure(bool returnsValue) {
+            (ICircuitBreaker breaker, _) = CreateSut(failureThreshold: 1);
+            const string key = "settled-attempt";
+            CircuitAttemptSettledException settled = new("settled");
+
+            if(returnsValue) {
+                await Assert.ThrowsAsync<CircuitAttemptSettledException>(() =>
+                    breaker.ExecuteAsync<int>(key, _ => ValueTask.FromException<int>(settled),
+                        TestContext.Current.CancellationToken).AsTask());
+            } else {
+                await Assert.ThrowsAsync<CircuitAttemptSettledException>(() =>
+                    breaker.ExecuteAsync(key, _ => ValueTask.FromException(settled),
+                        TestContext.Current.CancellationToken).AsTask());
+            }
+
+            // A threshold of one would have opened the circuit if the settlement were a failure.
+            Assert.True((await breaker.TryAcquireAsync(key, TestContext.Current.CancellationToken)).IsAllowed);
+        }
     }
 
     public sealed class TheNonGenericExecution {

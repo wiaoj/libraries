@@ -10,6 +10,14 @@ internal sealed class LoadBalancingResiliencePolicySet<TEndpoint> {
     private ResiliencePolicyBinding? _pool;
     private readonly Dictionary<EndpointId, ResiliencePolicyBinding> _endpoints = [];
 
+    public bool HasEndpointPipelineOverrides {
+        get {
+            using(_gate.EnterScope()) {
+                return _endpoints.Values.Any(static endpoint => endpoint.CreatePipeline is not null);
+            }
+        }
+    }
+
     public ResiliencePolicyBinding? Resolve(EndpointId endpointId) {
         using(_gate.EnterScope()) {
             if(!_endpoints.TryGetValue(endpointId, out ResiliencePolicyBinding? endpoint))

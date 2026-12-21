@@ -134,8 +134,7 @@ public sealed class ResilienceCompositionTests {
         // Each send selected again; only its own lease is in flight (no earlier attempt retained).
         Assert.Equal(guarded.Sends, guarded.Selections);
         Assert.All(guarded.InFlightBeforeSend, static inFlight => Assert.Equal(1, inFlight));
-        Assert.Contains(A, guarded.Endpoints);
-        Assert.Contains(B, guarded.Endpoints);
+        Assert.Equal(guarded.Sends, guarded.Endpoints.Distinct().Count());
         Assert.Equal(2, budget.Admissions);
         Assert.Equal(3, budget.Checks);
     }
@@ -216,11 +215,141 @@ public sealed class ResilienceCompositionTests {
         Assert.All(pool.Endpoints, static endpoint => Assert.Equal(0, endpoint.InFlight));
     }
 
+    [Fact]
+    public async Task Endpoint_override_is_anchored_at_the_first_endpoint_while_attempts_reselect() {
+        var circuit = new ScriptedCircuitBreaker { FailureThreshold = 10 };
+        var pipeline = new ResultRetryPipeline(attempts: 2, retryWhen: static result =>
+            result is LoadBalancingResilienceResult<string> { IsExecution: true } execution
+            && execution.Execution.Value == "failed");
+        using ServiceProvider provider = Build(services => {
+            services.AddWiaojResilience(resilience => {
+                resilience.AddPolicy("shared", _ => circuit);
+                resilience.AddPipelinePolicy("endpoint-work", _ => pipeline);
+            });
+            services.AddLoadBalancing(lb => lb.AddKeyedPool<string>("orders", pool => {
+                pool.AddEndpoint(A, "a", endpoint =>
+                    endpoint.UseResilience(resilience => resilience.UsePipeline("endpoint-work")));
+                pool.AddEndpoint(B, "b");
+                pool.UseResilience(resilience => resilience.UseCircuitBreaker("shared"));
+            }));
+        });
+        var executor = provider.GetRequiredKeyedService<ILoadBalancingResilientExecutor<string>>("orders");
+        var pool = provider.GetRequiredKeyedService<IEndpointPool<string>>("orders");
+        List<EndpointId> endpoints = [];
+        List<int> totalInFlight = [];
+        int sends = 0;
+
+        var result = await executor.ExecuteOnceAsync(default, Attempt(), Timeout, (endpoint, _) => {
+            sends++;
+            endpoints.Add(endpoint == "a" ? A : B);
+            totalInFlight.Add(pool.Endpoints.Sum(static state => state.InFlight));
+            return ValueTask.FromResult(sends == 1
+                ? new LoadBalancingWorkResult<string>("failed", EndpointObservation.BackendFailure)
+                : new LoadBalancingWorkResult<string>("ok", EndpointObservation.Responded));
+        });
+
+        Assert.Equal("ok", result.Execution.Value);
+        Assert.Equal(2, sends);
+        // The probe is pinned into the first attempt, so the pipeline key names the endpoint that ran.
+        Assert.Equal([A, B], endpoints);
+        // The override is a logical-operation policy: the second send ran on B but the key stays A's.
+        Assert.NotNull(pipeline.LastKey);
+        Assert.Contains($":endpoint:{A.Value.Length}:{A.Value}", pipeline.LastKey, StringComparison.Ordinal);
+        // Only the current attempt's lease is in flight before each send.
+        Assert.Equal([1, 1], totalInFlight);
+        Assert.Equal(1, circuit.For(KeyForRegistration("orders", A)).FailuresRecorded);
+        Assert.Equal(1, circuit.For(KeyForRegistration("orders", B)).Successes);
+        Assert.All(pool.Endpoints, static state => Assert.Equal(0, state.InFlight));
+    }
+
+    [Fact]
+    public async Task Exhausting_every_endpoint_rethrows_the_exception_instead_of_swallowing_it() {
+        var circuit = new ScriptedCircuitBreaker { FailureThreshold = 10 };
+        var pipeline = new ResiliencePipelineBuilder()
+            .AddRetry(new RetryStrategy(new RetryOptions { MaxRetryAttempts = 5, Delay = TimeSpan.Zero, Jitter = Wiaoj.Primitives.Percentage.Zero }))
+            .Build();
+        using ServiceProvider provider = Build(services => services.AddLoadBalancing(lb => lb.AddKeyedPool<string>("solo", pool => {
+            pool.AddEndpoint(A, "a");
+            pool.UseResilience(resilience => resilience.UseCircuitBreaker("shared"));
+        })).AddWiaojResilience(resilience => resilience.AddPolicy("shared", _ => circuit)));
+        var executor = provider.GetRequiredKeyedService<ILoadBalancingResilientExecutor<string>>("solo");
+        InvalidOperationException original = new("origin down");
+
+        Assert.Same(original, await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            executor.ExecuteOnceAsync(default, Attempt(), Timeout,
+                (_, _) => ValueTask.FromException<LoadBalancingWorkResult<string>>(original)).AsTask()));
+    }
+
+    [Fact]
+    public async Task ACircuitRefusalOnRetryRethrowsTheExceptionItRetried() {
+        var circuit = new ScriptedCircuitBreaker { FailureThreshold = 10 };
+        IResiliencePipeline pipeline = new ResiliencePipelineBuilder()
+            .AddRetry(new RetryStrategy(new RetryOptions {
+                MaxRetryAttempts = 1,
+                Delay = TimeSpan.Zero,
+                Jitter = Wiaoj.Primitives.Percentage.Zero
+            }))
+            .Build();
+        using ServiceProvider provider = Build(services => {
+            services.AddWiaojResilience(resilience => {
+                resilience.AddPolicy("shared", _ => circuit);
+                resilience.AddPipelinePolicy("work", _ => pipeline);
+            });
+            services.AddLoadBalancing(lb => lb.AddKeyedPool<string>("orders", pool => {
+                pool.AddEndpoint(A, "a");
+                pool.AddEndpoint(B, "b");
+                pool.UseResilience(resilience => resilience.UsePipeline("work").UseCircuitBreaker("shared"));
+            }));
+        });
+        // The retry's next endpoint is refused by its own open circuit.
+        circuit.For(KeyForRegistration("orders", B)).State = CircuitState.Open;
+        var executor = provider.GetRequiredKeyedService<ILoadBalancingResilientExecutor<string>>("orders");
+        InvalidOperationException original = new("origin down");
+
+        Assert.Same(original, await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            executor.ExecuteOnceAsync(default, Attempt(), Timeout,
+                (_, _) => ValueTask.FromException<LoadBalancingWorkResult<string>>(original)).AsTask()));
+    }
+
+    [Fact]
+    public async Task Concurrent_attempts_inside_one_bound_pipeline_are_rejected() {
+        var circuit = new ScriptedCircuitBreaker { FailureThreshold = 10 };
+        TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pipeline = new ConcurrentPipeline(release);
+        using ServiceProvider provider = Build(services => {
+            services.AddWiaojResilience(resilience => {
+                resilience.AddPolicy("shared", _ => circuit);
+                resilience.AddPipelinePolicy("concurrent", _ => pipeline);
+            });
+            services.AddLoadBalancing(lb => lb.AddKeyedPool<string>("parallel", pool => {
+                pool.AddEndpoint(A, "a");
+                pool.AddEndpoint(B, "b");
+                pool.UseResilience(resilience => resilience.UsePipeline("concurrent").UseCircuitBreaker("shared"));
+            }));
+        });
+        var executor = provider.GetRequiredKeyedService<ILoadBalancingResilientExecutor<string>>("parallel");
+
+        InvalidOperationException rejected = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            executor.ExecuteOnceAsync(default, Attempt(), Timeout,
+                async (_, _) => {
+                    await release.Task;
+                    return new LoadBalancingWorkResult<string>("ok", EndpointObservation.Responded);
+                }).AsTask());
+
+        Assert.Contains("sequentially", rejected.Message, StringComparison.Ordinal);
+    }
+
+    private static string KeyForRegistration(object? serviceKey, EndpointId endpointId) =>
+        LoadBalancingResilienceScope.EndpointKey(
+            LoadBalancingResilienceScope.ForServiceKey(serviceKey), endpointId);
+
     private sealed record RetryTrace(int Sends, int Selections, int[] InFlightBeforeSend, EndpointId[] Endpoints);
 
     private static async Task<RetryTrace> RunRetryAsync(IRetryBudget? budget, int maxRetryAttempts) {
-        var pool = new EndpointPool<string>([new(A, "a") { MaxInFlight = 1 }, new(B, "b") { MaxInFlight = 1 }]);
-        var selector = new CountingSelector(new LoadBalancer<string>(pool, new RoundRobinPolicy<string>()));
+        // Enough endpoints that the shared budget, not route exhaustion, is what stops the retries.
+        var pool = new EndpointPool<string>([.. Enumerable.Range(0, 6).Select(i =>
+            new EndpointDefinition<string>(EndpointId.From($"e{i}"), $"e{i}") { MaxInFlight = 1 })]);
+        var selector = new CountingSelector(new LoadBalancer<string>(pool, new FirstEligiblePolicy()));
         RetryOptions options = new() {
             MaxRetryAttempts = maxRetryAttempts,
             Delay = TimeSpan.Zero,
@@ -240,7 +369,7 @@ public sealed class ResilienceCompositionTests {
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             executor.ExecuteOnceAsync(default, Attempt(), Timeout, (endpoint, _) => {
                 inFlight.Add(pool.Endpoints.Sum(static candidate => candidate.InFlight));
-                endpoints.Add(endpoint == "a" ? A : B);
+                endpoints.Add(EndpointId.From(endpoint));
                 return ValueTask.FromException<LoadBalancingWorkResult<string>>(new InvalidOperationException("origin down"));
             }).AsTask());
         Assert.All(pool.Endpoints, static endpoint => Assert.Equal(0, endpoint.InFlight));
@@ -304,14 +433,62 @@ public sealed class ResilienceCompositionTests {
     }
 
     private sealed class ResultRetryPipeline(int attempts, Func<object?, bool> retryWhen) : IResiliencePipeline {
+        public string? LastKey { get; private set; }
+
         public async ValueTask<TResult> ExecuteAsync<TResult>(
             string key, Func<CancellationToken, ValueTask<TResult>> operation, CancellationToken cancellationToken = default) {
+            this.LastKey = key;
             for(int attempt = 1; ; attempt++) {
                 TResult result = await operation(cancellationToken);
                 if(attempt >= attempts || !retryWhen(result)) {
                     return result;
                 }
             }
+        }
+
+        public ValueTask<TResult> ExecuteAsync<TState, TResult>(
+            string key, TState state, Func<TState, CancellationToken, ValueTask<TResult>> operation,
+            CancellationToken cancellationToken = default) =>
+            ExecuteAsync(key, token => operation(state, token), cancellationToken);
+
+        public ValueTask ExecuteAsync(
+            string key, Func<CancellationToken, ValueTask> operation, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public ValueTask ExecuteAsync<TState>(
+            string key, TState state, Func<TState, CancellationToken, ValueTask> operation,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+    }
+
+    // Always takes the first eligible endpoint: absent exclusion it would reselect the same one.
+    private sealed class FirstEligiblePolicy : ILoadBalancingPolicy<string> {
+        public string Name => nameof(FirstEligiblePolicy);
+
+        public IEndpointState<string>? Select(ReadOnlySpan<IEndpointState<string>> eligibleCandidates, in LoadBalancingContext context) =>
+            eligibleCandidates.IsEmpty ? null : eligibleCandidates[0];
+    }
+
+    // Invokes its callback twice at the same time, like a hedge would.
+    private sealed class ConcurrentPipeline(TaskCompletionSource release) : IResiliencePipeline {
+        public async ValueTask<TResult> ExecuteAsync<TResult>(
+            string key, Func<CancellationToken, ValueTask<TResult>> operation, CancellationToken cancellationToken = default) {
+            Task<TResult> first = operation(cancellationToken).AsTask();
+            await Task.Yield();
+            Exception? failure = null;
+            try {
+                await operation(cancellationToken);
+            } catch(Exception error) {
+                failure = error;
+            }
+
+            release.TrySetResult();
+            TResult result = await first;
+            if(failure is not null) {
+                throw failure;
+            }
+
+            return result;
         }
 
         public ValueTask<TResult> ExecuteAsync<TState, TResult>(

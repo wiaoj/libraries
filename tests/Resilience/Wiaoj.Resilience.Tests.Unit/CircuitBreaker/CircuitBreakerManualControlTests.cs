@@ -142,6 +142,27 @@ public sealed class CircuitBreakerManualControlTests {
         Assert.Equal(7, await breaker.ExecuteAsync("read", _ => ValueTask.FromResult(7), Ct));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_settled_attempt_is_not_recorded_as_a_failure(bool returnsValue) {
+        CircuitBreakerManualControl manualControl = new(new FakeTimeProvider());
+        CountingBreaker inner = new();
+        ManuallyControlledCircuitBreaker breaker = new(inner, manualControl, "catalog");
+        CircuitAttemptSettledException settled = new("settled");
+
+        if(returnsValue) {
+            await Assert.ThrowsAsync<CircuitAttemptSettledException>(() =>
+                breaker.ExecuteAsync<int>("read", _ => ValueTask.FromException<int>(settled), Ct).AsTask());
+        } else {
+            await Assert.ThrowsAsync<CircuitAttemptSettledException>(() =>
+                breaker.ExecuteAsync("read", _ => ValueTask.FromException(settled), Ct).AsTask());
+        }
+
+        Assert.Equal(0, inner.Failures);
+        Assert.Equal(0, inner.Successes);
+    }
+
     private sealed class CountingBreaker : ICircuitBreaker {
         private int _acquisitions, _successes, _failures;
         public int Acquisitions => Volatile.Read(ref this._acquisitions);
