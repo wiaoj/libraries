@@ -17,6 +17,21 @@ retries or quotas. See the [family HTTP recipe](../README.md#use-the-http-adapte
 and [local two-backend example](../README.md#two-owned-backends-opt-in-integration-recipe).
 This project is outside the release train.
 
+## Admission paths
+
+`AddLoadBalancedHandler` uses the synchronous selector. `AddLoadBalancedAsyncHandler`
+uses the asynchronous capacity path and the `LoadBalancingExecutor`, so a pool that
+requires external capacity can be consumed through HTTP. The executor path supports
+`LoadBalancedHttpOptions.AdmissionTimeout` and `RetryPolicy`; the retry policy is the
+single LoadBalancing retry owner for that client. Only GET, HEAD and OPTIONS results
+are replay-safe, so a policy cannot retry a write with an unknown outcome.
+`HoldLeaseThroughResponseBody` remains a synchronous-path option because the
+executor releases its lease when the operation returns.
+
+When `RequireSingleWiaojRetryOwner` is enabled, the Resilience HTTP guard counts
+both its own retry layers and the LoadBalancing handler's declared owner count.
+Composing both owners is rejected before dispatch.
+
 ## One unkeyed backend pool
 
 If the app has one default HTTP pool, use `AddPool<Uri>` and

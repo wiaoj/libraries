@@ -1,3 +1,4 @@
+using System.Net;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Wiaoj.LoadBalancing.Http;
@@ -196,6 +197,76 @@ public sealed class NamedHttpClientTests {
         }
         Assert.Equal(0, Assert.Single(rightPool.Endpoints).InFlight);
         Assert.Equal(0, Assert.Single(leftPool.Endpoints).InFlight);
+    }
+
+    [Fact]
+    public async Task ComposingLoadBalancingAndHttpRetryOwnersIsRejectedBeforeDispatch() {
+        const string admittedKey = "admitted-retry-pool";
+        const string composedKey = "composed-retry-pool";
+        var shared = EndpointId.From("shared");
+        var admittedUri = new Uri("http://admitted.invalid/");
+        var composedUri = new Uri("http://composed.invalid/");
+        var admittedTransport = new CountingTransport(HttpStatusCode.TooManyRequests, HttpStatusCode.OK);
+        var composedTransport = new CountingTransport();
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        var services = new ServiceCollection();
+        services.AddLoadBalancing(lb => {
+            lb.AddKeyedPool<Uri>(admittedKey, pool => {
+                pool.ConfigurePool(new EndpointPoolOptions { RequireExternalCapacity = true });
+                pool.AddEndpoint(shared, admittedUri);
+                pool.AddEndpoint(EndpointId.From("shared-next"), admittedUri);
+            });
+            lb.AddKeyedPool<Uri>(composedKey, pool => {
+                pool.ConfigurePool(new EndpointPoolOptions { RequireExternalCapacity = true });
+                pool.AddEndpoint(shared, composedUri);
+            });
+        });
+        services.AddKeyedSingleton<IAsyncLoadBalancer<Uri>>(admittedKey, (provider, key) =>
+            new AsyncLoadBalancer<Uri>(provider.GetRequiredKeyedService<EndpointPool<Uri>>(key),
+                new RoundRobinPolicy<Uri>(), new LoadBalancingPoolId(admittedKey), new GrantingAuthority()));
+        services.AddKeyedSingleton<IAsyncLoadBalancer<Uri>>(composedKey, (provider, key) =>
+            new AsyncLoadBalancer<Uri>(provider.GetRequiredKeyedService<EndpointPool<Uri>>(key),
+                new RoundRobinPolicy<Uri>(), new LoadBalancingPoolId(composedKey), new GrantingAuthority()));
+        var retry = new LoadBalancingRetryPolicy<HttpResponseMessage>(2, TimeSpan.Zero,
+            static (result, _) => result.Value.StatusCode == HttpStatusCode.TooManyRequests);
+        services.AddHttpClient("admitted-client", client => client.BaseAddress = new Uri("http://logical.invalid/"))
+            .ConfigurePrimaryHttpMessageHandler(() => admittedTransport)
+            .AddLoadBalancedAsyncHandler(admittedKey, new LoadBalancedHttpOptions { RetryPolicy = retry })
+            .RequireSingleWiaojRetryOwner();
+        services.AddHttpClient("composed-client", client => client.BaseAddress = new Uri("http://logical.invalid/"))
+            .ConfigurePrimaryHttpMessageHandler(() => composedTransport)
+            .AddLoadBalancedAsyncHandler(composedKey, new LoadBalancedHttpOptions { RetryPolicy = retry })
+            .AddWiaojRetryHandler()
+            .RequireSingleWiaojRetryOwner();
+
+        using var provider = services.BuildServiceProvider();
+        var factory = provider.GetRequiredService<IHttpClientFactory>();
+        using var admitted = factory.CreateClient("admitted-client");
+        using var admittedResponse = await admitted.GetAsync("/items", cancellationToken);
+        Assert.Equal(HttpStatusCode.OK, admittedResponse.StatusCode);
+        Assert.Equal(2, admittedTransport.Calls);
+
+        using var composed = factory.CreateClient("composed-client");
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            composed.GetAsync("/items", cancellationToken));
+        Assert.Contains("more than one active Wiaoj retry layer", error.Message, StringComparison.Ordinal);
+        Assert.Equal(0, composedTransport.Calls);
+        Assert.Contains(shared, provider.GetRequiredKeyedService<IEndpointPool<Uri>>(admittedKey).Endpoints.Select(endpoint => endpoint.Id));
+        Assert.Equal(shared, Assert.Single(provider.GetRequiredKeyedService<IEndpointPool<Uri>>(composedKey).Endpoints).Id);
+    }
+
+    private sealed class CountingTransport(params HttpStatusCode[] statuses) : HttpMessageHandler {
+        private int _index;
+        public int Calls { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken) {
+            Calls++;
+            HttpStatusCode status = statuses.Length == 0
+                ? HttpStatusCode.OK
+                : statuses[Math.Min(_index++, statuses.Length - 1)];
+            return Task.FromResult(new HttpResponseMessage(status));
+        }
     }
 
     private sealed class RefusingAuthority : ILoadBalancingCapacityProvider {
