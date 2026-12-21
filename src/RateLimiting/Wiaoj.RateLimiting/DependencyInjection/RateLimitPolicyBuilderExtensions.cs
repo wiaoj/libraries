@@ -252,14 +252,26 @@ public static class RateLimitPolicyBuilderExtensions {
             throw new ArgumentException("At least one rate limiting tier must be configured for a composite policy.", nameof(tierConfigurators));
         }
 
-        return builder.UseAlgorithm(sp => {
-            IRateLimitAlgorithm[] algorithms = new IRateLimitAlgorithm[tierConfigurators.Length];
+        // Tiers are configured and validated now, while the service collection is still writable.
+        // Deferring this into the algorithm factory would run tier configuration after the provider is built.
+        Func<IServiceProvider, IRateLimitAlgorithm>[] tierFactories = new Func<IServiceProvider, IRateLimitAlgorithm>[tierConfigurators.Length];
+        bool requiresCounterFactory = false;
 
-            for(int i = 0; i < tierConfigurators.Length; i++) {
-                // Creates a sub-builder for each tier sharing the same policy namespace
-                RateLimitPolicyBuilder tierBuilder = new(builder.Services, $"{builder.PolicyName}:tier_{i + 1}");
-                tierConfigurators[i](tierBuilder);
-                algorithms[i] = tierBuilder.Build()(sp);
+        for(int i = 0; i < tierConfigurators.Length; i++) {
+            Action<IRateLimitPolicyBuilder> configureTier = tierConfigurators[i]
+                ?? throw new ArgumentException("A composite tier configurator cannot be null.", nameof(tierConfigurators));
+
+            // Creates a sub-builder for each tier sharing the same policy namespace
+            RateLimitPolicyBuilder tierBuilder = new(builder.Services, $"{builder.PolicyName}:tier_{i + 1}");
+            configureTier(tierBuilder);
+            tierFactories[i] = tierBuilder.Build();
+            requiresCounterFactory |= tierBuilder.RequiresCounterFactory;
+        }
+
+        builder.UseAlgorithm(sp => {
+            IRateLimitAlgorithm[] algorithms = new IRateLimitAlgorithm[tierFactories.Length];
+            for(int i = 0; i < tierFactories.Length; i++) {
+                algorithms[i] = tierFactories[i](sp);
             }
 
             ILogger<CompositeRateLimiter> logger = sp.GetService<ILogger<CompositeRateLimiter>>()
@@ -267,11 +279,19 @@ public static class RateLimitPolicyBuilderExtensions {
 
             return new CompositeRateLimiter(algorithms, logger);
         });
+
+        if(requiresCounterFactory && builder is RateLimitPolicyBuilder builtIn) {
+            builtIn.RequireCounterFactory();
+        }
+
+        return builder;
     }
 
     /// <summary>
     /// Configures this rate limit policy to use a dedicated keyed storage instance from dependency injection (e.g. a specific Redis cluster).
     /// </summary>
+    /// <remarks>Call after selecting the counter-backed algorithm. Counter options are applied with
+    /// <c>Configure</c>; the last storage call for a policy wins.</remarks>
     /// <param name="builder">The policy builder.</param>
     /// <param name="serviceKey">The keyed service identifier for the storage.</param>
     /// <returns>The policy builder instance for fluent chaining.</returns>
@@ -281,16 +301,14 @@ public static class RateLimitPolicyBuilderExtensions {
         Preca.ThrowIfNull(builder);
         Preca.ThrowIfNull(serviceKey);
 
-        builder.Services.Configure<DistributedCounterOptions>(options => {
-            options.AddImmediateCounter(builder.PolicyName, cfg => cfg.UseKeyedStorage(serviceKey));
-        });
-
-        return builder;
+        return ConfigureCounterStorage(builder, configuration => configuration.UseKeyedStorage(serviceKey));
     }
 
     /// <summary>
     /// Configures this rate limit policy to use a custom storage implementation type resolved from dependency injection.
     /// </summary>
+    /// <remarks>Call after selecting the counter-backed algorithm. Counter options are applied with
+    /// <c>Configure</c>; the last storage call for a policy wins.</remarks>
     /// <typeparam name="TStorage">The type of counter storage.</typeparam>
     /// <param name="builder">The policy builder.</param>
     /// <returns>The policy builder instance for fluent chaining.</returns>
@@ -298,16 +316,14 @@ public static class RateLimitPolicyBuilderExtensions {
         this IRateLimitPolicyBuilder builder) where TStorage : ICounterStorage {
         Preca.ThrowIfNull(builder);
 
-        builder.Services.Configure<DistributedCounterOptions>(options => {
-            options.AddImmediateCounter(builder.PolicyName, cfg => cfg.UseStorage<TStorage>());
-        });
-
-        return builder;
+        return ConfigureCounterStorage(builder, configuration => configuration.UseStorage<TStorage>());
     }
 
     /// <summary>
     /// Configures this rate limit policy to use a custom storage factory delegate.
     /// </summary>
+    /// <remarks>Call after selecting the counter-backed algorithm. Counter options are applied with
+    /// <c>Configure</c>; the last storage call for a policy wins.</remarks>
     /// <param name="builder">The policy builder.</param>
     /// <param name="factory">The storage factory delegate.</param>
     /// <returns>The policy builder instance for fluent chaining.</returns>
@@ -317,10 +333,19 @@ public static class RateLimitPolicyBuilderExtensions {
         Preca.ThrowIfNull(builder);
         Preca.ThrowIfNull(factory);
 
-        builder.Services.Configure<DistributedCounterOptions>(options => {
-            options.AddImmediateCounter(builder.PolicyName, cfg => cfg.UseStorage(factory));
-        });
+        return ConfigureCounterStorage(builder, configuration => configuration.UseStorage(factory));
+    }
 
+    private static IRateLimitPolicyBuilder ConfigureCounterStorage(
+        IRateLimitPolicyBuilder builder, Action<CounterConfiguration> configure) {
+        if(builder is RateLimitPolicyBuilder builtIn) {
+            builtIn.ConfigureCounterStorage(configure);
+            return builder;
+        }
+
+        // A foreign builder cannot share the policy's deferred storage slot; configure it directly.
+        builder.Services.Configure<DistributedCounterOptions>(options =>
+            options.AddImmediateCounter(builder.PolicyName, configure));
         return builder;
     }
 
@@ -329,15 +354,13 @@ public static class RateLimitPolicyBuilderExtensions {
         builder is RateLimitPolicyBuilder builtIn ? builtIn.UseCounterAlgorithm(factory) : builder.UseAlgorithm(factory);
 
     private static void EnsureImmediateCounter(IRateLimitPolicyBuilder builder) {
-        builder.Services.Configure<DistributedCounterOptions>(options => {
-            //options.AddImmediateCounter(builder.PolicyName);
+        if(builder is RateLimitPolicyBuilder builtIn) {
+            builtIn.EnsureImmediateCounter();
+            return;
+        }
 
-            if(options.Registrations.TryGetValue(builder.PolicyName, out CounterConfiguration? existing)) {
-                existing.Strategy = CounterStrategy.Immediate;
-            }
-            else {
-                options.AddImmediateCounter(builder.PolicyName);
-            }
-        });
+        // A foreign builder has no deferred slot, so register the same counter configuration directly.
+        builder.Services.Configure<DistributedCounterOptions>(options =>
+            options.AddImmediateCounter(builder.PolicyName));
     }
 }

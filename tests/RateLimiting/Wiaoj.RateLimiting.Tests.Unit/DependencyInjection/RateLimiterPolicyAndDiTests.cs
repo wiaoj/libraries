@@ -184,6 +184,38 @@ public sealed class RateLimiterPolicyAndDiTests {
         }
     }
 
+    public sealed class TheCompositePolicyRegistration {
+
+        [Fact]
+        public void UseComposite_ConfiguresTiersWhenThePolicyIsRegistered() {
+            // Arrange
+            ServiceCollection services = new();
+            services.AddDistributedCounter(dc => dc.UseInMemory());
+            bool configured = false;
+
+            // Act
+            services.AddWiaojRateLimiting().AddPolicy("composite", policy => policy.UseComposite(
+                tier => {
+                    configured = true;
+                    tier.UseTokenBucket(1, TimeSpan.FromMinutes(1));
+                }));
+
+            // Assert: the tier callback ran during registration, not on first resolution.
+            Assert.True(configured);
+        }
+
+        [Fact]
+        public void UseComposite_RejectsATierWithoutAnAlgorithmAtRegistration() {
+            // Arrange
+            ServiceCollection services = new();
+            IRateLimitingBuilder builder = services.AddWiaojRateLimiting();
+
+            // Act & Assert
+            Assert.Throws<InvalidOperationException>(() =>
+                builder.AddPolicy("composite", policy => policy.UseComposite(_ => { })));
+        }
+    }
+
     private sealed record Order(int Id);
     private sealed record Payment(string User);
 }

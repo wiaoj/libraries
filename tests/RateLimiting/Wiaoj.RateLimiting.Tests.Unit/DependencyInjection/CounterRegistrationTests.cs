@@ -191,6 +191,31 @@ public sealed class CounterRegistrationTests {
         public IRateLimitAlgorithm GetPolicy(string policyName) => throw new NotSupportedException();
     }
 
+    [Fact]
+    public void Composite_tier_counter_policy_is_validated_at_startup() {
+        ServiceCollection services = new();
+        services.AddWiaojRateLimiting().ValidateCounterPoliciesOnStart()
+            .AddPolicy("composite", p => p.UseComposite(tier => tier.UseFixedWindow(2, TimeSpan.FromMinutes(1))));
+        using ServiceProvider provider = services.BuildServiceProvider();
+        var error = Assert.Throws<OptionsValidationException>(() => ValidateStartup(provider));
+        Assert.Contains("'composite'", error.Message);
+    }
+
+    [Fact]
+    public void Policy_counter_keeps_storage_configured_before_the_policy() {
+        ServiceCollection services = new();
+        services.Configure<DistributedCounterOptions>(options =>
+            options.AddCounter("earlier", configuration => configuration.UseKeyedStorage("earlier-storage")));
+        services.AddWiaojRateLimiting().AddPolicy("earlier", p => p.UseFixedWindow(1, TimeSpan.FromMinutes(1)));
+
+        using ServiceProvider provider = services.BuildServiceProvider();
+        CounterConfiguration registration =
+            provider.GetRequiredService<IOptions<DistributedCounterOptions>>().Value.Registrations["earlier"];
+
+        Assert.Equal(CounterStrategy.Immediate, registration.Strategy);
+        Assert.Equal("earlier-storage", registration.StorageKey);
+    }
+
     private static void ValidateStartup(ServiceProvider provider) =>
         _ = provider.GetRequiredService<IOptions<CounterPolicyStartupOptions>>().Value;
 }
