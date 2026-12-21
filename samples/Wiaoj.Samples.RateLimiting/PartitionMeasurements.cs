@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Wiaoj.DistributedCounter;
 using Wiaoj.RateLimiting;
 
 // Single-threaded smoke measurements. Freeze time to keep the admission mix stable.
@@ -39,15 +40,25 @@ internal static class PartitionMeasurements {
 
         ServiceCollection headroomServices = new();
         headroomServices.AddSingleton<TimeProvider>(clock);
-        headroomServices.AddWiaojRateLimiting(rate =>
-            rate.AddPolicy("headroom", policy => policy.UseTokenBucket(1_000_000, Window)));
+        headroomServices.AddDistributedCounter(counter => counter.UseInMemory());
+        headroomServices.AddWiaojRateLimiting(rate => {
+            rate.AddPolicy("headroom-token", policy => policy.UseTokenBucket(1_000_000, Window));
+            rate.AddPolicy("headroom-sliding", policy => policy.UseSlidingWindow(1_000_000, Window));
+            rate.AddPolicy("headroom-log", policy => policy.UseSlidingWindowLog(1_000_000, Window));
+            rate.AddPolicy("headroom-gcra", policy => policy.UseGcra(1_000_000, Window));
+        });
         using var headroomProvider = headroomServices.BuildServiceProvider();
-        var quota = headroomProvider.GetRequiredService<IRateLimiter>().GetPolicy("headroom");
-        if(quota is IRateLimitHeadroom headroom) {
-            const int count = 100_000;
-            if(!(await quota.TryAcquireAsync("probe", 500_000)).IsAllowed) {
-                throw new InvalidOperationException("The headroom probe could not spend its initial quota.");
+        var rateLimiter = headroomProvider.GetRequiredService<IRateLimiter>();
+        foreach(string name in new[] { "headroom-token", "headroom-sliding", "headroom-log", "headroom-gcra" }) {
+            var quota = rateLimiter.GetPolicy(name);
+            if(quota is not IRateLimitHeadroom headroom) {
+                Console.WriteLine($"headroom {name}: unsupported");
+                continue;
             }
+            if(!(await quota.TryAcquireAsync("probe", 500_000)).IsAllowed) {
+                throw new InvalidOperationException($"The {name} headroom probe could not spend its initial quota.");
+            }
+            const int count = 100_000;
             for(int i = 0; i < 20_000; i++) {
                 await headroom.PeekAsync("probe");
             }
@@ -58,7 +69,7 @@ internal static class PartitionMeasurements {
             }
             double ns = Stopwatch.GetElapsedTime(start).TotalNanoseconds / count;
             double allocated = (GC.GetAllocatedBytesForCurrentThread() - baseline) / (double)count;
-            Console.WriteLine($"headroom token bucket: {ns:F0} ns/op, {allocated:F0} B/op");
+            Console.WriteLine($"headroom {name}: {ns:F0} ns/op, {allocated:F0} B/op");
         }
 
         ServiceCollection fanoutServices = new();

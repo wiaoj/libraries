@@ -8,12 +8,12 @@ using Wiaoj.Resilience;
 namespace Wiaoj.LoadBalancing.Resilience;
 
 /// <summary>
-/// Composes one load-balancing admission with Resilience circuit admission and an optional work pipeline.
+/// Composes load-balancing admission with Resilience circuit admission and an optional work pipeline.
 /// </summary>
 /// <remarks>
 /// <para>
 /// The circuit owns endpoint admission and recovery for its scope. The pool's passive health still owns
-/// cooldown, and receives the operation's real observation exactly once through the ordinary lease. A
+/// cooldown, and receives each attempt's real observation exactly once through that attempt's lease. A
 /// circuit refusal is never converted into a backend failure, so the same event cannot punish both layers.
 /// </para>
 /// <para>
@@ -25,11 +25,23 @@ namespace Wiaoj.LoadBalancing.Resilience;
 /// call <see cref="ICircuitBreaker.OnFailureAsync"/>. Only an explicit
 /// <see cref="EndpointObservation.BackendFailure"/> from the operation does.
 /// </para>
+/// <para>
+/// A pool-level pipeline wraps the attempts, not one endpoint lease: a retry layer inside it releases the
+/// lease before its backoff and the next attempt selects an endpoint again. An endpoint-level pipeline
+/// override still runs inside that endpoint's attempt.
+/// </para>
+/// <para>
+/// An attempt detached by an inner timeout is settled as a deadline result so an exception-only retry
+/// cannot claim a second lease. A retry strategy that inspects results can still retry that result;
+/// the adapter cannot enforce non-retryability across an opaque pipeline.
+/// </para>
 /// </remarks>
 public sealed class LoadBalancingResilienceExecutor<TEndpoint> : ILoadBalancingResilientExecutor<TEndpoint> {
     private readonly LoadBalancingExecutor<TEndpoint> _executor;
     private readonly Func<EndpointId, ResiliencePolicyBinding?> _resolve;
     private readonly IServiceProvider? _provider;
+    private readonly string _poolScope;
+    private readonly TimeProvider _clock;
 
     /// <summary>Creates an executor over one selector with explicit pool identity, circuit and optional pipeline.</summary>
     public LoadBalancingResilienceExecutor(
@@ -47,7 +59,9 @@ public sealed class LoadBalancingResilienceExecutor<TEndpoint> : ILoadBalancingR
             pipeline is null ? null : _ => pipeline,
             _ => circuitBreaker);
         _resolve = _ => binding;
-        _executor = new(new SynchronousAsyncLoadBalancer<TEndpoint>(loadBalancer), timeProvider);
+        _poolScope = binding.ScopePrefix;
+        _clock = timeProvider ?? TimeProvider.System;
+        _executor = new(new SynchronousAsyncLoadBalancer<TEndpoint>(loadBalancer), _clock);
     }
 
     internal LoadBalancingResilienceExecutor(
@@ -62,13 +76,16 @@ public sealed class LoadBalancingResilienceExecutor<TEndpoint> : ILoadBalancingR
 
         _provider = provider;
         _resolve = endpointId => registry.Get(serviceKey).Resolve(endpointId);
-        _executor = new(new SynchronousAsyncLoadBalancer<TEndpoint>(loadBalancer), timeProvider);
+        _poolScope = LoadBalancingResilienceScope.ForServiceKey(serviceKey);
+        _clock = timeProvider ?? provider.GetService<TimeProvider>() ?? TimeProvider.System;
+        _executor = new(new SynchronousAsyncLoadBalancer<TEndpoint>(loadBalancer), _clock);
     }
 
     /// <summary>Runs one endpoint admission, circuit check and operation under one deadline.</summary>
     /// <remarks>
     /// The operation returns an explicit observation; only that observation can report a backend fault.
-    /// The endpoint lease is released on completion, refusal, failure, cancellation and deadline expiry.
+    /// Every attempt's endpoint lease is released on completion, refusal, failure, cancellation and
+    /// deadline expiry, before any pipeline backoff.
     /// </remarks>
     public ValueTask<LoadBalancingResilienceResult<TResult>> ExecuteOnceAsync<TResult>(
         LoadBalancingContext context,
@@ -77,8 +94,88 @@ public sealed class LoadBalancingResilienceExecutor<TEndpoint> : ILoadBalancingR
         Func<TEndpoint, CancellationToken, ValueTask<LoadBalancingWorkResult<TResult>>> operation,
         CancellationToken cancellationToken = default) {
         Preca.ThrowIfNull(operation);
+        return ExecuteUnderPoolPipelineAsync(context, attemptId, timeout, operation, cancellationToken);
+    }
 
-        // These are per-call closures created below, never shared by concurrent calls.
+    private async ValueTask<LoadBalancingResilienceResult<TResult>> ExecuteUnderPoolPipelineAsync<TResult>(
+        LoadBalancingContext context,
+        LoadBalancingAttemptId attemptId,
+        TimeSpan timeout,
+        Func<TEndpoint, CancellationToken, ValueTask<LoadBalancingWorkResult<TResult>>> operation,
+        CancellationToken cancellationToken) {
+        ResiliencePolicyBinding? poolBinding = _resolve(default);
+        IResiliencePipeline? poolPipeline = poolBinding?.CreatePipeline?.Invoke(_provider!);
+        if(poolPipeline is null) {
+            // Nothing to run outside the attempt: keep the endpoint-level pipeline path unchanged.
+            return await ExecuteAttemptAsync(context, attemptId, timeout, operation, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        long started = _clock.GetTimestamp();
+        try {
+            // The same wait-with-deadline pattern as ResiliencePipelineDeadlineExtensions: the caller
+            // stops waiting at the deadline instead of awaiting a non-cooperating pipeline forever.
+            return await ResiliencePipeline.Empty.ExecuteWithinAsync(
+                _poolScope,
+                stageToken => RunPoolPipelineAsync(context, attemptId, started, timeout, operation, poolPipeline, stageToken),
+                timeout,
+                _clock,
+                cancellationToken).ConfigureAwait(false);
+        } catch(TimeoutException) {
+            return LoadBalancingResilienceResult<TResult>.FromExecution(LoadBalancingExecutionResult<TResult>.DeadlineExceeded);
+        }
+    }
+
+    private ValueTask<LoadBalancingResilienceResult<TResult>> RunPoolPipelineAsync<TResult>(
+        LoadBalancingContext context,
+        LoadBalancingAttemptId attemptId,
+        long started,
+        TimeSpan timeout,
+        Func<TEndpoint, CancellationToken, ValueTask<LoadBalancingWorkResult<TResult>>> operation,
+        IResiliencePipeline poolPipeline,
+        CancellationToken stageToken) {
+        return poolPipeline.ExecuteAsync(_poolScope, attemptToken => {
+            // Re-read the deadline per attempt: a retry may have spent time in backoff.
+            TimeSpan remaining = Remaining(started, timeout);
+            if(remaining < TimeSpan.FromMilliseconds(1)) {
+                return ValueTask.FromResult(
+                    LoadBalancingResilienceResult<TResult>.FromExecution(LoadBalancingExecutionResult<TResult>.DeadlineExceeded));
+            }
+
+            return RunAttemptSafelyAsync(context, attemptId, remaining, operation, attemptToken, stageToken);
+        }, stageToken);
+    }
+
+    // An inner layer (for example a timeout) can cancel the attempt token while its work is still
+    // running and the LB executor has detached that work. Returning a result instead of rethrowing
+    // the cancellation keeps a retry from acquiring a second endpoint lease for the same work.
+    private async ValueTask<LoadBalancingResilienceResult<TResult>> RunAttemptSafelyAsync<TResult>(
+        LoadBalancingContext context,
+        LoadBalancingAttemptId attemptId,
+        TimeSpan timeout,
+        Func<TEndpoint, CancellationToken, ValueTask<LoadBalancingWorkResult<TResult>>> operation,
+        CancellationToken attemptToken,
+        CancellationToken stageToken) {
+        try {
+            return await ExecuteAttemptAsync(context, attemptId, timeout, operation, attemptToken)
+                .ConfigureAwait(false);
+        } catch(OperationCanceledException) when(attemptToken.IsCancellationRequested && !stageToken.IsCancellationRequested) {
+            return LoadBalancingResilienceResult<TResult>.FromExecution(LoadBalancingExecutionResult<TResult>.DeadlineExceeded);
+        }
+    }
+
+    private TimeSpan Remaining(long started, TimeSpan timeout) {
+        TimeSpan remaining = timeout - _clock.GetElapsedTime(started);
+        return remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero;
+    }
+
+    private ValueTask<LoadBalancingResilienceResult<TResult>> ExecuteAttemptAsync<TResult>(
+        LoadBalancingContext context,
+        LoadBalancingAttemptId attemptId,
+        TimeSpan timeout,
+        Func<TEndpoint, CancellationToken, ValueTask<LoadBalancingWorkResult<TResult>>> operation,
+        CancellationToken cancellationToken) {
+        // These are per-attempt closures, never shared by concurrent attempts.
         EndpointId selected = default;
         bool hasSelection = false;
 
@@ -121,11 +218,11 @@ public sealed class LoadBalancingResilienceExecutor<TEndpoint> : ILoadBalancingR
 
             // Cancellation and unclassified exceptions propagate: only an explicit observation
             // reports a backend fault, so nothing here is recorded as one.
-            LoadBalancingWorkResult<TResult> outcome =
-                binding?.CreatePipeline is { } createPipeline
-                    ? await createPipeline(_provider!).ExecuteAsync(
-                        key, callbackToken => operation(endpoint, callbackToken), token).ConfigureAwait(false)
-                    : await operation(endpoint, token).ConfigureAwait(false);
+            IResiliencePipeline? endpointPipeline = ResolveOverridePipeline(binding);
+            LoadBalancingWorkResult<TResult> outcome = endpointPipeline is null
+                ? await operation(endpoint, token).ConfigureAwait(false)
+                : await endpointPipeline.ExecuteAsync(key, callbackToken => operation(endpoint, callbackToken), token)
+                    .ConfigureAwait(false);
 
             if(binding?.CreateCircuit is { } resolveCircuit) {
                 ICircuitBreaker circuit = resolveCircuit(_provider!);
@@ -137,6 +234,15 @@ public sealed class LoadBalancingResilienceExecutor<TEndpoint> : ILoadBalancingR
 
             return outcome;
         }
+    }
+
+    // The pool pipeline already wraps the attempt; only an endpoint's own binding runs again.
+    private IResiliencePipeline? ResolveOverridePipeline(ResiliencePolicyBinding? binding) {
+        if(binding is not { PipelineIsEndpointOverride: true, CreatePipeline: { } createPipeline }) {
+            return null;
+        }
+
+        return createPipeline(_provider!);
     }
 
     private static async ValueTask RecordAsync(ICircuitBreaker circuit, string key, bool succeeded) {

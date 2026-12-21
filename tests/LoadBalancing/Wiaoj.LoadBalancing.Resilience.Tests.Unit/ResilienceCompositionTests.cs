@@ -1,12 +1,14 @@
 using System.Diagnostics.CodeAnalysis;
 using Microsoft.Extensions.DependencyInjection;
 using Wiaoj.LoadBalancing.Policies;
+using Wiaoj.LoadBalancing.Resilience.Internal;
 using Wiaoj.Resilience;
 
 namespace Wiaoj.LoadBalancing.Resilience.Tests.Unit;
 
 public sealed class ResilienceCompositionTests {
     private static readonly EndpointId A = EndpointId.From("a");
+    private static readonly EndpointId B = EndpointId.From("b");
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
 
     [Fact]
@@ -121,23 +123,103 @@ public sealed class ResilienceCompositionTests {
         Assert.Equal(0, pool.Endpoints[0].InFlight);
     }
 
-    // Characterization of the adapter lease path (open #593 criterion): retries inside the bound
-    // pipeline spend one shared budget while the same endpoint lease stays held.
     [Fact]
-    public async Task Adapter_pipeline_retry_spends_one_shared_budget_while_holding_one_lease() {
-        (int unguardedSends, _) = await RunRetryAsync(budget: null, maxRetryAttempts: 5);
+    public async Task Adapter_pipeline_retry_spends_one_shared_budget_and_reacquires_each_attempt() {
+        RetryTrace unguarded = await RunRetryAsync(budget: null, maxRetryAttempts: 5);
         CountingBudget budget = new(RetryBudget.Local(2, TimeSpan.FromMinutes(1), TimeProvider.System));
-        (int guardedSends, int selections) = await RunRetryAsync(budget, maxRetryAttempts: 5);
+        RetryTrace guarded = await RunRetryAsync(budget, maxRetryAttempts: 5);
 
-        Assert.Equal(6, unguardedSends);
-        Assert.Equal(3, guardedSends);
-        Assert.Equal(1, selections); // one lease for all retries; reselection is the open criterion.
+        Assert.Equal(6, unguarded.Sends);
+        Assert.Equal(3, guarded.Sends);
+        // Each send selected again; only its own lease is in flight (no earlier attempt retained).
+        Assert.Equal(guarded.Sends, guarded.Selections);
+        Assert.All(guarded.InFlightBeforeSend, static inFlight => Assert.Equal(1, inFlight));
+        Assert.Contains(A, guarded.Endpoints);
+        Assert.Contains(B, guarded.Endpoints);
         Assert.Equal(2, budget.Admissions);
         Assert.Equal(3, budget.Checks);
     }
 
-    private static async Task<(int Sends, int Selections)> RunRetryAsync(IRetryBudget? budget, int maxRetryAttempts) {
-        var pool = new EndpointPool<string>([new(A, "a") { MaxInFlight = 1 }]);
+    [Fact]
+    public async Task Intermediate_failure_is_observed_once_and_the_final_success_once() {
+        var circuit = new ScriptedCircuitBreaker { FailureThreshold = 10 };
+        var pool = new EndpointPool<string>([new(A, "a") { MaxInFlight = 1 }, new(B, "b") { MaxInFlight = 1 }]);
+        var selector = new CountingSelector(new LoadBalancer<string>(pool, new RoundRobinPolicy<string>()));
+        var pipeline = new ResultRetryPipeline(attempts: 2,
+            retryWhen: static result => result is LoadBalancingResilienceResult<string> { IsExecution: true } execution
+                && execution.Execution.Value == "failed");
+        var executor = new LoadBalancingResilienceExecutor<string>(
+            selector, new LoadBalancingPoolId("observe"), circuit, pipeline);
+        int sends = 0;
+
+        var result = await executor.ExecuteOnceAsync(default, Attempt(), Timeout, (_, _) => {
+            sends++;
+            return ValueTask.FromResult(sends == 1
+                ? new LoadBalancingWorkResult<string>("failed", EndpointObservation.BackendFailure)
+                : new LoadBalancingWorkResult<string>("ok", EndpointObservation.Responded));
+        });
+
+        Assert.Equal("ok", result.Execution.Value);
+        Assert.Equal(2, sends);
+        Assert.Equal(2, selector.Calls);
+        ScriptedCircuitBreaker.Scope first = circuit.For(KeyFor("observe", A));
+        ScriptedCircuitBreaker.Scope second = circuit.For(KeyFor("observe", B));
+        Assert.Equal(1, first.FailuresRecorded);
+        Assert.Equal(0, first.Successes);
+        Assert.Equal(0, second.FailuresRecorded);
+        Assert.Equal(1, second.Successes);
+        Assert.All(pool.Endpoints, static endpoint => Assert.Equal(0, endpoint.InFlight));
+    }
+
+    [Fact]
+    public async Task Each_retried_attempt_reaches_passive_health_once() {
+        var clock = new ManualClock();
+        var pool = new EndpointPool<string>([
+            new(A, "a") { MaxInFlight = 1 },
+            new(B, "b") { MaxInFlight = 1 }
+        ], new EndpointPoolOptions {
+            PassiveHealth = new PassiveHealthOptions {
+                FailureThreshold = 2,
+                FailureWindow = TimeSpan.FromMinutes(1),
+                Cooldown = TimeSpan.FromMinutes(1)
+            },
+            TimeProvider = clock
+        });
+        var selector = new LoadBalancer<string>(pool, new RoundRobinPolicy<string>());
+        var circuit = new ScriptedCircuitBreaker { FailureThreshold = 10 };
+        var pipeline = new ResultRetryPipeline(attempts: 2, retryWhen: static result =>
+            result is LoadBalancingResilienceResult<string> { IsExecution: true } execution
+            && execution.Execution.Value == "failed");
+        var executor = new LoadBalancingResilienceExecutor<string>(
+            selector, new LoadBalancingPoolId("passive"), circuit, pipeline);
+        int sends = 0;
+
+        var result = await executor.ExecuteOnceAsync(default, Attempt(), Timeout, (_, _) => ValueTask.FromResult(
+            ++sends == 1
+                ? new LoadBalancingWorkResult<string>("failed", EndpointObservation.BackendFailure)
+                : new LoadBalancingWorkResult<string>("ok", EndpointObservation.Responded)));
+
+        Assert.Equal("ok", result.Execution.Value);
+        // A recorded exactly one failure. A second one is needed to reach the threshold of two;
+        // a double-counted first attempt would already have cooled A.
+        Assert.True(pool.SetEnabled(B, false));
+        var direct = new LoadBalancingResilienceExecutor<string>(
+            selector, new LoadBalancingPoolId("passive"), circuit);
+        var afterOne = await direct.ExecuteOnceAsync(default, Attempt(), Timeout,
+            static (_, _) => ValueTask.FromResult(new LoadBalancingWorkResult<string>("probe")));
+        Assert.Equal(LoadBalancingExecutionStatus.Completed, afterOne.Execution.Status);
+
+        await direct.ExecuteOnceAsync(default, Attempt(), Timeout, Failure);
+        var cooled = await direct.ExecuteOnceAsync(default, Attempt(), Timeout,
+            static (_, _) => ValueTask.FromResult(new LoadBalancingWorkResult<string>("probe")));
+        Assert.Equal(LoadBalancingExecutionStatus.AdmissionDenied, cooled.Execution.Status);
+        Assert.All(pool.Endpoints, static endpoint => Assert.Equal(0, endpoint.InFlight));
+    }
+
+    private sealed record RetryTrace(int Sends, int Selections, int[] InFlightBeforeSend, EndpointId[] Endpoints);
+
+    private static async Task<RetryTrace> RunRetryAsync(IRetryBudget? budget, int maxRetryAttempts) {
+        var pool = new EndpointPool<string>([new(A, "a") { MaxInFlight = 1 }, new(B, "b") { MaxInFlight = 1 }]);
         var selector = new CountingSelector(new LoadBalancer<string>(pool, new RoundRobinPolicy<string>()));
         RetryOptions options = new() {
             MaxRetryAttempts = maxRetryAttempts,
@@ -153,15 +235,21 @@ public sealed class ResilienceCompositionTests {
             .Build();
         var executor = new LoadBalancingResilienceExecutor<string>(
             selector, new LoadBalancingPoolId("budget"), new ScriptedCircuitBreaker(), pipeline);
-        int sends = 0;
+        List<int> inFlight = [];
+        List<EndpointId> endpoints = [];
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            executor.ExecuteOnceAsync(default, Attempt(), Timeout, (_, _) => {
-                sends++;
+            executor.ExecuteOnceAsync(default, Attempt(), Timeout, (endpoint, _) => {
+                inFlight.Add(pool.Endpoints.Sum(static candidate => candidate.InFlight));
+                endpoints.Add(endpoint == "a" ? A : B);
                 return ValueTask.FromException<LoadBalancingWorkResult<string>>(new InvalidOperationException("origin down"));
             }).AsTask());
-        Assert.Equal(0, pool.Endpoints[0].InFlight);
-        return (sends, selector.Calls);
+        Assert.All(pool.Endpoints, static endpoint => Assert.Equal(0, endpoint.InFlight));
+        return new(inFlight.Count, selector.Calls, [.. inFlight], [.. endpoints]);
     }
+
+    private static string KeyFor(string poolId, EndpointId endpointId) =>
+        LoadBalancingResilienceScope.EndpointKey(
+            LoadBalancingResilienceScope.ForPoolId(new LoadBalancingPoolId(poolId)), endpointId);
 
     private static ServiceProvider Build(Action<IServiceCollection> configure) {
         var services = new ServiceCollection();
@@ -213,6 +301,32 @@ public sealed class ResilienceCompositionTests {
 
             return admitted;
         }
+    }
+
+    private sealed class ResultRetryPipeline(int attempts, Func<object?, bool> retryWhen) : IResiliencePipeline {
+        public async ValueTask<TResult> ExecuteAsync<TResult>(
+            string key, Func<CancellationToken, ValueTask<TResult>> operation, CancellationToken cancellationToken = default) {
+            for(int attempt = 1; ; attempt++) {
+                TResult result = await operation(cancellationToken);
+                if(attempt >= attempts || !retryWhen(result)) {
+                    return result;
+                }
+            }
+        }
+
+        public ValueTask<TResult> ExecuteAsync<TState, TResult>(
+            string key, TState state, Func<TState, CancellationToken, ValueTask<TResult>> operation,
+            CancellationToken cancellationToken = default) =>
+            ExecuteAsync(key, token => operation(state, token), cancellationToken);
+
+        public ValueTask ExecuteAsync(
+            string key, Func<CancellationToken, ValueTask> operation, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public ValueTask ExecuteAsync<TState>(
+            string key, TState state, Func<TState, CancellationToken, ValueTask> operation,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
     }
 
     private sealed class CountingSelector(ILoadBalancer<string> inner) : ILoadBalancer<string> {

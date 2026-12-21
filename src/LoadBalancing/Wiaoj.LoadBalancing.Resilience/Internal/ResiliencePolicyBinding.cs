@@ -7,7 +7,8 @@ namespace Wiaoj.LoadBalancing.Resilience.Internal;
 internal sealed record ResiliencePolicyBinding(
     string ScopePrefix,
     Func<IServiceProvider, IResiliencePipeline>? CreatePipeline = null,
-    Func<IServiceProvider, ICircuitBreaker>? CreateCircuit = null) {
+    Func<IServiceProvider, ICircuitBreaker>? CreateCircuit = null,
+    bool PipelineIsEndpointOverride = false) {
     public string KeyFor(EndpointId endpointId) =>
         LoadBalancingResilienceScope.EndpointKey(ScopePrefix, endpointId);
 

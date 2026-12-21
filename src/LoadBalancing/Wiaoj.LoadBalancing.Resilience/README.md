@@ -61,17 +61,23 @@ pipeline that does not retry or hedge.
 
 ## Retry ownership and amplification
 
-The adapter owns no retry loop. If the bound pipeline contains retry layers, they
-are the only source of extra sends; the adapter never adds a second one. Pass one
-`IRetryBudget` instance to every retry or hedge layer that protects the same
-dependency: the physical sends are then bounded by the initial send plus the
-remaining allowance, not by the product of each layer's maximum. The pilot measures
-six sends for five allowed retries without a budget and two sends with one shared
-allowance.
+The adapter owns no retry loop. If the pool-level pipeline contains retry layers,
+they are the only source of extra sends; the adapter never adds a second one. The
+pipeline wraps the attempts, not one endpoint lease: a retry releases its endpoint
+before backoff and the next attempt selects again. Pass one `IRetryBudget` instance
+to every retry or hedge layer that protects the same dependency: the physical sends
+are then bounded by the initial send plus the remaining allowance, not by the
+product of each layer's maximum. The pilot measures six sends for five allowed
+retries without a budget and two sends with one shared allowance.
 
-Retry layers that do not share a budget still multiply, and loops in the
+Retry layers that do not share a budget still multiply. A pool-level pipeline and an
+endpoint-level override can each contain retries, so give both the same
+`IRetryBudget` instance when they protect the same dependency. Loops in the
 application, the transport or a redirect handler run outside the bound pipeline and
 cannot be observed or bounded here. Give them their own budget or remove them.
+
+Reselection is best effort: a retried attempt does not add its endpoint to
+`LoadBalancingContext.Excluded`, so the selector may choose the same endpoint again.
 
 ## Known boundary
 
@@ -81,8 +87,22 @@ work, and that work's explicit outcome resolves it. A caller that cancels after
 the probe is granted but during dispatched work leaves the probe to its
 configured lease expiry; the adapter never claims a probe it does not dispatch.
 
-A retry inside the bound pipeline also runs while the endpoint lease is still held,
-including its backoff, so it does not release the completed attempt and reselect.
-A local red run with two loopback endpoints observed the send sequence `[a, a]`
-where reselection would produce `[a, b]`. The repro is tracked in #831; fixing it
-requires the adapter, not the pipeline, to own the retry loop.
+A **pool-level** pipeline retry no longer spans the endpoint lease: the lease is
+released before backoff and the next attempt reselects. An **endpoint-level**
+pipeline override still runs inside that endpoint's attempt, so a retry there keeps
+the lease across backoff. Move the retrying policy to the pool binding if that
+matters; the remaining override design is tracked in #831.
+
+An exception from the operation is not a backend observation. The adapter records
+neither circuit nor passive health for it, and a claimed half-open probe is left to
+its configured lease expiry. Only an explicit `EndpointObservation` is recorded.
+
+If an inner layer such as a timeout cancels an attempt while its work is still
+running, the adapter returns a deadline result instead of rethrowing the
+cancellation, so an exception-only retry cannot acquire a second endpoint lease for
+the same work. The detached work can still finish later and hold its lease until it
+does; it is not reported as cancelled. A strategy that retries on the returned
+result can still retry that deadline result and start a second attempt while the
+detached first attempt holds its lease. The adapter cannot enforce non-retryability
+across an opaque pipeline: prefer exception-only retry, or do not place a
+result-retrying policy around a timeout.
