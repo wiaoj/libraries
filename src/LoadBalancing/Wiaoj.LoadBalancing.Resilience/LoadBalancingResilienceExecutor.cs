@@ -30,6 +30,11 @@ namespace Wiaoj.LoadBalancing.Resilience;
 /// lease before its backoff and the next attempt selects an endpoint again. An endpoint-level pipeline
 /// override still runs inside that endpoint's attempt.
 /// </para>
+/// <para>
+/// An attempt detached by an inner timeout is settled as a deadline result so an exception-only retry
+/// cannot claim a second lease. A retry strategy that inspects results can still retry that result;
+/// the adapter cannot enforce non-retryability across an opaque pipeline.
+/// </para>
 /// </remarks>
 public sealed class LoadBalancingResilienceExecutor<TEndpoint> : ILoadBalancingResilientExecutor<TEndpoint> {
     private readonly LoadBalancingExecutor<TEndpoint> _executor;
@@ -129,15 +134,16 @@ public sealed class LoadBalancingResilienceExecutor<TEndpoint> : ILoadBalancingR
         Func<TEndpoint, CancellationToken, ValueTask<LoadBalancingWorkResult<TResult>>> operation,
         IResiliencePipeline poolPipeline,
         CancellationToken stageToken) {
-        TimeSpan remaining = Remaining(started, timeout);
-        if(remaining < TimeSpan.FromMilliseconds(1)) {
-            return ValueTask.FromResult(
-                LoadBalancingResilienceResult<TResult>.FromExecution(LoadBalancingExecutionResult<TResult>.DeadlineExceeded));
-        }
+        return poolPipeline.ExecuteAsync(_poolScope, attemptToken => {
+            // Re-read the deadline per attempt: a retry may have spent time in backoff.
+            TimeSpan remaining = Remaining(started, timeout);
+            if(remaining < TimeSpan.FromMilliseconds(1)) {
+                return ValueTask.FromResult(
+                    LoadBalancingResilienceResult<TResult>.FromExecution(LoadBalancingExecutionResult<TResult>.DeadlineExceeded));
+            }
 
-        return poolPipeline.ExecuteAsync(_poolScope, attemptToken =>
-            RunAttemptSafelyAsync(context, attemptId, remaining, operation, attemptToken, stageToken),
-            stageToken);
+            return RunAttemptSafelyAsync(context, attemptId, remaining, operation, attemptToken, stageToken);
+        }, stageToken);
     }
 
     // An inner layer (for example a timeout) can cancel the attempt token while its work is still

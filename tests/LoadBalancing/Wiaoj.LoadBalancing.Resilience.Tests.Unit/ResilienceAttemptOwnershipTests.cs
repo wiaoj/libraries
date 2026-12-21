@@ -33,8 +33,13 @@ public sealed class ResilienceAttemptOwnershipTests {
         }
     }
 
-    [Fact]
-    public async Task Inner_timeout_does_not_let_the_retry_acquire_a_second_lease() {
+    // The result-retrying row is a characterization of the documented limitation: settlement
+    // stops an exception-only retry, but a result predicate can still retry the deadline result.
+    [Theory]
+    [InlineData(false, 1, 1)]
+    [InlineData(true, 2, 2)]
+    public async Task Inner_timeout_attempt_settlement_depends_on_the_retry_kind(
+        bool resultRetrying, int expectedSends, int expectedMaxInFlight) {
         FakeTimeProvider clock = new();
         var pool = new EndpointPool<string>([new(A, "a") { MaxInFlight = 4 }]);
         var selector = new LoadBalancer<string>(pool, new RoundRobinPolicy<string>());
@@ -47,9 +52,16 @@ public sealed class ResilienceAttemptOwnershipTests {
             Delay = TimeSpan.Zero,
             Jitter = Wiaoj.Primitives.Percentage.Zero
         };
-        IResiliencePipeline pipeline = ResiliencePipeline.Builder
-            .AddRetry(new RetryStrategy(retry, clock))
-            .AddTimeout(TimeSpan.FromMilliseconds(50))
+        ResiliencePipelineBuilder builder = ResiliencePipeline.Builder;
+        if(resultRetrying) {
+            builder.AddRetry(new AlwaysRetryStrategy(attempts: 2));
+        } else {
+            builder.AddRetry(new RetryStrategy(retry, clock));
+        }
+
+        IResiliencePipeline pipeline = builder
+            // The standalone builder would resolve TimeProvider.System for a bare TimeSpan.
+            .AddTimeout(new FixedTimeoutStrategy(TimeSpan.FromMilliseconds(50), clock))
             .Build();
         var executor = new LoadBalancingResilienceExecutor<string>(
             selector, new LoadBalancingPoolId("overlap"), circuit, pipeline, clock);
@@ -72,8 +84,8 @@ public sealed class ResilienceAttemptOwnershipTests {
             await entered.Task.WaitAsync(TimeSpan.FromSeconds(5), Ct);
             clock.Advance(TimeSpan.FromMilliseconds(50));
             await Task.Delay(200, Ct);
-            Assert.Equal(1, Volatile.Read(ref sends));
-            Assert.Equal(1, Volatile.Read(ref maxInFlight));
+            Assert.Equal(expectedSends, Volatile.Read(ref sends));
+            Assert.Equal(expectedMaxInFlight, Volatile.Read(ref maxInFlight));
         } finally {
             release.TrySetResult();
             try {
@@ -96,6 +108,43 @@ public sealed class ResilienceAttemptOwnershipTests {
             string key, TState state, Func<TState, CancellationToken, ValueTask<TResult>> operation,
             CancellationToken cancellationToken = default) =>
             ExecuteAsync(key, token => operation(state, token), cancellationToken);
+
+        public ValueTask ExecuteAsync(
+            string key, Func<CancellationToken, ValueTask> operation, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public ValueTask ExecuteAsync<TState>(
+            string key, TState state, Func<TState, CancellationToken, ValueTask> operation,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+    }
+
+    // Retries every returned result, which is exactly what settlement cannot prevent.
+    private sealed class AlwaysRetryStrategy(int attempts) : IRetryStrategy {
+        public async ValueTask<TResult> ExecuteAsync<TResult>(
+            string key, Func<CancellationToken, ValueTask<TResult>> operation, CancellationToken cancellationToken = default) {
+            for(int attempt = 1; ; attempt++) {
+                TResult result = await operation(cancellationToken);
+                if(attempt >= attempts) {
+                    return result;
+                }
+            }
+        }
+
+        public ValueTask<TResult> ExecuteAsync<TState, TResult>(
+            string key, TState state, Func<TState, CancellationToken, ValueTask<TResult>> operation,
+            CancellationToken cancellationToken = default) =>
+            ExecuteAsync(key, token => operation(state, token), cancellationToken);
+
+        public ValueTask<TResult> ExecuteAsync<TResult>(
+            string key, Func<CancellationToken, ValueTask<TResult>> operation, Func<TResult, bool> shouldRetryResult,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public ValueTask<TResult> ExecuteAsync<TState, TResult>(
+            string key, TState state, Func<TState, CancellationToken, ValueTask<TResult>> operation,
+            Func<TResult, bool> shouldRetryResult, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
 
         public ValueTask ExecuteAsync(
             string key, Func<CancellationToken, ValueTask> operation, CancellationToken cancellationToken = default) =>

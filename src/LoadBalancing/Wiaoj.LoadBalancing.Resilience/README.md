@@ -99,6 +99,10 @@ its configured lease expiry. Only an explicit `EndpointObservation` is recorded.
 
 If an inner layer such as a timeout cancels an attempt while its work is still
 running, the adapter returns a deadline result instead of rethrowing the
-cancellation, so a retry cannot acquire a second endpoint lease for the same work.
-The detached work can still finish later and hold its lease until it does; it is
-not reported as cancelled.
+cancellation, so an exception-only retry cannot acquire a second endpoint lease for
+the same work. The detached work can still finish later and hold its lease until it
+does; it is not reported as cancelled. A strategy that retries on the returned
+result can still retry that deadline result and start a second attempt while the
+detached first attempt holds its lease. The adapter cannot enforce non-retryability
+across an opaque pipeline: prefer exception-only retry, or do not place a
+result-retrying policy around a timeout.

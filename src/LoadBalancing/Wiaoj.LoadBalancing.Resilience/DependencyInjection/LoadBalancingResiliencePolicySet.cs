@@ -14,15 +14,18 @@ internal sealed class LoadBalancingResiliencePolicySet<TEndpoint> {
         using(_gate.EnterScope()) {
             if(!_endpoints.TryGetValue(endpointId, out ResiliencePolicyBinding? endpoint))
                 return _pool;
+
+            // Policy identity, not reference equality of a factory result: only an endpoint's
+            // own binding is an override that runs again inside the attempt. This must be set
+            // even when the pool configured no pipeline at all.
+            bool endpointPipeline = endpoint.CreatePipeline is not null;
             if(_pool is null)
-                return endpoint;
+                return endpoint with { PipelineIsEndpointOverride = endpointPipeline };
 
             return endpoint with {
                 CreatePipeline = endpoint.CreatePipeline ?? _pool.CreatePipeline,
                 CreateCircuit = endpoint.CreateCircuit ?? _pool.CreateCircuit,
-                // Policy identity, not reference equality of a factory result: only an endpoint's
-                // own binding is an override that runs again inside the attempt.
-                PipelineIsEndpointOverride = endpoint.CreatePipeline is not null
+                PipelineIsEndpointOverride = endpointPipeline
             };
         }
     }

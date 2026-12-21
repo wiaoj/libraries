@@ -89,6 +89,22 @@ public sealed class ResilienceBindingTests {
     }
 
     [Fact]
+    public async Task Endpoint_only_pipeline_still_runs_when_the_pool_has_none() {
+        var pipeline = new CountingPipeline();
+        using ServiceProvider provider = Build(services => {
+            services.AddWiaojResilience(resilience => resilience.AddPipelinePolicy("work", _ => pipeline));
+            services.AddLoadBalancing(lb => lb.AddKeyedPool<string>("orders", pool => {
+                pool.AddEndpoint(A, "a", endpoint =>
+                    endpoint.UseResilience(resilience => resilience.UsePipeline("work")));
+            }));
+        });
+
+        await ExecuteSuccess(provider, "orders");
+
+        Assert.Equal(1, pipeline.Calls);
+    }
+
+    [Fact]
     public async Task Named_pipeline_reference_wraps_dispatched_work() {
         var pipeline = new CountingPipeline();
         var circuit = new ScriptedCircuitBreaker();

@@ -15,7 +15,9 @@ namespace Wiaoj.LoadBalancing.Tests.ResiliencePilot;
 // Exercises the opt-in adapter against two owned loopback origins, not the manual pilot composition.
 public sealed class AdapterPilotTests {
     private static readonly EndpointId A = EndpointId.From("a"), B = EndpointId.From("b");
-    private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(10);
+    // Virtual time advances 20 ms per loop step, so leave room for slow CI where real HTTP
+    // outlasts several steps.
+    private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(30);
 
     [Fact]
     public async Task Two_owned_endpoints_are_reached_and_no_endpoint_lease_leaks() {
