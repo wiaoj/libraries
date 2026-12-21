@@ -35,8 +35,3 @@ public sealed class RateLimitDecisionJsonConverter : JsonConverter<RateLimitDeci
         JsonSerializer.Serialize(writer, new DecisionJson(value.IsAllowed, value.RetryAfter, value.Remaining, value.RejectionReason),
             Context(options).DecisionJson);
 }
-
-internal readonly record struct DecisionJson(bool IsAllowed, TimeSpan? RetryAfter, long? Remaining, RateLimitRejectionReason RejectionReason);
-
-[JsonSerializable(typeof(DecisionJson))]
-internal partial class DecisionJsonContext : JsonSerializerContext;
