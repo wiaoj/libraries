@@ -1,5 +1,8 @@
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
+using Wiaoj.DistributedCounter;
 using Wiaoj.LoadBalancing.Policies;
+using Wiaoj.LoadBalancing.Resilience.Internal;
 using Wiaoj.Resilience;
 
 namespace Wiaoj.LoadBalancing.Resilience.Tests.Unit;
@@ -8,6 +11,7 @@ public sealed class ResilienceAttemptOwnershipTests {
     private static readonly EndpointId A = EndpointId.From("a");
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
+    private static LoadBalancingAttemptId Attempt() => new("attempt");
 
     [Fact]
     public async Task Deadline_stops_waiting_for_a_non_cooperating_pipeline() {
@@ -31,6 +35,59 @@ public sealed class ResilienceAttemptOwnershipTests {
         } finally {
             release.TrySetResult();
         }
+    }
+
+    [Fact]
+    public async Task Cancelled_work_that_settled_returns_its_half_open_probe() {
+        // CircuitDispatchCancellationTests covers a dispatched probe that is still running; this
+        // covers an operation that observes cancellation and settles, through the adapter.
+        FakeTimeProvider clock = new();
+        ServiceCollection services = new();
+        services.AddSingleton<TimeProvider>(clock);
+        services.AddDistributedCounter(counter => counter.UseInMemory());
+        services.AddWiaojResilience(resilience => resilience.AddConsecutiveBreaker("probe", options => {
+            options.FailureThreshold = 2;
+            options.BreakDuration = TimeSpan.FromSeconds(30);
+        }));
+        services.AddLoadBalancing(lb => lb.AddKeyedPool<string>("probe-pool", pool => {
+            pool.AddEndpoint(A, "a");
+            pool.UseResilience(resilience => resilience.UseCircuitBreaker("probe"));
+        }));
+        using ServiceProvider provider = services.BuildServiceProvider();
+        ICircuitBreaker breaker = provider.GetRequiredService<ICircuitBreakerFactory>().Create("probe");
+        string circuitKey = LoadBalancingResilienceScope.EndpointKey(
+            LoadBalancingResilienceScope.ForServiceKey("probe-pool"), A);
+        await breaker.OnFailureAsync(circuitKey, Ct);
+        await breaker.OnFailureAsync(circuitKey, Ct);
+        clock.Advance(TimeSpan.FromSeconds(31));
+        var executor = provider.GetRequiredKeyedService<ILoadBalancingResilientExecutor<string>>("probe-pool");
+
+        using CancellationTokenSource caller = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task execution = executor.ExecuteOnceAsync(default, Attempt(), Timeout, async (_, token) => {
+            entered.TrySetResult();
+            await Task.Delay(System.Threading.Timeout.InfiniteTimeSpan, token);
+            return new LoadBalancingWorkResult<string>("unreachable");
+        }, caller.Token).AsTask();
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5), Ct);
+        await caller.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => execution);
+
+        // A still-claimed probe would deny this with the circuit Open/HalfOpen slot exhausted.
+        // The release runs when the detached owner settles, so poll briefly instead of waiting for expiry.
+        CircuitProbeLease availableProbe = default;
+        for(int check = 0; check < 100; check++) {
+            availableProbe = await breaker.TryAcquireProbeAsync(circuitKey, Ct);
+            if(availableProbe.Decision.IsAllowed)
+                break;
+            await Task.Delay(10, Ct);
+        }
+        Assert.True(availableProbe.Decision.IsAllowed);
+        await availableProbe.ReleaseAsync();
+        var next = await executor.ExecuteOnceAsync(default, Attempt(), Timeout,
+            static (_, _) => ValueTask.FromResult(new LoadBalancingWorkResult<string>("next", EndpointObservation.Responded)));
+        Assert.True(next.IsExecution);
+        Assert.Equal(LoadBalancingExecutionStatus.Completed, next.Execution.Status);
     }
 
     // Both retry kinds must stop: the settled attempt is reported through a distinguished
