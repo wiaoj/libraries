@@ -1,0 +1,3 @@
+# Approved production InternalsVisibleTo friends. One assembly per line, optionally
+# followed by "  # owner: narrow rationale". A listed friend that no longer appears
+# is reported as stale, like a baseline entry.

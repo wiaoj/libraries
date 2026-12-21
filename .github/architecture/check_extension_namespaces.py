@@ -17,13 +17,18 @@ import re
 import sys
 from pathlib import Path
 
-NAMESPACE = re.compile(r'(?m)^namespace\s+([\w.]+)\s*[;{]')
+from source_scan import mask, namespace_at, read, source_files
+
 TYPE_DECL = re.compile(
     r'(?m)^(?:public|internal)\s+(?:(?:sealed|abstract|static|partial|readonly)\s+)*'
     r'(?:class|interface|enum|struct|record(?:\s+(?:struct|class))?|union)\s+(\w+)')
 # An extension parameter only follows '(' or ',', so `this.field` is never matched.
-EXTENSION_PARAM = re.compile(r'[(,]\s*this\s+([\w.]+)(?:<[^>]*>)?\??\s+\w+')
-EXTENSION_BLOCK = re.compile(r'extension\s*\(\s*([\w.]+)(?:<[^>]*>)?\??\s+\w+\s*\)')
+EXTENSION_PARAM = re.compile(
+    r'[(,]\s*this\s+(?:(?:ref|in|out|scoped)\s+)*'
+    r'((?:global::)?[\w.]+)(?:<[^<>]*(?:<[^<>]*>[^<>]*)*>)?\??\s+\w+')
+EXTENSION_BLOCK = re.compile(
+    r'extension\s*\(\s*((?:global::)?[\w.]+)(?:<[^<>]*(?:<[^<>]*>[^<>]*)*>)?\??\s+\w+\s*\)')
+USING_ALIAS = re.compile(r'(?m)^using\s+(\w+)\s*=\s*([\w.]+)\s*;')
 
 FRAMEWORK_NAMESPACES = {
     'IServiceCollection': 'Microsoft.Extensions.DependencyInjection',
@@ -36,52 +41,62 @@ FRAMEWORK_NAMESPACES = {
 Violation = tuple[str, str, str, str]  # path, receiver, declared, expected
 
 
-def read(path: Path) -> str:
-    # A few legacy files are not valid UTF-8; replacement keeps the scan total.
-    return path.read_text(encoding='utf-8-sig', errors='replace')
-
-
 def index_types(root: Path) -> dict[str, set[str]]:
     """Maps each top-level type name under root to the namespaces that declare it."""
     index: dict[str, set[str]] = {}
-    for path in root.rglob('*.cs'):
+    for path in source_files(root):
         text = read(path)
-        namespace = NAMESPACE.search(text)
-        if namespace is None:
-            continue
-        for name in TYPE_DECL.findall(text):
-            index.setdefault(name, set()).add(namespace.group(1))
+        for match in TYPE_DECL.finditer(mask(text)):
+            namespace = namespace_at(text, match.start())
+            if namespace is not None:
+                index.setdefault(match.group(1), set()).add(namespace)
     return index
+
+
+def resolve(simple: str, receiver: str, index: dict[str, set[str]]) -> tuple[str | None, str | None]:
+    """Returns (expected namespace, unresolved reason) for one receiver."""
+    namespaces = index.get(simple, set())
+    if len(namespaces) > 1 and '.' in receiver:
+        # A qualified receiver disambiguates the same type name declared twice.
+        qualified = {namespace for namespace in namespaces
+                     if receiver == f'{namespace}.{simple}' or receiver.startswith(namespace + '.')}
+        if len(qualified) == 1:
+            namespaces = qualified
+    if len(namespaces) == 1:
+        return next(iter(namespaces)), None
+    if len(namespaces) > 1:
+        return None, f'{simple} is declared in several namespaces: {sorted(namespaces)}'
+    if simple in FRAMEWORK_NAMESPACES:
+        return FRAMEWORK_NAMESPACES[simple], None
+    return None, f'cannot resolve receiver {receiver}'
 
 
 def scan(root: Path) -> tuple[list[Violation], list[str]]:
     """Returns (violations, unresolved) for every extension found under root."""
     index = index_types(root)
-    violations: list[Violation] = []
-    unresolved: list[str] = []
-    for path in sorted(root.rglob('*.cs')):
+    violations: set[Violation] = set()
+    unresolved: set[str] = set()
+    for path in source_files(root):
         text = read(path)
-        namespace = NAMESPACE.search(text)
-        if namespace is None:
-            continue
-        declared = namespace.group(1)
-        receivers = set(EXTENSION_PARAM.findall(text)) | set(EXTENSION_BLOCK.findall(text))
-        for receiver in sorted(receivers):
-            simple = receiver.split('.')[-1]
-            if simple in index:
-                namespaces = index[simple]
-                if len(namespaces) != 1:
-                    unresolved.append(f'{path}: {simple} is declared in several namespaces: {sorted(namespaces)}')
-                    continue
-                expected = next(iter(namespaces))
-            elif simple in FRAMEWORK_NAMESPACES:
-                expected = FRAMEWORK_NAMESPACES[simple]
-            else:
-                unresolved.append(f'{path}: cannot resolve receiver {receiver}')
+        masked = mask(text)
+        aliases = {match.group(1): match.group(2) for match in USING_ALIAS.finditer(masked)}
+        receivers = [(match.start(), match.group(1)) for match in EXTENSION_PARAM.finditer(masked)]
+        receivers += [(match.start(), match.group(1)) for match in EXTENSION_BLOCK.finditer(masked)]
+        for position, receiver in sorted(receivers):
+            declared = namespace_at(text, position)
+            if declared is None:
                 continue
-            if expected != declared:
-                violations.append((path.relative_to(root).as_posix(), receiver, declared, expected))
-    return violations, unresolved
+            receiver = receiver.removeprefix('global::')
+            simple = receiver.split('.')[-1]
+            if simple in aliases:
+                receiver = aliases[simple]
+                simple = receiver.split('.')[-1]
+            expected, reason = resolve(simple, receiver, index)
+            if reason is not None:
+                unresolved.add(f'{path}: {reason}')
+            elif expected != declared:
+                violations.add((path.relative_to(root).as_posix(), receiver, declared, expected))
+    return sorted(violations), sorted(unresolved)
 
 
 def format_violation(violation: Violation) -> str:

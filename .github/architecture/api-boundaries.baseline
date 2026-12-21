@@ -1,0 +1,33 @@
+# Existing public-API boundary violations. rule	path	...
+builder-implementation-namespace	DistributedCounter/Wiaoj.DistributedCounter/Internal/DefaultCounterKeyBuilder.cs	DefaultCounterKeyBuilder	Wiaoj.DistributedCounter.Internal	Wiaoj.DistributedCounter.DependencyInjection
+builder-implementation-namespace	Extensions/Ddd/Wiaoj.Ddd/Internal/DddBuilder.cs	DddBuilder	Wiaoj.Ddd.Internal	Wiaoj.Ddd.DependencyInjection
+builder-implementation-namespace	Mediator/Wiaoj.Mediator/Internal/MediatorBuilder.cs	MediatorBuilder	Wiaoj.Mediator.Internal	Wiaoj.Mediator.DependencyInjection
+builder-implementation-namespace	Modulith/Wiaoj.Modulith/Internal/ModulithBuilder.cs	ModulithBuilder	Wiaoj.Modulith.Internal	Wiaoj.Modulith.DependencyInjection
+builder-implementation-namespace	Pagination/Wiaoj.Pagination/PaginationBuilderServiceCollectionExtensions.cs	PaginationBuilder	Microsoft.Extensions.DependencyInjection	Wiaoj.Pagination.DependencyInjection
+builder-implementation-namespace	Polling/Wiaoj.Polling/Internal/PollingBuilder.cs	PollingBuilder	Wiaoj.Polling.Internal	Wiaoj.Polling.DependencyInjection
+builder-implementation-namespace	Resilience/Wiaoj.Resilience.Http/Internal/HttpResiliencePipelineBuilder.cs	HttpResiliencePipelineBuilder	Wiaoj.Resilience.Http.Internal	Wiaoj.Resilience.Http.DependencyInjection
+builder-implementation-namespace	Resilience/Wiaoj.Resilience/Pipeline/ResiliencePipelineBuilder.cs	ResiliencePipelineBuilder	Wiaoj.Resilience	Wiaoj.Resilience.DependencyInjection
+builder-implementation-namespace	Webhooks/Wiaoj.Webhooks/DependencyInjection/WebhookOAuthBuilder.cs	WebhookOAuthBuilder	Wiaoj.Webhooks	Wiaoj.Webhooks.DependencyInjection
+builder-implementation-namespace	Webhooks/Wiaoj.Webhooks/Internal/WebhookBuilder.cs	WebhookBuilder	Wiaoj.Webhooks.Internal	Wiaoj.Webhooks.DependencyInjection
+builder-implementation-namespace	WellKnown/Wiaoj.WellKnown.Discovery/OAuthDiscoveryRegistration.cs	DiscoveryBuilder	Wiaoj.WellKnown.Discovery	Wiaoj.WellKnown.Discovery.DependencyInjection
+builder-implementation-namespace	WellKnown/Wiaoj.WellKnown/WellKnownBuilderServiceExtensions.cs	WellKnownBuilder	Microsoft.Extensions.DependencyInjection	Wiaoj.WellKnown.DependencyInjection
+builder-implementation-visibility	Pagination/Wiaoj.Pagination/PaginationBuilderServiceCollectionExtensions.cs	PaginationBuilder	private sealed
+builder-implementation-visibility	Resilience/Wiaoj.Resilience/Pipeline/ResiliencePipelineBuilder.cs	ResiliencePipelineBuilder	public sealed
+builder-implementation-visibility	WellKnown/Wiaoj.WellKnown.Discovery/OAuthDiscoveryRegistration.cs	DiscoveryBuilder	private sealed
+builder-implementation-visibility	WellKnown/Wiaoj.WellKnown/WellKnownBuilderServiceExtensions.cs	WellKnownBuilder	private sealed
+internals-visible-to	BloomFilter/Wiaoj.BloomFilter/Wiaoj.BloomFilter.csproj	Wiaoj.BloomFilter.StackExchangeRedis
+internals-visible-to	DistributedCounter/Wiaoj.DistributedCounter/_AssemblyInfo.cs	Wiaoj.DistributedCounter.Testing
+internals-visible-to	Extensions/Ddd/Wiaoj.Ddd.Abstractions/_AssemblyInfo.cs	Wiaoj.Ddd.EntityFrameworkCore
+internals-visible-to	Extensions/Results/Wiaoj.Results/Wiaoj.Results.csproj	Wiaoj.Results.AspNetCore
+internals-visible-to	Http/Wiaoj.Http/AssemblyInfo.cs	Wiaoj.Http.AspNetCore
+internals-visible-to	LoadBalancing/Wiaoj.LoadBalancing/Wiaoj.LoadBalancing.csproj	Wiaoj.LoadBalancing.HealthChecks
+internals-visible-to	LoadBalancing/Wiaoj.LoadBalancing/Wiaoj.LoadBalancing.csproj	Wiaoj.LoadBalancing.RateLimiting
+internals-visible-to	LoadBalancing/Wiaoj.LoadBalancing/Wiaoj.LoadBalancing.csproj	Wiaoj.LoadBalancing.Resilience
+internals-visible-to	Polling/Wiaoj.Polling.Abstractions/AssemblyInfo.cs	Wiaoj.Polling
+internals-visible-to	Serialization/Core/Wiaoj.Serialization.Abstractions/AssemblyInfo.cs	Wiaoj.Serialization.MessagePack
+internals-visible-to	Serialization/Core/Wiaoj.Serialization.Abstractions/AssemblyInfo.cs	Wiaoj.Serialization.OpenTelemetry
+internals-visible-to	Serialization/Core/Wiaoj.Serialization.Abstractions/AssemblyInfo.cs	Wiaoj.Serialization.SystemTextJson
+internals-visible-to	Serialization/Core/Wiaoj.Serialization.Abstractions/AssemblyInfo.cs	Wiaoj.Serialization.YamlDotNet
+internals-visible-to	Webhooks/Wiaoj.Webhooks.Abstractions/AssemblyInfo.cs	Wiaoj.Webhooks
+internals-visible-to	WellKnown/Wiaoj.WellKnown/Wiaoj.WellKnown.csproj	Wiaoj.WellKnown.Discovery
+internals-visible-to	experiments/Sketches/Wiaoj.Sketches.csproj	Wiaoj.Sketches.HyperLogLog.Verifier
