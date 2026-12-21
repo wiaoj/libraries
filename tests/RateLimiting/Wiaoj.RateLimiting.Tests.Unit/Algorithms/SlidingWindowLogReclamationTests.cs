@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using Wiaoj.DistributedCounter;
+using Wiaoj.RateLimiting.Internal;
 
 namespace Wiaoj.RateLimiting.Tests.Unit.Algorithms;
 
@@ -141,13 +142,14 @@ public sealed class SlidingWindowLogReclamationTests {
     }
 
     [Fact]
-    public void Double_dispose_is_idempotent() {
-        SlidingWindowLogRateLimiter limiter = new(1, Window, new FakeTimeProvider());
-        CompositeRateLimiter composite = new(limiter);
+    public void Double_dispose_of_composite_disposes_each_tier_once() {
+        CountingTier tier = new();
+        CompositeRateLimiter composite = new(tier);
 
         composite.Dispose();
         composite.Dispose();
-        limiter.Dispose();
+
+        Assert.Equal(1, tier.DisposeCount);
     }
 
     [Fact]
@@ -163,6 +165,48 @@ public sealed class SlidingWindowLogReclamationTests {
             await Task.WhenAll(tick, dispose).WaitAsync(ct);
             limiter.Dispose();
         }
+    }
+
+    [Fact]
+    public void Decorator_dispose_is_idempotent() {
+        CountingTier inner = new();
+        ResilientRateLimiter decorator = new(inner);
+
+        decorator.Dispose();
+        decorator.Dispose();
+
+        Assert.Equal(1, inner.DisposeCount);
+    }
+
+    [Fact]
+    public void GetPolicy_after_dispose_throws() {
+        ServiceCollection services = new();
+        services.AddWiaojRateLimiting();
+        using ServiceProvider provider = services.BuildServiceProvider();
+        var limiter = Assert.IsType<DefaultRateLimiter>(provider.GetRequiredService<IRateLimiter>());
+
+        limiter.Dispose();
+
+        Assert.Throws<ObjectDisposedException>(() => limiter.GetPolicy("missing"));
+    }
+
+    [Fact]
+    public void Concurrent_default_limiter_dispose_is_safe() {
+        ServiceCollection services = new();
+        services.AddWiaojRateLimiting();
+        using ServiceProvider provider = services.BuildServiceProvider();
+        var limiter = Assert.IsType<DefaultRateLimiter>(provider.GetRequiredService<IRateLimiter>());
+
+        Parallel.For(0, 50, _ => limiter.Dispose());
+    }
+
+    private sealed class CountingTier : IRateLimitAlgorithm, IDisposable {
+        public int DisposeCount { get; private set; }
+
+        public ValueTask<RateLimitDecision> TryAcquireAsync(string key, int cost, CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult(RateLimitDecision.Allowed());
+
+        public void Dispose() => this.DisposeCount++;
     }
 
     private sealed class GatedClock : TimeProvider {

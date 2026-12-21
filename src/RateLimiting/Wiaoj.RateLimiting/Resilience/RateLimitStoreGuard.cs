@@ -204,9 +204,12 @@ public sealed class RateLimitStoreGuard {
             }
         }
 
-        /// <summary>Disposes the guarded algorithm.</summary>
+        /// <summary>Disposes the guarded algorithm once.</summary>
         public void Dispose() {
+            if(this._disposed) return;
+            this._disposed = true;
             if(inner is IDisposable disposable) disposable.Dispose();
         }
+        private bool _disposed;
     }
 }

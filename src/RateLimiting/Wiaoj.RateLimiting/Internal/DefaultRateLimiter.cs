@@ -7,13 +7,23 @@ using Wiaoj.RateLimiting.Diagnostics;
 
 namespace Wiaoj.RateLimiting.Internal;
 
+/// <summary>
+/// Resolves and caches the named and default rate limiting algorithms.
+/// </summary>
+/// <remarks>
+/// Disposal ownership is type-based at the top level: a resolved algorithm whose concrete type is
+/// registered in the container is left to the container, everything else is disposed here. That
+/// means a wrapper around a container singleton is treated as owned, while a separately created
+/// instance of a registered type is left to the container. Register algorithms directly when they
+/// are shared with the container.
+/// </remarks>
 internal sealed class DefaultRateLimiter : IRateLimiter, IDisposable {
     private readonly IServiceProvider _serviceProvider;
     private readonly IServiceProviderIsService? _serviceProviderIsService;
     private readonly RateLimitingOptions _options;
     private readonly ConcurrentDictionary<string, Lazy<IRateLimitAlgorithm>> _resolvedPolicies = new(StringComparer.Ordinal);
     private readonly Lazy<IRateLimitAlgorithm?> _defaultPolicy;
-    private volatile bool _disposed;
+    private int _disposed;
 
     public DefaultRateLimiter(
         IServiceProvider serviceProvider,
@@ -75,8 +85,20 @@ internal sealed class DefaultRateLimiter : IRateLimiter, IDisposable {
 
         // Lazy keeps a single winning factory: the dictionary may discard losing Lazy instances,
         // but an unevaluated Lazy has created no timer-owning algorithm to leak.
-        return this._resolvedPolicies.GetOrAdd(policyName,
-            static (name, self) => new Lazy<IRateLimitAlgorithm>(() => self.CreatePolicy(name)), this).Value;
+        Lazy<IRateLimitAlgorithm> policy = this._resolvedPolicies.GetOrAdd(policyName,
+            static (name, self) => new Lazy<IRateLimitAlgorithm>(() => self.CreatePolicy(name)), this);
+
+        // Dispose may have run between the first check and GetOrAdd. Remove the late entry so it
+        // cannot be evaluated after disposal, and dispose it if another thread already evaluated it.
+        if(this.IsDisposed) {
+            if(this._resolvedPolicies.TryRemove(new KeyValuePair<string, Lazy<IRateLimitAlgorithm>>(policyName, policy))
+                && policy.IsValueCreated) {
+                DisposeAlgorithm(policy.Value);
+            }
+            ThrowIfDisposed();
+        }
+
+        return policy.Value;
     }
 
     private IRateLimitAlgorithm CreatePolicy(string name) {
@@ -87,15 +109,16 @@ internal sealed class DefaultRateLimiter : IRateLimiter, IDisposable {
         throw new KeyNotFoundException($"Rate limiting policy '{name}' was not found. Register a named algorithm via AddPolicy(\"{name}\", ...).");
     }
 
-    private void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(this._disposed, this);
+    private bool IsDisposed => Volatile.Read(ref this._disposed) != 0;
+
+    private void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(this.IsDisposed, this);
 
     /// <summary>
     /// Disposes every distinct algorithm this limiter created. Instances registered in the
-    /// container are left to the container. Repeated calls do nothing.
+    /// container are left to the container. Repeated and concurrent calls do nothing extra.
     /// </summary>
     public void Dispose() {
-        if(this._disposed) return;
-        this._disposed = true;
+        if(Interlocked.Exchange(ref this._disposed, 1) != 0) return;
 
         HashSet<IRateLimitAlgorithm> seen = new(ReferenceEqualityComparer.Instance);
         if(this._defaultPolicy.IsValueCreated && this._defaultPolicy.Value is { } defaultAlgorithm) {
@@ -106,10 +129,14 @@ internal sealed class DefaultRateLimiter : IRateLimiter, IDisposable {
         }
 
         void Dispose(IRateLimitAlgorithm algorithm) {
-            if(algorithm is not IDisposable disposable || !seen.Add(algorithm)) return;
-            // ActivatorUtilities.GetServiceOrCreateInstance can return a container-owned singleton.
-            if(this._serviceProviderIsService?.IsService(algorithm.GetType()) == true) return;
-            disposable.Dispose();
+            if(seen.Add(algorithm)) DisposeAlgorithm(algorithm);
         }
+    }
+
+    private void DisposeAlgorithm(IRateLimitAlgorithm algorithm) {
+        if(algorithm is not IDisposable disposable) return;
+        // ActivatorUtilities.GetServiceOrCreateInstance can return a container-owned singleton.
+        if(this._serviceProviderIsService?.IsService(algorithm.GetType()) == true) return;
+        disposable.Dispose();
     }
 }

@@ -23,6 +23,7 @@ public sealed class NegativeCacheRateLimiter : IRateLimitAlgorithm, IDisposable 
     private readonly LinkedList<CachedDenial> _insertionOrder = new();
     private LinkedListNode<CachedDenial>? _sweepCursor;
     private long _generation;
+    private bool _disposed;
 
     internal const int MaxPruneExaminations = 256;
     // A full live cache must not pay a 256-entry scan on every insertion.
@@ -216,8 +217,10 @@ public sealed class NegativeCacheRateLimiter : IRateLimitAlgorithm, IDisposable 
         }
     }
 
-    /// <summary>Disposes the wrapped algorithm.</summary>
+    /// <summary>Disposes the wrapped algorithm once.</summary>
     public void Dispose() {
+        if(this._disposed) return;
+        this._disposed = true;
         if(this._inner is IDisposable disposable) disposable.Dispose();
     }
 }

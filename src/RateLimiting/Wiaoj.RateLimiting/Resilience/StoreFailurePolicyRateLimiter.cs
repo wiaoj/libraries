@@ -22,10 +22,13 @@ internal class StoreFailurePolicyRateLimiter(
         return decision;
     }
 
-    /// <summary>Disposes the wrapped algorithm.</summary>
+    /// <summary>Disposes the wrapped algorithm once.</summary>
     public void Dispose() {
+        if(this._disposed) return;
+        this._disposed = true;
         if(algorithm is IDisposable disposable) disposable.Dispose();
     }
+    private bool _disposed;
 
     private sealed class WithHeadroom(IStoreBackedRateLimitAlgorithm algorithm,
         Func<Exception, RateLimitDecision?> resolveFailure, IRateLimitHeadroom headroom)
