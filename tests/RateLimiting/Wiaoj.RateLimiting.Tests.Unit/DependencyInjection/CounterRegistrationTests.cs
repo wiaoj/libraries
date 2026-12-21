@@ -198,7 +198,23 @@ public sealed class CounterRegistrationTests {
             .AddPolicy("composite", p => p.UseComposite(tier => tier.UseFixedWindow(2, TimeSpan.FromMinutes(1))));
         using ServiceProvider provider = services.BuildServiceProvider();
         var error = Assert.Throws<OptionsValidationException>(() => ValidateStartup(provider));
-        Assert.Contains("'composite'", error.Message);
+        Assert.Contains("'composite:tier_1'", error.Message);
+    }
+
+    [Fact]
+    public void Composite_tier_keyed_storage_is_validated() {
+        const string key = "missing-tier-storage";
+        ServiceCollection services = new();
+        services.AddWiaojRateLimiting().ConfigureCounters(counters => counters.UseInMemory())
+            .AddPolicy("composite", p => p.UseComposite(
+                tier => tier.UseFixedWindow(2, TimeSpan.FromMinutes(1)).UseKeyedStorage(key)));
+        using ServiceProvider provider = services.BuildServiceProvider();
+
+        var error = Assert.Throws<OptionsValidationException>(() => ValidateStartup(provider));
+
+        Assert.Contains("'composite:tier_1'", error.Message);
+        Assert.Contains("keyed ICounterStorage", error.Message);
+        Assert.DoesNotContain(key, error.Message);
     }
 
     [Fact]

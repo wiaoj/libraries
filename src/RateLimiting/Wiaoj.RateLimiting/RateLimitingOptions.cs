@@ -4,8 +4,8 @@ namespace Wiaoj.RateLimiting;
 /// Root configuration options containing policy registrations and default policy settings.
 /// </summary>
 public sealed class RateLimitingOptions {
-    internal Dictionary<string, Func<IServiceProvider, IRateLimitAlgorithm>> CounterPolicies { get; } = new(StringComparer.Ordinal);
-    internal Func<IServiceProvider, IRateLimitAlgorithm>? DefaultCounterPolicy { get; set; }
+    internal HashSet<string> CounterPolicies { get; } = new(StringComparer.Ordinal);
+    internal HashSet<string> DefaultCounterPolicies { get; } = new(StringComparer.Ordinal);
     internal HashSet<string> NonComposablePolicies { get; } = new(StringComparer.Ordinal);
 
     /// <summary>

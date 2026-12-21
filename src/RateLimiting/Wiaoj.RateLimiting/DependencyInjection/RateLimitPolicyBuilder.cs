@@ -15,6 +15,7 @@ internal sealed class RateLimitPolicyBuilder : IRateLimitPolicyBuilder, INonComp
     public IServiceCollection Services { get; }
     public string PolicyName { get; }
     internal bool RequiresCounterFactory { get; private set; }
+    internal HashSet<string> CounterNames { get; } = new(StringComparer.Ordinal);
 
     public RateLimitPolicyBuilder(IServiceCollection services, string policyName, bool topLevelNamed = false) {
         Preca.ThrowIfNull(services);
@@ -44,6 +45,7 @@ internal sealed class RateLimitPolicyBuilder : IRateLimitPolicyBuilder, INonComp
     internal IRateLimitPolicyBuilder UseCounterAlgorithm(Func<IServiceProvider, IRateLimitAlgorithm> factory) {
         this.UseAlgorithm(factory);
         this.RequiresCounterFactory = true;
+        this.CounterNames.Add(this.PolicyName);
         return this;
     }
 
@@ -68,7 +70,7 @@ internal sealed class RateLimitPolicyBuilder : IRateLimitPolicyBuilder, INonComp
                 // Keep storage registered before the policy existed; the strategy is still forced to Immediate.
                 if(previous?.StorageKey is { } key) configuration.UseKeyedStorage(key);
                 else if(previous?.StorageFactory is { } factory) configuration.UseStorage(factory);
-                else if(previous?.StorageType is { } type) configuration.StorageType = type; // No non-generic setter exists.
+                else if(previous?.StorageType is { } type) configuration.StorageType = type; // CounterConfiguration has no UseStorage(Type) overload.
             });
         });
     }

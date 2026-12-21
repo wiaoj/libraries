@@ -516,15 +516,14 @@ public sealed class QuotaCompositionTests(ITestOutputHelper output) {
             Assert.Contains("does not support decorators", error.Message, StringComparison.Ordinal);
 
             ServiceCollection composed = new();
-            composed.AddWiaojRateLimiting(rate => rate.AddPolicy("fixture", outer => {
-                if(configureFirst) outer.WithFailOpen();
-                outer.UseComposite(child => child.UseStackExchangeRedisTokenBucket("fixture", 4, CounterParityScenario.RedisBucketPeriod));
-                if(!configureFirst) outer.WithFailOpen();
-            }));
-            using var composedProvider = composed.BuildServiceProvider();
-            var composedLimiter = composedProvider.GetRequiredService<IRateLimiter>();
-            var compositeError = Assert.Throws<InvalidOperationException>(() => composedLimiter.GetPolicy("fixture"));
+            var compositeError = Assert.Throws<InvalidOperationException>(() =>
+                composed.AddWiaojRateLimiting(rate => rate.AddPolicy("fixture", outer => {
+                    if(configureFirst) outer.WithFailOpen();
+                    outer.UseComposite(child => child.UseStackExchangeRedisTokenBucket("fixture", 4, CounterParityScenario.RedisBucketPeriod));
+                    if(!configureFirst) outer.WithFailOpen();
+                })));
             Assert.Contains("requires a top-level named policy", compositeError.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain(composed, static descriptor => descriptor.ServiceType == typeof(IDistributedCounterFactory));
         }
 
         ServiceCollection defaulted = new();

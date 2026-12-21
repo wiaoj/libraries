@@ -256,6 +256,7 @@ public static class RateLimitPolicyBuilderExtensions {
         // Deferring this into the algorithm factory would run tier configuration after the provider is built.
         Func<IServiceProvider, IRateLimitAlgorithm>[] tierFactories = new Func<IServiceProvider, IRateLimitAlgorithm>[tierConfigurators.Length];
         bool requiresCounterFactory = false;
+        HashSet<string> tierCounterNames = new(StringComparer.Ordinal);
 
         for(int i = 0; i < tierConfigurators.Length; i++) {
             Action<IRateLimitPolicyBuilder> configureTier = tierConfigurators[i]
@@ -266,6 +267,7 @@ public static class RateLimitPolicyBuilderExtensions {
             configureTier(tierBuilder);
             tierFactories[i] = tierBuilder.Build();
             requiresCounterFactory |= tierBuilder.RequiresCounterFactory;
+            tierCounterNames.UnionWith(tierBuilder.CounterNames);
         }
 
         builder.UseAlgorithm(sp => {
@@ -282,6 +284,7 @@ public static class RateLimitPolicyBuilderExtensions {
 
         if(requiresCounterFactory && builder is RateLimitPolicyBuilder builtIn) {
             builtIn.RequireCounterFactory();
+            builtIn.CounterNames.UnionWith(tierCounterNames);
         }
 
         return builder;
@@ -360,7 +363,17 @@ public static class RateLimitPolicyBuilderExtensions {
         }
 
         // A foreign builder has no deferred slot, so register the same counter configuration directly.
-        builder.Services.Configure<DistributedCounterOptions>(options =>
-            options.AddImmediateCounter(builder.PolicyName));
+        builder.Services.Configure<DistributedCounterOptions>(options => {
+            options.Registrations.TryGetValue(builder.PolicyName, out CounterConfiguration? existing);
+            CounterConfiguration? previous = existing?.DeepClone();
+            options.AddImmediateCounter(builder.PolicyName, configuration => {
+                if(previous?.StorageKey is { } key) configuration.UseKeyedStorage(key);
+                else if(previous?.StorageFactory is { } factory) configuration.UseStorage(factory);
+                else if(previous?.StorageType is { } type) {
+                    // No UseStorage(Type) overload exists on CounterConfiguration.
+                    configuration.StorageType = type;
+                }
+            });
+        });
     }
 }
