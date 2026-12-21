@@ -185,3 +185,21 @@ using var lease = result.Lease;
 Inline policy configuration through `IRateLimitPolicyBuilder` is a later
 increment; this slice binds named and typed references only. The existing
 registration-local token bucket methods remain separate and unchanged.
+
+### Workload policies
+
+`UseConcurrencyPolicy<TRequest>` binds the standalone
+`IConcurrencyLimiter<TRequest>` registered by `AddConcurrencyPolicy`.
+`UseWorkloadPolicy<TRequest>` binds the mixed `IRequestLimiter<TRequest>`
+registered by `AddPolicy`. Both run once before endpoint selection and derive
+their request from the trusted `LoadBalancingContext` through the supplied
+selector. The RateLimiting package owns all `PartitionBy` and `When`
+evaluation; this adapter only invokes the resolved limiter.
+
+The returned lease owns the workload permit, together with any logical and
+endpoint permits. A workload refusal returns `WorkloadDenied` without
+selecting an endpoint. If logical admission or the endpoint quota later
+refuses, the workload permit is released with the other permits. The workload
+policy is never reacquired per endpoint attempt, so switching endpoints or
+reselecting cannot bypass it. Endpoint-level workload callbacks are rejected:
+workload admission belongs to the pool registration.

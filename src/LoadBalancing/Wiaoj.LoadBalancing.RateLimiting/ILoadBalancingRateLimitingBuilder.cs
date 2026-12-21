@@ -31,4 +31,16 @@ public interface ILoadBalancingRateLimitingBuilder<TEndpoint> {
     /// <summary>Binds a typed endpoint policy, deriving its request from the selected endpoint.</summary>
     ILoadBalancingRateLimitingBuilder<TEndpoint> UseEndpointPolicy<TRequest>(
         Func<TEndpoint, EndpointId, TRequest> selectRequest) where TRequest : notnull;
+
+    /// <summary>Binds a standalone local concurrency policy, evaluated once before endpoint selection.</summary>
+    /// <remarks>The policy is the registered <see cref="Wiaoj.RateLimiting.IConcurrencyLimiter{TRequest}"/>.
+    /// Its permit is held until the acquired lease is disposed.</remarks>
+    ILoadBalancingRateLimitingBuilder<TEndpoint> UseConcurrencyPolicy<TRequest>(
+        Func<LoadBalancingContext, TRequest> selectRequest) where TRequest : notnull;
+
+    /// <summary>Binds a mixed time-quota and concurrency policy, evaluated once before endpoint selection.</summary>
+    /// <remarks>The policy is the registered <see cref="Wiaoj.RateLimiting.IRequestLimiter{TRequest}"/>.
+    /// Its permit and any time debit are owned by the acquired lease.</remarks>
+    ILoadBalancingRateLimitingBuilder<TEndpoint> UseWorkloadPolicy<TRequest>(
+        Func<LoadBalancingContext, TRequest> selectRequest) where TRequest : notnull;
 }

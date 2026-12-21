@@ -25,6 +25,7 @@ public enum LoadBalancingRateLimitOutcome {
     NoEligibleEndpoint,
     Acquired,
     LogicalDenied,
+    WorkloadDenied,
     EndpointDenied
 }
 
@@ -33,10 +34,12 @@ public enum LoadBalancingRateLimitOutcome {
 /// </summary>
 public readonly struct LoadBalancingRateLimitResult<TEndpoint> {
     private LoadBalancingRateLimitResult(LoadBalancingRateLimitOutcome outcome, ILoadBalancerLease<TEndpoint>? lease,
-        RateLimitRejection? logicalRejection, EndpointId deniedEndpointId, RateLimitRejection? endpointRejection) {
+        RateLimitRejection? logicalRejection, RateLimitRejection? workloadRejection,
+        EndpointId deniedEndpointId, RateLimitRejection? endpointRejection) {
         Outcome = outcome;
         Lease = lease;
         LogicalRejection = logicalRejection;
+        WorkloadRejection = workloadRejection;
         DeniedEndpointId = deniedEndpointId;
         EndpointRejection = endpointRejection;
     }
@@ -50,6 +53,9 @@ public readonly struct LoadBalancingRateLimitResult<TEndpoint> {
     /// <summary>The original logical refusal when <see cref="Outcome"/> is LogicalDenied.</summary>
     public RateLimitRejection? LogicalRejection { get; }
 
+    /// <summary>The original workload refusal when <see cref="Outcome"/> is WorkloadDenied.</summary>
+    public RateLimitRejection? WorkloadRejection { get; }
+
     /// <summary>The last endpoint refused in this acquisition, when any.</summary>
     public EndpointId DeniedEndpointId { get; }
 
@@ -57,13 +63,16 @@ public readonly struct LoadBalancingRateLimitResult<TEndpoint> {
     public RateLimitRejection? EndpointRejection { get; }
 
     internal static LoadBalancingRateLimitResult<TEndpoint> Acquired(ILoadBalancerLease<TEndpoint> lease) =>
-        new(LoadBalancingRateLimitOutcome.Acquired, lease, null, default, null);
+        new(LoadBalancingRateLimitOutcome.Acquired, lease, null, null, default, null);
 
     internal static LoadBalancingRateLimitResult<TEndpoint> LogicalDenied(RateLimitRejection rejection) =>
-        new(LoadBalancingRateLimitOutcome.LogicalDenied, null, rejection, default, null);
+        new(LoadBalancingRateLimitOutcome.LogicalDenied, null, rejection, null, default, null);
+
+    internal static LoadBalancingRateLimitResult<TEndpoint> WorkloadDenied(RateLimitRejection rejection) =>
+        new(LoadBalancingRateLimitOutcome.WorkloadDenied, null, null, rejection, default, null);
 
     internal static LoadBalancingRateLimitResult<TEndpoint> EndpointDenied(EndpointId endpointId, RateLimitRejection rejection) =>
-        new(LoadBalancingRateLimitOutcome.EndpointDenied, null, null, endpointId, rejection);
+        new(LoadBalancingRateLimitOutcome.EndpointDenied, null, null, null, endpointId, rejection);
 
     /// <summary>No candidate was eligible. This is also the default result.</summary>
     public static LoadBalancingRateLimitResult<TEndpoint> NoEligibleEndpoint() => default;

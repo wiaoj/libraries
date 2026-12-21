@@ -35,6 +35,22 @@ internal sealed class LoadBalancingRateLimitingBuilder<TEndpoint>(
         return this;
     }
 
+    public ILoadBalancingRateLimitingBuilder<TEndpoint> UseConcurrencyPolicy<TRequest>(
+        Func<LoadBalancingContext, TRequest> selectRequest) where TRequest : notnull {
+        EnsurePoolLevel();
+        ArgumentNullException.ThrowIfNull(selectRequest);
+        staged.SetWorkload(new TypedConcurrencyWorkloadBinding<TEndpoint, TRequest>(selectRequest));
+        return this;
+    }
+
+    public ILoadBalancingRateLimitingBuilder<TEndpoint> UseWorkloadPolicy<TRequest>(
+        Func<LoadBalancingContext, TRequest> selectRequest) where TRequest : notnull {
+        EnsurePoolLevel();
+        ArgumentNullException.ThrowIfNull(selectRequest);
+        staged.SetWorkload(new TypedRequestWorkloadBinding<TEndpoint, TRequest>(selectRequest));
+        return this;
+    }
+
     private void EnsurePoolLevel() {
         if(EndpointId is not null)
             throw new InvalidOperationException("A logical policy belongs to the pool registration, not a single endpoint.");

@@ -16,8 +16,19 @@ internal sealed class LoadBalancingRateLimited<TEndpoint>(
         string? logicalKey, LoadBalancingContext context, CancellationToken cancellationToken = default) {
         cancellationToken.ThrowIfCancellationRequested();
         IDisposable? logicalPermit = null;
+        IDisposable? workloadPermit = null;
         bool logicalTransferred = false;
+        bool workloadTransferred = false;
         try {
+            // Workload admission runs before selection so a refused permit never reserves an endpoint.
+            if(policies.Workload is { } workload) {
+                QuotaAcquisition admission = await workload.AcquireAsync(provider, context, cancellationToken)
+                    .ConfigureAwait(false);
+                if(!admission.IsAllowed)
+                    return LoadBalancingRateLimitResult<TEndpoint>.WorkloadDenied(admission.Rejection!.Value);
+                workloadPermit = admission.Permit;
+            }
+
             if(policies.Logical is { } logical) {
                 QuotaAcquisition admission = await logical
                     .AcquireLogicalAsync(provider, logicalKey ?? context.SessionKey, context, cancellationToken)
@@ -49,8 +60,9 @@ internal sealed class LoadBalancingRateLimited<TEndpoint>(
                     if(policies.ForEndpoint(endpointId) is not { } endpointPolicy) {
                         leaseTransferred = true;
                         logicalTransferred = true;
+                        workloadTransferred = true;
                         return LoadBalancingRateLimitResult<TEndpoint>.Acquired(
-                            new RateLimitedLease<TEndpoint>(lease, logicalPermit, endpointPermit));
+                            new RateLimitedLease<TEndpoint>(lease, logicalPermit, workloadPermit, endpointPermit));
                     }
 
                     QuotaAcquisition quota = await endpointPolicy
@@ -61,8 +73,9 @@ internal sealed class LoadBalancingRateLimited<TEndpoint>(
                         endpointPermit = quota.Permit;
                         leaseTransferred = true;
                         logicalTransferred = true;
+                        workloadTransferred = true;
                         return LoadBalancingRateLimitResult<TEndpoint>.Acquired(
-                            new RateLimitedLease<TEndpoint>(lease, logicalPermit, endpointPermit));
+                            new RateLimitedLease<TEndpoint>(lease, logicalPermit, workloadPermit, endpointPermit));
                     }
 
                     endpointPermit = quota.Permit;
@@ -82,8 +95,13 @@ internal sealed class LoadBalancingRateLimited<TEndpoint>(
                 ? LoadBalancingRateLimitResult<TEndpoint>.EndpointDenied(lastDenied, lastRejection)
                 : LoadBalancingRateLimitResult<TEndpoint>.NoEligibleEndpoint();
         } finally {
-            if(!logicalTransferred)
-                logicalPermit?.Dispose();
+            try {
+                if(!logicalTransferred)
+                    logicalPermit?.Dispose();
+            } finally {
+                if(!workloadTransferred)
+                    workloadPermit?.Dispose();
+            }
         }
     }
 
@@ -98,6 +116,7 @@ internal sealed class LoadBalancingRateLimited<TEndpoint>(
 internal sealed class RateLimitedLease<TEndpoint>(
     ILoadBalancerLease<TEndpoint> inner,
     IDisposable? logicalPermit,
+    IDisposable? workloadPermit,
     IDisposable? endpointPermit) : ILoadBalancerLease<TEndpoint>, IEndpointObservation {
     private int _permitsReleased;
 
@@ -125,7 +144,14 @@ internal sealed class RateLimitedLease<TEndpoint>(
     private void ReleasePermits() {
         if(Interlocked.Exchange(ref _permitsReleased, 1) != 0)
             return;
-        endpointPermit?.Dispose();
-        logicalPermit?.Dispose();
+        try {
+            endpointPermit?.Dispose();
+        } finally {
+            try {
+                logicalPermit?.Dispose();
+            } finally {
+                workloadPermit?.Dispose();
+            }
+        }
     }
 }
