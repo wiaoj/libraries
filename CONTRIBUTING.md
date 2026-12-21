@@ -80,7 +80,7 @@ services.AddWiaojWebhooks(webhooks => {
 - **Calling `AddX` twice is safe.** Use `TryAdd*` and `TryAddEnumerable` for infrastructure. Return the existing builder when the package keeps one per collection, as `AddDdd()` does.
 - **Nested builders follow the same shape:** `AddY(this IXBuilder)` returns `IYBuilder`, and `AddY(this IXBuilder, Action<IYBuilder>)` returns `IXBuilder`. See `AddPublishing` on `IWebhookBuilder`.
 - **Options belong on the builder,** not in a lambda on `AddX`. Use `ConfigureKeyRotation(...)` on `ISecurityBuilder`, `Configure(...)` on `IQueryingBuilder`, or `services.Configure<TOptions>()`. A second `Action<TOptions>` overload of `AddX` would compete with `Action<IXBuilder>`: `AddX(_ => { })` then fails to compile.
-- **A package without a builder** returns `IServiceCollection` and takes its options as an `Action<TOptions>`, like `AddRedisIdempotencyStore(Action<RedisIdempotencyOptions>?)`.
+- **A package without a builder** returns `IServiceCollection` and takes its options as an `Action<TOptions>`.
 
 #### When the configuration must be complete
 
