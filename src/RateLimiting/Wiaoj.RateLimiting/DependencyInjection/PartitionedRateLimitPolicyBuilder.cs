@@ -1,4 +1,5 @@
 using Wiaoj.RateLimiting.Internal;
+using Wiaoj.Preconditions;
 
 namespace Wiaoj.RateLimiting.DependencyInjection;
 
@@ -10,9 +11,9 @@ internal sealed class PartitionedRateLimitPolicyBuilder<TRequest>(int depth = 0,
 
     public IPartitionedRateLimitPolicyBuilder<TRequest> UseTokenBucket(int capacity, TimeSpan window, int maxKeys = 4096) {
         EnsureMutable();
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(capacity);
-        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(window, TimeSpan.Zero);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxKeys);
+        Preca.ThrowIfNegativeOrZero(capacity);
+        Preca.ThrowIfNegativeOrZero(window);
+        Preca.ThrowIfNegativeOrZero(maxKeys);
         if(this._bucket != null) {
             throw new InvalidOperationException("Each partition scope supports a single bucket.");
         }
@@ -23,8 +24,8 @@ internal sealed class PartitionedRateLimitPolicyBuilder<TRequest>(int depth = 0,
     public IPartitionedRateLimitPolicyBuilder<TRequest> When(
         Func<TRequest, bool> predicate, Action<IPartitionedRateLimitPolicyBuilder<TRequest>> configure) {
         EnsureMutable();
-        ArgumentNullException.ThrowIfNull(predicate);
-        ArgumentNullException.ThrowIfNull(configure);
+        Preca.ThrowIfNull(predicate);
+        Preca.ThrowIfNull(configure);
         if(depth >= 8) throw new InvalidOperationException("At most eight partition or condition levels are supported.");
         PartitionedRateLimitPolicyBuilder<TRequest> branch = new(depth + 1, predicate);
         this._children.Add((null, branch));
@@ -34,7 +35,7 @@ internal sealed class PartitionedRateLimitPolicyBuilder<TRequest>(int depth = 0,
 
     public IPartitionedRateLimitPolicyBuilder<TRequest> PartitionBy<TKey>(Func<TRequest, TKey> selector) {
         EnsureMutable();
-        ArgumentNullException.ThrowIfNull(selector);
+        Preca.ThrowIfNull(selector);
         PartitionKey.ValidateType(typeof(TKey));
         if(depth >= 8) {
             throw new InvalidOperationException("At most eight partition or condition levels are supported.");
@@ -46,7 +47,7 @@ internal sealed class PartitionedRateLimitPolicyBuilder<TRequest>(int depth = 0,
 
     public IPartitionedRateLimitPolicyBuilder<TRequest> PartitionBy<TKey>(
         Func<TRequest, TKey> selector, Action<IPartitionedRateLimitPolicyBuilder<TRequest>> configure) {
-        ArgumentNullException.ThrowIfNull(configure);
+        Preca.ThrowIfNull(configure);
         configure(PartitionBy(selector));
         return this;
     }

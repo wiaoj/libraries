@@ -13,10 +13,16 @@ namespace Wiaoj.RateLimiting;
 /// A Generic Cell Rate Algorithm (GCRA) <see cref="IRateLimitAlgorithm"/> implemented on top of
 /// <see cref="IDistributedCounterFactory"/> using optimistic concurrency (Compare-And-Swap).
 /// </summary>
+/// <remarks>
+/// Counter identity lives in <c>_counterName</c> like the other distributed algorithms. It defaults
+/// to the policy name, so existing stored values keep working; a typed request path can supply
+/// <c>rq1_...</c> through the internal constructor without changing the algorithm.
+/// </remarks>
 public sealed class GcraRateLimiter : IStoreBackedRateLimitAlgorithm, IRateLimitHeadroom {
     private const string AlgorithmName = "Gcra";
     private readonly IDistributedCounterFactory _counterFactory;
     private readonly string _policyName;
+    private readonly string _counterName;
     private readonly int _limit;
     private readonly TimeSpan _period;
     private readonly long _emissionIntervalTicks;
@@ -81,9 +87,30 @@ public sealed class GcraRateLimiter : IStoreBackedRateLimitAlgorithm, IRateLimit
         int limit,
         TimeSpan period,
         TimeProvider timeProvider,
+        ILogger<GcraRateLimiter> logger)
+        : this(counterFactory, policyName, policyName, limit, period, timeProvider, logger) { }
+
+    /// <summary>
+    /// Initializes a new instance with a counter identity separate from the policy name.
+    /// </summary>
+    /// <param name="counterFactory">The counter factory used to resolve backing storage counters.</param>
+    /// <param name="policyName">The name of the rate limiting policy.</param>
+    /// <param name="counterName">The counter identity, for example <c>rq1_...</c> on a typed request path.</param>
+    /// <param name="limit">The burst capacity limit.</param>
+    /// <param name="period">The period required to drain full burst capacity.</param>
+    /// <param name="timeProvider">The time provider instance.</param>
+    /// <param name="logger">The logger instance.</param>
+    internal GcraRateLimiter(
+        IDistributedCounterFactory counterFactory,
+        string policyName,
+        string counterName,
+        int limit,
+        TimeSpan period,
+        TimeProvider timeProvider,
         ILogger<GcraRateLimiter> logger) {
         Preca.ThrowIfNull(counterFactory);
         Preca.ThrowIfNullOrWhiteSpace(policyName);
+        Preca.ThrowIfNullOrWhiteSpace(counterName);
         Preca.ThrowIfNegativeOrZero(limit);
         Preca.ThrowIfNegativeOrZero(period);
         Preca.ThrowIfNull(timeProvider);
@@ -91,6 +118,7 @@ public sealed class GcraRateLimiter : IStoreBackedRateLimitAlgorithm, IRateLimit
 
         this._counterFactory = counterFactory;
         this._policyName = policyName;
+        this._counterName = counterName;
         this._limit = limit;
         this._period = period;
         this._emissionIntervalTicks = period.Ticks / limit;
@@ -121,7 +149,7 @@ public sealed class GcraRateLimiter : IStoreBackedRateLimitAlgorithm, IRateLimit
         }
 
         long incrementTicks = this._emissionIntervalTicks * cost;
-        IDistributedCounter counter = this._counterFactory.Create(this._policyName, key);
+        IDistributedCounter counter = this._counterFactory.Create(this._counterName, key);
         CounterExpiry expiry = CounterExpiry.From(this._period * 2);
 
         while(!cancellationToken.IsCancellationRequested) {
@@ -183,7 +211,7 @@ public sealed class GcraRateLimiter : IStoreBackedRateLimitAlgorithm, IRateLimit
         Preca.ThrowIfNullOrEmpty(key);
         cancellationToken.ThrowIfCancellationRequested();
 
-        IDistributedCounter counter = this._counterFactory.Create(this._policyName, key);
+        IDistributedCounter counter = this._counterFactory.Create(this._counterName, key);
         CounterValue current = await counter.GetValueAsync(cancellationToken).ConfigureAwait(false);
         DateTimeOffset now = this._timeProvider.GetUtcNow();
         DateTimeOffset tat = new(current.Value, TimeSpan.Zero);

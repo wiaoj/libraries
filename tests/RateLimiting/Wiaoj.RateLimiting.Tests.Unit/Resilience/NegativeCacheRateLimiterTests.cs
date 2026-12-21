@@ -373,7 +373,7 @@ public sealed class NegativeCacheRateLimiterTests {
 
         [Fact]
         public void CapacityMustBePositive() =>
-            Assert.Throws<ArgumentOutOfRangeException>(() => new NegativeCacheRateLimiter(new MockRateLimitAlgorithm(),
+            Assert.ThrowsAny<ArgumentOutOfRangeException>(() => new NegativeCacheRateLimiter(new MockRateLimitAlgorithm(),
                 TimeProvider.System, NullLogger<NegativeCacheRateLimiter>.Instance, 0));
 
         [Fact]

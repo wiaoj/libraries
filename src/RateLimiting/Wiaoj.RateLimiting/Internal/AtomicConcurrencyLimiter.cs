@@ -1,3 +1,4 @@
+using Wiaoj.Preconditions;
 namespace Wiaoj.RateLimiting.Internal;
 
 internal sealed class AtomicConcurrencyLimiter<TRequest>(
@@ -6,7 +7,7 @@ internal sealed class AtomicConcurrencyLimiter<TRequest>(
     private readonly ConcurrencyReservations _reservations = new(rules.Select(r => r.Settings));
 
     public ConcurrencyAcquisition TryAcquire(TRequest request, CancellationToken cancellationToken = default) {
-        ArgumentNullException.ThrowIfNull(request);
+        Preca.ThrowIfNull(request);
         cancellationToken.ThrowIfCancellationRequested();
         // No user code runs under the gate. The permit retains this snapshot, never the mutable request.
         var acquisition = this._reservations.TryAcquire(PartitionKey.Resolve(this._root, rules, request), cancellationToken);

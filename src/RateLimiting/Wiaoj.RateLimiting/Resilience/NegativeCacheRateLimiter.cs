@@ -74,7 +74,7 @@ public sealed class NegativeCacheRateLimiter : IRateLimitAlgorithm {
         Preca.ThrowIfNull(inner);
         Preca.ThrowIfNull(timeProvider);
         Preca.ThrowIfNull(logger);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxEntries);
+        Preca.ThrowIfNegativeOrZero(maxEntries);
 
         this._inner = inner;
         this._algorithmName = inner.GetType().Name;

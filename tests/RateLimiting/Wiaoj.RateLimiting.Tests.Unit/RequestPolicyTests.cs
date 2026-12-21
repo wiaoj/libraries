@@ -317,7 +317,7 @@ public sealed class RequestPolicyTests {
         listener.Start();
         var limiter = Resolve(provider);
         Upload request = new("secret-tenant", Extra: true);
-        await Assert.ThrowsAsync<ArgumentException>(() => limiter.TryAcquireAsync(new(" "), 1, Ct).AsTask());
+        await Assert.ThrowsAnyAsync<ArgumentException>(() => limiter.TryAcquireAsync(new(" "), 1, Ct).AsTask());
         Assert.Empty(keys);
         using var a = Grant(await limiter.TryAcquireAsync(request, 1, Ct));
         using var b = Grant(await provider.GetRequiredService<IRequestLimiter<Download>>().TryAcquireAsync(new(request.Tenant, request.Extra), 1, Ct));
@@ -365,8 +365,8 @@ public sealed class RequestPolicyTests {
             rate.Services.AddSingleton(new Limits(1));
             void Add(Action<IRequestPolicyBuilder<Upload>> configure) => rate.AddPolicy(configure);
             Assert.Throws<InvalidOperationException>(() => Add(p => p.UseFixedWindow(1, Minute).UseSlidingWindow(1, Minute)));
-            Assert.Throws<ArgumentOutOfRangeException>(() => Add(p => p.UseSlidingWindow(0, Minute)));
-            Assert.Throws<ArgumentOutOfRangeException>(() => Add(p => p.UseFixedWindow(1, TimeSpan.Zero)));
+            Assert.ThrowsAny<ArgumentOutOfRangeException>(() => Add(p => p.UseSlidingWindow(0, Minute)));
+            Assert.ThrowsAny<ArgumentOutOfRangeException>(() => Add(p => p.UseFixedWindow(1, TimeSpan.Zero)));
             Assert.Throws<InvalidOperationException>(() => Add(p => p.MaxConcurrency(1).UsePolicy("a").UseTokenBucket(1, Minute)));
             Assert.Throws<InvalidOperationException>(() => Add(p => p.MaxConcurrency(1).UseTokenBucket(1, Minute)
                 .OnStoreFailure(StoreFailureBehavior.FailOpen, _ => true)));
@@ -382,7 +382,7 @@ public sealed class RequestPolicyTests {
         var limiter = Resolve(provider);
         Assert.Same(limiter, Resolve(provider));
         Assert.Equal(1, calls);
-        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => limiter.TryAcquireAsync(new("A"), 0, Ct).AsTask());
+        await Assert.ThrowsAnyAsync<ArgumentOutOfRangeException>(() => limiter.TryAcquireAsync(new("A"), 0, Ct).AsTask());
         using var first = Grant(await limiter.TryAcquireAsync(new("A"), 2, Ct));
         Refused(await limiter.TryAcquireAsync(new("B"), 1, Ct), 0, RateLimitRejectionReason.ConcurrencyLimitReached);
     }

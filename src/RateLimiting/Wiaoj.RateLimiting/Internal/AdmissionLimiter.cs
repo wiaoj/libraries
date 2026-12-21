@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Wiaoj.DistributedCounter;
 using Wiaoj.RateLimiting.Diagnostics;
+using Wiaoj.Preconditions;
 
 namespace Wiaoj.RateLimiting.Internal;
 
@@ -54,8 +55,8 @@ internal sealed class AdmissionLimiter<TRequest> : IRequestLimiter<TRequest> whe
 
     public async ValueTask<ConcurrencyAcquisition> TryAcquireAsync(TRequest request, int cost = 1,
         CancellationToken cancellationToken = default) {
-        ArgumentNullException.ThrowIfNull(request);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(cost);
+        Preca.ThrowIfNull(request);
+        Preca.ThrowIfNegativeOrZero(cost);
         cancellationToken.ThrowIfCancellationRequested();
 
         // Evaluate each predicate and selector once. No user code or provider I/O runs under the reservation lock.

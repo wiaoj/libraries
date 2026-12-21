@@ -1,3 +1,4 @@
+using Wiaoj.Preconditions;
 using Wiaoj.RateLimiting.Diagnostics;
 
 namespace Wiaoj.RateLimiting.Internal;
@@ -9,8 +10,8 @@ internal sealed class PartitionedRateLimiter<TRequest>(string name, PartitionRul
         rule.Settings is null ? null : new BoundedTokenBuckets(metricName, rule.Settings, clock, RequestType<TRequest>.MetricName)).ToArray();
 
     public ValueTask<RateLimitDecision> TryAcquireAsync(TRequest request, int cost = 1, CancellationToken cancellationToken = default) {
-        ArgumentNullException.ThrowIfNull(request);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(cost);
+        Preca.ThrowIfNull(request);
+        Preca.ThrowIfNegativeOrZero(cost);
         cancellationToken.ThrowIfCancellationRequested();
 
         RateLimitDecision decision = Evaluate(request, cost, cancellationToken);

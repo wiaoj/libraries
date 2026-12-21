@@ -149,10 +149,10 @@ public sealed class PartitionedRateLimiterTests {
         Assert.Throws<InvalidOperationException>(() => Add(_ => { }));
         Assert.Throws<InvalidOperationException>(() => Add(p => p.UseTokenBucket(1, Window).PartitionBy(x => x.User)));
         Assert.Throws<InvalidOperationException>(() => Add(p => p.UseTokenBucket(1, Window).UseTokenBucket(2, Window)));
-        Assert.Throws<ArgumentException>(() => Add(p => p.PartitionBy(x => x)));
-        Assert.Throws<ArgumentOutOfRangeException>(() => Add(p => p.UseTokenBucket(1, Window, 0)));
-        Assert.Throws<ArgumentOutOfRangeException>(() => Add(p => p.UseTokenBucket(0, Window)));
-        Assert.Throws<ArgumentOutOfRangeException>(() => Add(p => p.UseTokenBucket(1, TimeSpan.Zero)));
+        Assert.ThrowsAny<ArgumentException>(() => Add(p => p.PartitionBy(x => x)));
+        Assert.ThrowsAny<ArgumentOutOfRangeException>(() => Add(p => p.UseTokenBucket(1, Window, 0)));
+        Assert.ThrowsAny<ArgumentOutOfRangeException>(() => Add(p => p.UseTokenBucket(0, Window)));
+        Assert.ThrowsAny<ArgumentOutOfRangeException>(() => Add(p => p.UseTokenBucket(1, TimeSpan.Zero)));
         Assert.Throws<InvalidOperationException>(() => Add(p => {
             for(int i = 0; i < 9; i++) {
                 p = p.PartitionBy(x => x.User);

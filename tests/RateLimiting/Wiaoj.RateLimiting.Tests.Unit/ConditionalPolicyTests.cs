@@ -234,8 +234,8 @@ public sealed class ConditionalPolicyTests {
 
     [Fact]
     public void InvalidBranchesFailDuringConfiguration() {
-        Assert.Throws<ArgumentNullException>(() => Create(p => p.When(null!, b => b.MaxConcurrency(1))));
-        Assert.Throws<ArgumentNullException>(() => Create(p => p.When(_ => false, null!)));
+        Assert.ThrowsAny<ArgumentNullException>(() => Create(p => p.When(null!, b => b.MaxConcurrency(1))));
+        Assert.ThrowsAny<ArgumentNullException>(() => Create(p => p.When(_ => false, null!)));
         Assert.Throws<InvalidOperationException>(() => Create(p => p.When(_ => false, _ => { })));
         var rate = new ServiceCollection().AddWiaojRateLimiting();
         Assert.Throws<InvalidOperationException>(() => rate.AddPartitionedPolicy<Write>(p => p.When(_ => false, _ => { })));

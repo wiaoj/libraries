@@ -13,8 +13,8 @@ public static class RateLimitEndpointConventionBuilderExtensions {
     /// <summary>Uses a named rate-only policy with the configured HTTP key selector instead of the global tiers.</summary>
     public static TBuilder RequireNamedRateLimit<TBuilder>(this TBuilder builder, string policyName)
         where TBuilder : IEndpointConventionBuilder {
-        ArgumentNullException.ThrowIfNull(builder);
-        ArgumentException.ThrowIfNullOrWhiteSpace(policyName);
+        Preca.ThrowIfNull(builder);
+        Preca.ThrowIfNullOrWhiteSpace(policyName);
         builder.Add(endpoint => endpoint.Metadata.Add(new NamedEndpointPolicy(policyName)));
         return builder;
     }
@@ -22,8 +22,8 @@ public static class RateLimitEndpointConventionBuilderExtensions {
     /// <summary>Uses a typed quota and concurrency policy with data projected from trusted request context.</summary>
     public static RouteHandlerBuilder RequireRequestPolicy<TRequest>(this RouteHandlerBuilder builder,
         Func<HttpContext, TRequest> select) where TRequest : notnull {
-        ArgumentNullException.ThrowIfNull(builder);
-        ArgumentNullException.ThrowIfNull(select);
+        Preca.ThrowIfNull(builder);
+        Preca.ThrowIfNull(select);
         builder.Add(endpoint => endpoint.Metadata.Add(new MixedRequestPolicyMetadata<TRequest>(select)));
         return builder;
     }
@@ -31,8 +31,8 @@ public static class RateLimitEndpointConventionBuilderExtensions {
     /// <summary>Uses a typed concurrency policy with data projected from trusted request context.</summary>
     public static RouteHandlerBuilder RequireConcurrencyPolicy<TRequest>(this RouteHandlerBuilder builder,
         Func<HttpContext, TRequest> select) where TRequest : notnull {
-        ArgumentNullException.ThrowIfNull(builder);
-        ArgumentNullException.ThrowIfNull(select);
+        Preca.ThrowIfNull(builder);
+        Preca.ThrowIfNull(select);
         builder.Add(endpoint => endpoint.Metadata.Add(new ConcurrencyPolicyMetadata<TRequest>(select)));
         return builder;
     }
@@ -42,7 +42,7 @@ public static class RateLimitEndpointConventionBuilderExtensions {
     /// </summary>
     public static TBuilder WithRateLimitCost<TBuilder>(this TBuilder builder, int cost) where TBuilder : IEndpointConventionBuilder {
         Preca.ThrowIfNull(builder);
-        if(cost <= 0) throw new ArgumentOutOfRangeException(nameof(cost), "Cost must be greater than zero.");
+        Preca.ThrowIfNegativeOrZero(cost);
 
         builder.Add(endpointBuilder => {
             endpointBuilder.Metadata.Add(new RateLimitMetadata { Cost = cost });

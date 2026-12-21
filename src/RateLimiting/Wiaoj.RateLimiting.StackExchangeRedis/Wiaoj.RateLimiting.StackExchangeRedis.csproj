@@ -13,6 +13,7 @@
     <None Include="README.md" Pack="true" PackagePath="\" />
     <InternalsVisibleTo Include="Wiaoj.RateLimiting.Tests.RedisComposition" />
     <PackageReference Include="StackExchange.Redis" />
+    <ProjectReference Include="..\..\Preconditions\Wiaoj.Preconditions\Wiaoj.Preconditions.csproj" />
     <ProjectReference Include="..\Wiaoj.RateLimiting\Wiaoj.RateLimiting.csproj" />
   </ItemGroup>
 </Project>

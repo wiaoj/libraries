@@ -314,4 +314,35 @@ public sealed class GcraRateLimiterTests {
             Assert.Equal(5, bAllowed.Remaining);
         }
     }
+
+    public sealed class TheCounterIdentity {
+        [Fact]
+        public async Task UsesTheCounterNameRatherThanThePolicyName() {
+            FakeTimeProvider clock = new();
+            DistributedCounterTestContext context = new(clock);
+            RecordingKeyBuilder keys = new();
+            context.KeyBuilder = keys;
+            GcraRateLimiter limiter = new(context.Factory, "policy", "rq1_custom", 10,
+                TimeSpan.FromSeconds(1), clock, Microsoft.Extensions.Logging.Abstractions.NullLogger<GcraRateLimiter>.Instance);
+
+            await limiter.TryAcquireAsync("client", 1, TestContext.Current.CancellationToken);
+
+            Assert.Contains("rq1_custom", keys.Names);
+            Assert.DoesNotContain("policy", keys.Names);
+        }
+    }
+
+    private sealed class RecordingKeyBuilder : ICounterKeyBuilder {
+        public List<string> Names { get; } = [];
+
+        public CounterKey Build(string name, DistributedCounterOptions options) => Record(name);
+        public CounterKey Build<TKey>(string name, TKey key, DistributedCounterOptions options) => Record(name);
+        public CounterKey Build<TTag>(string name, DistributedCounterOptions options) => Record(name);
+        public CounterKey Build<TTag, TKey>(TKey key, DistributedCounterOptions options) => Record(typeof(TTag).Name);
+
+        private CounterKey Record(string name) {
+            this.Names.Add(name);
+            return new(name);
+        }
+    }
 }

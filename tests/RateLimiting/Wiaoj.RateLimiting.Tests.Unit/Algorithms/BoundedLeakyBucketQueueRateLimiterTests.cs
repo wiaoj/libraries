@@ -16,7 +16,7 @@ public sealed class BoundedLeakyBucketQueueRateLimiterTests {
     [InlineData(0)]
     [InlineData(-1)]
     public void TrackingLimitMustBePositive(int limit) {
-        Assert.Throws<ArgumentOutOfRangeException>(() => new LeakyBucketQueueRateLimiter(1, Second, limit));
+        Assert.ThrowsAny<ArgumentOutOfRangeException>(() => new LeakyBucketQueueRateLimiter(1, Second, limit));
     }
 
     [Fact]

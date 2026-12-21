@@ -89,7 +89,7 @@ public sealed class TokenBucketRateLimiter : IRateLimitAlgorithm, IRateLimitHead
         this._timeProvider = timeProvider;
         this._logger = logger;
         if(maxTrackedKeys is int max) {
-            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(max, nameof(maxTrackedKeys));
+            Preca.ThrowIfNegativeOrZero(max, nameof(maxTrackedKeys));
             this._bounded = new(RateLimitingTracing.DefaultPolicyName, new BucketSettings(capacity, window, max), timeProvider);
         }
     }

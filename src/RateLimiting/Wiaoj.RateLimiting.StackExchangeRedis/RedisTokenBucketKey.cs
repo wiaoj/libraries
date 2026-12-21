@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
 using StackExchange.Redis;
+using Wiaoj.Preconditions;
 
 namespace Wiaoj.RateLimiting.StackExchangeRedis;
 
@@ -10,7 +11,7 @@ internal static class RedisTokenBucketKey {
     private static readonly UTF8Encoding Utf8 = new(false, true);
 
     internal static void ValidateText(string value, string paramName) {
-        ArgumentNullException.ThrowIfNull(value, paramName);
+        Preca.ThrowIfNull(value, paramName);
         if(value.Length > MaxUtf8 || string.IsNullOrWhiteSpace(value) || Utf8.GetByteCount(value) > MaxUtf8)
             throw new ArgumentException("Redis rate bucket identities must contain 1–256 UTF-8 bytes.", paramName);
     }

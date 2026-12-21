@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
+using Wiaoj.Preconditions;
 
 namespace Wiaoj.RateLimiting.Internal;
 
@@ -23,7 +24,7 @@ internal static class PartitionKey {
     }
 
     internal static void ValidateName(string name) {
-        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        Preca.ThrowIfNullOrWhiteSpace(name);
         ValidateText(name);
     }
 
