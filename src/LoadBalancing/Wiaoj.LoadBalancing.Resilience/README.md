@@ -59,6 +59,9 @@ than new public API without one.
 - **Circuit:** owns endpoint admission and recovery for its scope. The scope key
   contains the pool registration identity and the endpoint ID, so two pools with
   the same endpoint IDs have independent circuits.
+- **Circuit scope is not an authorization boundary.** It is a DI registration
+  identity: anyone who can resolve the same keyed pool services shares the scope,
+  so it must not be used to separate untrusted tenants.
 - **Pool passive health:** still owns cooldown and latency. Each attempt's real
   `EndpointObservation` is recorded exactly once through that attempt's lease.
 - A circuit refusal is returned as `LoadBalancingResilienceRejection`. It is not
