@@ -23,8 +23,8 @@ internal sealed class RateLimitingBuilder : IRateLimitingBuilder {
             options.Policies[policyName] = factory;
             if(policyBuilder.RequiresNonComposablePolicy) options.NonComposablePolicies.Add(policyName);
             else options.NonComposablePolicies.Remove(policyName);
-            if(policyBuilder.RequiresCounterFactory) options.CounterPolicies[policyName] = factory;
-            else options.CounterPolicies.Remove(policyName);
+
+            options.ReplaceCounterContributions(policyName, policyBuilder.CounterNames);
         });
 
         return this;
@@ -38,7 +38,8 @@ internal sealed class RateLimitingBuilder : IRateLimitingBuilder {
 
         this.Services.Configure<RateLimitingOptions>(options => {
             options.DefaultPolicy = policyBuilder.Build();
-            options.DefaultCounterPolicy = policyBuilder.RequiresCounterFactory ? options.DefaultPolicy : null;
+            options.DefaultCounterPolicies.Clear();
+            options.DefaultCounterPolicies.UnionWith(policyBuilder.CounterNames);
         });
 
         return this;

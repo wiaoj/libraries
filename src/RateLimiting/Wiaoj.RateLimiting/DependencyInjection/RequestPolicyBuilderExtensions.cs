@@ -68,7 +68,8 @@ public static class RequestPolicyBuilderExtensions {
 
     private static void Register<TRequest>(IRateLimitingBuilder builder, string name,
         Func<IServiceProvider, PartitionRule<TRequest, AdmissionSettings>[]> compile) where TRequest : notnull {
-        // Deferred builders may select a window after the service collection becomes read-only.
+        // Post-configure so the request counter's immediate strategy is applied after every Configure,
+        // including a user ConfigureCounters registration for the same namespaced counter.
         string counterName = "rq1_" + PartitionKey.Root(name);
         builder.Services.PostConfigure<DistributedCounterOptions>(options => options.AddImmediateCounter(counterName));
         IRequestLimiter<TRequest> Create(IServiceProvider provider) =>

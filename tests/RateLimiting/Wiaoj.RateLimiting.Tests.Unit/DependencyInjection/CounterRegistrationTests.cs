@@ -194,6 +194,82 @@ public sealed class CounterRegistrationTests {
         public IRateLimitAlgorithm GetPolicy(string policyName) => throw new NotSupportedException();
     }
 
+    [Fact]
+    public void Composite_tier_counter_policy_is_validated_at_startup() {
+        ServiceCollection services = new();
+        services.AddWiaojRateLimiting().ValidateCounterPoliciesOnStart()
+            .AddPolicy("composite", p => p.UseComposite(tier => tier.UseFixedWindow(2, TimeSpan.FromMinutes(1))));
+        using ServiceProvider provider = services.BuildServiceProvider();
+        var error = Assert.Throws<OptionsValidationException>(() => ValidateStartup(provider));
+        Assert.Contains("'composite:tier_1'", error.Message);
+    }
+
+    [Fact]
+    public void Composite_tier_keyed_storage_is_validated() {
+        const string key = "missing-tier-storage";
+        ServiceCollection services = new();
+        services.AddWiaojRateLimiting().ConfigureCounters(counters => counters.UseInMemory())
+            .AddPolicy("composite", p => p.UseComposite(
+                tier => tier.UseFixedWindow(2, TimeSpan.FromMinutes(1)).UseKeyedStorage(key)));
+        using ServiceProvider provider = services.BuildServiceProvider();
+
+        var error = Assert.Throws<OptionsValidationException>(() => ValidateStartup(provider));
+
+        Assert.Contains("'composite:tier_1'", error.Message);
+        Assert.Contains("keyed ICounterStorage", error.Message);
+        Assert.DoesNotContain(key, error.Message);
+    }
+
+    [Fact]
+    public void Policy_counter_keeps_storage_configured_before_the_policy() {
+        ServiceCollection services = new();
+        services.Configure<DistributedCounterOptions>(options =>
+            options.AddCounter("earlier", configuration => configuration.UseKeyedStorage("earlier-storage")));
+        services.AddWiaojRateLimiting().AddPolicy("earlier", p => p.UseFixedWindow(1, TimeSpan.FromMinutes(1)));
+
+        using ServiceProvider provider = services.BuildServiceProvider();
+        CounterConfiguration registration =
+            provider.GetRequiredService<IOptions<DistributedCounterOptions>>().Value.Registrations["earlier"];
+
+        Assert.Equal(CounterStrategy.Immediate, registration.Strategy);
+        Assert.Equal("earlier-storage", registration.StorageKey);
+    }
+
+    [Fact]
+    public void ReplacingCounterAlgorithmWithinOneCallbackDropsTheCounterRequirement() {
+        ServiceCollection services = new();
+        services.AddWiaojRateLimiting().ValidateCounterPoliciesOnStart()
+            .AddPolicy("x", p => p.UseFixedWindow(1, TimeSpan.FromMinutes(1)).UseTokenBucket(1, TimeSpan.FromMinutes(1)));
+        using ServiceProvider provider = services.BuildServiceProvider();
+
+        ValidateStartup(provider);
+    }
+
+    [Fact]
+    public void ReRegisteringPolicyDoesNotRemoveSeparateTierLikePolicy() {
+        ServiceCollection services = new();
+        IRateLimitingBuilder builder = services.AddWiaojRateLimiting().ValidateCounterPoliciesOnStart();
+        builder.AddPolicy("x:tier_1", p => p.UseFixedWindow(1, TimeSpan.FromMinutes(1)));
+        builder.AddPolicy("x", p => p.UseFixedWindow(1, TimeSpan.FromMinutes(1)));
+        builder.AddPolicy("x", p => p.UseTokenBucket(1, TimeSpan.FromMinutes(1)));
+        using ServiceProvider provider = services.BuildServiceProvider();
+
+        var error = Assert.Throws<OptionsValidationException>(() => ValidateStartup(provider));
+        Assert.Contains("'x:tier_1'", error.Message);
+    }
+
+    [Fact]
+    public void CompositeDefaultPolicyListsItsLabelOnce() {
+        ServiceCollection services = new();
+        services.AddWiaojRateLimiting().ValidateCounterPoliciesOnStart().UseDefaultPolicy(p => p.UseComposite(
+            first => first.UseFixedWindow(1, TimeSpan.FromMinutes(1)),
+            second => second.UseFixedWindow(1, TimeSpan.FromMinutes(1))));
+        using ServiceProvider provider = services.BuildServiceProvider();
+
+        var error = Assert.Throws<OptionsValidationException>(() => ValidateStartup(provider));
+        Assert.Equal(1, error.Message.Split("the default policy", StringSplitOptions.None).Length - 1);
+    }
+
     private static void ValidateStartup(ServiceProvider provider) =>
         _ = provider.GetRequiredService<IOptions<CounterPolicyStartupOptions>>().Value;
 }

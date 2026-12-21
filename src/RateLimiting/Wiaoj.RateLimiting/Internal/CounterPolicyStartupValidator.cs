@@ -9,20 +9,20 @@ internal sealed class CounterPolicyStartupValidator(IServiceProvider provider)
     public ValidateOptionsResult Validate(string? name, CounterPolicyStartupOptions options) {
         var rules = provider.GetRequiredService<IOptions<RateLimitingOptions>>().Value;
         List<(string Name, string Label)> counterPolicies = [];
-        foreach(var (policy, factory) in rules.CounterPolicies) {
-            if(rules.Policies.TryGetValue(policy, out var effective) && ReferenceEquals(effective, factory))
-                counterPolicies.Add((policy, $"'{policy}'"));
+        foreach(string policy in rules.CounterPolicies) {
+            counterPolicies.Add((policy, $"'{policy}'"));
         }
 
-        if(rules.DefaultCounterPolicy is not null && ReferenceEquals(rules.DefaultPolicy, rules.DefaultCounterPolicy))
-            counterPolicies.Add(("__Default__", "the default policy"));
+        foreach(string policy in rules.DefaultCounterPolicies) {
+            counterPolicies.Add((policy, "the default policy"));
+        }
 
         if(counterPolicies.Count == 0) return ValidateOptionsResult.Success;
 
         var services = provider.GetService<IServiceProviderIsService>();
         if(services is null) return ValidateOptionsResult.Success;
 
-        string labels = string.Join(", ", counterPolicies.Select(static policy => policy.Label));
+        string labels = string.Join(", ", counterPolicies.Select(static policy => policy.Label).Distinct(StringComparer.Ordinal));
         if(!services.IsService(typeof(IDistributedCounterFactory)))
             return ValidateOptionsResult.Fail($"Rate limiting requires IDistributedCounterFactory for {labels}. " +
                 "Use ConfigureCounters(...) or register your own counter services.");

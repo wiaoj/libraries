@@ -1,4 +1,5 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Wiaoj.DistributedCounter;
 using Wiaoj.RateLimiting.DependencyInjection;
 using Xunit;
@@ -181,6 +182,42 @@ public sealed class RateLimiterPolicyAndDiTests {
             // Act & Assert
             await Assert.ThrowsAnyAsync<KeyNotFoundException>(() =>
                 limiter.TryAcquireAsync("missing_policy", "some_key", TestContext.Current.CancellationToken).AsTask());
+        }
+    }
+
+    public sealed class TheCompositePolicyRegistration {
+
+        [Fact]
+        public void UseComposite_ConfiguresTiersWhenThePolicyIsRegistered() {
+            // Arrange
+            ServiceCollection services = new();
+            services.AddDistributedCounter(dc => dc.UseInMemory());
+            bool configured = false;
+
+            // Act
+            services.AddWiaojRateLimiting().AddPolicy("composite", policy => policy.UseComposite(
+                tier => {
+                    configured = true;
+                    tier.UseFixedWindow(1, TimeSpan.FromMinutes(1));
+                }));
+
+            // Assert: the tier callback ran during registration, not on first resolution, and its
+            // counter registration is visible on the service collection.
+            Assert.True(configured);
+            using var provider = services.BuildServiceProvider();
+            var registrations = provider.GetRequiredService<IOptions<DistributedCounterOptions>>().Value.Registrations;
+            Assert.True(registrations.ContainsKey("composite:tier_1"));
+        }
+
+        [Fact]
+        public void UseComposite_RejectsATierWithoutAnAlgorithmAtRegistration() {
+            // Arrange
+            ServiceCollection services = new();
+            IRateLimitingBuilder builder = services.AddWiaojRateLimiting();
+
+            // Act & Assert
+            Assert.Throws<InvalidOperationException>(() =>
+                builder.AddPolicy("composite", policy => policy.UseComposite(_ => { })));
         }
     }
 
