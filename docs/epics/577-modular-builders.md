@@ -105,9 +105,9 @@ only the additional independent-consumer and AOT/trimming evidence.
 | Http | `.github/package-smoke/http` | N/A: no `IsAotCompatible` claim in the Http projects | Covered for packed consumption |
 | Pagination | `.github/package-smoke/http` | `Wiaoj.Pagination.Client` claims AOT; no dedicated AOT workflow | Packed consumer covered; AOT gap tracked by #847 |
 | WellKnown | `.github/package-smoke/http` | `Wiaoj.WellKnown`, `.AspNetCore` and `.Discovery` claim AOT; no dedicated AOT workflow | Packed consumer covered; AOT gap tracked by #847 |
-| Identifiers | `.github/package-smoke/identifiers`, `identifier-openapi` | `identifier-native-aot.yml` | Covered |
+| Identifiers | `.github/package-smoke/identifiers`, `identifier-openapi` | `identifier-native-aot.yml` covers `Wiaoj.Identifiers.Abstractions` only; `Wiaoj.Identifiers` and `.Security` claim AOT but are not in the AOT feed/Host, and the OpenAPI smoke is a plain `dotnet run` | Qualified: tracked by #847 |
 | Results | `.github/package-smoke/results` | `results-native-aot.yml` | Covered |
-| Serialization | `.github/package-smoke/serialization`, `serialization-baseline`, `serialization-security` | `serialization-native-aot.yml` | Covered |
+| Serialization | `.github/package-smoke/serialization`, `serialization-baseline`, `serialization-security` | `serialization-native-aot.yml` covers the feed packages; `Wiaoj.Serialization.Transcoding` claims AOT, is referenced by no project and is not in the feed | Qualified: tracked by #847 |
 | LoadBalancing | `.github/package-smoke/load-balancing` (5 profiles) | N/A: no `IsAotCompatible` claim | Covered for packed consumption |
 | Ddd | Not recorded | `Wiaoj.Ddd.Abstractions` claims AOT; no dedicated AOT workflow | Tracked by #847 |
 | BloomFilter | Not recorded | `Wiaoj.BloomFilter.Abstractions` claims AOT; Redis adapter does not | Tracked by #847 |
