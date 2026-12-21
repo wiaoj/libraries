@@ -11,7 +11,7 @@ namespace Wiaoj.RateLimiting;
 /// An in-memory L1 negative-cache decorator that short-circuits rate-limited keys directly in RAM,
 /// deflecting repeated spam without querying remote storage.
 /// </summary>
-public sealed class NegativeCacheRateLimiter : IRateLimitAlgorithm {
+public sealed class NegativeCacheRateLimiter : IRateLimitAlgorithm, IDisposable {
     private readonly IRateLimitAlgorithm _inner;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<NegativeCacheRateLimiter> _logger;
@@ -214,5 +214,10 @@ public sealed class NegativeCacheRateLimiter : IRateLimitAlgorithm {
             this._insertionOrder.Clear();
             this._sweepCursor = null;
         }
+    }
+
+    /// <summary>Disposes the wrapped algorithm.</summary>
+    public void Dispose() {
+        if(this._inner is IDisposable disposable) disposable.Dispose();
     }
 }

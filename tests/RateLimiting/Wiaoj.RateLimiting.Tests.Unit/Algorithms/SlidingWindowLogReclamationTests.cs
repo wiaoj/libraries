@@ -12,7 +12,7 @@ public sealed class SlidingWindowLogReclamationTests {
     public async Task Oversized_requests_create_no_logs_and_maintenance_preserves_active_weight() {
         CancellationToken ct = TestContext.Current.CancellationToken;
         FakeTimeProvider clock = new();
-        SlidingWindowLogRateLimiter limiter = new(3, Window, clock);
+        using SlidingWindowLogRateLimiter limiter = new(3, Window, clock);
 
         for(int index = 0; index < 160; index++) {
             Assert.True((await limiter.TryAcquireAsync($"idle-{index}", 1, ct)).IsAllowed);
@@ -40,7 +40,7 @@ public sealed class SlidingWindowLogReclamationTests {
     public async Task Maintenance_does_not_expire_an_entry_at_exact_window_boundary() {
         CancellationToken ct = TestContext.Current.CancellationToken;
         FakeTimeProvider clock = new();
-        SlidingWindowLogRateLimiter limiter = new(2, Window, clock);
+        using SlidingWindowLogRateLimiter limiter = new(2, Window, clock);
         Assert.True((await limiter.TryAcquireAsync("key", 2, ct)).IsAllowed);
 
         clock.Advance(Window);
@@ -60,7 +60,7 @@ public sealed class SlidingWindowLogReclamationTests {
         CancellationToken ct = TestContext.Current.CancellationToken;
         for(int iteration = 0; iteration < 64; iteration++) {
             var clock = new GatedClock();
-            SlidingWindowLogRateLimiter limiter = bounded ? new(1, Window, 1, clock) : new(1, Window, clock);
+            using SlidingWindowLogRateLimiter limiter = bounded ? new(1, Window, 1, clock) : new(1, Window, clock);
             // The delayed request publishes a holder before sampling the clock.
             // Let maintenance retire it while a replacement fills quota.
 
@@ -90,16 +90,19 @@ public sealed class SlidingWindowLogReclamationTests {
     }
 
     [Fact]
-    public async Task Composite_owner_keeps_maintenance_running_without_special_disposal() {
+    public async Task Composite_disposes_tier_maintenance() {
         CancellationToken ct = TestContext.Current.CancellationToken;
         FakeTimeProvider clock = new();
         SlidingWindowLogRateLimiter limiter = new(1, Window, clock);
         CompositeRateLimiter composite = new(limiter);
         Assert.True((await composite.TryAcquireAsync("old", 1, ct)).IsAllowed);
 
+        composite.Dispose();
         clock.Advance(Window + TimeSpan.FromSeconds(1));
-        Assert.Equal(0, limiter.TrackedKeyCount);
-        Assert.True((await composite.TryAcquireAsync("old", 1, ct)).IsAllowed);
+
+        // The timer is stopped, so nothing reclaimed the idle log behind the limiter's back.
+        Assert.Equal(1, limiter.TrackedKeyCount);
+        limiter.Dispose(); // Idempotent with the composite-owned disposal above.
     }
 
     private sealed class GatedClock : TimeProvider {

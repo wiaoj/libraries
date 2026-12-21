@@ -42,7 +42,15 @@ public sealed class RateLimitingOptions {
     public Dictionary<string, Func<IServiceProvider, IRateLimitAlgorithm>> Policies { get; init; } = new(StringComparer.Ordinal);
 
     /// <summary>
-    /// Gets or sets the fallback default policy factory delegate.
+    /// Gets or sets the fallback default policy factory delegate. Assigning any value clears the
+    /// recorded default counter requirements; <c>UseDefaultPolicy</c> records them again.
     /// </summary>
-    public Func<IServiceProvider, IRateLimitAlgorithm>? DefaultPolicy { get; set; }
+    public Func<IServiceProvider, IRateLimitAlgorithm>? DefaultPolicy {
+        get => _defaultPolicy;
+        set {
+            _defaultPolicy = value;
+            DefaultCounterPolicies.Clear();
+        }
+    }
+    private Func<IServiceProvider, IRateLimitAlgorithm>? _defaultPolicy;
 }

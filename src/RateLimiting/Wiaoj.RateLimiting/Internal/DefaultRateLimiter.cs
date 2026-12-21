@@ -6,11 +6,12 @@ using Wiaoj.RateLimiting.Diagnostics;
 
 namespace Wiaoj.RateLimiting.Internal;
 
-internal sealed class DefaultRateLimiter : IRateLimiter {
+internal sealed class DefaultRateLimiter : IRateLimiter, IDisposable {
     private readonly IServiceProvider _serviceProvider;
     private readonly RateLimitingOptions _options;
     private readonly ConcurrentDictionary<string, IRateLimitAlgorithm> _resolvedPolicies = new(StringComparer.Ordinal);
     private readonly Lazy<IRateLimitAlgorithm?> _defaultPolicy;
+    private bool _disposed;
 
     public DefaultRateLimiter(
         IServiceProvider serviceProvider,
@@ -74,5 +75,25 @@ internal sealed class DefaultRateLimiter : IRateLimiter {
 
             throw new KeyNotFoundException($"Rate limiting policy '{name}' was not found. Register a named algorithm via AddPolicy(\"{name}\", ...).");
         });
+    }
+
+    /// <summary>Disposes every distinct algorithm this limiter resolved.</summary>
+    public void Dispose() {
+        if(this._disposed) return;
+        this._disposed = true;
+
+        HashSet<IRateLimitAlgorithm> seen = new(ReferenceEqualityComparer.Instance);
+        if(this._defaultPolicy.IsValueCreated && this._defaultPolicy.Value is { } defaultAlgorithm) {
+            Dispose(defaultAlgorithm);
+        }
+        foreach(IRateLimitAlgorithm algorithm in this._resolvedPolicies.Values) {
+            Dispose(algorithm);
+        }
+
+        void Dispose(IRateLimitAlgorithm algorithm) {
+            if(algorithm is IDisposable disposable && seen.Add(algorithm)) {
+                disposable.Dispose();
+            }
+        }
     }
 }
