@@ -1,5 +1,4 @@
-﻿using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Options;
+﻿using Microsoft.Extensions.Options;
 using System.Collections.Concurrent;
 using Wiaoj.Preconditions;
 
@@ -128,22 +127,6 @@ internal sealed class DistributedCounterFactory : IDistributedCounterFactory, IU
     }
 
     private ICounterStorage ResolveStorage(CounterConfiguration? config) {
-        if(config is null || this._serviceProvider is null) {
-            return this._defaultStorage;
-        }
-
-        if(config.StorageFactory is not null) {
-            return config.StorageFactory(this._serviceProvider);
-        }
-
-        if(config.StorageKey is not null) {
-            return this._serviceProvider.GetRequiredKeyedService<ICounterStorage>(config.StorageKey);
-        }
-
-        if(config.StorageType is not null) {
-            return (ICounterStorage)ActivatorUtilities.GetServiceOrCreateInstance(this._serviceProvider, config.StorageType);
-        }
-
-        return this._defaultStorage;
+        return CounterStorageResolver.Resolve(this._defaultStorage, config, this._serviceProvider);
     }
 }

@@ -107,11 +107,7 @@ internal sealed class DistributedCounterService : IDistributedCounterService {
     }
 
     private ICounterStorage ResolveStorage(string name) {
-        if(this._options.Registrations.TryGetValue(name, out CounterConfiguration? config) &&
-           config?.StorageFactory is not null &&
-           this._serviceProvider is not null) {
-            return config.StorageFactory(this._serviceProvider);
-        }
-        return this._defaultStorage;
+        this._options.Registrations.TryGetValue(name, out CounterConfiguration? config);
+        return CounterStorageResolver.Resolve(this._defaultStorage, config, this._serviceProvider);
     }
 }

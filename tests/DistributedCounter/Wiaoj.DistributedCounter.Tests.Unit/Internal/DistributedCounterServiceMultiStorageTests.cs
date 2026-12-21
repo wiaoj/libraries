@@ -57,4 +57,78 @@ public sealed class DistributedCounterServiceMultiStorageTests {
         Assert.Equal(444, results["memory_metric"].Value);
         Assert.Equal(111, results["default_metric"].Value);
     }
+
+    [Fact]
+    public async Task GetValuesAsync_ForKeyedStorageRegistration_ReadsFromKeyedBackend() {
+        // Arrange
+        ServiceCollection services = new();
+        FakeCounterStorage defaultStorage = new();
+        FakeCounterStorage keyedStorage = new();
+        services.AddKeyedSingleton<ICounterStorage>("secondary", keyedStorage);
+
+        DistributedCounterOptions options = new() { GlobalKeyPrefix = "app:" };
+        options.AddImmediateCounter("keyed_metric", cfg => cfg.UseKeyedStorage("secondary"));
+
+        DefaultCounterKeyBuilder keyBuilder = new();
+        IServiceProvider serviceProvider = services.BuildServiceProvider();
+
+        DistributedCounterFactory factory = new(
+            defaultStorage,
+            keyBuilder,
+            Options.Create(options),
+            serviceProvider);
+
+        DistributedCounterService service = new(
+            defaultStorage,
+            keyBuilder,
+            factory,
+            Options.Create(options),
+            serviceProvider);
+
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        keyedStorage.SetupGetValue(keyBuilder.Build("keyed_metric", options), new CounterValue(42));
+
+        // Act
+        CounterValueCollection results = await service.GetValuesAsync(["keyed_metric"], ct);
+
+        // Assert
+        Assert.Equal(42, results["keyed_metric"].Value);
+    }
+
+    [Fact]
+    public async Task GetValuesAsync_ForTypedStorageRegistration_ReadsFromTypedBackend() {
+        // Arrange
+        ServiceCollection services = new();
+        FakeCounterStorage defaultStorage = new();
+        FakeCounterStorage typedStorage = new();
+        services.AddSingleton(typedStorage);
+
+        DistributedCounterOptions options = new() { GlobalKeyPrefix = "app:" };
+        options.AddImmediateCounter("typed_metric", cfg => cfg.UseStorage<FakeCounterStorage>());
+
+        DefaultCounterKeyBuilder keyBuilder = new();
+        IServiceProvider serviceProvider = services.BuildServiceProvider();
+
+        DistributedCounterFactory factory = new(
+            defaultStorage,
+            keyBuilder,
+            Options.Create(options),
+            serviceProvider);
+
+        DistributedCounterService service = new(
+            defaultStorage,
+            keyBuilder,
+            factory,
+            Options.Create(options),
+            serviceProvider);
+
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        typedStorage.SetupGetValue(keyBuilder.Build("typed_metric", options), new CounterValue(7));
+
+        // Act
+        CounterValueCollection results = await service.GetValuesAsync(["typed_metric"], ct);
+
+        // Assert
+        Assert.Equal(7, results["typed_metric"].Value);
+    }
 }
