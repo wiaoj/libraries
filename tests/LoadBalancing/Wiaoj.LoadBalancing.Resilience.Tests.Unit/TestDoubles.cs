@@ -2,7 +2,7 @@ using Wiaoj.Resilience;
 
 namespace Wiaoj.LoadBalancing.Resilience.Tests.Unit;
 
-internal sealed class ScriptedCircuitBreaker : ICircuitBreaker {
+internal sealed class ScriptedCircuitBreaker : ICircuitBreaker, IRevertibleCircuitAdmission {
     private readonly object _gate = new();
     private readonly Dictionary<string, Scope> _scopes = new(StringComparer.Ordinal);
 
@@ -33,6 +33,24 @@ internal sealed class ScriptedCircuitBreaker : ICircuitBreaker {
                 return ValueTask.FromResult(CircuitExecutionDecision.HalfOpenProbe());
             }
             return ValueTask.FromResult(CircuitExecutionDecision.Allowed());
+        }
+    }
+
+    public async ValueTask<CircuitProbeAdmission> AcquireForCompositionAsync(string key,
+        CancellationToken cancellationToken = default) {
+        CircuitExecutionDecision decision = await TryAcquireAsync(key, cancellationToken).ConfigureAwait(false);
+        IProbeReservation? reservation = decision.IsAllowed ? new ProbeReservation(this, key) : null;
+        return new(decision, reservation);
+    }
+
+    private sealed class ProbeReservation(ScriptedCircuitBreaker owner, string key) : IProbeReservation {
+        public ValueTask ReleaseAsync() {
+            lock(owner._gate) {
+                Scope scope = owner.Get(key);
+                if(scope.Probes > 0)
+                    scope.Probes--;
+            }
+            return ValueTask.CompletedTask;
         }
     }
 
