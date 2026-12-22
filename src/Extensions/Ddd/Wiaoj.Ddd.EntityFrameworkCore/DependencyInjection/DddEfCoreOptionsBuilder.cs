@@ -8,7 +8,7 @@ using Wiaoj.Primitives;
 using Wiaoj.Serialization;
 using Wiaoj.Serialization.SystemTextJson;
 
-namespace Wiaoj.Ddd.EntityFrameworkCore.Internal;
+namespace Wiaoj.Ddd.EntityFrameworkCore.DependencyInjection;
 
 internal sealed class DddEfCoreOptionsBuilder(IServiceCollection services) : IDddEfCoreOptionsBuilder {
     private readonly OutboxOptions _outboxOptions = new();

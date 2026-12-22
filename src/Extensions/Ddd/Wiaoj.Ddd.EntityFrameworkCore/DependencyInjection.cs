@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Wiaoj.Ddd.EntityFrameworkCore;
+using Wiaoj.Ddd.EntityFrameworkCore.DependencyInjection;
 using Wiaoj.Ddd.EntityFrameworkCore.Internal;
 using Wiaoj.Ddd.EntityFrameworkCore.Internal.Claim;
 using Wiaoj.Ddd.EntityFrameworkCore.Outbox;
