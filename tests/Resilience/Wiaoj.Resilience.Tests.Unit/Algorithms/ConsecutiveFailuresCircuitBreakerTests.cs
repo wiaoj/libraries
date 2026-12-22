@@ -1,4 +1,5 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Wiaoj.DistributedCounter;
@@ -12,7 +13,8 @@ public sealed class ConsecutiveFailuresCircuitBreakerTests {
 
     private static (ConsecutiveFailuresCircuitBreaker Breaker, FakeTimeProvider TimeProvider) CreateSut(
         int failureThreshold = 3,
-        TimeSpan? breakDuration = null) {
+        TimeSpan? breakDuration = null,
+        ILogger<ConsecutiveFailuresCircuitBreaker>? logger = null) {
 
         FakeTimeProvider timeProvider = new(new DateTimeOffset(2026, 8, 24, 12, 0, 0, TimeSpan.Zero));
 
@@ -32,9 +34,17 @@ public sealed class ConsecutiveFailuresCircuitBreakerTests {
             counterFactory,
             options,
             timeProvider,
-            NullLogger<ConsecutiveFailuresCircuitBreaker>.Instance);
+            logger ?? NullLogger<ConsecutiveFailuresCircuitBreaker>.Instance);
 
         return (breaker, timeProvider);
+    }
+
+    private sealed class RecordingLogger : ILogger<ConsecutiveFailuresCircuitBreaker> {
+        public List<EventId> Events { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => this.Events.Add(eventId);
     }
 
     public sealed class TheConstructorValidation {
@@ -113,6 +123,20 @@ public sealed class ConsecutiveFailuresCircuitBreakerTests {
             CircuitExecutionDecision decision = await breaker.TryAcquireAsync(key, TestContext.Current.CancellationToken);
             Assert.True(decision.IsAllowed);
             Assert.Equal(CircuitState.Closed, decision.State);
+        }
+
+        [Fact]
+        public async Task OnFailureAsync_WhileAlreadyOpen_DoesNotRecordAnotherTrip() {
+            RecordingLogger logger = new();
+            (ConsecutiveFailuresCircuitBreaker breaker, _) = CreateSut(failureThreshold: 2, logger: logger);
+            const string key = "service-endpoint-already-open";
+            CancellationToken ct = TestContext.Current.CancellationToken;
+
+            await breaker.OnFailureAsync(key, ct);
+            await breaker.OnFailureAsync(key, ct); // enters Open
+            await breaker.OnFailureAsync(key, ct); // still Open: no transition
+
+            Assert.Single(logger.Events, e => e.Id == 2001);
         }
     }
 

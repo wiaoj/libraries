@@ -171,7 +171,10 @@ public sealed class ConsecutiveFailuresCircuitBreaker : ICircuitBreaker, IRevert
 
         CounterValue currentTripVal = await trippedCounter.GetValueAsync(cancellationToken).ConfigureAwait(false);
         if(currentTripVal.Value > 0) {
-            await TripAsync(key, trippedCounter, cancellationToken).ConfigureAwait(false);
+            // Still Open is not a transition; a failed HalfOpen probe is one and re-opens the circuit.
+            DateTimeOffset blockedUntil = new(currentTripVal.Value, TimeSpan.Zero);
+            bool wasHalfOpen = this._timeProvider.GetUtcNow() >= blockedUntil;
+            await TripAsync(key, trippedCounter, cancellationToken, recordTrip: wasHalfOpen).ConfigureAwait(false);
             return;
         }
 
@@ -185,7 +188,8 @@ public sealed class ConsecutiveFailuresCircuitBreaker : ICircuitBreaker, IRevert
         }
     }
 
-    private async ValueTask TripAsync(string key, IDistributedCounter trippedCounter, CancellationToken cancellationToken) {
+    private async ValueTask TripAsync(string key, IDistributedCounter trippedCounter, CancellationToken cancellationToken,
+        bool recordTrip = true) {
         CounterExpiry tripExpiry = CounterExpiry.From(this._options.BreakDuration * 2);
         ProbeReservationGroup? oldProbes = await CircuitProbeReservations.CaptureForTripAsync(this._counterFactory,
             FormatProbeKey(key), 1, tripExpiry, this._logger, cancellationToken).ConfigureAwait(false);
@@ -195,7 +199,9 @@ public sealed class ConsecutiveFailuresCircuitBreaker : ICircuitBreaker, IRevert
             await oldProbes.ReleaseAsync().ConfigureAwait(false);
         }
 
-        ResilienceDiagnostics.RecordTrip(this._logger, StrategyName, key, "ConsecutiveFailuresThresholdExceeded", this._options.BreakDuration);
+        if(recordTrip) {
+            ResilienceDiagnostics.RecordTrip(this._logger, StrategyName, key, "ConsecutiveFailuresThresholdExceeded", this._options.BreakDuration);
+        }
     }
 
     private string FormatFailuresKey(string key) {
