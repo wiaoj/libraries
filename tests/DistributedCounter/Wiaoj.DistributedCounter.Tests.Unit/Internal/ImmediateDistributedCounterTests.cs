@@ -39,4 +39,18 @@ public sealed class ImmediateDistributedCounterTests {
         Assert.Equal(1, storage.DeleteCallCount);
         Assert.Equal(0, (await counter.GetValueAsync(ct)).Value);
     }
+
+    [Fact]
+    public async Task Decrement_ByLongMinValue_ReportsOverflowAndKeepsValue() {
+        // Arrange
+        FakeCounterStorage storage = new();
+        CounterKey key = "immediate:overflow";
+        ImmediateDistributedCounter counter = new(key, storage);
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        await counter.SetAsync(0, CounterExpiry.Infinite, ct);
+
+        // Act & Assert
+        await Assert.ThrowsAsync<OverflowException>(() => counter.DecrementAsync(long.MinValue, CounterExpiry.Infinite, ct).AsTask());
+        Assert.Equal(0, (await counter.GetValueAsync(ct)).Value);
+    }
 }
