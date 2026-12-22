@@ -7,6 +7,7 @@ using Wiaoj.Ddd.DomainEvents;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
+using Wiaoj.Ddd.EntityFrameworkCore.DependencyInjection;
 using Wiaoj.Ddd.EntityFrameworkCore.Internal;
 using Wiaoj.Ddd.EntityFrameworkCore.Internal.Claim;
 using Wiaoj.Ddd.EntityFrameworkCore.Outbox;
