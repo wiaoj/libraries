@@ -9,6 +9,9 @@
     <ProjectReference Include="../../RateLimiting/Wiaoj.RateLimiting/Wiaoj.RateLimiting.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Wiaoj.LoadBalancing.Tests.Integration" />
+  </ItemGroup>
+  <ItemGroup>
     <None Update="README.md" Pack="true" PackagePath="/" />
   </ItemGroup>
 </Project>

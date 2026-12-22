@@ -126,9 +126,12 @@ internal sealed class RateLimitedLease<TEndpoint>(
     public IEndpointState<TEndpoint> State => inner.State;
 
     public TimeSpan Complete() {
-        TimeSpan elapsed = inner.Complete();
-        ReleasePermits();
-        return elapsed;
+        try {
+            return inner.Complete();
+        } finally {
+            // The inner reservation may be released even when reporting its elapsed time throws.
+            ReleasePermits();
+        }
     }
 
     public void Dispose() {
