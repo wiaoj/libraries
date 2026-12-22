@@ -10,6 +10,12 @@ Versions below are NuGet package versions. The release train publishes every pac
 
 ## Unreleased
 
+- Wiaoj.Primitives: `Crc32Hash` computes IEEE 802.3 CRC-32 on x86. The SSE 4.2
+  path computed CRC-32C, so the same input hashed differently by CPU and a
+  stored checksum could not be verified elsewhere. Checksums written on x86
+  before this release will no longer verify; recompute them. The ARM and
+  software paths already produced the IEEE value.
+
 ## 0.5.10-alpha — published 2026-12-17
 
 - Configure counter-backed rate limiting and validate provider registrations

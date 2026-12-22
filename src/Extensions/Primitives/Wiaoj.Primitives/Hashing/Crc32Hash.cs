@@ -6,7 +6,6 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics.Arm;
-using System.Runtime.Intrinsics.X86;
 using System.Text;
 using System.Text.Json.Serialization;
 using Wiaoj.Primitives.Buffers;
@@ -22,7 +21,7 @@ namespace Wiaoj.Primitives.Hashing;
 /// <b>Non-Cryptographic:</b> CRC32 is designed strictly for data integrity verification and error detection (e.g., Ethernet, ZIP, PNG), not for cryptographic security.
 /// </para>
 /// <para>
-/// <b>Hardware Acceleration:</b> Computation automatically leverages hardware intrinsics (<see cref="Sse42"/> on x86/x64 or <see cref="System.Runtime.Intrinsics.Arm.Crc32"/> on ARM) with a fallback to a precomputed lookup table.
+/// <b>Hardware Acceleration:</b> Computation leverages <see cref="System.Runtime.Intrinsics.Arm.Crc32"/> on ARM when available and otherwise uses a precomputed lookup table. x86's SSE 4.2 instruction computes CRC-32C, not this IEEE 802.3 CRC-32, so it is not used.
 /// </para>
 /// <para>
 /// <b>Zero Heap Allocation:</b> The 4-byte digest is stored inline within the struct, ensuring zero allocations in performance-critical paths.
@@ -307,19 +306,10 @@ public unsafe struct Crc32Hash
     /// <returns>The updated CRC32 state.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static uint Append(uint crc, ReadOnlySpan<byte> data) {
-        // x86/x64 — Hardware accelerated via SSE 4.2
-        if(Sse42.IsSupported) {
-            int i = 0;
-            // 4-byte chunks
-            for(; i <= data.Length - 4; i += 4)
-                crc = Sse42.Crc32(crc, MemoryMarshal.Read<uint>(data[i..]));
-            // Remaining tail bytes
-            for(; i < data.Length; i++)
-                crc = Sse42.Crc32(crc, data[i]);
-            return crc;
-        }
+        // x86's SSE 4.2 crc32 instruction computes CRC-32C (Castagnoli), not the IEEE 802.3 CRC-32
+        // this type promises, so x86 uses the table below.
 
-        // ARM — Hardware accelerated via ARM CRC32 extension
+        // ARM — Hardware accelerated via ARM CRC32 extension (IEEE 802.3 polynomial)
         if(Crc32.IsSupported) {
             int i = 0;
             for(; i <= data.Length - 4; i += 4)
