@@ -578,6 +578,44 @@ public sealed class RateLimitingPolicyBindingTests {
         });
     }
 
+    [Fact]
+    public async Task CancellationAfterEndpointPermitIsGranted_ReleasesThePermit() {
+        // No existing test cancels between the endpoint limiter granting and the post-acquire check.
+        var services = new ServiceCollection();
+        using var stop = new CancellationTokenSource();
+        var permit = new CountingPermit();
+        services.AddSingleton<IRequestLimiter<EndpointRequest>>(new CancelingLimiter(stop, permit));
+        services.AddLoadBalancing(lb => lb.AddPool<string>(pool => {
+            pool.AddEndpoint(A, "only");
+            pool.UsePolicy(_ => new FirstPolicy());
+            pool.UseRateLimiting(limits => limits
+                .UseEndpointPolicy<EndpointRequest>((_, id) => new(id)));
+        }));
+        using var provider = services.BuildServiceProvider();
+        var quota = provider.GetRequiredService<ILoadBalancingRateLimited<string>>();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            quota.AcquireAsync(new LoadBalancingContext(), stop.Token).AsTask());
+
+        Assert.Equal(1, permit.DisposeCount);
+    }
+
+    private sealed class CountingPermit : IConcurrencyPermit {
+        private int _disposed;
+        public int DisposeCount => Volatile.Read(ref this._disposed);
+        public void Dispose() => Interlocked.Increment(ref this._disposed);
+    }
+
+    private sealed class CancelingLimiter(CancellationTokenSource stop, IConcurrencyPermit permit) : IRequestLimiter<EndpointRequest> {
+        public ValueTask<ConcurrencyAcquisition> TryAcquireAsync(EndpointRequest request, int cost = 1,
+            CancellationToken cancellationToken = default) {
+            stop.Cancel();
+            return ValueTask.FromResult(new ConcurrencyAcquisition(permit));
+        }
+
+        public int PruneIdle() => 0;
+    }
+
     private sealed class GrantingCapacity : ILoadBalancingCapacityProvider {
         public ValueTask<LoadBalancingCapacityResult> ReserveAsync(LoadBalancingCapacityRequest request,
             CancellationToken cancellationToken = default) {

@@ -68,9 +68,10 @@ internal sealed class LoadBalancingRateLimited<TEndpoint>(
                     QuotaAcquisition quota = await endpointPolicy
                         .AcquireEndpointAsync(provider, EndpointKey(endpointId), lease.Endpoint, endpointId, cancellationToken)
                         .ConfigureAwait(false);
+                    // Own the permit before observing cancellation: the finally releases an untransferred one.
+                    endpointPermit = quota.Permit;
                     cancellationToken.ThrowIfCancellationRequested();
                     if(quota.IsAllowed) {
-                        endpointPermit = quota.Permit;
                         leaseTransferred = true;
                         logicalTransferred = true;
                         workloadTransferred = true;
@@ -78,7 +79,6 @@ internal sealed class LoadBalancingRateLimited<TEndpoint>(
                             new RateLimitedLease<TEndpoint>(lease, logicalPermit, workloadPermit, endpointPermit));
                     }
 
-                    endpointPermit = quota.Permit;
                     anyEndpointDenied = true;
                     lastDenied = endpointId;
                     lastRejection = quota.Rejection!.Value;
