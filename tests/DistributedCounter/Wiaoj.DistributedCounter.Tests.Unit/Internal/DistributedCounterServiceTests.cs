@@ -1,4 +1,5 @@
-﻿using Wiaoj.DistributedCounter.Internal;
+﻿using System.Collections;
+using Wiaoj.DistributedCounter.Internal;
 using Wiaoj.DistributedCounter.Testing;
 
 namespace Wiaoj.DistributedCounter.Tests.Unit.Internal;
@@ -47,6 +48,33 @@ public sealed class DistributedCounterServiceTests {
             Assert.Equal(50, result["users"].Value);
             Assert.Equal(2, result["errors"].Value);
             Assert.Equal(0, result["missing"].Value);
+        }
+
+        [Fact]
+        public async Task GivenSinglePassNames_FetchesValuesWithoutEnumeratingTwice() {
+            // Arrange
+            DistributedCounterTestContext context = new(opt => opt.GlobalKeyPrefix = "app:");
+            context.Storage.SetupGetValue(new CounterKey("app:orders"), new CounterValue(100));
+
+            IDistributedCounterService service = context.CreateService();
+            CancellationToken ct = TestContext.Current.CancellationToken;
+
+            // Act
+            CounterValueCollection result = await service.GetValuesAsync(new SingleEnumeration(["orders"]), ct);
+
+            // Assert
+            Assert.Equal(100, result["orders"].Value);
+        }
+
+        private sealed class SingleEnumeration(string[] names) : IEnumerable<string> {
+            private bool _enumerated;
+            public IEnumerator<string> GetEnumerator() {
+                Assert.False(_enumerated);
+                _enumerated = true;
+                return ((IEnumerable<string>)names).GetEnumerator();
+            }
+
+            IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
         }
     }
 
