@@ -939,7 +939,8 @@ public readonly struct XxHash3
                 // Take exclusive ownership for the duration of this call so a reentrant
                 // Compute() call (invoked from within writeAction) safely rents a separate instance.
                 _cached = null;
-                writer._hasher.Reset();
+                // Reset keeps the seed and secret of the previous rent; reinitialize restores the default ones.
+                writer._hasher.Reinitialize(0);
                 writer._bufferedBytes = 0;
                 return writer;
             }
