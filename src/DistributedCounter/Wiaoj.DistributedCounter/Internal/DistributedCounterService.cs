@@ -36,7 +36,9 @@ internal sealed class DistributedCounterService : IDistributedCounterService {
         IEnumerable<string> counterNames,
         CancellationToken cancellationToken) {
 
-        int totalCount = counterNames is ICollection<string> col ? col.Count : counterNames.Count();
+        // The caller's sequence may be single-pass; count and read it from one enumeration.
+        IReadOnlyList<string> requestedNames = counterNames as IReadOnlyList<string> ?? [.. counterNames];
+        int totalCount = requestedNames.Count;
 
         Dictionary<string, CounterValue> resultDict = new(totalCount, StringComparer.Ordinal);
 
@@ -45,7 +47,7 @@ internal sealed class DistributedCounterService : IDistributedCounterService {
         try {
             // Group names by their resolved storage
             Dictionary<ICounterStorage, List<string>> storageGroups = [];
-            foreach(string name in counterNames) {
+            foreach(string name in requestedNames) {
                 ICounterStorage storage = ResolveStorage(name);
                 if(!storageGroups.TryGetValue(storage, out List<string>? list)) {
                     list = [];
