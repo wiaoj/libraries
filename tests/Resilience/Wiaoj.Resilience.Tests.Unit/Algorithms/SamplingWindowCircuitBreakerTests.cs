@@ -1,4 +1,5 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Wiaoj.DistributedCounter;
@@ -17,7 +18,8 @@ public sealed class SamplingWindowCircuitBreakerTests {
         int minimumThroughput = 10,
         int permittedCallsInHalfOpen = 3,
         TimeSpan? samplingWindow = null,
-        TimeSpan? breakDuration = null) {
+        TimeSpan? breakDuration = null,
+        ILogger<SamplingWindowCircuitBreaker>? logger = null) {
 
         FakeTimeProvider timeProvider = new(new DateTimeOffset(2026, 8, 24, 12, 0, 0, TimeSpan.Zero));
 
@@ -40,9 +42,17 @@ public sealed class SamplingWindowCircuitBreakerTests {
             counterFactory,
             options,
             timeProvider,
-            NullLogger<SamplingWindowCircuitBreaker>.Instance);
+            logger ?? NullLogger<SamplingWindowCircuitBreaker>.Instance);
 
         return (breaker, timeProvider);
+    }
+
+    private sealed class RecordingLogger : ILogger<SamplingWindowCircuitBreaker> {
+        public List<EventId> Events { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => this.Events.Add(eventId);
     }
 
     public sealed class TheConstructorValidation {
@@ -195,6 +205,24 @@ public sealed class SamplingWindowCircuitBreakerTests {
             CircuitExecutionDecision decision = await breaker.TryAcquireAsync(key, TestContext.Current.CancellationToken);
             Assert.True(decision.IsAllowed);
             Assert.Equal(CircuitState.Closed, decision.State);
+        }
+
+        [Fact]
+        public async Task OnSuccessAsync_WhileCircuitIsStillOpen_DoesNotReportRecovery() {
+            RecordingLogger logger = new();
+            (SamplingWindowCircuitBreaker breaker, _) = CreateSut(
+                failureRateThreshold: 0.5,
+                minimumThroughput: 1,
+                breakDuration: TimeSpan.FromSeconds(10),
+                logger: logger);
+
+            const string key = "service-still-open";
+
+            await breaker.OnFailureAsync(key, TestContext.Current.CancellationToken);
+            await breaker.OnSuccessAsync(key, TestContext.Current.CancellationToken);
+
+            Assert.Equal(CircuitState.Open, await breaker.GetStateAsync(key, TestContext.Current.CancellationToken));
+            Assert.DoesNotContain(logger.Events, e => e.Id == 2004);
         }
 
         [Fact]

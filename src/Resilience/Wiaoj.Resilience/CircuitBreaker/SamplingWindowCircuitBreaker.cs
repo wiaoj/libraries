@@ -146,7 +146,6 @@ public sealed class SamplingWindowCircuitBreaker : ICircuitBreaker, IRevertibleC
         await successCounter.IncrementAsync(1, expiry, cancellationToken).ConfigureAwait(false);
 
         CounterValue trippedVal = await trippedCounter.GetValueAsync(cancellationToken).ConfigureAwait(false);
-        bool wasTripped = trippedVal.Value > 0;
 
         if(trippedVal.Value > 0) {
             DateTimeOffset now = this._timeProvider.GetUtcNow();
@@ -159,7 +158,8 @@ public sealed class SamplingWindowCircuitBreaker : ICircuitBreaker, IRevertibleC
             }
         }
 
-        ResilienceDiagnostics.RecordSuccess(this._logger, StrategyName, key, wasRecovered: wasTripped);
+        // A success from a request admitted before the trip does not recover a circuit that is still open.
+        ResilienceDiagnostics.RecordSuccess(this._logger, StrategyName, key, wasRecovered: false);
     }
 
     /// <inheritdoc/>
