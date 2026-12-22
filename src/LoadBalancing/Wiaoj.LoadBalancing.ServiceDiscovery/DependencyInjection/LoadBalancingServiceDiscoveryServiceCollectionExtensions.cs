@@ -48,6 +48,8 @@ public static class LoadBalancingServiceDiscoveryServiceCollectionExtensions {
     public static IServiceCollection AddLoadBalancingServiceDiscoveryBridgeHost<TEndpoint>(
         this IServiceCollection services, Action<LoadBalancingServiceDiscoveryOptions<TEndpoint>>? configure = null) {
         services.AddLoadBalancingServiceDiscoveryBridge(configure);
+        // The hosted loop needs a clock; the rest of the family treats it as optional.
+        services.TryAddSingleton(TimeProvider.System);
         services.AddHostedService<ServiceDiscoveryBridgeService<TEndpoint>>();
         return services;
     }
