@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -111,6 +112,15 @@ public sealed class XxHash3Tests {
         XxHash3 fromBytes = XxHash3.Compute(data);
 
         Assert.Equal(fromBytes, fromSecret);
+    }
+
+    [Fact]
+    public void StreamingDefaultSeed_AfterASeededHash_DoesNotReuseTheSeed() {
+        XxHash3 seeded = XxHash3.Compute(writer => writer.Write("abc"u8), seed: 42);
+        XxHash3 unseeded = XxHash3.Compute(writer => writer.Write("abc"u8));
+
+        Assert.Equal(XxHash3.Compute("abc"u8), unseeded);
+        Assert.NotEqual(seeded, unseeded);
     }
 
     [Fact]
