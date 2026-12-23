@@ -30,7 +30,7 @@ dotnet add package Wiaoj.DistributedCounter.StackExchangeRedis
 
 - **`RedisCounterStorage`:** Concrete implementation of `ICounterStorage` delegating atomic operations to Redis via `IDatabase`.
 - **Atomic Lua Scripts:** Server-side scripts executed during limit evaluations and increments with expiration to eliminate race conditions without distributed locks:
-  - `IncrementWithExpire`: Performs atomic `INCRBY` and sets key expiration (`PEXPIRE`) when a TTL is provided.
+  - `IncrementWithExpire`: Performs atomic `INCRBY`; sets key expiration (`PEXPIRE`) only when the key is new, so an existing key keeps its expiration policy.
   - `IncrementIfLessThan`: Checks `current + amount <= limit` before applying `INCRBY`, returning `{isAllowed, currentValue, pttl}` in a single execution.
   - `DecrementIfGreaterThan`: Checks `current - amount >= minLimit` before applying `DECRBY`, returning remaining threshold capacity.
 - **Fluent DI Builder Extensions:** Extension methods on `IDistributedCounterBuilder` and `CounterConfiguration` for configuring Redis backends.

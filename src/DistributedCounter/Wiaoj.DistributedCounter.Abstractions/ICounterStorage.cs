@@ -5,7 +5,8 @@
 /// </summary>
 public interface ICounterStorage {
     /// <summary>
-    /// Atomically increments a counter and optionally sets its expiration.
+    /// Atomically increments a counter. A new key receives the requested expiration; an existing key keeps
+    /// its current expiration policy.
     /// An unrepresentable signed 64-bit sum faults without changing that key or its expiration.
     /// </summary>
     ValueTask<CounterValue> AtomicIncrementAsync(
