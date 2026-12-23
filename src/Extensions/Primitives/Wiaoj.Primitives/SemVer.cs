@@ -425,11 +425,11 @@ public readonly record struct SemVer :
             ReadOnlySpan<char> thisId = thisEnumerator.Current;
             ReadOnlySpan<char> otherId = otherEnumerator.Current;
 
-            bool thisIsNum = int.TryParse(thisId, NumberStyles.None, CultureInfo.InvariantCulture, out int thisNum);
-            bool otherIsNum = int.TryParse(otherId, NumberStyles.None, CultureInfo.InvariantCulture, out int otherNum);
+            bool thisIsNum = IsNumericIdentifier(thisId);
+            bool otherIsNum = IsNumericIdentifier(otherId);
 
             if(thisIsNum && otherIsNum) {
-                comparison = thisNum.CompareTo(otherNum);
+                comparison = CompareNumericIdentifiers(thisId, otherId);
                 if(comparison != 0) {
                     return comparison;
                 }
@@ -449,6 +449,29 @@ public readonly record struct SemVer :
                 }
             }
         }
+    }
+
+    private static bool IsNumericIdentifier(ReadOnlySpan<char> identifier) {
+        if(identifier.IsEmpty) {
+            return false;
+        }
+
+        foreach(char c in identifier) {
+            if(!char.IsAsciiDigit(c)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // Numeric pre-release identifiers can exceed Int32; compare by magnitude without parsing.
+    private static int CompareNumericIdentifiers(ReadOnlySpan<char> left, ReadOnlySpan<char> right) {
+        ReadOnlySpan<char> leftDigits = left.TrimStart('0');
+        ReadOnlySpan<char> rightDigits = right.TrimStart('0');
+
+        int lengthComparison = leftDigits.Length.CompareTo(rightDigits.Length);
+        return lengthComparison != 0 ? lengthComparison : leftDigits.CompareTo(rightDigits, StringComparison.Ordinal);
     }
 
     /// <inheritdoc/>
