@@ -544,7 +544,9 @@ public readonly record struct Base64UrlString :
 
         public bool Equals(ReadOnlySpan<char> alternate, Base64UrlString other) => alternate.SequenceEqual(other.Value.AsSpan());
 
-        public int GetHashCode(ReadOnlySpan<char> alternate) => string.GetHashCode(alternate, StringComparison.Ordinal);
+        // An empty alternate is equal to the default value, whose hash is zero.
+        public int GetHashCode(ReadOnlySpan<char> alternate) =>
+            alternate.IsEmpty ? 0 : string.GetHashCode(alternate, StringComparison.Ordinal);
 
         public Base64UrlString Create(ReadOnlySpan<char> alternate) => Base64UrlString.Parse(alternate);
     }

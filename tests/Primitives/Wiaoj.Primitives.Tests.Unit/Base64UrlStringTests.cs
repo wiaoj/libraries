@@ -61,4 +61,15 @@ public sealed class Base64UrlStringTests {
         // Assert
         Assert.False(result, $"Input '{input}' is structurally invalid and should not pass.");
     }
+
+    [Fact]
+    public void OrdinalComparer_AlternateLookup_FindsTheEmptyValue() {
+        Dictionary<Base64UrlString, int> map = new(Base64UrlString.OrdinalComparer) {
+            [Base64UrlString.Empty] = 1
+        };
+
+        Assert.True(map.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(ReadOnlySpan<char>.Empty, out int value));
+        Assert.Equal(1, value);
+    }
+
 }
