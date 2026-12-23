@@ -45,6 +45,17 @@ public sealed class SemVerTests {
     }
 
     [Fact]
+    public void Numeric_PreRelease_Identifier_Larger_Than_Int32_Still_Compares_Numerically() {
+        var smaller = SemVer.Parse("1.0.0-99999999999");
+        var larger = SemVer.Parse("1.0.0-100000000000");
+        var lexical = SemVer.Parse("1.0.0-1a");
+
+        Assert.True(smaller < larger);
+        Assert.True(larger > smaller);
+        Assert.True(smaller < lexical);
+    }
+
+    [Fact]
     public void Build_Metadata_Ignored_In_Precedence_Comparison() {
         // Spec Section 10: Build metadata does not figure in precedence
         var v1 = SemVer.Parse("1.0.0+build.1");
