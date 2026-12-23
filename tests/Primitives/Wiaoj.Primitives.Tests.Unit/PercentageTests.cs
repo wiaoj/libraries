@@ -496,6 +496,17 @@ public sealed class PercentageTests {
         Assert.Equal(0.25, result.Value);
     }
 
+    [Theory]
+    [InlineData("0.5junk")]
+    [InlineData("0.5x")]
+    public void TryParse_Utf8_TrailingCharacters_ShouldFail(string inputString) {
+        byte[] utf8Bytes = System.Text.Encoding.UTF8.GetBytes(inputString);
+
+        bool success = TryParseUtf8Helper<Percentage>(utf8Bytes, CultureInfo.InvariantCulture, out _);
+
+        Assert.False(success);
+    }
+
     [Fact]
     public void TryFormat_Utf8_ShouldWork() {
         Percentage p = Percentage.FromDouble(0.75);
