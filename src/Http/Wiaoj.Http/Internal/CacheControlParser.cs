@@ -82,7 +82,7 @@ internal static class CacheControlParser {
                     if(IsKnown(name)) {
                         foreach(var previous in directives.AsSpan()) if(previous.Name == name) return HttpParseStatus.Invalid;
                         if(CacheDirectives.UsesDeltaSecondsToken(name)) { if(!CacheDirective.IsDeltaSeconds(value)) return HttpParseStatus.Invalid; }
-                        else if(name is CacheDirectives.Private or CacheDirectives.NoCache) { if(value is not null) { try { if(VaryList.Parse(value).Count == 0) return HttpParseStatus.Invalid; } catch(ArgumentException) { return HttpParseStatus.Invalid; } } }
+                        else if(name is CacheDirectives.Private or CacheDirectives.NoCache) { if(value is not null) { if(!VaryList.Read(value).TryGetValue(out VaryList? fields) || fields.Count == 0) return HttpParseStatus.Invalid; } }
                         else if(value is not null) return HttpParseStatus.Invalid;
                         if(name is CacheDirectives.Public or CacheDirectives.Private) foreach(var previous in directives.AsSpan()) if(previous.Name is CacheDirectives.Public or CacheDirectives.Private) return HttpParseStatus.Invalid;
                     }
