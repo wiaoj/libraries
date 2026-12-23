@@ -10,4 +10,13 @@ public sealed class CacheControlTests {
         Assert.False(result.TryGetValue(out _));
         Assert.False(CacheControl.TryParse(text, out _));
     }
+
+    [Theory]
+    [InlineData("max-age")]
+    [InlineData("s-maxage")]
+    [InlineData("stale-while-revalidate")]
+    [InlineData("stale-if-error")]
+    public void DeltaSecondsDirective_RejectsNonNumericValue(string name) {
+        Assert.Throws<ArgumentException>(() => new CacheDirective(name, "abc"));
+    }
 }

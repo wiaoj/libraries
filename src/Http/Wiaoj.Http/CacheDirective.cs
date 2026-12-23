@@ -15,7 +15,7 @@ public readonly struct CacheDirective {
         ArgumentNullException.ThrowIfNull(name);
         if(!VaryList.IsValidFieldName(name)) throw new ArgumentException("Invalid cache directive name.", nameof(name));
         string normalizedName = name.ToLowerInvariant();
-        if(normalizedName is CacheDirectives.MaxAge or CacheDirectives.SharedMaxAge) {
+        if(CacheDirectives.UsesDeltaSecondsToken(normalizedName)) {
             if(!IsDeltaSeconds(value)) throw new ArgumentException("Cache duration must contain only ASCII digits.", nameof(value));
         } else if(value is not null) {
             foreach(char c in value) if(c < ' ' || c > '~') throw new ArgumentException("Directive values must be printable ASCII.", nameof(value));
