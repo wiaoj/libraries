@@ -422,7 +422,8 @@ public readonly record struct Percentage :
     /// </summary>
     private static bool TryParseUtf8Internal(ReadOnlySpan<byte> utf8Text, out Percentage result) {
         result = default;
-        if(Utf8Parser.TryParse(utf8Text, out double value, out _) && value >= 0.0 && value <= 1.0) {
+        if(Utf8Parser.TryParse(utf8Text, out double value, out int bytesConsumed)
+            && bytesConsumed == utf8Text.Length && value >= 0.0 && value <= 1.0) {
             result = new Percentage(value);
             return true;
         }
