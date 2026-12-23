@@ -1,10 +1,12 @@
 ﻿namespace Wiaoj.DistributedCounter.StackExchangeRedis.Internal;
 
 internal static class DistributedCounterRedisLuaScripts {
+    // An existing key keeps its expiration policy; only a new key receives the requested one.
     public const string IncrementWithExpire = """
-        redis.call('INCRBY', KEYS[1], ARGV[1])
         local ttl = tonumber(ARGV[2] or '0')
-        if ttl > 0 then
+        local is_new = redis.call('EXISTS', KEYS[1]) == 0
+        redis.call('INCRBY', KEYS[1], ARGV[1])
+        if ttl > 0 and is_new then
             redis.call('PEXPIRE', KEYS[1], ttl)
         end
         return redis.call('GET', KEYS[1])

@@ -17,6 +17,12 @@ public sealed class CounterIntegerContractTests {
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public Task Unconditional_increment_keeps_an_existing_ttl(bool fake) =>
+        CounterIntegerContract.Unconditional_increment_keeps_an_existing_ttl(Create(fake), Ct);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public Task Cas_checks_adjacent_utc_ticks(bool fake) =>
         CounterIntegerContract.Cas_checks_adjacent_utc_ticks_and_preserves_failed_ttl(Create(fake), Ct);
 

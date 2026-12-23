@@ -25,6 +25,21 @@ internal static class CounterIntegerContract {
         Assert.Equal([LuaBoundary + 3, -LuaBoundary - 1], results);
     }
 
+    public static async Task Unconditional_increment_keeps_an_existing_ttl(ICounterStorage storage, CancellationToken ct) {
+        CounterKey existing = Key();
+        await storage.SetAsync(existing, new(5), OriginalExpiry, ct);
+
+        await storage.AtomicIncrementAsync(existing, 1, RequestExpiry, ct);
+
+        Assert.Equal(6, (await storage.GetAsync(existing, ct)).Value);
+        Assert.InRange((await storage.GetTtlAsync(existing, ct))!.Value, TimeSpan.FromSeconds(90), TimeSpan.FromSeconds(120));
+
+        // A new key has no earlier expiration policy to preserve.
+        CounterKey fresh = Key();
+        await storage.AtomicIncrementAsync(fresh, 1, RequestExpiry, ct);
+        Assert.InRange((await storage.GetTtlAsync(fresh, ct))!.Value, TimeSpan.FromSeconds(570), TimeSpan.FromSeconds(600));
+    }
+
     public static async Task Cas_checks_adjacent_utc_ticks_and_preserves_failed_ttl(ICounterStorage storage, CancellationToken ct) {
         CounterKey key = Key();
         await storage.SetAsync(key, new(ModernUtcTicks), OriginalExpiry, ct);
