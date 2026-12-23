@@ -13,6 +13,9 @@ public sealed class RedisCounterIntegerContractTests(RedisTestFixture fixture) {
     [Fact] public Task Atomic_and_batch_replies_are_exact() =>
         CounterIntegerContract.Atomic_and_batch_replies_are_exact(this._storage, Ct);
 
+    [Fact] public Task Unconditional_increment_keeps_an_existing_ttl() =>
+        CounterIntegerContract.Unconditional_increment_keeps_an_existing_ttl(this._storage, Ct);
+
     [Fact] public Task Cas_checks_adjacent_utc_ticks() =>
         CounterIntegerContract.Cas_checks_adjacent_utc_ticks_and_preserves_failed_ttl(this._storage, Ct);
 
