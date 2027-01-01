@@ -143,8 +143,10 @@ public sealed class OutboxHarness : IAsyncDisposable {
         services.AddScoped<IPostDomainEventHandler<InvoiceRaised>, LedgerHandler>();
         services.AddScoped<IPostDomainEventHandler<InvoiceRaised>, NotifyHandler>();
 
-        services.AddSingleton<Microsoft.Extensions.Options.IOptions<OutboxOptions>>(
-            Microsoft.Extensions.Options.Options.Create(new OutboxOptions { InitialDelay = TimeSpan.Zero }));
+        services.AddOptions();
+        services.Configure<OutboxOptions>(options => options.InitialDelay = TimeSpan.Zero);
+        services.AddSingleton(new OutboxContextConfiguration<OutboxTestContext>());
+        services.AddSingleton<IOutboxContextRuntime<OutboxTestContext>, OutboxContextRuntime<OutboxTestContext>>();
 
         services.AddSingleton<IDomainEventDispatcher, NoOpPreCommitDispatcher>();
         services.AddSingleton<OutboxSignal<OutboxTestContext>>();

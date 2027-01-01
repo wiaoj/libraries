@@ -1,19 +1,15 @@
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.EntityFrameworkCore;
 using System.Text.Json;
 using Wiaoj.Ddd.EntityFrameworkCore.Internal;
 using Wiaoj.Ddd.EntityFrameworkCore.Outbox;
 using Wiaoj.Preconditions;
-using Wiaoj.Primitives;
 using Wiaoj.Serialization;
 using Wiaoj.Serialization.SystemTextJson;
 
 namespace Wiaoj.Ddd.EntityFrameworkCore.DependencyInjection;
 
-internal sealed class DddEfCoreOptionsBuilder(IServiceCollection services) : IDddEfCoreOptionsBuilder {
-    private readonly OutboxOptions _outboxOptions = new();
-    private bool _isSerializerConfigured;
-    private string _instanceId = $"{Environment.MachineName}_{NanoId.NewId(8)}";
+internal sealed class DddEfCoreOptionsBuilder<TContext>(
+    OutboxContextConfiguration<TContext> configuration) : IDddEfCoreOptionsBuilder where TContext : DbContext {
     private bool _enableOutboxProcessor = true;
 
     public bool IsOutboxProcessorEnabled => this._enableOutboxProcessor;
@@ -25,13 +21,13 @@ internal sealed class DddEfCoreOptionsBuilder(IServiceCollection services) : IDd
 
     public IDddEfCoreOptionsBuilder ConfigureOutbox(Action<OutboxOptions> configure) {
         Preca.ThrowIfNull(configure);
-        configure(this._outboxOptions);
+        configuration.AddConfigure(configure);
         return this;
     }
 
     public IDddEfCoreOptionsBuilder UseInstanceId(string instanceId) {
         Preca.ThrowIfNullOrWhiteSpace(instanceId);
-        this._instanceId = instanceId;
+        configuration.SetInstanceId(instanceId);
         return this;
     }
 
@@ -42,41 +38,15 @@ internal sealed class DddEfCoreOptionsBuilder(IServiceCollection services) : IDd
         configure(options);
         JsonSerializerOptions outboxOptions = OutboxJsonContract.Configure(options);
 
-        services.TryAddSingleton<ISerializer<DddEfCoreOutboxSerializerKey>>(
+        configuration.SetSerializer(
             _ => new SystemTextJsonSerializer<DddEfCoreOutboxSerializerKey>(outboxOptions));
-
-        this._isSerializerConfigured = true;
         return this;
     }
 
     public IDddEfCoreOptionsBuilder UseSerializer(
         Func<IServiceProvider, ISerializer<DddEfCoreOutboxSerializerKey>> factory) {
         Preca.ThrowIfNull(factory);
-
-        services.TryAddSingleton<ISerializer<DddEfCoreOutboxSerializerKey>>(factory);
-
-        this._isSerializerConfigured = true;
+        configuration.SetSerializer(factory);
         return this;
-    }
-
-    /// <summary>
-    /// Applies the accumulated configuration to the service collection.
-    /// </summary>
-    internal void Build() {
-        services.Configure<OutboxOptions>(options => {
-            options.BatchSize = this._outboxOptions.BatchSize;
-            options.PollingInterval = this._outboxOptions.PollingInterval;
-            options.RetryPolicy = this._outboxOptions.RetryPolicy;
-            options.MaxDomainEventDispatchAttempts = this._outboxOptions.MaxDomainEventDispatchAttempts;
-            options.PartitionKey = this._outboxOptions.PartitionKey;
-            options.LockDuration = this._outboxOptions.LockDuration;
-            options.InitialDelay = this._outboxOptions.InitialDelay;
-        });
-
-        if(!this._isSerializerConfigured) {
-            UseSystemTextJson(_ => { });
-        }
-
-        services.TryAddSingleton(new OutboxInstanceInfo(this._instanceId));
     }
 }

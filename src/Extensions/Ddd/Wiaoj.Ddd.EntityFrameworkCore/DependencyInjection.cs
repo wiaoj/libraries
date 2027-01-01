@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Wiaoj.Ddd.EntityFrameworkCore;
 using Wiaoj.Ddd.EntityFrameworkCore.DependencyInjection;
 using Wiaoj.Ddd.EntityFrameworkCore.Internal;
@@ -39,6 +40,7 @@ public static class DddEfCoreBuilderExtensions {
             where TContext : DbContext {
             Preca.ThrowIfNull(configure);
 
+            builder.Services.AddOptions();
             builder.Services.TryAddSingleton<TimeProvider>(TimeProvider.System);
 
             // Outbox plumbing shared by every context: alias resolution, the handler fan-out catalog, and the
@@ -70,16 +72,34 @@ public static class DddEfCoreBuilderExtensions {
             // context-agnostic (one shared instance); the dispatcher is one instance per context type so each
             // context only receives its own — no per-save context filtering required.
             builder.Services.TryAddSingleton<AuditInterceptor>();
-            builder.Services.TryAddSingleton<DomainEventDispatcherInterceptor<TContext>>();
 
-            DddEfCoreOptionsBuilder optionsBuilder = new(builder.Services);
+            OutboxContextConfiguration<TContext> configuration =
+                builder.Services.FirstOrDefault(descriptor =>
+                    descriptor.ServiceType == typeof(OutboxContextConfiguration<TContext>))
+                    ?.ImplementationInstance as OutboxContextConfiguration<TContext>
+                ?? new OutboxContextConfiguration<TContext>();
+
+            builder.Services.TryAddSingleton(configuration);
+            builder.Services.TryAddSingleton<IOutboxContextRuntime<TContext>, OutboxContextRuntime<TContext>>();
+            builder.Services.TryAddSingleton<DomainEventDispatcherInterceptor<TContext>>();
+            builder.Services.TryAddEnumerable(
+                ServiceDescriptor.Singleton<IHostedService, OutboxContextStartupValidator<TContext>>());
+
+            DddEfCoreOptionsBuilder<TContext> optionsBuilder = new(configuration);
 
             configure.Invoke(optionsBuilder);
 
-            optionsBuilder.Build();
-
             if(optionsBuilder.IsOutboxProcessorEnabled) {
-                builder.Services.AddHostedService<OutboxProcessor<TContext>>();
+                builder.Services.TryAddEnumerable(
+                    ServiceDescriptor.Singleton<IHostedService, OutboxProcessor<TContext>>());
+            } else {
+                for(int index = builder.Services.Count - 1; index >= 0; index--) {
+                    ServiceDescriptor descriptor = builder.Services[index];
+                    if(descriptor.ServiceType == typeof(IHostedService)
+                        && descriptor.ImplementationType == typeof(OutboxProcessor<TContext>)) {
+                        builder.Services.RemoveAt(index);
+                    }
+                }
             }
 
             return builder;

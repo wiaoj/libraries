@@ -10,6 +10,14 @@ Versions below are NuGet package versions. The release train publishes every pac
 
 ## Unreleased
 
+- Wiaoj.Ddd.EntityFrameworkCore: `AddEntityFrameworkCore<TContext>` now keeps
+  `ConfigureOutbox`, `UseSystemTextJson`/`UseSerializer`, and `UseInstanceId`
+  scoped to that context instead of leaking them through host-global
+  registrations ([#880](https://github.com/wiaoj/libraries/issues/880)).
+  Host-global `OutboxOptions` remain the base layer, per-context actions apply
+  in registration order to a clone of it, and invalid effective settings fail
+  host startup.
+
 - Wiaoj.Primitives: `Crc32Hash` computes IEEE 802.3 CRC-32 on x86. The SSE 4.2
   path computed CRC-32C, so the same input hashed differently by CPU and a
   stored checksum could not be verified elsewhere. Checksums written on x86
