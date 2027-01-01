@@ -3,13 +3,11 @@ using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Wiaoj.Ddd.DomainEvents;
 using Wiaoj.Ddd.EntityFrameworkCore.Outbox;
 using Wiaoj.Ddd;
-using Wiaoj.Serialization;
 
 namespace Wiaoj.Ddd.EntityFrameworkCore.Internal;
 
@@ -35,14 +33,11 @@ namespace Wiaoj.Ddd.EntityFrameworkCore.Internal;
 /// </remarks>
 internal sealed class DomainEventDispatcherInterceptor<TContext>(
     IServiceProvider rootServiceProvider,
-    ISerializer<DddEfCoreOutboxSerializerKey> serializer,
-    IOptions<OutboxOptions> options,
+    IOutboxContextRuntime<TContext> runtime,
     IOutboxAliasRegistry aliases,
     OutboxHandlerCatalog handlerCatalog,
     OutboxSignal<TContext> signal,
     ILogger<DomainEventDispatcherInterceptor<TContext>> logger) : SaveChangesInterceptor where TContext : DbContext {
-
-    private readonly int _maxIterations = options.Value.MaxDomainEventDispatchAttempts;
 
     /// <summary>Contexts whose pending save enqueued rows, so the commit can wake the processor.</summary>
     private static readonly ConditionalWeakTable<DbContext, object> _enqueued = new();
@@ -139,7 +134,7 @@ internal sealed class DomainEventDispatcherInterceptor<TContext>(
     /// </remarks>
     private List<OutboxMessage> FanOut(IServiceProvider scopedProvider, List<IDomainEvent> domainEvents) {
         List<OutboxMessage> messages = [];
-        string? partitionKey = options.Value.PartitionKey;
+        string? partitionKey = runtime.CurrentOptions.PartitionKey;
 
         foreach(IDomainEvent domainEvent in domainEvents) {
             Type eventType = domainEvent.GetType();
@@ -152,7 +147,7 @@ internal sealed class DomainEventDispatcherInterceptor<TContext>(
             aliases.Register(eventType);
 
             string eventAlias = aliases.GetEventAlias(eventType);
-            string payload = serializer.SerializeToString(domainEvent, eventType);
+            string payload = runtime.Serializer.SerializeToString(domainEvent, eventType);
 
             foreach(string handlerAlias in handlerAliases) {
                 messages.Add(OutboxMessage.Pending(eventAlias, handlerAlias, payload, partitionKey, domainEvent.OccurredAt));
@@ -171,13 +166,14 @@ internal sealed class DomainEventDispatcherInterceptor<TContext>(
         CancellationToken cancellationToken) {
         List<IDomainEvent> allProcessedEvents = [];
         int currentIteration = 0;
+        int maxIterations = runtime.CurrentOptions.MaxDomainEventDispatchAttempts;
 
         while(true) {
             if(!HasDomainEvents(context)) {
                 break;
             }
 
-            if(currentIteration >= this._maxIterations) {
+            if(currentIteration >= maxIterations) {
                 throw new InvalidOperationException(GenerateInfiniteLoopDebugInfo(context, currentIteration));
             }
 

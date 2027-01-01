@@ -2,7 +2,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 using System.Diagnostics;
 using Wiaoj.Ddd.DomainEvents;
 using Wiaoj.Ddd.EntityFrameworkCore.Internal;
@@ -29,20 +28,19 @@ namespace Wiaoj.Ddd.EntityFrameworkCore.Outbox;
 /// </remarks>
 internal sealed class OutboxProcessor<TContext>(
     IServiceProvider serviceProvider,
-    IOptionsMonitor<OutboxOptions> options,
-    ISerializer<DddEfCoreOutboxSerializerKey> serializer,
+    IOutboxContextRuntime<TContext> runtime,
     ILogger<OutboxProcessor<TContext>> logger,
-    OutboxInstanceInfo instanceInfo,
     OutboxClaimStrategyFactory claimStrategyFactory,
     IOutboxAliasRegistry aliases,
     OutboxHandlerCatalog handlerCatalog,
     OutboxSignal<TContext> signal)
     : BackgroundService where TContext : DbContext {
 
-    private readonly string _myInstanceId = instanceInfo.InstanceId;
+    private readonly string _myInstanceId = runtime.InstanceId;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken) {
-        TimeSpan initialDelay = options.CurrentValue.InitialDelay;
+        OutboxOptions currentOptions = runtime.CurrentOptions;
+        TimeSpan initialDelay = currentOptions.InitialDelay;
 
         if(initialDelay > TimeSpan.Zero) {
             logger.LogInitialDelayPending(initialDelay);
@@ -51,9 +49,9 @@ internal sealed class OutboxProcessor<TContext>(
 
         using(logger.BeginScope(new Dictionary<string, object> {
             ["ProcessorInstanceId"] = this._myInstanceId,
-            ["PartitionKey"] = options.CurrentValue.PartitionKey ?? "Global"
+            ["PartitionKey"] = runtime.CurrentOptions.PartitionKey ?? "Global"
         })) {
-            logger.LogServiceStarted(options.CurrentValue.BatchSize, options.CurrentValue.PollingInterval);
+            logger.LogServiceStarted(runtime.CurrentOptions.BatchSize, runtime.CurrentOptions.PollingInterval);
 
             while(!stoppingToken.IsCancellationRequested) {
                 try {
@@ -61,7 +59,7 @@ internal sealed class OutboxProcessor<TContext>(
 
                     // A full batch means there is probably more waiting; go straight round again rather than
                     // sleeping through a backlog.
-                    if(processed >= options.CurrentValue.BatchSize) {
+                    if(processed >= runtime.CurrentOptions.BatchSize) {
                         continue;
                     }
                 }
@@ -75,14 +73,14 @@ internal sealed class OutboxProcessor<TContext>(
                 // Woken by a commit that enqueued rows, or by the polling interval elapsing. The signal is what
                 // keeps latency at "as soon as the transaction commits" instead of "up to one poll later";
                 // the interval is the floor that still finds rows this instance never saw committed.
-                await signal.WaitAsync(options.CurrentValue.PollingInterval, stoppingToken);
+                await signal.WaitAsync(runtime.CurrentOptions.PollingInterval, stoppingToken);
             }
         }
     }
 
     /// <summary>Claims one batch and runs it in occurrence order, with delivery IDs breaking ties. Returns how many rows were claimed.</summary>
     internal async Task<int> ProcessBatchAsync(CancellationToken cancellationToken) {
-        OutboxOptions currentOptions = options.CurrentValue;
+        OutboxOptions currentOptions = runtime.CurrentOptions;
 
         await using AsyncServiceScope scope = serviceProvider.CreateAsyncScope();
         // Prefer the scoped registration when present, including an application-configured
@@ -156,7 +154,7 @@ internal sealed class OutboxProcessor<TContext>(
                 return;
             }
 
-            if(serializer.DeserializeFromString(message.Payload, eventType) is not IDomainEvent domainEvent) {
+            if(runtime.Serializer.DeserializeFromString(message.Payload, eventType) is not IDomainEvent domainEvent) {
                 await FinalizeAsync(dbContext, message, m => m.MarkDeadLettered(
                     timeProvider.GetUtcNow(), $"Payload for '{message.EventAlias}' did not deserialize into a domain event."), cancellationToken);
                 logger.LogDeserializationFailed();

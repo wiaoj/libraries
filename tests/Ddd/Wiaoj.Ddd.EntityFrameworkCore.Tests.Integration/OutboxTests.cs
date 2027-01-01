@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Wiaoj.Ddd;
 using Wiaoj.Ddd.DomainEvents;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -42,10 +43,11 @@ public sealed class OutboxTests {
         OutboxHarness harness, OutboxOptions options, OutboxClaimStrategyFactory claimStrategyFactory) {
         return new OutboxProcessor<OutboxTestContext>(
             harness.Services,
-            new StaticOptionsMonitor<OutboxOptions>(options),
-            harness.Services.GetRequiredService<ISerializer<DddEfCoreOutboxSerializerKey>>(),
+            new StaticOutboxContextRuntime<OutboxTestContext>(
+                options,
+                harness.Services.GetRequiredService<IOutboxContextRuntime<OutboxTestContext>>().Serializer,
+                "worker-1"),
             NullLogger<OutboxProcessor<OutboxTestContext>>.Instance,
-            new OutboxInstanceInfo("worker-1"),
             claimStrategyFactory,
             harness.Services.GetRequiredService<IOutboxAliasRegistry>(),
             harness.Services.GetRequiredService<OutboxHandlerCatalog>(),
@@ -156,8 +158,8 @@ public sealed class OutboxTests {
             const string legacy = """{"InvoiceId":509,"Id":"019ca8e9-8a00-7654-8123-123456789abc","OccurredAt":"2026-03-01T15:00:00+03:00"}""";
             Guid originalId = Guid.Parse("019ca8e9-8a00-7654-8123-123456789abc");
             DateTimeOffset originalTime = Origin.ToOffset(TimeSpan.FromHours(3));
-            ISerializer<DddEfCoreOutboxSerializerKey> GetSerializer(ServiceProvider provider) =>
-                provider.GetRequiredService<ISerializer<DddEfCoreOutboxSerializerKey>>();
+            static ISerializer<DddEfCoreOutboxSerializerKey> GetSerializer(ServiceProvider provider) =>
+                provider.GetRequiredService<IOutboxContextRuntime<OutboxTestContext>>().Serializer;
 
             using ServiceProvider reflectionProvider = RegisterSerializer(configure: null);
             using ServiceProvider generatedProvider = RegisterSerializer(options =>
@@ -184,7 +186,7 @@ public sealed class OutboxTests {
                 options.TypeInfoResolver = OutboxOccurrenceJsonContext.Default;
             });
             ISerializer<DddEfCoreOutboxSerializerKey> serializer =
-                provider.GetRequiredService<ISerializer<DddEfCoreOutboxSerializerKey>>();
+                provider.GetRequiredService<IOutboxContextRuntime<OutboxTestContext>>().Serializer;
             ParameterizedOccurrence original = new(509);
             string payload = serializer.SerializeToString(original, typeof(ParameterizedOccurrence));
             Assert.Contains("\"invoiceId\":509", payload, StringComparison.Ordinal);
@@ -199,7 +201,7 @@ public sealed class OutboxTests {
         public void Custom_event_converter_and_read_only_omission_remain_in_charge() {
             using ServiceProvider custom = RegisterSerializer(options => options.Converters.Add(new OccurrenceConverter()));
             ISerializer<DddEfCoreOutboxSerializerKey> customSerializer =
-                custom.GetRequiredService<ISerializer<DddEfCoreOutboxSerializerKey>>();
+                custom.GetRequiredService<IOutboxContextRuntime<OutboxTestContext>>().Serializer;
             InvoiceOccurrence converted = Assert.IsType<InvoiceOccurrence>(
                 customSerializer.DeserializeFromString("509", typeof(InvoiceOccurrence)));
             Assert.Equal(509L, converted.InvoiceId);
@@ -208,7 +210,7 @@ public sealed class OutboxTests {
 
             using ServiceProvider omission = RegisterSerializer(options => options.IgnoreReadOnlyProperties = true);
             ISerializer<DddEfCoreOutboxSerializerKey> omissionSerializer =
-                omission.GetRequiredService<ISerializer<DddEfCoreOutboxSerializerKey>>();
+                omission.GetRequiredService<IOutboxContextRuntime<OutboxTestContext>>().Serializer;
             JsonSerializerOptions outside = new() { IgnoreReadOnlyProperties = true };
             AssertSameJson(JsonSerializer.Serialize(converted, outside),
                 omissionSerializer.SerializeToString(converted, typeof(InvoiceOccurrence)));
@@ -220,7 +222,7 @@ public sealed class OutboxTests {
             Guid originalId = Guid.Parse("019ca8e9-8a00-7654-8123-123456789abc");
             using ServiceProvider provider = RegisterSerializer(configure: null);
             ISerializer<DddEfCoreOutboxSerializerKey> serializer =
-                provider.GetRequiredService<ISerializer<DddEfCoreOutboxSerializerKey>>();
+                provider.GetRequiredService<IOutboxContextRuntime<OutboxTestContext>>().Serializer;
             ConstructorOwnedOccurrence restored = Assert.IsType<ConstructorOwnedOccurrence>(
                 serializer.DeserializeFromString(legacy, typeof(ConstructorOwnedOccurrence)));
             Assert.Equal(originalId, restored.BoundId);
@@ -229,9 +231,13 @@ public sealed class OutboxTests {
 
             ServiceCollection services = new();
             SystemTextJsonSerializer<DddEfCoreOutboxSerializerKey> applicationSerializer = new();
-            new DddEfCoreOptionsBuilder(services).UseSerializer(_ => applicationSerializer);
+            services.AddDdd(ddd => ddd.AddEntityFrameworkCore<OutboxTestContext>(options => {
+                options.DisableOutboxProcessor();
+                options.UseSerializer(_ => applicationSerializer);
+            }));
             using ServiceProvider custom = services.BuildServiceProvider();
-            Assert.Same(applicationSerializer, custom.GetRequiredService<ISerializer<DddEfCoreOutboxSerializerKey>>());
+            Assert.Same(applicationSerializer,
+                custom.GetRequiredService<IOutboxContextRuntime<OutboxTestContext>>().Serializer);
         }
 
         [Fact]
@@ -239,7 +245,7 @@ public sealed class OutboxTests {
             const string legacy = """{"InvoiceId":509,"OccurredAt":"2026-03-01T15:00:00+03:00"}""";
             using ServiceProvider provider = RegisterSerializer(configure: null);
             ISerializer<DddEfCoreOutboxSerializerKey> serializer =
-                provider.GetRequiredService<ISerializer<DddEfCoreOutboxSerializerKey>>();
+                provider.GetRequiredService<IOutboxContextRuntime<OutboxTestContext>>().Serializer;
             InvoiceOccurrence restored = Assert.IsType<InvoiceOccurrence>(
                 serializer.DeserializeFromString(legacy, typeof(InvoiceOccurrence)));
             Assert.Equal(509L, restored.InvoiceId);
@@ -249,12 +255,14 @@ public sealed class OutboxTests {
 
         private static ServiceProvider RegisterSerializer(Action<JsonSerializerOptions>? configure) {
             ServiceCollection services = new();
-            DddEfCoreOptionsBuilder builder = new(services);
-            if(configure is null) {
-                builder.UseSystemTextJson();
-            } else {
-                builder.UseSystemTextJson(configure);
-            }
+            services.AddDdd(ddd => ddd.AddEntityFrameworkCore<OutboxTestContext>(options => {
+                options.DisableOutboxProcessor();
+                if(configure is null) {
+                    options.UseSystemTextJson();
+                } else {
+                    options.UseSystemTextJson(configure);
+                }
+            }));
             return services.BuildServiceProvider();
         }
 
@@ -278,7 +286,6 @@ public sealed class OutboxTests {
             OccurrenceLog log = new();
             await using OutboxHarness harness = OutboxHarness.Sqlite(time, services => {
                 services.RemoveAll<ISerializer<DddEfCoreOutboxSerializerKey>>();
-                new DddEfCoreOptionsBuilder(services).UseSystemTextJson();
                 services.AddSingleton(log);
                 services.AddScoped<IPostDomainEventHandler<InvoiceOccurrence>, OccurrenceLedger>();
                 services.AddScoped<IPostDomainEventHandler<InvoiceOccurrence>, OccurrenceNotify>();
@@ -681,11 +688,13 @@ public sealed class OutboxTests {
     }
 }
 
-/// <summary>Minimal <see cref="IOptionsMonitor{T}"/> over a fixed value.</summary>
-internal sealed class StaticOptionsMonitor<T>(T value) : IOptionsMonitor<T> {
-    public T CurrentValue => value;
-    public T Get(string? name) => value;
-    public IDisposable? OnChange(Action<T, string?> listener) => null;
+internal sealed class StaticOutboxContextRuntime<TContext>(
+    OutboxOptions options,
+    ISerializer<DddEfCoreOutboxSerializerKey> serializer,
+    string instanceId) : IOutboxContextRuntime<TContext> where TContext : DbContext {
+    public OutboxOptions CurrentOptions => options;
+    public ISerializer<DddEfCoreOutboxSerializerKey> Serializer => serializer;
+    public string InstanceId => instanceId;
 }
 
 [JsonSerializable(typeof(OutboxTests.InvoiceOccurrence))]

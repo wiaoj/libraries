@@ -33,6 +33,13 @@ unless you call `DisableOutboxProcessor()`. The worker prefers a scoped
 registration when both are available, and disposes any context it creates
 through the factory. Do not share one singleton `DbContext` across operations.
 
+`ConfigureOutbox`, `UseSystemTextJson`/`UseSerializer`, and `UseInstanceId`
+configure only the `TContext` passed to `AddEntityFrameworkCore<TContext>`.
+Several contexts can therefore use different batch sizes, serializers, and
+instance IDs in the same host. Host-global `services.Configure<OutboxOptions>`
+is the base layer: each context applies its configuration actions to a clone
+of that base, and invalid effective options fail host startup.
+
 ## Save and delivery behavior
 
 - Call `SaveChangesAsync()` for audit, pre-commit dispatch and atomic persistence
